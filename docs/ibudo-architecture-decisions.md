@@ -1,0 +1,28 @@
+# Ibudo Architecture Decisions
+
+This index links to the individual architecture decision records agreed during the native app design phase.
+
+- [App State And Pane Model](architecture-decisions/01-app-state-and-pane-model.md)
+- [Bonsplit Integration](architecture-decisions/02-bonsplit-integration.md)
+- [Persistence And Restore Model](architecture-decisions/03-persistence-and-restore-model.md)
+- [Pane Content Lifecycle](architecture-decisions/04-pane-content-lifecycle.md)
+- [Command And Action Registry](architecture-decisions/05-command-and-action-registry.md)
+- [Terminal Shell Integration](architecture-decisions/06-terminal-shell-integration.md)
+- [SSH Architecture](architecture-decisions/07-ssh-architecture.md)
+- [Git And Changes Architecture](architecture-decisions/08-git-and-changes-architecture.md)
+- [File Tree And File Preview Architecture](architecture-decisions/09-file-tree-and-file-preview-architecture.md)
+- [Composer And Paste Targeting Architecture](architecture-decisions/10-composer-and-paste-targeting-architecture.md)
+- [Settings, Config, And Theme Architecture](architecture-decisions/11-settings-config-and-theme-architecture.md)
+- [Keymaps And Shortcut Routing Architecture](architecture-decisions/12-keymaps-and-shortcut-routing-architecture.md)
+- [Activity Log And Diagnostics Architecture](architecture-decisions/13-activity-log-and-diagnostics-architecture.md)
+- [App Shell And Navigation Architecture](architecture-decisions/14-app-shell-and-navigation-architecture.md)
+- [Workspace, Tab, And Pane Operations Architecture](architecture-decisions/15-workspace-tab-and-pane-operations-architecture.md)
+- [Right Sidebar Panel Architecture](architecture-decisions/16-right-sidebar-panel-architecture.md)
+- [Composer And Bottom Drawer Architecture](architecture-decisions/17-composer-and-bottom-drawer-architecture.md)
+- [Pane Identity, Titles, Indexes, And Terminal Metadata](architecture-decisions/18-pane-identity-titles-indexes-and-terminal-metadata.md)
+- [Notifications, Activity Log, And Attention States](architecture-decisions/19-notifications-activity-log-and-attention-states.md)
+- [Data Model And Storage Architecture](architecture-decisions/20-data-model-and-storage-architecture.md)
+- [Startup And App Bootstrap Flow](architecture-decisions/21-startup-and-app-bootstrap-flow.md)
+- [Error Handling And Recovery Model](architecture-decisions/22-error-handling-and-recovery-model.md)
+- [Testing Strategy](architecture-decisions/23-testing-strategy.md)
+- [Packaging And Distribution Architecture](architecture-decisions/24-packaging-and-distribution-architecture.md)

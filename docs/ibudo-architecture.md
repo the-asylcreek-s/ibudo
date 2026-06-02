@@ -1,0 +1,184 @@
+# Ibudo Architecture Notes
+
+Ibudo should be a native desktop app with selective embedded web surfaces.
+
+The current architecture recommendation is:
+
+- macOS-native shell using Swift, AppKit, and SwiftUI where appropriate.
+- libghostty for terminal panes where feasible.
+- WKWebView for browser panes and bundled diff-rendering surfaces.
+- SQLite for app-owned state.
+- TOML for user-editable config.
+- `git` CLI for local Git operations.
+- `gh` CLI for scoped GitHub operations.
+- system `ssh` for terminal SSH sessions.
+- app-owned SSH/SFTP connection for remote file tree where needed.
+
+## Why Native Shell
+
+Native shell is preferred because Ibudo is terminal-heavy and desktop-heavy.
+
+The app needs:
+
+- high-quality terminal embedding
+- macOS keyboard and focus behavior
+- split pane management
+- process and PTY ownership
+- file operations
+- local config integration
+- system SSH integration
+- native menus, settings, and command routing
+
+The local references support this direction:
+
+- cmux uses native macOS Swift/AppKit and libghostty.
+- macterm uses SwiftUI/AppKit and libghostty.
+- muxy uses SwiftUI and libghostty.
+- Warp shows that a custom Rust UI is possible but costly.
+- Tauri would not remove the hard terminal interaction problems.
+
+## Why Native Git With Web Diff Rendering
+
+The Git panel and Git operation model should be native. The Changes pane and standalone diff panel should use a native pane host with an embedded WKWebView renderer built with Svelte and Pierre Diffs.
+
+Local evidence supports this:
+
+- Muxy implements a native source-control surface with staged/unstaged changes, history, PR list, commit, pull, push, branch switching, unified/split diffs, syntax highlighting, collapsed context, large-diff handling, and local diff comments.
+- Thelm uses Pierre Diffs from Svelte for file and diff rendering, line selection, annotations, worker-backed highlighting, and app-owned comment state.
+- cmux shows a bundled WebKit diff viewer can stream large patch input, update navigation incrementally, use worker-backed highlighting, and restore through an app-owned scheme.
+- Xcode's comparison editor shows native diff views can handle side-by-side revisions, changed-line highlighting, navigation, and gutter actions.
+- Ibudo's local comments are ephemeral composer context, not durable review threads.
+
+Because Ibudo is no longer modeling PR review panes, the hard GitHub review-comment workflow is out of scope.
+
+The recommendation is to keep Git state, patch safety, staging, discard, comments, key routing, and pane lifecycle native-owned, while using WebKit + Svelte + Pierre Diffs for the Changes pane and reusable diff panel renderer.
+
+## Layer Model
+
+Ibudo has two primary layers:
+
+1. Native shell and system layer
+2. Service/provider layer
+
+Native shell owns:
+
+- windows
+- tabs
+- split panes
+- terminal panes
+- SSH panes
+- browser pane hosting
+- sidebars
+- Git panel
+- Changes pane
+- diff viewer
+- WKWebView lifecycle for diff-rendering panes
+- command palette
+- app menu
+- keymaps
+- settings GUI
+- config loading
+- SQLite lifecycle
+- filesystem operations
+- process management
+
+Services/providers own:
+
+- Git CLI execution
+- GitHub operations via `gh`
+- diff payload generation for the Svelte/Pierre renderer
+- file system reads/writes
+- SSH/SFTP reads
+- port detection
+- config parsing
+- state persistence
+- activity logging
+
+## Composer Comment Chips
+
+Comment chips are composer-owned ephemeral context.
+
+Creation sources:
+
+- selected lines in a file preview
+- selected lines or ranges in a local diff
+
+Chip data:
+
+- file path
+- side when created from a diff
+- line or line range
+- selected text where useful
+- user comment text
+
+Lifecycle:
+
+- chips live in the active composer draft
+- chips are rendered into the composer text preview
+- chips are cleared when the message is sent or discarded
+- chips are only stored if unsent composer drafts are restored
+- chips are not GitHub comments, PR review comments, or persistent repo annotations
+
+## Config Sandwich
+
+Terminal config should use a layered model:
+
+1. Ibudo defaults
+2. imported Ghostty config
+3. user Ibudo TOML config
+4. pane-specific overrides
+5. app-required runtime overrides
+
+Ghostty config should influence terminal behavior. Ibudo config should own app-wide behavior.
+
+## State Boundaries
+
+Workspace state:
+
+- workspace name
+- tabs
+- split layouts
+- pane types
+- pane-scoped cwd/repo/url state
+- startup commands
+- sidebar state
+- recent roots and repos
+
+Runtime-only state:
+
+- running terminal processes
+- composer drafts for current session
+- transient focus state
+
+App-wide state:
+
+- themes
+- keymaps
+- snippets
+- browser profile metadata
+- settings
+
+External state:
+
+- actual Git repos
+- `~/.ssh/config`
+- `gh` authentication
+- browser cookies/profile storage
+
+## Threading And Responsiveness
+
+The UI thread should not run expensive work.
+
+Off-main or cancellable work:
+
+- Git status
+- diffs
+- GitHub metadata fetches
+- file tree scanning
+- file watching
+- syntax highlighting
+- SQLite writes
+- port scanning
+- SSH/SFTP directory listing
+
+Every contextual operation should carry enough identity to discard stale results when focus or cwd changes.

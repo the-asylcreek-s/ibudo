@@ -1,0 +1,128 @@
+# Settings, Config, And Theme Architecture
+
+Status: agreed.
+
+- Ibudo owns a TOML config file at `~/.config/ibudo/config.toml`.
+- The settings GUI edits the same TOML-backed settings model.
+- There is no hidden UserDefaults source of truth for app settings.
+- Ibudo reads the user's Ghostty config by default from `~/.config/ghostty/config`.
+- The Ghostty config path is configurable.
+- Theme is app-wide, not workspace-specific.
+- Ghostty-shaped settings stay Ghostty-owned where possible.
+- Ibudo-shaped settings stay Ibudo-owned.
+- Opacity and blur are Ibudo-owned effective appearance settings.
+- Opacity and blur apply live and do not require a libghostty config reload.
+- External edits to Ibudo TOML are hot-reloaded.
+- External edits to the configured Ghostty config are hot-reloaded.
+
+Config ownership:
+
+| Setting family | Owner | Storage |
+| --- | --- | --- |
+| App layout | Ibudo | Ibudo TOML and SQLite where needed |
+| Pane defaults | Ibudo | Ibudo TOML |
+| Command palette | Ibudo | Ibudo TOML and SQLite search index |
+| Composer | Ibudo | Ibudo TOML for settings, session memory for drafts |
+| Activity log settings | Ibudo | Ibudo TOML |
+| App shortcuts | Ibudo | Ibudo TOML |
+| Window opacity | Ibudo | Ibudo TOML |
+| Window blur | Ibudo | Ibudo TOML |
+| Terminal theme | Ghostty | Ghostty config |
+| Terminal font | Ghostty | Ghostty config |
+| Terminal palette | Ghostty | Ghostty config |
+| Terminal cursor | Ghostty | Ghostty config |
+| Terminal shell integration | Ghostty/Ibudo integration layer | Ghostty config plus Ibudo overrides where required |
+| Terminal keybinds | Ghostty unless conflicting with app actions | Ghostty config and Ibudo TOML |
+
+Initial config shape:
+
+```toml
+[appearance]
+theme_source = "ghostty"
+theme = "gruvbox"
+background_opacity = 0.9
+background_blur = 20
+
+[ghostty]
+config_path = "~/.config/ghostty/config"
+read_user_config = true
+
+[terminal.profile.global]
+font_family = "Maple Mono"
+font_size = 13
+shell_integration = true
+
+[terminal.profile.per_pane]
+enabled = true
+```
+
+Ghostty config pipeline:
+
+```text
+ibudo-ghostty-defaults.conf
+  -> user ~/.config/ghostty/config
+  -> ibudo-ghostty-overrides.conf
+```
+
+Ghostty override file:
+
+```text
+background-opacity = 0
+background-blur = 0
+```
+
+The override file prevents double opacity and double blur. Ibudo reads the Ghostty theme, font, palette, and cursor values, but applies effective window opacity and blur itself at the native window/chrome layer.
+
+Runtime components:
+
+```text
+ConfigWatcher
+  watches Ibudo TOML
+  watches configured Ghostty config path
+
+AppearanceStore
+  owns effective app appearance state
+  derives app colors from Ghostty config
+  emits appearance changes
+
+WindowAppearanceController
+  applies opacity to NSWindow and native chrome
+  applies blur through compositor-level window blur
+  syncs titlebar/chrome background
+
+GhosttyConfigController
+  loads libghostty config
+  applies wrapper config files
+  reloads existing terminal surfaces
+  exposes resolved terminal colors
+```
+
+Live update behavior:
+
+| Trigger | Behavior |
+| --- | --- |
+| Opacity slider drag | Apply to native window and app chrome immediately |
+| Blur slider drag | Apply compositor blur immediately |
+| Slider release | Commit final value to TOML immediately |
+| GUI setting change | Update live model and write TOML |
+| Ibudo TOML external edit | Reload, validate, and apply changed settings live |
+| Ghostty config external edit | Reload libghostty config, refresh terminal surfaces, update derived colors, reapply Ibudo-owned opacity/blur |
+| Config parse error | Keep current live settings, surface the error, and log activity |
+
+Appearance rules:
+
+- App chrome derives base colors from the resolved Ghostty theme.
+- Background opacity scales chrome surfaces consistently.
+- Blur is applied at the native window layer, not inside terminal cells.
+- Fullscreen or platform states that cannot safely render transparency may force opacity to `1.0`.
+- Terminal surfaces must be refreshed after Ghostty config reloads.
+- Native panes and panels must observe `AppearanceStore`, not query Ghostty config independently.
+
+Reference lessons:
+
+- Warp stores opacity and blur as app/window settings and applies slider changes live.
+- Warp watches `settings.toml`, reloads public settings from disk, and pushes changes into settings models.
+- Warp applies blur through a native window blur API and renders workspace backgrounds from effective opacity.
+- Macterm's wrapper config approach cleanly avoids double opacity/blur while preserving Ghostty config compatibility.
+- Macterm derives app UI colors from Ghostty background, foreground, and palette values.
+- cmux shows that config reload must refresh terminal surfaces, host backgrounds, and native chrome together to avoid stale theme state.

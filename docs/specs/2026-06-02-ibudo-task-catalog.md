@@ -1,0 +1,1754 @@
+# Ibudo Task Catalog
+
+Date: 2026-06-02
+
+This catalog is dependency ordered. It is not a priority list, release plan, or first-vs-future split.
+
+## Layer 0: Product And Architecture Contracts
+
+### product-contracts.01: Product Boundary Contract
+
+Track: App Shell
+Size: M
+Technical risk: low
+UX risk: medium
+
+Purpose: Define Ibudo's product boundary: local-first desktop cockpit, not an editor, not an agent-first IDE, and not a cloud workspace.
+
+Explicit prerequisites: Existing product brief and architecture docs.
+
+Depends on: none
+
+Exit criteria / evidence:
+
+```text
+Product goals and non-goals are documented.
+Pane types and panel types are listed.
+Scope exclusions are explicit enough to reject unrelated features.
+```
+
+Unblocks: app-shell.01, command-system.01, panes-layout.01
+
+Reference notes: Zed clarifies what Ibudo should not become: a full editor. Warp clarifies what Ibudo should not inherit: agent-first and cloud-first scope.
+
+### architecture-contracts.01: Native Architecture Contract
+
+Track: App Shell
+Size: M
+Technical risk: medium
+UX risk: low
+
+Purpose: Lock the native macOS shell direction and embedded web surface policy.
+
+Explicit prerequisites: Product boundary contract.
+
+Depends on: product-contracts.01
+
+Exit criteria / evidence:
+
+```text
+Native shell, Swift/AppKit/SwiftUI, libghostty, WKWebView, SQLite, TOML, JSONC, git CLI, gh CLI, and system ssh roles are documented.
+The ownership boundary between native shell and embedded renderers is explicit.
+```
+
+Unblocks: app-shell.01, terminal.01, git-changes.04, browser.01
+
+Reference notes: cmux and muxy support native macOS plus libghostty. cmux supports bundled WebKit renderers for rich views.
+
+### architecture-contracts.02: Pane And Context Contract
+
+Track: Panes and Layout
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Define workspaces, workspace tabs, split layouts, pane contents, focused pane, last focused terminal-like pane, and panel retargeting rules.
+
+Explicit prerequisites: Product boundary contract.
+
+Depends on: product-contracts.01
+
+Exit criteria / evidence:
+
+```text
+Hierarchy from app state to pane contents is documented.
+Each pane type owns its context fields.
+Focus rules distinguish focused pane from cwd-driving terminal-like pane.
+Panel retargeting rules are unambiguous.
+```
+
+Unblocks: panes-layout.01, terminal.02, file-preview.01, git-changes.01, composer.01
+
+Reference notes: Muxy separates split tree, tab areas, and terminal cwd. cmux uses stable workspace, pane, and surface identity for command routing.
+
+### architecture-contracts.03: Storage And Restore Contract
+
+Track: Storage and Restore
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Define SQLite, TOML, JSONC, Keychain, session restore, cache, and recovery boundaries.
+
+Explicit prerequisites: Product boundary contract.
+
+Depends on: product-contracts.01
+
+Exit criteria / evidence:
+
+```text
+Storage ownership table exists.
+Resettable session state is separated from user-authored data.
+Derived caches are identified as rebuildable.
+Restore limitations are documented.
+```
+
+Unblocks: storage-restore.01, settings-keymaps.01, activity-diagnostics.01
+
+Reference notes: t3code keeps local trace artifacts inspectable. cmux and muxy show restore snapshots, but Ibudo uses SQLite because more app-owned data shares the store.
+
+### architecture-contracts.04: Git And Changes Contract
+
+Track: Git and Changes
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Define repo-scoped Git ownership, operation queues, Git sidebar, Changes pane, reusable diff renderer, and PR boundaries.
+
+Explicit prerequisites: Product boundary contract and pane/context contract.
+
+Depends on: product-contracts.01, architecture-contracts.02
+
+Exit criteria / evidence:
+
+```text
+Git state is owned by repo models and services, not views.
+Changes panes capture repo root and do not retarget on focus change.
+Diff renderer ownership is reusable and native-hosted.
+PR review panes are excluded.
+Destructive Git operations require confirmation.
+```
+
+Unblocks: git-changes.01, git-changes.04, composer.05
+
+Reference notes: Muxy source control informs the surface split. cmux diff viewer informs bundled renderer ownership.
+
+## Layer 1: Native App Foundation
+
+### app-shell.01: Buildable macOS App Skeleton
+
+Track: App Shell
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Create a buildable native macOS app shell with the agreed app/package structure.
+
+Explicit prerequisites: Native architecture contract.
+
+Depends on: architecture-contracts.01
+
+Exit criteria / evidence:
+
+```text
+App builds from a clean checkout.
+App launches to one native window.
+Window lifecycle logs startup and close.
+No product surface depends on placeholder global state.
+```
+
+Unblocks: app-shell.02, storage-restore.01, command-system.01
+
+Reference notes: Warp's framework breadth is a caution. Keep the shell narrow and native.
+
+### app-shell.02: Main Window And App Chrome
+
+Track: App Shell
+Size: M
+Technical risk: medium
+UX risk: high
+
+Purpose: Establish the main window, base navigation regions, and app-owned chrome for workspaces, tabs, pane area, sidebars, and composer area.
+
+Explicit prerequisites: Buildable macOS app skeleton.
+
+Depends on: app-shell.01
+
+Exit criteria / evidence:
+
+```text
+Main window opens consistently.
+Window frame and app lifecycle events are observable.
+Base regions can be shown without content overlap at desktop sizes.
+```
+
+Unblocks: panes-layout.01, command-system.02, settings-keymaps.02
+
+Reference notes: Muxy and cmux both make panes central to the visible app shell.
+
+### app-shell.03: App Module Boundaries
+
+Track: App Shell
+Size: M
+Technical risk: medium
+UX risk: low
+
+Purpose: Define source modules for app shell, pane runtime, command system, storage, services, diagnostics, and embedded web assets.
+
+Explicit prerequisites: Buildable app skeleton.
+
+Depends on: app-shell.01
+
+Exit criteria / evidence:
+
+```text
+Module boundaries are documented in the repo.
+Initial targets compile independently where practical.
+No product surface owns cross-cutting state directly.
+```
+
+Unblocks: terminal.01, git-changes.01, browser.01, activity-diagnostics.01
+
+Reference notes: Zed and Warp show modularity matters, but Ibudo should keep module count aligned to its smaller product scope.
+
+## Layer 2: Identity, Actions, Storage, Diagnostics
+
+### storage-restore.01: SQLite Store And Migration Runner
+
+Track: Storage and Restore
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add the app-owned SQLite store, migration tracking, corruption handling, and typed store boundary.
+
+Explicit prerequisites: Storage and restore contract, buildable app skeleton.
+
+Depends on: architecture-contracts.03, app-shell.01
+
+Exit criteria / evidence:
+
+```text
+Database is created at the agreed Application Support path.
+Migrations run once and record schema version.
+A diagnostic action or test can report schema version and row counts.
+Corrupt database recovery moves bad state aside and records recovery.
+```
+
+Unblocks: storage-restore.02, activity-diagnostics.01, command-system.03
+
+Reference notes: Ibudo chooses SQLite because session state, snippets, activity, command usage, recent locations, and caches share app-owned persistence.
+
+### settings-keymaps.01: Config And Keymap Loading
+
+Track: Settings and Keymaps
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Load TOML app config and JSONC keymaps with diagnostics and fallback behavior.
+
+Explicit prerequisites: Storage and restore contract.
+
+Depends on: architecture-contracts.03
+
+Exit criteria / evidence:
+
+```text
+Default config loads when user config is absent.
+Invalid TOML or JSONC produces visible diagnostics without crashing.
+Keymap source remains editable JSONC.
+Config source remains editable TOML.
+```
+
+Unblocks: command-system.02, settings-keymaps.02, terminal.03
+
+Reference notes: Warp shows settings must remain discoverable through commands. cmux shows config reload needs explicit diagnostics.
+
+### command-system.01: Stable Action Registry
+
+Track: Command System
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Implement central action identity, metadata, availability, context capture, and dispatch contracts.
+
+Explicit prerequisites: Pane/context contract, app skeleton.
+
+Depends on: architecture-contracts.02, app-shell.01
+
+Exit criteria / evidence:
+
+```text
+Actions have stable IDs.
+Views expose actions but do not own action definitions.
+Dispatcher revalidates availability before execution.
+Failures return user-facing reasons and activity diagnostics.
+Unit tests cover action registration, lookup, availability, and dispatch failure.
+```
+
+Unblocks: command-system.02, panes-layout.03, terminal.04, git-changes.03, file-preview.03
+
+Reference notes: cmux command contracts and Warp command discoverability both argue for a visible control plane.
+
+### command-system.02: Key Routing And Shortcut Resolution
+
+Track: Command System
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Route shortcuts across app surfaces while respecting terminal focus, text input, IME, modals, and palette state.
+
+Explicit prerequisites: Stable action registry, config/keymap loading, main window.
+
+Depends on: command-system.01, settings-keymaps.01, app-shell.02
+
+Exit criteria / evidence:
+
+```text
+Context-aware conflicts are detected.
+Terminal receives unclaimed keys.
+App shortcuts win only when their context owns the key.
+IME and marked text do not trigger accidental actions.
+Tests cover terminal focus, text inputs, modal state, and palette state.
+```
+
+Unblocks: command-system.03, terminal.04, composer.02, settings-keymaps.03
+
+Reference notes: Terminal-heavy apps fail quickly if shortcut ownership is retrofitted.
+
+### command-system.03: Command Palette Foundation
+
+Track: Command System
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add command palette invocation, action search, context snapshot, dispatch, and recent usage recording.
+
+Explicit prerequisites: Stable action registry, key routing, SQLite store.
+
+Depends on: command-system.01, command-system.02, storage-restore.01
+
+Exit criteria / evidence:
+
+```text
+Palette opens from global shortcut.
+Palette captures context on open.
+Palette dispatches actions through the same registry as menus and buttons.
+Recent usage is persisted.
+Unavailable actions are hidden or disabled according to design.
+```
+
+Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03
+
+Reference notes: Ibudo should borrow Raycast-style density but not Raycast feature scope.
+
+### command-system.04: Ibudo CLI And Control Contract
+
+Track: Command System
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Define the local CLI/control surface before implementing automation deeply.
+
+Explicit prerequisites: Stable action IDs and pane/context contract.
+
+Depends on: command-system.01, architecture-contracts.02
+
+Exit criteria / evidence:
+
+```text
+Window, workspace tab, pane, and pane content handles are specified.
+Help/version behavior is defined without requiring app control connection.
+Initial command families are listed.
+JSON output policy is defined for scripting commands.
+Control errors have stable codes.
+```
+
+Unblocks: command-system.05, activity-diagnostics.04
+
+Reference notes: cmux CLI contract is the primary reference. Define behavior before parser or socket implementation.
+
+### activity-diagnostics.01: Activity Event Store
+
+Track: Activity and Diagnostics
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Persist deliberate user/debug-visible activity events separately from verbose runtime logs.
+
+Explicit prerequisites: SQLite store and storage contract.
+
+Depends on: storage-restore.01, architecture-contracts.03
+
+Exit criteria / evidence:
+
+```text
+Activity events append to SQLite.
+Events include action dispatch failures, config failures, surface failures, and Git/SSH failures.
+Terminal byte streams and high-volume events are excluded.
+Diagnostic query can list recent events.
+```
+
+Unblocks: activity-diagnostics.02, command-system.01, terminal.02, git-changes.03
+
+Reference notes: t3code separates human logs, traces, and provider event artifacts. Ibudo should keep activity events deliberate.
+
+### activity-diagnostics.02: Runtime Trace And Log Policy
+
+Track: Activity and Diagnostics
+Size: M
+Technical risk: medium
+UX risk: low
+
+Purpose: Define and implement local runtime logs/traces for startup, pane lifecycle, async services, and failures.
+
+Explicit prerequisites: Activity event store.
+
+Depends on: activity-diagnostics.01
+
+Exit criteria / evidence:
+
+```text
+Runtime traces/logs are written outside SQLite.
+Startup, pane lifecycle, action dispatch, and async service spans are inspectable.
+Failure records include correlation IDs or related task/context IDs.
+```
+
+Unblocks: activity-diagnostics.03, terminal.05, git-changes.06, ssh.04
+
+Reference notes: t3code local NDJSON trace files are a useful model for inspectable async behavior.
+
+## Layer 3: Pane And Layout Runtime
+
+### panes-layout.01: Workspace Tab Model
+
+Track: Panes and Layout
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Implement workspace tabs as containers for split layout, pane contents, composer draft, sidebar state, and focus state.
+
+Explicit prerequisites: Pane/context contract, main window.
+
+Depends on: architecture-contracts.02, app-shell.02
+
+Exit criteria / evidence:
+
+```text
+Workspace tabs can be created, selected, renamed, and closed.
+Each tab owns independent layout and focus state.
+Tab identity remains stable while indexes may change.
+```
+
+Unblocks: panes-layout.02, storage-restore.02, composer.01
+
+Reference notes: Muxy uses worktree-owned split trees. Ibudo uses workspace tabs as the container.
+
+### panes-layout.02: Split Tree Runtime
+
+Track: Panes and Layout
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Implement split tree creation, resizing, nested splits, pane slots, and stable pane IDs.
+
+Explicit prerequisites: Workspace tab model.
+
+Depends on: panes-layout.01
+
+Exit criteria / evidence:
+
+```text
+Panes split right and down.
+Nested layouts resize predictably.
+Pane IDs remain stable across focus and resize changes.
+Layout can be serialized as versioned state.
+Desktop screenshots show no overlap at common window sizes.
+```
+
+Unblocks: panes-layout.03, storage-restore.02, terminal.02, browser.02, file-preview.02
+
+Reference notes: Muxy layout schema and cmux pane/surface tree both support stable nested layout.
+
+### panes-layout.03: Pane Focus And Lifecycle
+
+Track: Panes and Layout
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Make panes the unit of focus, lifecycle, context, close behavior, replacement, and action dispatch.
+
+Explicit prerequisites: Split tree runtime and action registry.
+
+Depends on: panes-layout.02, command-system.01
+
+Exit criteria / evidence:
+
+```text
+Focused pane content drives action context.
+Last focused terminal-like pane is tracked separately.
+Closing, replacing, and moving panes update focus deterministically.
+Focus changes emit activity or trace evidence when useful.
+```
+
+Unblocks: terminal.02, ssh.02, git-changes.02, file-preview.02, composer.02
+
+Reference notes: Ibudo docs already define focused pane and last focused terminal-like pane as separate state.
+
+### panes-layout.04: Pane Operations
+
+Track: Panes and Layout
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add user-facing pane actions: split, close, move, focus, rename, maximize, and tab-level navigation.
+
+Explicit prerequisites: Pane lifecycle and command palette foundation.
+
+Depends on: panes-layout.03, command-system.03
+
+Exit criteria / evidence:
+
+```text
+Pane operations work from shortcuts, palette, menus, and visible controls.
+Dispatcher confirmations apply consistently where needed.
+Pane titles and indexes remain clear enough to disambiguate duplicates.
+```
+
+Unblocks: storage-restore.03, terminal.06, browser.03, file-preview.03
+
+Reference notes: Muxy has rename, pin, color, close, split, maximize, focus, and drag behavior. Ibudo can stage these by dependency.
+
+## Layer 4: Core Interactive Surfaces
+
+### terminal.01: libghostty Integration Decision And Build Path
+
+Track: Terminal
+Size: XL
+Technical risk: high
+UX risk: medium
+
+Purpose: Establish how Ibudo builds, links, configures, and updates libghostty.
+
+Explicit prerequisites: Native architecture contract and app module boundaries.
+
+Depends on: architecture-contracts.01, app-shell.03
+
+Exit criteria / evidence:
+
+```text
+libghostty integration path is documented.
+A minimal terminal surface can be compiled or stubbed behind a clear boundary.
+Fork or upstream dependency policy is explicit.
+Ghostty config import boundary is documented.
+```
+
+Unblocks: terminal.02, terminal.03
+
+Reference notes: cmux ghostty fork notes show the cost of fork-only APIs. Ibudo should isolate that risk.
+
+### terminal.02: Local Terminal Pane Lifecycle
+
+Track: Terminal
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Create local terminal pane contents whose native surfaces are owned by pane lifecycle, not transient SwiftUI view mounting.
+
+Explicit prerequisites: libghostty build path, pane focus/lifecycle, activity diagnostics.
+
+Depends on: terminal.01, panes-layout.03, activity-diagnostics.01
+
+Exit criteria / evidence:
+
+```text
+Terminal pane creates a shell at requested cwd.
+Surface waits for real window and non-zero size.
+Resize does not create blank or stale-frame regressions in manual testing.
+Closing pane releases terminal surface.
+Shell exit follows configured last-pane behavior.
+Lifecycle transitions are logged or traced.
+```
+
+Unblocks: terminal.03, terminal.04, storage-restore.03, composer.02, git-changes.02
+
+Reference notes: cmux and macterm lessons in Ibudo docs emphasize pane-owned terminal lifecycle and delayed surface creation.
+
+### terminal.03: Terminal Config Sandwich
+
+Track: Terminal
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Apply Ibudo defaults, imported Ghostty config, Ibudo TOML config, pane overrides, and app-required runtime overrides in the agreed order.
+
+Explicit prerequisites: libghostty integration and config loading.
+
+Depends on: terminal.01, settings-keymaps.01
+
+Exit criteria / evidence:
+
+```text
+Config layers apply in documented order.
+Ghostty font, theme, cursor, and shell integration settings are honored where supported.
+Ibudo owns window/layout/keymap behavior.
+Config reload reports success or diagnostics.
+```
+
+Unblocks: settings-keymaps.04, terminal.07
+
+Reference notes: Muxy terminal docs show Ghostty config reuse. cmux Ghostty fork notes show generated config should be isolated.
+
+### terminal.04: Terminal Key And Clipboard Behavior
+
+Track: Terminal
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Implement terminal copy, paste, selection, send interrupt, search shortcut entry, and unclaimed key passthrough.
+
+Explicit prerequisites: Terminal lifecycle and key routing.
+
+Depends on: terminal.02, command-system.02
+
+Exit criteria / evidence:
+
+```text
+Cmd-C copies selection when selection exists.
+Cmd-C sends interrupt when no selection exists.
+Cmd-V pastes into focused terminal.
+Unclaimed keybindings reach the terminal.
+Manual verification covers terminal focus and text input focus.
+```
+
+Unblocks: terminal.06, composer.03
+
+Reference notes: Muxy terminal docs specify copy/paste behavior expected in terminal-first apps.
+
+### terminal.05: Terminal Metadata Signals
+
+Track: Terminal
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Track terminal cwd, title, focus, process exit, progress, and notification signals through Ghostty/libghostty where available.
+
+Explicit prerequisites: Terminal lifecycle and runtime trace/log policy.
+
+Depends on: terminal.02, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+requested_cwd, reported_cwd, and effective_cwd are visible in diagnostics.
+Title updates are debounced and ignored when empty/noisy.
+Focus updates affect focused pane and last focused terminal-like pane correctly.
+Process exit closes pane according to policy.
+```
+
+Unblocks: git-changes.02, file-preview.04, ports.01, storage-restore.03, ssh.03
+
+Reference notes: cmux uses Ghostty PWD, title, and focus events. Muxy tracks cwd from shell integration.
+
+### ssh.01: SSH Architecture Boundary
+
+Track: SSH
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Define system ssh terminal sessions, remote cwd shape, and app-owned SSH/SFTP helper boundaries.
+
+Explicit prerequisites: Native architecture contract and pane/context contract.
+
+Depends on: architecture-contracts.01, architecture-contracts.02
+
+Exit criteria / evidence:
+
+```text
+System ssh owns terminal sessions.
+Remote cwd is structured, not treated as a local path.
+SFTP/helper responsibilities are separated from terminal PTY.
+Remote Git day-one limitation is visible.
+```
+
+Unblocks: ssh.02, ssh.04
+
+Reference notes: cmux remote/session docs support separating terminal attach from remote helper capabilities.
+
+### ssh.02: SSH Terminal Pane
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add SSH terminal pane contents using the same pane lifecycle model as local terminals.
+
+Explicit prerequisites: SSH boundary, pane lifecycle, local terminal lifecycle.
+
+Depends on: ssh.01, panes-layout.03, terminal.02
+
+Exit criteria / evidence:
+
+```text
+SSH pane can launch a system ssh session.
+SSH pane closes and restores as fresh context.
+Local terminal metadata logic does not misclassify remote cwd as local cwd.
+Exit and close behavior matches terminal policy.
+```
+
+Unblocks: ssh.03, ssh.04, file-preview.06
+
+Reference notes: Ibudo docs make SSH panes first-class, not embedded afterthoughts.
+
+### file-preview.01: File Surface Boundary
+
+Track: File Tree and Preview
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Define file tree and file preview ownership, supported file types, no-editor boundary, and local/remote source contexts.
+
+Explicit prerequisites: Pane/context contract.
+
+Depends on: architecture-contracts.02
+
+Exit criteria / evidence:
+
+```text
+File preview is explicitly read/reference-oriented.
+No full editing workflow is implied.
+Local and remote source contexts are modeled separately.
+Preview actions and file tree panel responsibilities are listed.
+```
+
+Unblocks: file-preview.02, file-preview.04
+
+Reference notes: Zed reinforces the editor boundary. Ibudo should preview, not edit.
+
+### file-preview.02: Local File Preview Pane
+
+Track: File Tree and Preview
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add pane-hosted local file previews with captured path and source context.
+
+Explicit prerequisites: File surface boundary and pane lifecycle.
+
+Depends on: file-preview.01, panes-layout.03
+
+Exit criteria / evidence:
+
+```text
+Preview pane opens for a local file path.
+Preview pane does not retarget when terminal focus changes.
+Missing, binary, and oversized files show explicit states.
+Preview actions dispatch through the action registry.
+```
+
+Unblocks: file-preview.03, composer.04, git-changes.04
+
+Reference notes: Ibudo docs specify file preview panes own file path and source context.
+
+### composer.01: Composer Ownership Model
+
+Track: Composer
+Size: M
+Technical risk: medium
+UX risk: high
+
+Purpose: Implement composer draft ownership per workspace tab and target semantics.
+
+Explicit prerequisites: Workspace tab model and pane/context contract.
+
+Depends on: panes-layout.01, architecture-contracts.02
+
+Exit criteria / evidence:
+
+```text
+Each workspace tab owns one composer draft.
+Composer target resolves from focused pane rules.
+Draft state does not leak across workspace tabs.
+```
+
+Unblocks: composer.02, storage-restore.04
+
+Reference notes: Ibudo docs make composer global-per-tab, not per-pane.
+
+### composer.02: Basic Composer UI And Send Targets
+
+Track: Composer
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add basic composer input and dispatch to focused terminal or SSH target.
+
+Explicit prerequisites: Composer ownership, terminal lifecycle, key routing.
+
+Depends on: composer.01, terminal.02, command-system.02
+
+Exit criteria / evidence:
+
+```text
+Composer opens and focuses predictably.
+Text can be sent to focused terminal-like target.
+Non-terminal targets produce a clear unavailable state or target choice.
+Keyboard behavior does not conflict with terminal input.
+```
+
+Unblocks: composer.03, composer.04, composer.05
+
+Reference notes: Muxy rich input is a useful reference, but Ibudo composer is not agent-first.
+
+### browser.01: Browser Pane Policy
+
+Track: Browser
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Define WKWebView hosting, profile storage, navigation ownership, browser action scope, and system-browser handoff policy.
+
+Explicit prerequisites: Native architecture contract.
+
+Depends on: architecture-contracts.01
+
+Exit criteria / evidence:
+
+```text
+Browser pane owns URL, profile ID, and title.
+Browser contexts are scoped and documented.
+External opening policy is explicit.
+Browser actions are listed even if deferred.
+```
+
+Unblocks: browser.02, git-changes.09
+
+Reference notes: cmux exposes browser controls through command contracts. Ibudo can add command support after the browser action contract exists.
+
+### browser.02: Basic Browser Pane
+
+Track: Browser
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add WKWebView browser panes with URL navigation, title tracking, and pane lifecycle ownership.
+
+Explicit prerequisites: Browser policy and split tree runtime.
+
+Depends on: browser.01, panes-layout.02
+
+Exit criteria / evidence:
+
+```text
+Browser pane opens a URL.
+Navigation updates URL and title metadata.
+Pane close releases the web view.
+Browser pane does not retarget cwd-dependent panels.
+```
+
+Unblocks: browser.03, git-changes.09
+
+Reference notes: Ibudo docs treat browser as a pane type, not a global browser.
+
+### snippets.01: Snippet Store And Model
+
+Track: Snippets
+Size: M
+Technical risk: low
+UX risk: medium
+
+Purpose: Persist reusable text snippets as app/global user-authored data.
+
+Explicit prerequisites: SQLite store.
+
+Depends on: storage-restore.01
+
+Exit criteria / evidence:
+
+```text
+Snippets can be created, read, updated, and deleted.
+Snippet data survives app restart.
+Snippet user data is not cleared by session reset.
+```
+
+Unblocks: snippets.02, composer.03
+
+Reference notes: Ibudo docs list snippets as an expected panel and command palette source.
+
+### git-changes.01: Git Service Foundation
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: medium
+
+Purpose: Add repo-scoped Git service/model foundation using Git CLI and structured parsing.
+
+Explicit prerequisites: Git/changes contract and app module boundaries.
+
+Depends on: architecture-contracts.04, app-shell.03
+
+Exit criteria / evidence:
+
+```text
+Repo root resolution works for local paths.
+Status parsing uses stable Git formats where possible.
+Per-repo model owns branch, status, history, stash, and cache state.
+Git failures produce structured errors.
+```
+
+Unblocks: git-changes.02, git-changes.03, git-changes.06
+
+Reference notes: Muxy source control shows the target surface. Ibudo should prefer CLI and native ownership.
+
+## Layer 5: Context-Aware Services
+
+### storage-restore.02: Structural Session Persistence
+
+Track: Storage and Restore
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Persist workspace tabs, pane contents, layout snapshots, active pane, sidebar state, and window metadata.
+
+Explicit prerequisites: SQLite store, workspace tab model, split tree runtime.
+
+Depends on: storage-restore.01, panes-layout.01, panes-layout.02
+
+Exit criteria / evidence:
+
+```text
+Structural actions write immediate session transactions.
+Saved layout can be inspected in SQLite.
+Restored indexes are compacted while stable IDs remain meaningful.
+Reset session restore clears only session tables.
+```
+
+Unblocks: storage-restore.03, storage-restore.04, panes-layout.04
+
+Reference notes: cmux and muxy use snapshots. Ibudo stores snapshots in SQLite.
+
+### storage-restore.03: Terminal And Pane Restore
+
+Track: Storage and Restore
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Restore open terminal and SSH panes as fresh sessions from saved effective cwd/context.
+
+Explicit prerequisites: Structural persistence, terminal lifecycle, terminal metadata.
+
+Depends on: storage-restore.02, terminal.02, terminal.05
+
+Exit criteria / evidence:
+
+```text
+App restart restores pane layout and open terminal-like panes.
+Restored terminals launch fresh processes from saved effective cwd.
+Running processes and scrollback are not restored.
+Invalid cwd falls back safely with diagnostics.
+```
+
+Unblocks: ssh.03, activity-diagnostics.03
+
+Reference notes: Muxy restores terminal tabs and cwd while filtering risky command replay. Ibudo does not restore processes initially.
+
+### file-preview.03: File Tree Panel Foundation
+
+Track: File Tree and Preview
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add local file tree panel scoped to focused terminal-like effective cwd.
+
+Explicit prerequisites: File preview pane, pane operations, terminal metadata.
+
+Depends on: file-preview.02, panes-layout.04, terminal.05
+
+Exit criteria / evidence:
+
+```text
+File tree follows last focused terminal-like pane.
+Focusing browser, file preview, or changes pane does not retarget file tree.
+Open/reveal actions dispatch through action registry.
+Large directories show loading or bounded behavior.
+```
+
+Unblocks: file-preview.04, command-system.03, composer.04
+
+Reference notes: Ibudo panel retargeting depends on last focused terminal-like pane, not any focused pane.
+
+### file-preview.04: File Watching And Preview Refresh
+
+Track: File Tree and Preview
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Refresh file tree and previews when local files change, without blocking UI.
+
+Explicit prerequisites: File tree panel and terminal metadata.
+
+Depends on: file-preview.03, terminal.05
+
+Exit criteria / evidence:
+
+```text
+File changes coalesce refreshes.
+Focused preview updates or shows stale/deleted state.
+Watcher failures are visible in activity diagnostics.
+UI thread does not run expensive scans.
+```
+
+Unblocks: file-preview.05, git-changes.06
+
+Reference notes: t3code async worker and receipt patterns apply to file watching.
+
+### file-preview.05: Local Search And File Index
+
+Track: File Tree and Preview
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add rebuildable local file search/index records for file tree filtering, quick file lookup, and future merged search.
+
+Explicit prerequisites: File watching and SQLite store.
+
+Depends on: file-preview.04, storage-restore.01
+
+Exit criteria / evidence:
+
+```text
+Search/index records are rebuildable and not source of truth.
+Large roots index off the UI thread.
+Index reset/rebuild is available through diagnostics.
+Stale index results are discarded when root context changes.
+```
+
+Unblocks: command-system.03, hardening.03
+
+Reference notes: Ibudo storage docs list file_tree_index and search_records as rebuildable derived data.
+
+### git-changes.02: Focused Repo Resolution
+
+Track: Git and Changes
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Resolve nearest Git repo from focused local terminal effective cwd while handling non-local and non-repo contexts.
+
+Explicit prerequisites: Git service foundation and terminal metadata.
+
+Depends on: git-changes.01, terminal.05
+
+Exit criteria / evidence:
+
+```text
+Git panel resolves repo root from focused local terminal cwd.
+Non-repo cwd shows no-repo state.
+SSH-focused context shows remote Git unavailable.
+Changes pane creation captures repo root.
+```
+
+Unblocks: git-changes.03, git-changes.04
+
+Reference notes: Ibudo docs specify Git panel follows nearest Git repo from focused local terminal cwd.
+
+### git-changes.03: Git Sidebar Panel
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add compact Git sidebar with repo header, branch, sync, staged/unstaged/untracked buckets, commit box, history preview, stashes, and PR entry points.
+
+Explicit prerequisites: Focused repo resolution, action registry, activity events.
+
+Depends on: git-changes.02, command-system.01, activity-diagnostics.01
+
+Exit criteria / evidence:
+
+```text
+Git panel retargets only from focused local terminal repo.
+Status buckets are correct for staged, unstaged, and untracked files.
+File-level stage/unstage works through Git operation queue.
+Commit is enabled only with staged changes and required message.
+Git command failures show actionable feedback and activity events.
+```
+
+Unblocks: git-changes.04, git-changes.05, git-changes.06, git-changes.08
+
+Reference notes: Muxy source control informs the surface. Ibudo intentionally keeps remote Git unavailable initially.
+
+### git-changes.04: Reusable Diff Renderer Host
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add native pane host and bundled web diff renderer for Changes pane, commit diffs, stash diffs, and future diff surfaces.
+
+Explicit prerequisites: Git/changes contract, local file preview pane, native embedded web policy.
+
+Depends on: architecture-contracts.04, file-preview.02, architecture-contracts.01
+
+Exit criteria / evidence:
+
+```text
+Diff renderer loads from bundled app resources.
+Renderer receives structured diff payloads.
+Large diff loading has visible progress or bounded fallback.
+Renderer lifecycle is owned by native pane host.
+```
+
+Unblocks: git-changes.05, git-changes.07, composer.05
+
+Reference notes: cmux diff viewer and Ibudo docs point to bundled WebKit plus Svelte/Pierre-style rendering.
+
+### git-changes.05: Changes Pane
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add spacious Changes pane with captured repo root, selected file, diff mode, file and hunk staging, and stale-state checks.
+
+Explicit prerequisites: Git sidebar panel and reusable diff renderer host.
+
+Depends on: git-changes.03, git-changes.04
+
+Exit criteria / evidence:
+
+```text
+Changes pane captures repo root at creation.
+Focusing another terminal does not retarget the pane.
+Unified and split modes work if included.
+File-level and hunk-level stage/unstage update status after completion.
+Stale hunks are rejected with clear feedback.
+```
+
+Unblocks: composer.05, git-changes.07, git-changes.10
+
+Reference notes: Muxy supports tabbed diff viewer and source control. Ibudo uses captured Changes panes.
+
+### ports.01: Local Port Detection Service
+
+Track: Ports
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Detect local listening ports and expose them to a Ports panel.
+
+Explicit prerequisites: Terminal metadata and runtime trace policy.
+
+Depends on: terminal.05, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Ports scan runs off the UI thread.
+Detected local ports include process or command metadata where available.
+Failures are visible in diagnostics.
+Refreshes are cancellable or coalesced.
+```
+
+Unblocks: ports.02, browser.04
+
+Reference notes: Ibudo docs list Ports as local-machine scoped.
+
+### snippets.02: Snippets Panel And Palette Source
+
+Track: Snippets
+Size: M
+Technical risk: low
+UX risk: medium
+
+Purpose: Add snippets panel and command palette source for paste/copy/edit snippet actions.
+
+Explicit prerequisites: Snippet store and command palette foundation.
+
+Depends on: snippets.01, command-system.03
+
+Exit criteria / evidence:
+
+```text
+Snippets panel lists app-global snippets.
+Palette can find snippets.
+Snippet paste targets focused composer or terminal according to action context.
+Snippet create/edit/delete actions persist changes.
+```
+
+Unblocks: composer.03
+
+Reference notes: Ibudo docs list snippets as app/global and command palette source.
+
+### activity-diagnostics.03: Diagnostics Panel
+
+Track: Activity and Diagnostics
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add a user/debug-visible diagnostics surface for action context, terminal context, database summary, activity events, and service health.
+
+Explicit prerequisites: Activity store, runtime traces, terminal restore.
+
+Depends on: activity-diagnostics.01, activity-diagnostics.02, storage-restore.03
+
+Exit criteria / evidence:
+
+```text
+Diagnostics can copy action context.
+Diagnostics can copy terminal context.
+Diagnostics can show database summary.
+Diagnostics can list recent activity failures.
+Diagnostics exposes enough data to validate focus, cwd, and restore issues.
+```
+
+Unblocks: activity-diagnostics.04, hardening.01
+
+Reference notes: cmux surface health and t3code trace inspection both support early diagnostics.
+
+## Layer 6: Cross-Surface Workflows
+
+### composer.03: Paste Targeting And Snippet Sends
+
+Track: Composer
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Route pasted text, snippet text, and composer sends to the correct focused target.
+
+Explicit prerequisites: Basic composer, terminal key/clipboard behavior, snippets panel.
+
+Depends on: composer.02, terminal.04, snippets.02
+
+Exit criteria / evidence:
+
+```text
+Paste target is explicit for composer, terminal, and text inputs.
+Snippet paste works without stealing terminal focus unexpectedly.
+Large paste behavior is bounded or confirmed where needed.
+```
+
+Unblocks: composer.04, composer.06
+
+Reference notes: Ibudo docs call out composer and paste targeting as its own architecture concern.
+
+### composer.04: File Preview Selection Chips
+
+Track: Composer
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Create ephemeral composer context chips from selected file preview lines.
+
+Explicit prerequisites: Composer targeting and file tree/preview.
+
+Depends on: composer.03, file-preview.03
+
+Exit criteria / evidence:
+
+```text
+Selected file lines can create a composer chip.
+Chip stores path, line range, selected text where useful, and user comment text.
+Chips live in active draft and clear on send/discard.
+Unsent draft restore behavior follows storage rules.
+```
+
+Unblocks: composer.05
+
+Reference notes: Ibudo docs define chips as composer-owned ephemeral context, not durable annotations.
+
+### composer.05: Diff Selection Chips
+
+Track: Composer
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Create ephemeral composer chips from selected local diff lines or ranges.
+
+Explicit prerequisites: Changes pane and reusable diff renderer.
+
+Depends on: composer.04, git-changes.05
+
+Exit criteria / evidence:
+
+```text
+Diff selections create chips with file path, side, and line range.
+Chips do not become GitHub comments or persistent review threads.
+Renderer and native host agree on selected range payload shape.
+Chips clear on send/discard.
+```
+
+Unblocks: composer.06, git-changes.10
+
+Reference notes: Thelm/Pierre-style diff comments influence the renderer interaction, but Ibudo chips remain composer-owned.
+
+### browser.03: Browser Pane Actions
+
+Track: Browser
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add browser back, forward, reload, open URL, copy URL, focus webview, and open externally actions.
+
+Explicit prerequisites: Basic browser pane and pane operations.
+
+Depends on: browser.02, panes-layout.04
+
+Exit criteria / evidence:
+
+```text
+Browser actions dispatch through action registry.
+Navigation actions respect focused browser pane.
+Unavailable browser actions are hidden or disabled outside browser context.
+```
+
+Unblocks: browser.04, git-changes.09
+
+Reference notes: cmux browser command family shows useful automation targets.
+
+### browser.04: Port To Browser Workflow
+
+Track: Browser
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Let users open detected local ports in browser panes or system browser.
+
+Explicit prerequisites: Browser actions and port detection.
+
+Depends on: browser.03, ports.01
+
+Exit criteria / evidence:
+
+```text
+Ports panel can open selected port in browser pane.
+URL construction is predictable.
+Unavailable/stale ports show clear feedback.
+```
+
+Unblocks: ports.02
+
+Reference notes: Ibudo has browser preview and local ports as expected surfaces.
+
+### git-changes.06: Git Refresh And File Watch Coordination
+
+Track: Git and Changes
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Coordinate file watcher, Git index, HEAD changes, manual refresh, operation completion, and cancellable status refresh.
+
+Explicit prerequisites: Git sidebar, file watching, runtime trace policy.
+
+Depends on: git-changes.03, file-preview.04, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Git status refreshes are coalesced.
+Mutations trigger targeted refresh.
+Stale async results are discarded when focus/repo changes.
+Trace evidence shows refresh timing and cancellation.
+```
+
+Unblocks: git-changes.07, hardening.02
+
+Reference notes: t3code ordered async work and receipts are directly relevant.
+
+### git-changes.07: History And Stash Workflows
+
+Track: Git and Changes
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add recent commit diffs, stash list, stash create/apply/pop/drop, and stash diff viewing.
+
+Explicit prerequisites: Changes pane and Git refresh coordination.
+
+Depends on: git-changes.05, git-changes.06
+
+Exit criteria / evidence:
+
+```text
+Recent commits can open captured diff views.
+Stash list shows newest first.
+Apply/pop confirms when working tree is dirty.
+Drop always confirms.
+Status refreshes after stash operations.
+```
+
+Unblocks: git-changes.08, git-changes.10
+
+Reference notes: Muxy source control includes history and stashes as daily Git workflows.
+
+### git-changes.08: Branch Workflows
+
+Track: Git and Changes
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add branch picker, switch, create, delete, rename current branch, and remote branch checkout.
+
+Explicit prerequisites: Git sidebar and command palette foundation.
+
+Depends on: git-changes.03, command-system.03
+
+Exit criteria / evidence:
+
+```text
+Branch switch refuses unsafe dirty-tree cases according to policy.
+Create and rename require explicit names.
+Delete confirms and disallows deleting current branch.
+Remote branch checkout creates local tracking branch.
+```
+
+Unblocks: git-changes.09
+
+Reference notes: Muxy branch/worktree behavior informs the picker shape, but Ibudo worktrees remain separate from Git panel scope.
+
+### git-changes.09: GitHub PR Workflows
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add GitHub PR list, current branch PR, create PR, open PR, checkout PR, close PR, and merge PR through `gh`.
+
+Explicit prerequisites: Branch workflows, browser actions, browser policy.
+
+Depends on: git-changes.08, browser.03, browser.01
+
+Exit criteria / evidence:
+
+```text
+gh authentication failure is handled clearly.
+Current branch PR metadata is shown when available.
+Create PR supports title, body, base, draft, and push/publish as needed.
+Merge/close/checkout confirm when high consequence.
+PR review comments are not modeled.
+```
+
+Unblocks: git-changes.10
+
+Reference notes: Ibudo docs keep PR management in Git panel and exclude PR review panes.
+
+### ssh.03: Remote Cwd Tracking
+
+Track: SSH
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Track remote cwd for SSH panes where available and expose unavailable states when not available.
+
+Explicit prerequisites: SSH terminal pane and terminal/pane restore.
+
+Depends on: ssh.02, storage-restore.03
+
+Exit criteria / evidence:
+
+```text
+Remote cwd is represented as structured remote context.
+Panels do not treat remote cwd as local path.
+Unavailable remote cwd shows clear state.
+Restore keeps SSH host/context without pretending process restore exists.
+```
+
+Unblocks: ssh.04, file-preview.06
+
+Reference notes: Ibudo docs define remote cwd as `ssh://host/path` style context.
+
+### ssh.04: SFTP File Tree Reads
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add app-owned SSH/SFTP directory listing and file read support for remote file tree and previews.
+
+Explicit prerequisites: SSH boundary, remote cwd tracking, runtime trace policy.
+
+Depends on: ssh.01, ssh.03, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Remote directory listing runs off UI thread.
+Remote file preview handles latency and errors.
+Credential/auth failures surface cleanly.
+Stale remote results are discarded when focus changes.
+```
+
+Unblocks: file-preview.06
+
+Reference notes: Ibudo separates system ssh terminal sessions from app-owned SFTP reads.
+
+### file-preview.06: Remote File Tree And Preview
+
+Track: File Tree and Preview
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Expose remote file tree and read-only previews from app-owned SSH/SFTP reads.
+
+Explicit prerequisites: Remote cwd tracking and SFTP file tree reads.
+
+Depends on: ssh.03, ssh.04
+
+Exit criteria / evidence:
+
+```text
+Remote file tree follows focused SSH pane remote context.
+Remote previews show loading, error, unavailable, and oversized states.
+Remote focus changes discard stale SFTP results.
+Local file actions are not offered for remote paths unless supported.
+```
+
+Unblocks: hardening.03
+
+Reference notes: Ibudo treats remote context as structured SSH context, not local filesystem paths.
+
+### ports.02: Ports Panel
+
+Track: Ports
+Size: M
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add visible Ports panel with detected port rows and actions.
+
+Explicit prerequisites: Port detection and port-to-browser workflow.
+
+Depends on: ports.01, browser.04
+
+Exit criteria / evidence:
+
+```text
+Ports panel shows local-machine scoped ports.
+Rows can copy URL or open in browser.
+Stale rows are refreshed or marked clearly.
+```
+
+Unblocks: hardening.03
+
+Reference notes: Ibudo docs define Ports as local-machine scoped.
+
+## Layer 7: Hardening, Packaging, Scale
+
+### activity-diagnostics.04: Event Stream And CLI Diagnostics
+
+Track: Activity and Diagnostics
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add local event stream and CLI-readable diagnostics for workspace, pane, surface, action, notification, and service events.
+
+Explicit prerequisites: CLI/control contract and diagnostics panel.
+
+Depends on: command-system.04, activity-diagnostics.03
+
+Exit criteria / evidence:
+
+```text
+Events have monotonic sequence and boot identity.
+Clients can resume or detect resume gaps.
+Snapshot commands exist for catch-up.
+Slow consumers are bounded.
+CLI can read diagnostics without unstable UI scraping.
+```
+
+Unblocks: hardening.01, command-system.05
+
+Reference notes: cmux events stream is the main reference.
+
+### command-system.05: Ibudo CLI Implementation
+
+Track: Command System
+Size: XL
+Technical risk: high
+UX risk: medium
+
+Purpose: Implement the local CLI/control surface for opening, focusing, listing, and controlling app windows, workspace tabs, panes, and actions.
+
+Explicit prerequisites: CLI/control contract and event stream.
+
+Depends on: command-system.04, activity-diagnostics.04
+
+Exit criteria / evidence:
+
+```text
+ibudo --help and --version work without app connection.
+CLI can list current workspace/pane tree.
+CLI can focus panes and run safe actions.
+JSON output is stable for scripting commands.
+Errors use stable codes.
+```
+
+Unblocks: hardening.04
+
+Reference notes: cmux CLI contract should guide handle formats and socket/no-socket behavior.
+
+### hardening.01: Startup And Recovery Hardening
+
+Track: App Shell
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Harden startup, config failure, DB recovery, restore reset, service readiness, and diagnostics capture.
+
+Explicit prerequisites: Diagnostics panel and event stream.
+
+Depends on: activity-diagnostics.03, activity-diagnostics.04
+
+Exit criteria / evidence:
+
+```text
+App starts with invalid config using defaults plus diagnostics.
+Corrupt session restore can be reset without deleting user data.
+Startup readiness is observable.
+Failure paths produce actionable diagnostics.
+```
+
+Unblocks: hardening.04
+
+Reference notes: t3code readiness gates and traces inform startup verification.
+
+### hardening.02: Large Repo And Git Scale
+
+Track: Git and Changes
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Validate Git and Changes behavior on large repos, large diffs, many files, conflicts, and slow operations.
+
+Explicit prerequisites: Git refresh coordination and history/stash workflows.
+
+Depends on: git-changes.06, git-changes.07
+
+Exit criteria / evidence:
+
+```text
+Large status refresh does not block UI.
+Large diff has bounded rendering behavior.
+Conflict bucket/status is detected.
+Git lock/auth/hook failures are visible and retryable.
+Performance evidence is captured in traces.
+```
+
+Unblocks: hardening.04
+
+Reference notes: cmux diff viewer and t3code async traces both support scale hardening.
+
+### hardening.03: Surface UX Pass
+
+Track: App Shell
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Validate key workflows across terminals, panes, file tree, Git, composer, browser, snippets, ports, and diagnostics.
+
+Explicit prerequisites: Core surfaces and cross-surface workflows.
+
+Depends on: composer.05, git-changes.09, ports.02, browser.04, file-preview.06
+
+Exit criteria / evidence:
+
+```text
+Primary workflows have manual verification notes.
+Screenshots cover common desktop sizes.
+No visible overlap in primary shell regions.
+Keyboard-heavy flows are usable without mouse dependence.
+User-reported awkwardness remains unresolved until revalidated.
+```
+
+Unblocks: hardening.04
+
+Reference notes: Ibudo's operating principles require real behavior validation, especially for UX and interaction quality.
+
+### hardening.04: Packaging And Distribution Readiness
+
+Track: App Shell
+Size: XL
+Technical risk: high
+UX risk: medium
+
+Purpose: Prepare signing, packaging, updateable bundled resources, local config paths, logs, traces, crash artifacts, and first distribution path.
+
+Explicit prerequisites: Startup hardening, CLI implementation, large repo hardening, surface UX pass.
+
+Depends on: hardening.01, command-system.05, hardening.02, hardening.03
+
+Exit criteria / evidence:
+
+```text
+Packaged app launches outside the dev environment.
+Bundled web assets load from app resources.
+Logs, traces, SQLite, config, and keymap paths resolve correctly.
+Signing/notarization path is documented or verified.
+Crash/recovery artifacts are discoverable.
+```
+
+Unblocks: none
+
+Reference notes: cmux bundled diff assets and macOS packaging practices are directly relevant.
+
+## Deferred By Dependency, Not Priority
+
+These tasks are visible but intentionally depend on earlier layers:
+
+```text
+Remote Git in SSH contexts depends on SSH helper depth and Git service abstraction.
+Line-level staging depends on stable hunk staging and renderer/native range contracts.
+Full accessibility audit depends on stable surface behavior.
+Process/session restore depends on terminal lifecycle, safety policy, and replay risk decisions.
+Public plugin API depends on stable command, event, storage, and UI extension contracts.
+```
