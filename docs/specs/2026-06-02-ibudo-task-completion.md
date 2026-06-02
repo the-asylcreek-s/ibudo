@@ -16,7 +16,7 @@ Status values:
 | --- | --- | --- | --- | --- |
 | `product-contracts.01` | Product Boundary Contract | App Shell | Complete | `docs/specs/2026-06-02-ibudo-product-boundary-contract-design.md` |
 | `architecture-contracts.01` | Native Architecture Contract | App Shell | Complete | `docs/specs/2026-06-02-ibudo-native-architecture-contract-design.md` |
-| `architecture-contracts.02` | Pane And Context Contract | Panes and Layout | Not started |  |
+| `architecture-contracts.02` | Pane And Context Contract | Panes and Layout | Complete | `docs/specs/2026-06-02-ibudo-pane-and-context-contract-design.md` |
 | `architecture-contracts.03` | Storage And Restore Contract | Storage and Restore | Not started |  |
 | `architecture-contracts.04` | Git And Changes Contract | Git and Changes | Not started |  |
 
