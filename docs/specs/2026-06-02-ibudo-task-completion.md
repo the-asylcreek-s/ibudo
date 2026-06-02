@@ -18,7 +18,7 @@ Status values:
 | `architecture-contracts.01` | Native Architecture Contract | App Shell | Complete | `docs/specs/2026-06-02-ibudo-native-architecture-contract-design.md` |
 | `architecture-contracts.02` | Pane And Context Contract | Panes and Layout | Complete | `docs/specs/2026-06-02-ibudo-pane-and-context-contract-design.md` |
 | `architecture-contracts.03` | Storage And Restore Contract | Storage and Restore | Complete | `docs/specs/2026-06-02-ibudo-storage-and-restore-contract-design.md` |
-| `architecture-contracts.04` | Git And Changes Contract | Git and Changes | Not started |  |
+| `architecture-contracts.04` | Git And Changes Contract | Git and Changes | Complete | `docs/specs/2026-06-02-ibudo-git-and-changes-contract-design.md` |
 
 ## Layer 1: Native App Foundation
 
