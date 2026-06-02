@@ -13,31 +13,10 @@ struct MainWindowView: View {
                 .opacity(IbudoTheme.backgroundOpacity)
                 .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(IbudoTheme.accent)
-                        .frame(width: 8, height: 34)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Ibudo")
-                            .font(IbudoTheme.swiftUIFont(size: 30, weight: .semibold))
-                        Text("Buildable macOS app skeleton")
-                            .font(IbudoTheme.swiftUIFont(size: 16))
-                            .opacity(0.72)
-                    }
-                }
-            }
-            .foregroundStyle(IbudoTheme.foreground)
-            .padding(28)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(IbudoTheme.foreground.opacity(0.12), lineWidth: 1)
-            )
+            AppShellView()
         }
-        .frame(minWidth: 900, minHeight: 600)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .containerBackground(.clear, for: .window)
         .background(WindowAccessor(onResolve: onWindowResolved))
     }
