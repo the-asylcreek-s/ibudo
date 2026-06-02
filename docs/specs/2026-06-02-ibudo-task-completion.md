@@ -24,7 +24,7 @@ Status values:
 
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `app-shell.01` | Buildable macOS App Skeleton | App Shell | Not started |  |
+| `app-shell.01` | Buildable macOS App Skeleton | App Shell | Complete | `docs/specs/2026-06-02-ibudo-app-shell-01-design.md`; `docs/plans/2026-06-02-ibudo-app-shell-01.md`; build/test/runtime evidence from implementation notes |
 | `app-shell.02` | Main Window And App Chrome | App Shell | Not started |  |
 | `app-shell.03` | App Module Boundaries | App Shell | Not started |  |
 
