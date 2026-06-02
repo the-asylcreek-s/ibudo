@@ -1,0 +1,101 @@
+public enum ModuleBoundaryID: String, CaseIterable, Sendable {
+  case core = "IbudoCore"
+  case appShell = "IbudoAppShell"
+  case app = "Ibudo"
+  case commands = "IbudoCommands"
+  case storage = "IbudoStorage"
+  case diagnostics = "IbudoDiagnostics"
+  case paneRuntime = "IbudoPaneRuntime"
+  case terminalRuntime = "IbudoTerminalRuntime"
+  case services = "IbudoServices"
+  case browserRuntime = "IbudoBrowserRuntime"
+  case webAssets = "IbudoWebAssets"
+}
+
+public enum ModuleDependencyID: String, CaseIterable, Sendable {
+  case core = "IbudoCore"
+  case appShell = "IbudoAppShell"
+  case swiftUI = "SwiftUI"
+  case appKit = "AppKit"
+  case sqlite = "SQLite"
+  case webKit = "WebKit"
+  case libghostty
+  case externalProcess
+}
+
+public struct ModuleBoundaryDescriptor: Equatable, Sendable {
+  public let id: ModuleBoundaryID
+  public let allowedDependencies: [ModuleDependencyID]
+  public let forbiddenDependencies: [ModuleDependencyID]
+
+  public init(
+    id: ModuleBoundaryID,
+    allowedDependencies: [ModuleDependencyID],
+    forbiddenDependencies: [ModuleDependencyID]
+  ) {
+    self.id = id
+    self.allowedDependencies = allowedDependencies
+    self.forbiddenDependencies = forbiddenDependencies
+  }
+
+  public static let initialModules: [ModuleBoundaryDescriptor] = [
+    ModuleBoundaryDescriptor(
+      id: .core,
+      allowedDependencies: [],
+      forbiddenDependencies: [.swiftUI, .appKit, .sqlite, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .appShell,
+      allowedDependencies: [.core, .swiftUI, .appKit],
+      forbiddenDependencies: [.sqlite, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .app,
+      allowedDependencies: [.core, .appShell, .swiftUI, .appKit],
+      forbiddenDependencies: [.sqlite, .webKit, .libghostty, .externalProcess]
+    )
+  ]
+
+  public static let futureModules: [ModuleBoundaryDescriptor] = [
+    ModuleBoundaryDescriptor(
+      id: .commands,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .sqlite, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .storage,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .appKit, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .diagnostics,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .appKit, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .paneRuntime,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .sqlite, .webKit, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .terminalRuntime,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .webKit, .sqlite]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .services,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .appKit, .webKit]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .browserRuntime,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .sqlite, .libghostty]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .webAssets,
+      allowedDependencies: [.core],
+      forbiddenDependencies: [.appShell, .swiftUI, .appKit, .sqlite, .libghostty, .externalProcess]
+    )
+  ]
+}

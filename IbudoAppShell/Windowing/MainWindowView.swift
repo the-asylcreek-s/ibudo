@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
 
-struct MainWindowView: View {
-  let onWindowResolved: (NSWindow) -> Void
+public struct MainWindowView: View {
+  private let onWindowResolved: (NSWindow) -> Void
 
-  var body: some View {
+  public init(onWindowResolved: @escaping (NSWindow) -> Void) {
+    self.onWindowResolved = onWindowResolved
+  }
+
+  public var body: some View {
     ZStack {
       WindowMaterialBackground()
         .ignoresSafeArea()

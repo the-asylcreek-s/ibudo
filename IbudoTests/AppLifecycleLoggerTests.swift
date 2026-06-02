@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoAppShell
 
 @MainActor
 final class AppLifecycleLoggerTests: XCTestCase {
@@ -63,5 +63,17 @@ final class AppLifecycleLoggerTests: XCTestCase {
     let appDelegate = AppDelegate(recorder: recorder)
 
     XCTAssertFalse(appDelegate.restoreMainWindow(from: []))
+  }
+
+  func testReopenFallsBackToSystemHandlingWhenNoHiddenWindowExists() {
+    let recorder = InMemoryLifecycleRecorder()
+    let appDelegate = AppDelegate(recorder: recorder)
+
+    XCTAssertTrue(
+      appDelegate.shouldLetSystemHandleReopen(
+        hasVisibleWindows: false,
+        restoredMainWindow: false
+      )
+    )
   }
 }

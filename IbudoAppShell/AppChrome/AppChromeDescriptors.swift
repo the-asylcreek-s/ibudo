@@ -1,4 +1,5 @@
 import CoreGraphics
+import IbudoCore
 
 enum ShellRegionID: String, CaseIterable, Equatable {
   case workspaceSidebar
@@ -25,21 +26,7 @@ struct ShellRegionDescriptor: Equatable {
   ]
 }
 
-enum RightSidebarModeID: String, CaseIterable, Equatable, Hashable {
-  case files
-  case git
-  case snippets
-  case ports
-  case activity
-  case ssh
-}
-
-enum PanelContextStrategy: Equatable {
-  case terminalLike
-  case appGlobal
-  case localMachine
-  case workspace
-}
+typealias RightSidebarModeID = PanelModeID
 
 struct RightSidebarModeDescriptor: Equatable, Identifiable {
   let id: RightSidebarModeID

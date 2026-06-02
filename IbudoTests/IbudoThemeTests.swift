@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoAppShell
 
 final class IbudoThemeTests: XCTestCase {
   func testGruvboxThemeTokensMatchAcceptedBaseline() {

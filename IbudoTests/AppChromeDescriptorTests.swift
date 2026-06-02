@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoAppShell
 
 final class AppChromeDescriptorTests: XCTestCase {
   func testShellRegionsKeepAppShellOrder() {

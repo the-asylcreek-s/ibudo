@@ -1,30 +1,49 @@
 import AppKit
 
-struct WindowAppearancePlan: Equatable {
-  let title: String
-  let isOpaque: Bool
-  let backgroundColor: NSColor
-  let prefersLiquidGlass: Bool
-  let usesPrivateCompositorBlur: Bool
+@MainActor
+public struct WindowAppearancePlan: Equatable {
+  public let title: String
+  public let isOpaque: Bool
+  public let backgroundColor: NSColor
+  public let prefersLiquidGlass: Bool
+  public let usesPrivateCompositorBlur: Bool
 
-  static let `default` = WindowAppearancePlan(
+  public static let `default` = WindowAppearancePlan(
     title: "Ibudo",
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
     usesPrivateCompositorBlur: false
   )
+
+  public init(
+    title: String,
+    isOpaque: Bool,
+    backgroundColor: NSColor,
+    prefersLiquidGlass: Bool,
+    usesPrivateCompositorBlur: Bool
+  ) {
+    self.title = title
+    self.isOpaque = isOpaque
+    self.backgroundColor = backgroundColor
+    self.prefersLiquidGlass = prefersLiquidGlass
+    self.usesPrivateCompositorBlur = usesPrivateCompositorBlur
+  }
 }
 
-final class WindowAppearanceController {
+public final class WindowAppearanceController {
   private let recorder: AppLifecycleRecording
 
-  init(recorder: AppLifecycleRecording = AppLifecycleLogger.shared) {
+  public convenience init() {
+    self.init(recorder: AppLifecycleLogger.shared)
+  }
+
+  init(recorder: AppLifecycleRecording) {
     self.recorder = recorder
   }
 
   @MainActor
-  func apply(_ plan: WindowAppearancePlan = .default, to window: NSWindow?) {
+  public func apply(_ plan: WindowAppearancePlan = .default, to window: NSWindow?) {
     guard let window else {
       recorder.record(.warning("window_appearance_missing_window"))
       return
