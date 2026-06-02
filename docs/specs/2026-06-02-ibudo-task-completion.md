@@ -1,0 +1,117 @@
+# Ibudo Task Completion Tracker
+
+Date: 2026-06-02
+
+This file tracks completion for tasks in `docs/specs/2026-06-02-ibudo-task-catalog.md`.
+
+Status values:
+
+- `Not started`: no accepted completion evidence yet.
+- `In progress`: work has started, but exit criteria are not fully met.
+- `Complete`: exit criteria are met and linked evidence exists.
+
+## Layer 0: Product And Architecture Contracts
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `product-contracts.01` | Product Boundary Contract | App Shell | Complete | `docs/specs/2026-06-02-ibudo-product-boundary-contract-design.md` |
+| `architecture-contracts.01` | Native Architecture Contract | App Shell | Not started |  |
+| `architecture-contracts.02` | Pane And Context Contract | Panes and Layout | Not started |  |
+| `architecture-contracts.03` | Storage And Restore Contract | Storage and Restore | Not started |  |
+| `architecture-contracts.04` | Git And Changes Contract | Git and Changes | Not started |  |
+
+## Layer 1: Native App Foundation
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `app-shell.01` | Buildable macOS App Skeleton | App Shell | Not started |  |
+| `app-shell.02` | Main Window And App Chrome | App Shell | Not started |  |
+| `app-shell.03` | App Module Boundaries | App Shell | Not started |  |
+
+## Layer 2: Identity, Actions, Storage, Diagnostics
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `storage-restore.01` | SQLite Store And Migration Runner | Storage and Restore | Not started |  |
+| `settings-keymaps.01` | Config And Keymap Loading | Settings and Keymaps | Not started |  |
+| `command-system.01` | Stable Action Registry | Command System | Not started |  |
+| `command-system.02` | Key Routing And Shortcut Resolution | Command System | Not started |  |
+| `command-system.03` | Command Palette Foundation | Command System | Not started |  |
+| `command-system.04` | Ibudo CLI And Control Contract | Command System | Not started |  |
+| `activity-diagnostics.01` | Activity Event Store | Activity and Diagnostics | Not started |  |
+| `activity-diagnostics.02` | Runtime Trace And Log Policy | Activity and Diagnostics | Not started |  |
+
+## Layer 3: Pane And Layout Runtime
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `panes-layout.01` | Workspace Tab Model | Panes and Layout | Not started |  |
+| `panes-layout.02` | Split Tree Runtime | Panes and Layout | Not started |  |
+| `panes-layout.03` | Pane Focus And Lifecycle | Panes and Layout | Not started |  |
+| `panes-layout.04` | Pane Operations | Panes and Layout | Not started |  |
+
+## Layer 4: Core Interactive Surfaces
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `terminal.01` | libghostty Integration Decision And Build Path | Terminal | Not started |  |
+| `terminal.02` | Local Terminal Pane Lifecycle | Terminal | Not started |  |
+| `terminal.03` | Terminal Config Sandwich | Terminal | Not started |  |
+| `terminal.04` | Terminal Key And Clipboard Behavior | Terminal | Not started |  |
+| `terminal.05` | Terminal Metadata Signals | Terminal | Not started |  |
+| `ssh.01` | SSH Architecture Boundary | SSH | Not started |  |
+| `ssh.02` | SSH Terminal Pane | SSH | Not started |  |
+| `file-preview.01` | File Surface Boundary | File Tree and Preview | Not started |  |
+| `file-preview.02` | Local File Preview Pane | File Tree and Preview | Not started |  |
+| `composer.01` | Composer Ownership Model | Composer | Not started |  |
+| `composer.02` | Basic Composer UI And Send Targets | Composer | Not started |  |
+| `browser.01` | Browser Pane Policy | Browser | Not started |  |
+| `browser.02` | Basic Browser Pane | Browser | Not started |  |
+| `snippets.01` | Snippet Store And Model | Snippets | Not started |  |
+| `git-changes.01` | Git Service Foundation | Git and Changes | Not started |  |
+
+## Layer 5: Context-Aware Services
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `storage-restore.02` | Structural Session Persistence | Storage and Restore | Not started |  |
+| `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Not started |  |
+| `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |
+| `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
+| `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
+| `git-changes.02` | Focused Repo Resolution | Git and Changes | Not started |  |
+| `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
+| `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Not started |  |
+| `git-changes.05` | Changes Pane | Git and Changes | Not started |  |
+| `ports.01` | Local Port Detection Service | Ports | Not started |  |
+| `snippets.02` | Snippets Panel And Palette Source | Snippets | Not started |  |
+| `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
+
+## Layer 6: Cross-Surface Workflows
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `composer.03` | Paste Targeting And Snippet Sends | Composer | Not started |  |
+| `composer.04` | File Preview Selection Chips | Composer | Not started |  |
+| `composer.05` | Diff Selection Chips | Composer | Not started |  |
+| `browser.03` | Browser Pane Actions | Browser | Not started |  |
+| `browser.04` | Port To Browser Workflow | Browser | Not started |  |
+| `git-changes.06` | Git Refresh And File Watch Coordination | Git and Changes | Not started |  |
+| `git-changes.07` | History And Stash Workflows | Git and Changes | Not started |  |
+| `git-changes.08` | Branch Workflows | Git and Changes | Not started |  |
+| `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |
+| `ssh.03` | Remote Cwd Tracking | SSH | Not started |  |
+| `ssh.04` | SFTP File Tree Reads | SSH | Not started |  |
+| `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Not started |  |
+| `ports.02` | Ports Panel | Ports | Not started |  |
+
+## Layer 7: Hardening, Packaging, Scale
+
+| Task | Title | Track | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| `activity-diagnostics.04` | Event Stream And CLI Diagnostics | Activity and Diagnostics | Not started |  |
+| `command-system.05` | Ibudo CLI Implementation | Command System | Not started |  |
+| `hardening.01` | Startup And Recovery Hardening | App Shell | Not started |  |
+| `hardening.02` | Large Repo And Git Scale | Git and Changes | Not started |  |
+| `hardening.03` | Surface UX Pass | App Shell | Not started |  |
+| `hardening.04` | Packaging And Distribution Readiness | App Shell | Not started |  |
