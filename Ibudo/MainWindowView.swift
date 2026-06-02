@@ -2,38 +2,38 @@ import AppKit
 import SwiftUI
 
 struct MainWindowView: View {
-    let onWindowResolved: (NSWindow) -> Void
+  let onWindowResolved: (NSWindow) -> Void
 
-    var body: some View {
-        ZStack {
-            WindowMaterialBackground()
-                .ignoresSafeArea()
+  var body: some View {
+    ZStack {
+      WindowMaterialBackground()
+        .ignoresSafeArea()
 
-            IbudoTheme.background
-                .opacity(IbudoTheme.backgroundOpacity)
-                .ignoresSafeArea()
+      IbudoTheme.background
+        .opacity(IbudoTheme.backgroundOpacity)
+        .ignoresSafeArea()
 
-            AppShellView()
-        }
-        .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(.clear, for: .window)
-        .background(WindowAccessor(onResolve: onWindowResolved))
+      AppShellView()
     }
+    .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .containerBackground(.clear, for: .window)
+    .background(WindowAccessor(onResolve: onWindowResolved))
+  }
 }
 
 struct WindowMaterialBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let view = NSVisualEffectView()
+    view.material = .hudWindow
+    view.blendingMode = .behindWindow
+    view.state = .active
+    return view
+  }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = .hudWindow
-        nsView.blendingMode = .behindWindow
-        nsView.state = .active
-    }
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+    nsView.material = .hudWindow
+    nsView.blendingMode = .behindWindow
+    nsView.state = .active
+  }
 }

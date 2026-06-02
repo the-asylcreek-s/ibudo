@@ -2,19 +2,21 @@ import SwiftUI
 
 @main
 struct IbudoApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    private let windowAppearanceController = WindowAppearanceController()
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+  private let windowAppearanceController = WindowAppearanceController()
 
-    var body: some Scene {
-        WindowGroup {
-            MainWindowView { window in
-                windowAppearanceController.apply(to: window)
-                appDelegate.observeMainWindow(window)
-            }
-        }
-        .defaultSize(width: 1200, height: 800)
-        .commands {
-            CommandGroup(replacing: .newItem) {}
-        }
+  var body: some Scene {
+    WindowGroup {
+      MainWindowView { window in
+        windowAppearanceController.apply(to: window)
+        appDelegate.observeMainWindow(window)
+      }
     }
+    .windowStyle(HiddenTitleBarWindowStyle())
+    .defaultSize(width: 1200, height: 800)
+    .commands {
+      CommandGroup(replacing: .newItem) {}
+      InspectorCommands()
+    }
+  }
 }

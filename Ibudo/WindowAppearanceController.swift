@@ -1,43 +1,83 @@
 import AppKit
 
 struct WindowAppearancePlan: Equatable {
-    let title: String
-    let isOpaque: Bool
-    let backgroundColor: NSColor
-    let prefersLiquidGlass: Bool
-    let usesPrivateCompositorBlur: Bool
+  let title: String
+  let isOpaque: Bool
+  let backgroundColor: NSColor
+  let prefersLiquidGlass: Bool
+  let usesPrivateCompositorBlur: Bool
 
-    static let `default` = WindowAppearancePlan(
-        title: "Ibudo",
-        isOpaque: false,
-        backgroundColor: .clear,
-        prefersLiquidGlass: true,
-        usesPrivateCompositorBlur: false
-    )
+  static let `default` = WindowAppearancePlan(
+    title: "Ibudo",
+    isOpaque: false,
+    backgroundColor: .clear,
+    prefersLiquidGlass: true,
+    usesPrivateCompositorBlur: false
+  )
 }
 
 final class WindowAppearanceController {
-    private let recorder: AppLifecycleRecording
+  private let recorder: AppLifecycleRecording
 
-    init(recorder: AppLifecycleRecording = AppLifecycleLogger.shared) {
-        self.recorder = recorder
+  init(recorder: AppLifecycleRecording = AppLifecycleLogger.shared) {
+    self.recorder = recorder
+  }
+
+  @MainActor
+  func apply(_ plan: WindowAppearancePlan = .default, to window: NSWindow?) {
+    guard let window else {
+      recorder.record(.warning("window_appearance_missing_window"))
+      return
     }
 
-    @MainActor
-    func apply(_ plan: WindowAppearancePlan = .default, to window: NSWindow?) {
-        guard let window else {
-            recorder.record(.warning("window_appearance_missing_window"))
-            return
-        }
+    window.title = plan.title
+    window.isOpaque = plan.isOpaque
+    window.backgroundColor = plan.backgroundColor
+    window.contentView?.wantsLayer = true
+    window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 
-        window.title = plan.title
-        window.isOpaque = plan.isOpaque
-        window.backgroundColor = plan.backgroundColor
-
-        if plan.prefersLiquidGlass {
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.styleMask.insert(.fullSizeContentView)
-        }
+    if plan.prefersLiquidGlass {
+      window.titlebarAppearsTransparent = true
+      window.titleVisibility = .hidden
+      window.styleMask.insert(.fullSizeContentView)
+      Self.hideTitlebarDecoration(in: window)
+      Self.neutralizeTitlebarSafeArea(in: window)
     }
+  }
+
+  @MainActor
+  private static func hideTitlebarDecoration(in window: NSWindow) {
+    guard let themeFrame = window.contentView?.superview else { return }
+
+    for view in themeFrame.subviews {
+      let name = NSStringFromClass(type(of: view))
+      guard name.contains("NSTitlebarContainerView") else { continue }
+
+      view.wantsLayer = true
+      view.layer?.backgroundColor = NSColor.clear.cgColor
+      view.layer?.isOpaque = false
+
+      for child in view.subviews {
+        let childName = NSStringFromClass(type(of: child))
+        if childName.contains("NSTitlebarDecorationView")
+          || childName.contains("NSTitlebarBackgroundView") {
+          child.isHidden = true
+        }
+        if childName.contains("NSTitlebarView") {
+          child.wantsLayer = true
+          child.layer?.backgroundColor = NSColor.clear.cgColor
+          child.layer?.isOpaque = false
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private static func neutralizeTitlebarSafeArea(in window: NSWindow) {
+    if #available(macOS 26.0, *) {
+      guard let contentView = window.contentView else { return }
+      contentView.additionalSafeAreaInsets.top = 0
+      contentView.additionalSafeAreaInsets.top = -contentView.safeAreaInsets.top
+    }
+  }
 }

@@ -1,66 +1,67 @@
 import XCTest
+
 @testable import Ibudo
 
 @MainActor
 final class AppLifecycleLoggerTests: XCTestCase {
-    func testRecorderKeepsLifecycleEventsInOrder() {
-        let recorder = InMemoryLifecycleRecorder()
+  func testRecorderKeepsLifecycleEventsInOrder() {
+    let recorder = InMemoryLifecycleRecorder()
 
-        recorder.record(.appDidFinishLaunching)
-        recorder.record(.mainWindowDidClose)
-        recorder.record(.appWillTerminate)
+    recorder.record(.appDidFinishLaunching)
+    recorder.record(.mainWindowDidClose)
+    recorder.record(.appWillTerminate)
 
-        XCTAssertEqual(
-            recorder.events,
-            [
-                .appDidFinishLaunching,
-                .mainWindowDidClose,
-                .appWillTerminate,
-            ]
-        )
-    }
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .appDidFinishLaunching,
+        .mainWindowDidClose,
+        .appWillTerminate
+      ]
+    )
+  }
 
-    func testEventMessagesAreStable() {
-        XCTAssertEqual(LifecycleEvent.appDidFinishLaunching.message, "app.did_finish_launching")
-        XCTAssertEqual(LifecycleEvent.mainWindowDidClose.message, "window.main.did_close")
-        XCTAssertEqual(LifecycleEvent.appWillTerminate.message, "app.will_terminate")
-    }
+  func testEventMessagesAreStable() {
+    XCTAssertEqual(LifecycleEvent.appDidFinishLaunching.message, "app.did_finish_launching")
+    XCTAssertEqual(LifecycleEvent.mainWindowDidClose.message, "window.main.did_close")
+    XCTAssertEqual(LifecycleEvent.appWillTerminate.message, "app.will_terminate")
+  }
 
-    func testMainWindowCloseIsHiddenInsteadOfDestroyed() {
-        let recorder = InMemoryLifecycleRecorder()
-        let appDelegate = AppDelegate(recorder: recorder)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
+  func testMainWindowCloseIsHiddenInsteadOfDestroyed() {
+    let recorder = InMemoryLifecycleRecorder()
+    let appDelegate = AppDelegate(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+      styleMask: [.titled, .closable],
+      backing: .buffered,
+      defer: false
+    )
 
-        appDelegate.observeMainWindow(window)
+    appDelegate.observeMainWindow(window)
 
-        XCTAssertIdentical(window.delegate, appDelegate)
-        XCTAssertFalse(appDelegate.windowShouldClose(window))
-        XCTAssertEqual(recorder.events, [.mainWindowDidClose])
-    }
+    XCTAssertIdentical(window.delegate, appDelegate)
+    XCTAssertFalse(appDelegate.windowShouldClose(window))
+    XCTAssertEqual(recorder.events, [.mainWindowDidClose])
+  }
 
-    func testRestoreMainWindowOrdersExistingWindowFront() {
-        let recorder = InMemoryLifecycleRecorder()
-        let appDelegate = AppDelegate(recorder: recorder)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
+  func testRestoreMainWindowOrdersExistingWindowFront() {
+    let recorder = InMemoryLifecycleRecorder()
+    let appDelegate = AppDelegate(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
 
-        XCTAssertTrue(appDelegate.restoreMainWindow(from: [window]))
-        XCTAssertTrue(window.isVisible)
-    }
+    XCTAssertTrue(appDelegate.restoreMainWindow(from: [window]))
+    XCTAssertTrue(window.isVisible)
+  }
 
-    func testRestoreMainWindowReportsMissingWindow() {
-        let recorder = InMemoryLifecycleRecorder()
-        let appDelegate = AppDelegate(recorder: recorder)
+  func testRestoreMainWindowReportsMissingWindow() {
+    let recorder = InMemoryLifecycleRecorder()
+    let appDelegate = AppDelegate(recorder: recorder)
 
-        XCTAssertFalse(appDelegate.restoreMainWindow(from: []))
-    }
+    XCTAssertFalse(appDelegate.restoreMainWindow(from: []))
+  }
 }

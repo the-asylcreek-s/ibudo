@@ -1,258 +1,312 @@
 import SwiftUI
 
 struct WorkspaceSidebarView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(IbudoTheme.accent)
-                    .frame(width: 7, height: 24)
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Text("left sidebar")
+          .font(AppChromeStyle.labelFont(size: 11))
+          .foregroundStyle(AppChromeStyle.secondaryText)
 
-                Text("Ibudo")
-                    .font(AppChromeStyle.titleFont(size: 18))
-            }
+        Spacer(minLength: 0)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Workspaces", systemImage: "rectangle.stack")
-                    .font(AppChromeStyle.labelFont())
-                    .foregroundStyle(IbudoTheme.foreground.opacity(0.72))
+        Text("workspace")
+          .font(AppChromeStyle.labelFont(size: 11))
+          .foregroundStyle(IbudoTheme.accent)
+      }
+      .frame(height: 34)
+      .padding(.horizontal, AppChromeStyle.innerPadding)
+      .overlay(alignment: .bottom) {
+        SeparatorLine(axis: .horizontal)
+      }
 
-                ShellPill(title: "Current", subtitle: "Shell preview", isSelected: true)
-            }
+      Spacer(minLength: 0)
 
-            Spacer(minLength: 0)
-        }
-        .padding(AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionRaisedFill)
-        .overlay(ShellRegionBorder())
+      Text("persistent workspace\nnavigation region")
+        .font(AppChromeStyle.bodyFont(size: 12))
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+        .multilineTextAlignment(.center)
+
+      Spacer(minLength: 0)
     }
+    .background(AppChromeStyle.regionRaisedFill)
+    .overlay(alignment: .trailing) {
+      SeparatorLine(axis: .vertical)
+    }
+  }
+}
+
+struct TitlebarSidebarRegion: View {
+  var body: some View {
+    Rectangle()
+      .fill(AppChromeStyle.chromeFill)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .overlay(alignment: .trailing) {
+        SeparatorLine(axis: .vertical)
+      }
+      .overlay(alignment: .bottom) {
+        SeparatorLine(axis: .horizontal)
+      }
+  }
+}
+
+struct TitlebarPathPill: View {
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "folder.fill")
+        .foregroundStyle(IbudoTheme.accent)
+
+      Text("workspace")
+        .foregroundStyle(AppChromeStyle.primaryText)
+
+      BreadcrumbDivider()
+
+      Text("tab")
+        .foregroundStyle(AppChromeStyle.secondaryText)
+
+      BreadcrumbDivider()
+
+      Text("no pane context")
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+    }
+    .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+    .padding(.horizontal, 12)
+    .frame(height: AppChromeStyle.controlHeight)
+    .background(IbudoTheme.foreground.opacity(0.055))
+    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+  }
+}
+
+struct TitlebarTrailingControls: View {
+  var body: some View {
+    HStack(spacing: 12) {
+      Text("composer")
+      Image(systemName: "exclamationmark.triangle")
+      Image(systemName: "checkmark.circle")
+    }
+    .font(AppChromeStyle.labelFont(size: 11, weight: .medium))
+    .foregroundStyle(AppChromeStyle.secondaryText)
+  }
+}
+
+struct RegionLabel: View {
+  let title: String
+  let detail: String?
+  var iconName: String?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if let iconName {
+        Image(systemName: iconName)
+          .foregroundStyle(IbudoTheme.accent)
+      }
+
+      Text(title)
+        .foregroundStyle(AppChromeStyle.secondaryText)
+
+      Spacer(minLength: 0)
+
+      if let detail {
+        Text(detail)
+          .foregroundStyle(IbudoTheme.accent)
+      }
+    }
+    .font(AppChromeStyle.labelFont(size: 11, weight: .medium))
+  }
 }
 
 struct ContextHeaderView: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "square.split.2x2")
-                .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
-                .foregroundStyle(IbudoTheme.accent)
+  var body: some View {
+    HStack(spacing: 12) {
+      TitlebarPathPill()
 
-            Text("Workspace")
-            Text(">")
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.42))
-            Text("Tab")
+      Spacer(minLength: 0)
 
-            Spacer(minLength: 0)
-
-            Text("No cwd")
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.58))
-        }
-        .font(AppChromeStyle.bodyFont(size: 13, weight: .medium))
-        .padding(.horizontal, AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionFill)
-        .overlay(ShellRegionBorder())
+      TitlebarTrailingControls()
     }
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .background(AppChromeStyle.chromeFill)
+    .overlay(alignment: .bottom) {
+      SeparatorLine(axis: .horizontal)
+    }
+  }
 }
 
 struct WorkspaceTabStripView: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            ShellTab(title: "Shell", isSelected: true)
-
-            Spacer(minLength: 0)
-
-            Image(systemName: "plus")
-                .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .semibold))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.42))
-        }
-        .padding(.horizontal, AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionFill)
-        .overlay(ShellRegionBorder())
-    }
+  var body: some View {
+    EmptyView()
+  }
 }
 
 struct PaneCanvasView: View {
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "rectangle.split.3x1")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(IbudoTheme.accent)
+  var body: some View {
+    VStack(spacing: 8) {
+      Image(systemName: "square.grid.3x3.fill")
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(IbudoTheme.accent)
 
-            Text("Pane runtime pending")
-                .font(AppChromeStyle.titleFont(size: 16))
+      Text("main body")
+        .font(AppChromeStyle.titleFont(size: 13))
+        .foregroundStyle(AppChromeStyle.secondaryText)
 
-            Text("No pane surface is attached to this shell yet.")
-                .font(AppChromeStyle.bodyFont(size: 13))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.64))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 520)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppChromeStyle.regionFill)
-        .overlay(ShellRegionBorder())
+      Text("pane/split region only")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 520)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .padding(.bottom, AppChromeStyle.composerHeight)
+    .background(AppChromeStyle.regionSunkenFill)
+  }
 }
 
 struct RightSidebarView: View {
-    let modes: [RightSidebarModeDescriptor]
-    let activeMode: RightSidebarModeDescriptor
+  let modes: [RightSidebarModeDescriptor]
+  let activeMode: RightSidebarModeDescriptor
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Right Sidebar")
-                .font(AppChromeStyle.labelFont())
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.58))
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Image(systemName: "sidebar.right")
+          .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+          .foregroundStyle(AppChromeStyle.secondaryText)
 
-            HStack(spacing: 6) {
-                ForEach(modes) { mode in
-                    Image(systemName: mode.symbolName)
-                        .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
-                        .foregroundStyle(mode.id == activeMode.id ? IbudoTheme.accent : IbudoTheme.foreground.opacity(0.48))
-                        .frame(width: AppChromeStyle.controlHeight, height: AppChromeStyle.controlHeight)
-                        .background(mode.id == activeMode.id ? AppChromeStyle.selectedFill : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius))
-                }
-            }
+        Text("Inspector")
+          .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.secondaryText)
 
-            Divider()
-                .overlay(IbudoTheme.foreground.opacity(0.12))
+        Spacer(minLength: 0)
 
-            Text(activeMode.label)
-                .font(AppChromeStyle.titleFont(size: 15))
+        Text("slides in")
+          .font(AppChromeStyle.labelFont(size: 11))
+          .foregroundStyle(IbudoTheme.accent)
+      }
+      .frame(height: 34)
+      .padding(.horizontal, AppChromeStyle.innerPadding)
+      .overlay(alignment: .bottom) {
+        SeparatorLine(axis: .horizontal)
+      }
 
-            UnavailableStateView(title: activeMode.unavailableTitle, detail: activeMode.unavailableDetail)
+      Spacer(minLength: 0)
 
-            Spacer(minLength: 0)
-        }
-        .padding(AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionRaisedFill)
-        .overlay(ShellRegionBorder())
+      Text("contextual tool region")
+        .font(AppChromeStyle.bodyFont(size: 12))
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+        .multilineTextAlignment(.center)
+
+      Spacer(minLength: 0)
     }
+    .background(AppChromeStyle.inspectorFill)
+  }
 }
 
 struct ComposerDrawerView: View {
-    let state: ComposerEmptyState
+  let state: ComposerEmptyState
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(state.targetLabel, systemImage: "paperplane")
-                    .font(AppChromeStyle.labelFont())
-                    .foregroundStyle(IbudoTheme.foreground.opacity(0.64))
+  var body: some View {
+    VStack(spacing: 0) {
+      ResizeHandle(axis: .horizontal)
 
-                Spacer(minLength: 0)
+      HStack {
+        Text("bottom composer panel")
+          .font(AppChromeStyle.labelFont(size: 11))
+          .foregroundStyle(AppChromeStyle.secondaryText)
 
-                Text("Send")
-                    .font(AppChromeStyle.labelFont())
-                    .foregroundStyle(IbudoTheme.foreground.opacity(state.canSend ? 0.88 : 0.34))
-                    .padding(.horizontal, 10)
-                    .frame(height: AppChromeStyle.controlHeight)
-                    .background(AppChromeStyle.unavailableFill)
-                    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius))
-            }
+        Spacer(minLength: 0)
 
-            Text(state.detail)
-                .font(AppChromeStyle.bodyFont(size: 13))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.58))
+        Text("slides up")
+          .font(AppChromeStyle.labelFont(size: 11))
+          .foregroundStyle(IbudoTheme.accent)
+      }
+      .frame(height: 34)
+      .padding(.horizontal, AppChromeStyle.innerPadding)
+      .overlay(alignment: .bottom) {
+        SeparatorLine(axis: .horizontal)
+      }
 
-            RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius)
-                .stroke(IbudoTheme.foreground.opacity(0.10), lineWidth: 1)
-                .frame(height: 34)
-                .overlay(
-                    Text("Composer input pending terminal target")
-                        .font(AppChromeStyle.bodyFont(size: 13))
-                        .foregroundStyle(IbudoTheme.foreground.opacity(0.36))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                )
-        }
-        .padding(AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionFill)
-        .overlay(ShellRegionBorder())
+      Spacer(minLength: 0)
+
+      Text("input region, hidden until opened")
+        .font(AppChromeStyle.bodyFont(size: 12))
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+
+      Spacer(minLength: 0)
     }
+    .background(AppChromeStyle.regionRaisedFill)
+    .overlay(alignment: .top) {
+      SeparatorLine(axis: .horizontal)
+    }
+    .shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: -8)
+  }
 }
 
 struct StatusBarView: View {
-    let modes: [RightSidebarModeDescriptor]
-    let activeMode: RightSidebarModeDescriptor
+  let modes: [RightSidebarModeDescriptor]
+  let activeMode: RightSidebarModeDescriptor
 
-    var body: some View {
-        HStack(spacing: 10) {
-            Text("Shell ready")
-                .font(AppChromeStyle.labelFont(size: 11))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.62))
+  var body: some View {
+    HStack(spacing: 10) {
+      Text("activity strip")
+        .font(AppChromeStyle.labelFont(size: 11))
+        .foregroundStyle(AppChromeStyle.secondaryText)
 
-            Spacer(minLength: 0)
+      Text("always visible")
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.tertiaryText)
 
-            ForEach(modes) { mode in
-                Image(systemName: mode.symbolName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(mode.id == activeMode.id ? IbudoTheme.accent : IbudoTheme.foreground.opacity(0.44))
-                    .frame(width: 22, height: 20)
-            }
-        }
-        .padding(.horizontal, AppChromeStyle.innerPadding)
-        .background(AppChromeStyle.regionRaisedFill)
-        .overlay(ShellRegionBorder())
+      Spacer(minLength: 0)
     }
+    .font(AppChromeStyle.labelFont(size: 11))
+    .foregroundStyle(AppChromeStyle.secondaryText)
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .background(AppChromeStyle.activityFill)
+    .overlay(alignment: .top) {
+      SeparatorLine(axis: .horizontal)
+    }
+  }
 }
 
-struct ShellPill: View {
-    let title: String
-    let subtitle: String
-    let isSelected: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
-            Text(subtitle)
-                .font(AppChromeStyle.bodyFont(size: 11))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.54))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .background(isSelected ? AppChromeStyle.selectedFill : AppChromeStyle.unavailableFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius))
-    }
+struct BreadcrumbDivider: View {
+  var body: some View {
+    Image(systemName: "chevron.right")
+      .font(.system(size: 8, weight: .bold))
+      .foregroundStyle(AppChromeStyle.tertiaryText)
+  }
 }
 
-struct ShellTab: View {
-    let title: String
-    let isSelected: Bool
-
-    var body: some View {
-        Text(title)
-            .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius))
-    }
+enum ResizeHandleAxis {
+  case horizontal
+  case vertical
 }
 
-struct UnavailableStateView: View {
-    let title: String
-    let detail: String
+struct ResizeHandle: View {
+  let axis: ResizeHandleAxis
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
-            Text(detail)
-                .font(AppChromeStyle.bodyFont(size: 12))
-                .foregroundStyle(IbudoTheme.foreground.opacity(0.58))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(AppChromeStyle.unavailableFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius))
-    }
+  var body: some View {
+    Rectangle()
+      .fill(AppChromeStyle.separator)
+      .frame(
+        maxWidth: axis == .vertical ? AppChromeStyle.resizeHandleWidth : .infinity,
+        maxHeight: axis == .horizontal ? AppChromeStyle.resizeHandleHeight : .infinity
+      )
+  }
 }
 
-struct ShellRegionBorder: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: AppChromeStyle.regionCornerRadius)
-            .stroke(AppChromeStyle.windowOverlay, lineWidth: 1)
-    }
+enum SeparatorAxis {
+  case horizontal
+  case vertical
+}
+
+struct SeparatorLine: View {
+  let axis: SeparatorAxis
+
+  var body: some View {
+    Rectangle()
+      .fill(AppChromeStyle.separator)
+      .frame(
+        maxWidth: axis == .vertical ? 1 : .infinity,
+        maxHeight: axis == .horizontal ? 1 : .infinity
+      )
+  }
 }
