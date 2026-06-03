@@ -75,7 +75,7 @@ public struct DatabaseBootstrapper {
           record.movedDatabaseURL.path,
           record.reason,
           record.metadataURL.path,
-          Self.timestamp(record.createdAt),
+          Self.timestamp(record.createdAt)
         ]
       )
     }

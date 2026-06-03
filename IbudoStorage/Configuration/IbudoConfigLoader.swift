@@ -1,0 +1,193 @@
+import Foundation
+import IbudoCore
+
+public enum ConfigurationLoadState: String, Sendable {
+  case loaded
+  case defaulted
+}
+
+public struct IbudoConfigLoadResult: Equatable, Sendable {
+  public let config: IbudoConfig
+  public let state: ConfigurationLoadState
+  public let diagnostics: [ConfigurationDiagnostic]
+}
+
+public struct IbudoConfigLoader {
+  private let fileManager: FileManager
+  private typealias ConfigApplier = @Sendable (SimpleTomlValue, inout IbudoConfig) throws -> Void
+
+  public init(fileManager: FileManager = .default) {
+    self.fileManager = fileManager
+  }
+
+  public func loadConfig(from url: URL) -> IbudoConfigLoadResult {
+    guard fileManager.fileExists(atPath: url.path) else {
+      return IbudoConfigLoadResult(config: .defaults, state: .defaulted, diagnostics: [])
+    }
+
+    do {
+      let source = try String(contentsOf: url, encoding: .utf8)
+      let values = try SimpleTomlParser().parse(source, including: Self.knownKeys)
+      var config = IbudoConfig.defaults
+      try apply(values: values, to: &config)
+      return IbudoConfigLoadResult(config: config, state: .loaded, diagnostics: [])
+    } catch let error as ConfigValidationError {
+      return failure(url: url, location: error.location, summary: error.summary)
+    } catch {
+      return failure(url: url, location: nil, summary: "Invalid TOML config")
+    }
+  }
+
+  private func failure(url: URL, location: String?, summary: String) -> IbudoConfigLoadResult {
+    IbudoConfigLoadResult(
+      config: .defaults,
+      state: .defaulted,
+      diagnostics: [
+        ConfigurationDiagnostic(
+          domain: .config,
+          severity: .error,
+          recovery: .needsUserAction,
+          sourcePath: url.path,
+          location: location,
+          summary: summary
+        )
+      ]
+    )
+  }
+
+  private func apply(values: [String: SimpleTomlValue], to config: inout IbudoConfig) throws {
+    for (key, value) in values {
+      guard let apply = Self.appliers[key] else {
+        continue
+      }
+
+      try apply(value, &config)
+    }
+  }
+
+  private static let knownKeys = Set(appliers.keys)
+
+  private static let appliers: [String: ConfigApplier] = [
+    "appearance.theme_source": { value, config in
+      config.appearance.themeSource = try enumValue(value, key: "appearance.theme_source", type: IbudoConfig.ThemeSource.self)
+    },
+    "appearance.theme": { value, config in
+      config.appearance.theme = try nonEmptyString(value, key: "appearance.theme")
+    },
+    "appearance.background_opacity": { value, config in
+      config.appearance.backgroundOpacity = try double(value, key: "appearance.background_opacity", range: 0...1)
+    },
+    "appearance.background_blur": { value, config in
+      config.appearance.backgroundBlur = try double(value, key: "appearance.background_blur", range: 0...100)
+    },
+    "ghostty.config_path": { value, config in
+      config.ghostty.configPath = try nonEmptyString(value, key: "ghostty.config_path")
+    },
+    "ghostty.read_user_config": { value, config in
+      config.ghostty.readUserConfig = try bool(value, key: "ghostty.read_user_config")
+    },
+    "terminal.profile.global.font_family": { value, config in
+      config.terminal.global.fontFamily = try nonEmptyString(value, key: "terminal.profile.global.font_family")
+    },
+    "terminal.profile.global.font_size": { value, config in
+      config.terminal.global.fontSize = try double(value, key: "terminal.profile.global.font_size", range: 6...48)
+    },
+    "terminal.profile.global.shell_integration": { value, config in
+      config.terminal.global.shellIntegration = try bool(value, key: "terminal.profile.global.shell_integration")
+    },
+    "terminal.profile.per_pane.enabled": { value, config in
+      config.terminal.perPane.enabled = try bool(value, key: "terminal.profile.per_pane.enabled")
+    },
+    "session.restore_on_startup": { value, config in
+      config.session.restoreOnStartup = try enumValue(
+        value,
+        key: "session.restore_on_startup",
+        type: IbudoConfig.RestoreOnStartup.self
+      )
+    },
+    "session.restore_terminal_scrollback": { value, config in
+      config.session.restoreTerminalScrollback = try bool(value, key: "session.restore_terminal_scrollback")
+    },
+    "session.restore_composer_draft": { value, config in
+      config.session.restoreComposerDraft = try enumValue(
+        value,
+        key: "session.restore_composer_draft",
+        type: IbudoConfig.RestoreComposerDraft.self
+      )
+    },
+    "storage.composer_sent_limit": { value, config in
+      config.storage.composerSentLimit = try int(value, key: "storage.composer_sent_limit", range: 0...1000)
+    },
+    "storage.recent_locations_limit": { value, config in
+      config.storage.recentLocationsLimit = try int(value, key: "storage.recent_locations_limit", range: 0...1000)
+    },
+    "storage.github_cache_ttl_minutes": { value, config in
+      config.storage.githubCacheTTLMinutes = try int(value, key: "storage.github_cache_ttl_minutes", range: 0...1440)
+    },
+    "storage.runtime_log_retention_days": { value, config in
+      config.storage.runtimeLogRetentionDays = try int(value, key: "storage.runtime_log_retention_days", range: 0...365)
+    },
+    "notifications.macos_enabled": { value, config in
+      config.notifications.macosEnabled = try bool(value, key: "notifications.macos_enabled")
+    },
+    "notifications.sound_enabled": { value, config in
+      config.notifications.soundEnabled = try bool(value, key: "notifications.sound_enabled")
+    },
+    "notifications.keep_recent": { value, config in
+      config.notifications.keepRecent = try int(value, key: "notifications.keep_recent", range: 0...5000)
+    },
+    "notifications.dock_badge_enabled": { value, config in
+      config.notifications.dockBadgeEnabled = try bool(value, key: "notifications.dock_badge_enabled")
+    }
+  ]
+
+  private static func nonEmptyString(_ value: SimpleTomlValue, key: String) throws -> String {
+    guard case .string(let string) = value, !string.isEmpty else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return string
+  }
+
+  private static func bool(_ value: SimpleTomlValue, key: String) throws -> Bool {
+    guard case .bool(let bool) = value else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return bool
+  }
+
+  private static func int(_ value: SimpleTomlValue, key: String, range: ClosedRange<Int>) throws -> Int {
+    guard case .int(let int) = value, range.contains(int) else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return int
+  }
+
+  private static func double(_ value: SimpleTomlValue, key: String, range: ClosedRange<Double>) throws -> Double {
+    let number: Double
+    switch value {
+    case .double(let double):
+      number = double
+    case .int(let int):
+      number = Double(int)
+    default:
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    guard range.contains(number) else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return number
+  }
+
+  private static func enumValue<T: RawRepresentable>(_ value: SimpleTomlValue, key: String, type: T.Type) throws -> T
+  where T.RawValue == String {
+    guard case .string(let string) = value, let parsed = T(rawValue: string) else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+    return parsed
+  }
+}
+
+private struct ConfigValidationError: Error {
+  let location: String
+  let summary: String
+}

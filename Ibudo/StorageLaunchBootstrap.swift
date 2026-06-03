@@ -33,7 +33,7 @@ enum StorageLaunchBootstrap {
       "schema_version=\(summary.schemaVersion)",
       "applied_migrations=\(summary.appliedMigrationVersions.count)",
       "pending_migrations=\(summary.pendingMigrationVersions.count)",
-      "tables=\(summary.rowCounts.count)",
+      "tables=\(summary.rowCounts.count)"
     ].joined(separator: " ")
   }
 
@@ -45,7 +45,8 @@ enum StorageLaunchBootstrap {
   }
 
   private static func sanitizedToken(_ value: String) -> String {
-    let allowedCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+    let allowedCharacters = CharacterSet(
+      charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
     return String(
       value.unicodeScalars.map { scalar in

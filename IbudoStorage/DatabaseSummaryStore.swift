@@ -26,7 +26,7 @@ public struct DatabaseSummaryStore {
     "git_repo_cache",
     "github_cache",
     "file_tree_index",
-    "search_records",
+    "search_records"
   ]
 
   private let database: AppDatabase

@@ -26,6 +26,14 @@ final class AppLifecycleLoggerTests: XCTestCase {
     XCTAssertEqual(LifecycleEvent.mainWindowDidClose.message, "window.main.did_close")
     XCTAssertEqual(LifecycleEvent.appWillTerminate.message, "app.will_terminate")
     XCTAssertEqual(
+      LifecycleEvent.configurationBootstrapLoaded("config=loaded").message,
+      "configuration.bootstrap.loaded.config=loaded"
+    )
+    XCTAssertEqual(
+      LifecycleEvent.configurationBootstrapWarning("config:error=1").message,
+      "configuration.bootstrap.warning.config:error=1"
+    )
+    XCTAssertEqual(
       LifecycleEvent.storageBootstrapOpened("schema_version=1").message,
       "storage.bootstrap.opened.schema_version=1"
     )

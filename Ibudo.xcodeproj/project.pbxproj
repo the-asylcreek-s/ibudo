@@ -61,6 +61,24 @@
 		000000000000000000000111 /* DatabaseSummaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010D /* DatabaseSummaryStore.swift */; };
 		000000000000000000000113 /* DatabaseRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000112 /* DatabaseRecoveryTests.swift */; };
 		000000000000000000000117 /* StorageLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000116 /* StorageLaunchBootstrapTests.swift */; };
+		00000000000000000000011A /* ConfigurationPathResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000118 /* ConfigurationPathResolverTests.swift */; };
+		00000000000000000000011B /* ConfigurationTemplateWriterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000119 /* ConfigurationTemplateWriterTests.swift */; };
+		00000000000000000000011E /* ConfigurationPathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000011C /* ConfigurationPathResolver.swift */; };
+		00000000000000000000011F /* ConfigurationTemplateWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000011D /* ConfigurationTemplateWriter.swift */; };
+		000000000000000000000121 /* IbudoConfigLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000120 /* IbudoConfigLoaderTests.swift */; };
+		000000000000000000000126 /* ConfigurationDiagnostic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000122 /* ConfigurationDiagnostic.swift */; };
+		000000000000000000000127 /* IbudoConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000123 /* IbudoConfig.swift */; };
+		000000000000000000000128 /* SimpleTomlParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* SimpleTomlParser.swift */; };
+		000000000000000000000129 /* IbudoConfigLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000125 /* IbudoConfigLoader.swift */; };
+		00000000000000000000012B /* IbudoKeymapLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012A /* IbudoKeymapLoaderTests.swift */; };
+		00000000000000000000012F /* IbudoKeymap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012C /* IbudoKeymap.swift */; };
+		000000000000000000000130 /* JSONCPreprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012D /* JSONCPreprocessor.swift */; };
+		000000000000000000000131 /* IbudoKeymapLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000012E /* IbudoKeymapLoader.swift */; };
+		000000000000000000000133 /* ConfigurationBootstrapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000132 /* ConfigurationBootstrapperTests.swift */; };
+		000000000000000000000135 /* ConfigurationBootstrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000134 /* ConfigurationBootstrapper.swift */; };
+		000000000000000000000137 /* ConfigurationLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */; };
+		000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */; };
+		00000000000000000000013B /* ConfigurationBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* ConfigurationBoundaryTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -170,6 +188,24 @@
 		00000000000000000000010D /* DatabaseSummaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseSummaryStore.swift; sourceTree = "<group>"; };
 		000000000000000000000112 /* DatabaseRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabaseRecoveryTests.swift; sourceTree = "<group>"; };
 		000000000000000000000116 /* StorageLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrapTests.swift; sourceTree = "<group>"; };
+		000000000000000000000118 /* ConfigurationPathResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationPathResolverTests.swift; sourceTree = "<group>"; };
+		000000000000000000000119 /* ConfigurationTemplateWriterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationTemplateWriterTests.swift; sourceTree = "<group>"; };
+		00000000000000000000011C /* ConfigurationPathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationPathResolver.swift; sourceTree = "<group>"; };
+		00000000000000000000011D /* ConfigurationTemplateWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationTemplateWriter.swift; sourceTree = "<group>"; };
+		000000000000000000000120 /* IbudoConfigLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoConfigLoaderTests.swift; sourceTree = "<group>"; };
+		000000000000000000000122 /* ConfigurationDiagnostic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationDiagnostic.swift; sourceTree = "<group>"; };
+		000000000000000000000123 /* IbudoConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoConfig.swift; sourceTree = "<group>"; };
+		000000000000000000000124 /* SimpleTomlParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/SimpleTomlParser.swift; sourceTree = "<group>"; };
+		000000000000000000000125 /* IbudoConfigLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoConfigLoader.swift; sourceTree = "<group>"; };
+		00000000000000000000012A /* IbudoKeymapLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoKeymapLoaderTests.swift; sourceTree = "<group>"; };
+		00000000000000000000012C /* IbudoKeymap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoKeymap.swift; sourceTree = "<group>"; };
+		00000000000000000000012D /* JSONCPreprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/JSONCPreprocessor.swift; sourceTree = "<group>"; };
+		00000000000000000000012E /* IbudoKeymapLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoKeymapLoader.swift; sourceTree = "<group>"; };
+		000000000000000000000132 /* ConfigurationBootstrapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationBootstrapperTests.swift; sourceTree = "<group>"; };
+		000000000000000000000134 /* ConfigurationBootstrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationBootstrapper.swift; sourceTree = "<group>"; };
+		000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationLaunchBootstrapTests.swift; sourceTree = "<group>"; };
+		000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationLaunchBootstrap.swift; sourceTree = "<group>"; };
+		00000000000000000000013A /* ConfigurationBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationBoundaryTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,6 +285,7 @@
 			children = (
 				00000000000000000000000F,
 				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
+				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
 			);
 			name = Ibudo;
 			sourceTree = SOURCE_ROOT;
@@ -269,6 +306,13 @@
 				000000000000000000000108 /* DatabaseSummaryStoreTests.swift */,
 				000000000000000000000112 /* DatabaseRecoveryTests.swift */,
 				000000000000000000000116 /* StorageLaunchBootstrapTests.swift */,
+				000000000000000000000118 /* ConfigurationPathResolverTests.swift */,
+				000000000000000000000119 /* ConfigurationTemplateWriterTests.swift */,
+				000000000000000000000120 /* IbudoConfigLoaderTests.swift */,
+				00000000000000000000012A /* IbudoKeymapLoaderTests.swift */,
+				000000000000000000000132 /* ConfigurationBootstrapperTests.swift */,
+				000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */,
+				00000000000000000000013A /* ConfigurationBoundaryTests.swift */,
 			);
 			name = IbudoTests;
 			sourceTree = SOURCE_ROOT;
@@ -338,6 +382,16 @@
 				00000000000000000000010B /* DatabaseBootstrapResult.swift */,
 				00000000000000000000010C /* DatabaseBootstrapper.swift */,
 				00000000000000000000010D /* DatabaseSummaryStore.swift */,
+				000000000000000000000122 /* ConfigurationDiagnostic.swift */,
+				00000000000000000000011C /* ConfigurationPathResolver.swift */,
+				00000000000000000000011D /* ConfigurationTemplateWriter.swift */,
+				000000000000000000000123 /* IbudoConfig.swift */,
+				000000000000000000000124 /* SimpleTomlParser.swift */,
+				000000000000000000000125 /* IbudoConfigLoader.swift */,
+				00000000000000000000012C /* IbudoKeymap.swift */,
+				00000000000000000000012D /* JSONCPreprocessor.swift */,
+				00000000000000000000012E /* IbudoKeymapLoader.swift */,
+				000000000000000000000134 /* ConfigurationBootstrapper.swift */,
 			);
 			name = IbudoStorage;
 			sourceTree = SOURCE_ROOT;
@@ -526,6 +580,7 @@
 			files = (
 				000000000000000000000026 /* IbudoApp.swift in Sources */,
 				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
+				000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -546,6 +601,13 @@
 				000000000000000000000109 /* DatabaseSummaryStoreTests.swift in Sources */,
 				000000000000000000000113 /* DatabaseRecoveryTests.swift in Sources */,
 				000000000000000000000117 /* StorageLaunchBootstrapTests.swift in Sources */,
+				00000000000000000000011A /* ConfigurationPathResolverTests.swift in Sources */,
+				00000000000000000000011B /* ConfigurationTemplateWriterTests.swift in Sources */,
+				000000000000000000000121 /* IbudoConfigLoaderTests.swift in Sources */,
+				00000000000000000000012B /* IbudoKeymapLoaderTests.swift in Sources */,
+				000000000000000000000133 /* ConfigurationBootstrapperTests.swift in Sources */,
+				000000000000000000000137 /* ConfigurationLaunchBootstrapTests.swift in Sources */,
+				00000000000000000000013B /* ConfigurationBoundaryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -594,6 +656,16 @@
 				00000000000000000000010F /* DatabaseBootstrapResult.swift in Sources */,
 				000000000000000000000110 /* DatabaseBootstrapper.swift in Sources */,
 				000000000000000000000111 /* DatabaseSummaryStore.swift in Sources */,
+				00000000000000000000011E /* ConfigurationPathResolver.swift in Sources */,
+				00000000000000000000011F /* ConfigurationTemplateWriter.swift in Sources */,
+				000000000000000000000126 /* ConfigurationDiagnostic.swift in Sources */,
+				000000000000000000000127 /* IbudoConfig.swift in Sources */,
+				000000000000000000000128 /* SimpleTomlParser.swift in Sources */,
+				000000000000000000000129 /* IbudoConfigLoader.swift in Sources */,
+				00000000000000000000012F /* IbudoKeymap.swift in Sources */,
+				000000000000000000000130 /* JSONCPreprocessor.swift in Sources */,
+				000000000000000000000131 /* IbudoKeymapLoader.swift in Sources */,
+				000000000000000000000135 /* ConfigurationBootstrapper.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -726,6 +798,7 @@
 		000000000000000000000063 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ARCHS = arm64;
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;
@@ -747,6 +820,7 @@
 		000000000000000000000064 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ARCHS = arm64;
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "";
 				CODE_SIGN_STYLE = Manual;

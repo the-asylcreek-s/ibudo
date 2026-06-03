@@ -6,7 +6,8 @@ import XCTest
 final class StorageLaunchBootstrapTests: XCTestCase {
   func testSummaryDetailDoesNotExposeDatabasePath() {
     let summary = DatabaseSummary(
-      databaseURL: URL(fileURLWithPath: "/Users/example/Library/Application Support/Ibudo/ibudo.sqlite"),
+      databaseURL: URL(
+        fileURLWithPath: "/Users/example/Library/Application Support/Ibudo/ibudo.sqlite"),
       schemaVersion: 1,
       appliedMigrationVersions: [1],
       pendingMigrationVersions: [],
@@ -29,7 +30,8 @@ final class StorageLaunchBootstrapTests: XCTestCase {
       domain: "GRDB.DatabaseError",
       code: 14,
       userInfo: [
-        NSLocalizedDescriptionKey: "unable to open /Users/example/Library/Application Support/Ibudo/ibudo.sqlite"
+        NSLocalizedDescriptionKey:
+          "unable to open /Users/example/Library/Application Support/Ibudo/ibudo.sqlite"
       ]
     )
 

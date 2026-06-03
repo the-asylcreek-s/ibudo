@@ -1,0 +1,201 @@
+import Foundation
+import IbudoCore
+
+public enum ConfigurationTemplateFile: String, Hashable, Sendable {
+  case config
+  case keymap
+}
+
+public struct ConfigurationTemplateWriteResult: Equatable, Sendable {
+  public let createdFiles: Set<ConfigurationTemplateFile>
+
+  public init(createdFiles: Set<ConfigurationTemplateFile>) {
+    self.createdFiles = createdFiles
+  }
+}
+
+public struct ConfigurationTemplateWriteError: Error, Equatable, Sendable {
+  public let result: ConfigurationTemplateWriteResult
+  public let failedFiles: Set<ConfigurationTemplateFile>
+}
+
+public struct ConfigurationTemplateWriter {
+  private let fileManager: FileManager
+  private let writeText: (String, URL) throws -> Void
+
+  public init(
+    fileManager: FileManager = .default,
+    writeText: @escaping (String, URL) throws -> Void = { source, url in
+      try source.write(to: url, atomically: true, encoding: .utf8)
+    }
+  ) {
+    self.fileManager = fileManager
+    self.writeText = writeText
+  }
+
+  public func writeMissingTemplates(paths: ConfigurationPaths) throws -> ConfigurationTemplateWriteResult {
+    var createdFiles = Set<ConfigurationTemplateFile>()
+    var failedFiles = Set<ConfigurationTemplateFile>()
+
+    do {
+      try fileManager.createDirectory(
+        at: paths.configURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+    } catch {
+      throw ConfigurationTemplateWriteError(
+        result: ConfigurationTemplateWriteResult(createdFiles: []),
+        failedFiles: [.config, .keymap]
+      )
+    }
+
+    if !fileManager.fileExists(atPath: paths.configURL.path) {
+      do {
+        try writeText(Self.configTemplate, paths.configURL)
+        createdFiles.insert(.config)
+      } catch {
+        failedFiles.insert(.config)
+      }
+    }
+
+    if !fileManager.fileExists(atPath: paths.keymapURL.path) {
+      do {
+        try writeText(Self.keymapTemplate, paths.keymapURL)
+        createdFiles.insert(.keymap)
+      } catch {
+        failedFiles.insert(.keymap)
+      }
+    }
+
+    let result = ConfigurationTemplateWriteResult(createdFiles: createdFiles)
+    if !failedFiles.isEmpty {
+      throw ConfigurationTemplateWriteError(result: result, failedFiles: failedFiles)
+    }
+
+    return result
+  }
+
+  public static var configTemplate: String {
+    configTemplate(for: .defaults)
+  }
+
+  public static var keymapTemplate: String {
+    keymapTemplate(for: .defaults)
+  }
+
+  static func configTemplate(for config: IbudoConfig) -> String {
+    """
+  [appearance]
+  theme_source = \(tomlString(config.appearance.themeSource.rawValue))
+  theme = \(tomlString(config.appearance.theme))
+  background_opacity = \(number(config.appearance.backgroundOpacity))
+  background_blur = \(number(config.appearance.backgroundBlur))
+
+  [ghostty]
+  config_path = \(tomlString(config.ghostty.configPath))
+  read_user_config = \(config.ghostty.readUserConfig)
+
+  [terminal.profile.global]
+  font_family = \(tomlString(config.terminal.global.fontFamily))
+  font_size = \(number(config.terminal.global.fontSize))
+  shell_integration = \(config.terminal.global.shellIntegration)
+
+  [terminal.profile.per_pane]
+  enabled = \(config.terminal.perPane.enabled)
+
+  [session]
+  restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
+  restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)
+  restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
+
+  [storage]
+  composer_sent_limit = \(config.storage.composerSentLimit)
+  recent_locations_limit = \(config.storage.recentLocationsLimit)
+  github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
+  runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
+
+  [notifications]
+  macos_enabled = \(config.notifications.macosEnabled)
+  sound_enabled = \(config.notifications.soundEnabled)
+  keep_recent = \(config.notifications.keepRecent)
+  dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
+  """
+  }
+
+  static func keymapTemplate(for keymap: IbudoKeymap) -> String {
+    let contexts = KeymapContext.allCases.compactMap { context -> (KeymapContext, [KeymapBinding])? in
+      let bindings = keymap.bindings.filter { $0.context == context }
+      return bindings.isEmpty ? nil : (context, bindings)
+    }
+
+    let groups = contexts.map { context, bindings in
+      let renderedBindings = bindings.enumerated().map { index, binding in
+        let suffix = index == bindings.count - 1 ? "" : ","
+        return "      \(jsonString(binding.shortcut.normalized)): \(bindingValue(binding.value))\(suffix)"
+      }
+
+      return """
+    {
+      "context": \(jsonString(context.rawValue)),
+      "bindings": {
+  \(renderedBindings.joined(separator: "\n"))
+      }
+    }
+  """
+    }
+
+    return """
+  [
+  \(groups.enumerated().map { index, group in
+    index == groups.count - 1 ? group : "\(group),"
+  }.joined(separator: "\n"))
+  ]
+  """
+  }
+
+  private static func bindingValue(_ value: KeymapBindingValue) -> String {
+    switch value {
+    case .disabled:
+      return "null"
+    case .action(let actionID, let payload) where payload.isEmpty:
+      return jsonString(actionID.rawValue)
+    case .action(let actionID, let payload):
+      return "[\(jsonString(actionID.rawValue)), \(payloadObject(payload))]"
+    }
+  }
+
+  private static func payloadObject(_ payload: [String: KeymapPayloadValue]) -> String {
+    let fields = payload.keys.sorted().map { key in
+      "\(jsonString(key)): \(payloadValue(payload[key]!))"
+    }
+    return "{ \(fields.joined(separator: ", ")) }"
+  }
+
+  private static func payloadValue(_ value: KeymapPayloadValue) -> String {
+    switch value {
+    case .string(let string):
+      return jsonString(string)
+    case .number(let double):
+      return number(double)
+    case .bool(let bool):
+      return "\(bool)"
+    case .null:
+      return "null"
+    }
+  }
+
+  private static func tomlString(_ value: String) -> String {
+    jsonString(value)
+  }
+
+  private static func jsonString(_ value: String) -> String {
+    let escaped = value
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+    return "\"\(escaped)\""
+  }
+
+  private static func number(_ value: Double) -> String {
+    value.rounded() == value ? "\(Int(value))" : "\(value)"
+  }
+}

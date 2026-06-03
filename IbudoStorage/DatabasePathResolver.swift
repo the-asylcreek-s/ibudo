@@ -15,11 +15,6 @@ public struct DatabasePathResolver {
     DatabasePathResolver(explicitDatabaseURL: databaseURL, fileManager: fileManager)
   }
 
-  private init(explicitDatabaseURL: URL?, fileManager: FileManager) {
-    self.explicitDatabaseURL = explicitDatabaseURL
-    self.fileManager = fileManager
-  }
-
   public func databaseURL() throws -> URL {
     if let explicitDatabaseURL {
       return explicitDatabaseURL

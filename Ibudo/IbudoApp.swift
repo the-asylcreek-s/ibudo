@@ -7,6 +7,7 @@ struct IbudoApp: App {
   private let windowAppearanceController = WindowAppearanceController()
 
   init() {
+    ConfigurationLaunchBootstrap.bootstrap()
     StorageLaunchBootstrap.bootstrap()
   }
 

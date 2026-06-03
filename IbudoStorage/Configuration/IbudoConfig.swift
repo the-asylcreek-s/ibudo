@@ -1,0 +1,99 @@
+import Foundation
+
+public struct IbudoConfig: Equatable, Sendable {
+  public var appearance: Appearance
+  public var ghostty: Ghostty
+  public var terminal: Terminal
+  public var session: Session
+  public var storage: Storage
+  public var notifications: Notifications
+
+  public init(
+    appearance: Appearance,
+    ghostty: Ghostty,
+    terminal: Terminal,
+    session: Session,
+    storage: Storage,
+    notifications: Notifications
+  ) {
+    self.appearance = appearance
+    self.ghostty = ghostty
+    self.terminal = terminal
+    self.session = session
+    self.storage = storage
+    self.notifications = notifications
+  }
+
+  public static let defaults = IbudoConfig(
+    appearance: Appearance(themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.7, backgroundBlur: 20),
+    ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
+    terminal: Terminal(
+      global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
+      perPane: Terminal.PerPane(enabled: true)
+    ),
+    session: Session(restoreOnStartup: .lastSession, restoreTerminalScrollback: false, restoreComposerDraft: .crashOnly),
+    storage: Storage(composerSentLimit: 50, recentLocationsLimit: 100, githubCacheTTLMinutes: 10, runtimeLogRetentionDays: 7),
+    notifications: Notifications(macosEnabled: true, soundEnabled: false, keepRecent: 200, dockBadgeEnabled: true)
+  )
+
+  public struct Appearance: Equatable, Sendable {
+    public var themeSource: ThemeSource
+    public var theme: String
+    public var backgroundOpacity: Double
+    public var backgroundBlur: Double
+  }
+
+  public enum ThemeSource: String, Sendable {
+    case ghostty
+  }
+
+  public struct Ghostty: Equatable, Sendable {
+    public var configPath: String
+    public var readUserConfig: Bool
+  }
+
+  public struct Terminal: Equatable, Sendable {
+    public var global: Global
+    public var perPane: PerPane
+
+    public struct Global: Equatable, Sendable {
+      public var fontFamily: String
+      public var fontSize: Double
+      public var shellIntegration: Bool
+    }
+
+    public struct PerPane: Equatable, Sendable {
+      public var enabled: Bool
+    }
+  }
+
+  public struct Session: Equatable, Sendable {
+    public var restoreOnStartup: RestoreOnStartup
+    public var restoreTerminalScrollback: Bool
+    public var restoreComposerDraft: RestoreComposerDraft
+  }
+
+  public enum RestoreOnStartup: String, Sendable {
+    case lastSession = "last_session"
+    case empty
+  }
+
+  public enum RestoreComposerDraft: String, Sendable {
+    case never
+    case crashOnly = "crash_only"
+  }
+
+  public struct Storage: Equatable, Sendable {
+    public var composerSentLimit: Int
+    public var recentLocationsLimit: Int
+    public var githubCacheTTLMinutes: Int
+    public var runtimeLogRetentionDays: Int
+  }
+
+  public struct Notifications: Equatable, Sendable {
+    public var macosEnabled: Bool
+    public var soundEnabled: Bool
+    public var keepRecent: Int
+    public var dockBadgeEnabled: Bool
+  }
+}
