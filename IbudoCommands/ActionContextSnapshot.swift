@@ -1,0 +1,110 @@
+import Foundation
+import IbudoCore
+
+public struct ActionContextSnapshot: Equatable, Sendable {
+  public var focusedWindowID: String?
+  public var modalState: String?
+  public var configState: String?
+  public var keymapState: String?
+  public var workspaceTab: WorkspaceTabContext?
+  public var focusedPane: PaneActionContext?
+  public var lastTerminalLikePane: TerminalLikeActionContext?
+  public var activePanelMode: PanelModeID?
+  public var selectedPanelItemID: String?
+  public var repo: RepoActionContext?
+
+  public init(
+    focusedWindowID: String? = nil,
+    modalState: String? = nil,
+    configState: String? = nil,
+    keymapState: String? = nil,
+    workspaceTab: WorkspaceTabContext? = nil,
+    focusedPane: PaneActionContext? = nil,
+    lastTerminalLikePane: TerminalLikeActionContext? = nil,
+    activePanelMode: PanelModeID? = nil,
+    selectedPanelItemID: String? = nil,
+    repo: RepoActionContext? = nil
+  ) {
+    self.focusedWindowID = focusedWindowID
+    self.modalState = modalState
+    self.configState = configState
+    self.keymapState = keymapState
+    self.workspaceTab = workspaceTab
+    self.focusedPane = focusedPane
+    self.lastTerminalLikePane = lastTerminalLikePane
+    self.activePanelMode = activePanelMode
+    self.selectedPanelItemID = selectedPanelItemID
+    self.repo = repo
+  }
+}
+
+public struct WorkspaceTabContext: Equatable, Sendable {
+  public let id: WorkspaceTabID
+  public let index: Int
+  public let title: String
+
+  public init(id: WorkspaceTabID, index: Int, title: String) {
+    self.id = id
+    self.index = index
+    self.title = title
+  }
+}
+
+public struct PaneActionContext: Equatable, Sendable {
+  public let id: PaneContentID
+  public let index: Int
+  public let kind: PaneKind
+  public let title: String
+  public let localCWD: String?
+  public let remoteCWD: String?
+
+  public init(
+    id: PaneContentID,
+    index: Int,
+    kind: PaneKind,
+    title: String,
+    localCWD: String? = nil,
+    remoteCWD: String? = nil
+  ) {
+    self.id = id
+    self.index = index
+    self.kind = kind
+    self.title = title
+    self.localCWD = localCWD
+    self.remoteCWD = remoteCWD
+  }
+}
+
+public struct TerminalLikeActionContext: Equatable, Sendable {
+  public let id: PaneContentID
+  public let localCWD: String?
+  public let remoteCWD: String?
+
+  public init(id: PaneContentID, localCWD: String? = nil, remoteCWD: String? = nil) {
+    self.id = id
+    self.localCWD = localCWD
+    self.remoteCWD = remoteCWD
+  }
+}
+
+public struct RepoActionContext: Equatable, Sendable {
+  public let root: String
+  public let branch: String?
+  public let hasStagedChanges: Bool
+  public let hasUnstagedChanges: Bool
+  public let selectedTarget: String?
+
+  public init(
+    root: String,
+    branch: String? = nil,
+    hasStagedChanges: Bool = false,
+    hasUnstagedChanges: Bool = false,
+    selectedTarget: String? = nil
+  ) {
+    self.root = root
+    self.branch = branch
+    self.hasStagedChanges = hasStagedChanges
+    self.hasUnstagedChanges = hasUnstagedChanges
+    self.selectedTarget = selectedTarget
+  }
+}

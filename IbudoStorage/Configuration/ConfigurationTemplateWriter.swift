@@ -164,14 +164,14 @@ public struct ConfigurationTemplateWriter {
     }
   }
 
-  private static func payloadObject(_ payload: [String: KeymapPayloadValue]) -> String {
+  private static func payloadObject(_ payload: [String: ActionPayload]) -> String {
     let fields = payload.keys.sorted().map { key in
       "\(jsonString(key)): \(payloadValue(payload[key]!))"
     }
     return "{ \(fields.joined(separator: ", ")) }"
   }
 
-  private static func payloadValue(_ value: KeymapPayloadValue) -> String {
+  private static func payloadValue(_ value: ActionPayload) -> String {
     switch value {
     case .string(let string):
       return jsonString(string)

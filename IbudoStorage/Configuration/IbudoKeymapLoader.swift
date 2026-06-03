@@ -175,8 +175,8 @@ public struct IbudoKeymapLoader {
     throw KeymapValidationError(location: shortcut, summary: "Invalid keymap binding")
   }
 
-  private func parsePayload(_ payloadObject: [String: Any], shortcut: String) throws -> [String: KeymapPayloadValue] {
-    var payload: [String: KeymapPayloadValue] = [:]
+  private func parsePayload(_ payloadObject: [String: Any], shortcut: String) throws -> [String: ActionPayload] {
+    var payload: [String: ActionPayload] = [:]
 
     for (key, value) in payloadObject {
       switch value {

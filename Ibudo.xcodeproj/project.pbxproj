@@ -79,6 +79,17 @@
 		000000000000000000000137 /* ConfigurationLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */; };
 		000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */; };
 		00000000000000000000013B /* ConfigurationBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000013A /* ConfigurationBoundaryTests.swift */; };
+		000000000000000000000141 /* ActionRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000140 /* ActionRegistryTests.swift */; };
+		000000000000000000000142 /* ActionDescriptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000146 /* ActionDescriptor.swift */; };
+		000000000000000000000143 /* ActionContextSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000147 /* ActionContextSnapshot.swift */; };
+		000000000000000000000144 /* libIbudoCommands.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000148 /* libIbudoCommands.a */; };
+		000000000000000000000153 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		000000000000000000000156 /* ActionRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000157 /* ActionRegistry.swift */; };
+		000000000000000000000159 /* ActionDispatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000158 /* ActionDispatcherTests.swift */; };
+		00000000000000000000015B /* ActionDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015A /* ActionDispatcher.swift */; };
+		00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015C /* BuiltInActionCatalogTests.swift */; };
+		00000000000000000000015F /* BuiltInActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015E /* BuiltInActions.swift */; };
+		000000000000000000000161 /* CommandBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000160 /* CommandBoundaryTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -137,6 +148,20 @@
 			proxyType = 1;
 			remoteGlobalIDString = 0000000000000000000000AD;
 			remoteInfo = IbudoCore;
+		};
+		00000000000000000000014F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000AD;
+			remoteInfo = IbudoCore;
+		};
+		000000000000000000000151 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000014C;
+			remoteInfo = IbudoCommands;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -206,6 +231,16 @@
 		000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationLaunchBootstrapTests.swift; sourceTree = "<group>"; };
 		000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigurationLaunchBootstrap.swift; sourceTree = "<group>"; };
 		00000000000000000000013A /* ConfigurationBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationBoundaryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000140 /* ActionRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ActionRegistryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000146 /* ActionDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionDescriptor.swift; sourceTree = "<group>"; };
+		000000000000000000000147 /* ActionContextSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionContextSnapshot.swift; sourceTree = "<group>"; };
+		000000000000000000000148 /* libIbudoCommands.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoCommands.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000157 /* ActionRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionRegistry.swift; sourceTree = "<group>"; };
+		000000000000000000000158 /* ActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ActionDispatcherTests.swift; sourceTree = "<group>"; };
+		00000000000000000000015A /* ActionDispatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionDispatcher.swift; sourceTree = "<group>"; };
+		00000000000000000000015C /* BuiltInActionCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/BuiltInActionCatalogTests.swift; sourceTree = "<group>"; };
+		00000000000000000000015E /* BuiltInActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInActions.swift; sourceTree = "<group>"; };
+		000000000000000000000160 /* CommandBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/CommandBoundaryTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -233,6 +268,7 @@
 				0000000000000000000000B3 /* libIbudoCore.a in Frameworks */,
 				0000000000000000000000D2 /* libIbudoAppShell.a in Frameworks */,
 				0000000000000000000000E5 /* libIbudoStorage.a in Frameworks */,
+				000000000000000000000144 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000105 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -264,6 +300,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000014A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			displayName = Frameworks;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000153 /* libIbudoCore.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -274,6 +319,7 @@
 				0000000000000000000000C0,
 				0000000000000000000000E1,
 				0000000000000000000000F0,
+				000000000000000000000149,
 				000000000000000000000006,
 				000000000000000000000007,
 				000000000000000000000008,
@@ -313,6 +359,10 @@
 				000000000000000000000132 /* ConfigurationBootstrapperTests.swift */,
 				000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */,
 				00000000000000000000013A /* ConfigurationBoundaryTests.swift */,
+				000000000000000000000140 /* ActionRegistryTests.swift */,
+				000000000000000000000158 /* ActionDispatcherTests.swift */,
+				00000000000000000000015C /* BuiltInActionCatalogTests.swift */,
+				000000000000000000000160 /* CommandBoundaryTests.swift */,
 			);
 			name = IbudoTests;
 			sourceTree = SOURCE_ROOT;
@@ -335,6 +385,7 @@
 				0000000000000000000000AA /* libIbudoCore.a */,
 				0000000000000000000000D0 /* libIbudoAppShell.a */,
 				0000000000000000000000ED /* libIbudoStorage.a */,
+				000000000000000000000148 /* libIbudoCommands.a */,
 			);
 			name = Products;
 			sourceTree = SOURCE_ROOT;
@@ -397,6 +448,19 @@
 			sourceTree = SOURCE_ROOT;
 			path = IbudoStorage;
 		};
+		000000000000000000000149 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000146 /* ActionDescriptor.swift */,
+				000000000000000000000147 /* ActionContextSnapshot.swift */,
+				000000000000000000000157 /* ActionRegistry.swift */,
+				00000000000000000000015A /* ActionDispatcher.swift */,
+				00000000000000000000015E /* BuiltInActions.swift */,
+			);
+			name = IbudoCommands;
+			sourceTree = SOURCE_ROOT;
+			path = IbudoCommands;
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -437,6 +501,7 @@
 				0000000000000000000000B2,
 				0000000000000000000000DD,
 				0000000000000000000000F3,
+				000000000000000000000152,
 			);
 			name = IbudoTests;
 			packageProductDependencies = (
@@ -499,6 +564,23 @@
 			productReference = 0000000000000000000000ED;
 			productType = "com.apple.product-type.library.static";
 		};
+		00000000000000000000014C = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000014E;
+			buildPhases = (
+				00000000000000000000014B,
+				00000000000000000000014A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000150,
+			);
+			name = IbudoCommands;
+			productName = IbudoCommands;
+			productReference = 000000000000000000000148;
+			productType = "com.apple.product-type.library.static";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -523,6 +605,9 @@
 					0000000000000000000000F1 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					00000000000000000000014C = {
+						CreatedOnToolsVersion = 16.0;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000052;
@@ -544,6 +629,7 @@
 				0000000000000000000000AD,
 				0000000000000000000000D5,
 				0000000000000000000000F1,
+				00000000000000000000014C,
 				000000000000000000000003,
 			);
 		};
@@ -608,6 +694,10 @@
 				000000000000000000000133 /* ConfigurationBootstrapperTests.swift in Sources */,
 				000000000000000000000137 /* ConfigurationLaunchBootstrapTests.swift in Sources */,
 				00000000000000000000013B /* ConfigurationBoundaryTests.swift in Sources */,
+				000000000000000000000141 /* ActionRegistryTests.swift in Sources */,
+				000000000000000000000159 /* ActionDispatcherTests.swift in Sources */,
+				00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */,
+				000000000000000000000161 /* CommandBoundaryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -669,6 +759,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000014B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			displayName = Sources;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000142 /* ActionDescriptor.swift in Sources */,
+				000000000000000000000143 /* ActionContextSnapshot.swift in Sources */,
+				000000000000000000000156 /* ActionRegistry.swift in Sources */,
+				00000000000000000000015B /* ActionDispatcher.swift in Sources */,
+				00000000000000000000015F /* BuiltInActions.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -711,6 +814,16 @@
 			isa = PBXTargetDependency;
 			target = 0000000000000000000000AD;
 			targetProxy = 0000000000000000000000EB;
+		};
+		000000000000000000000150 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000AD;
+			targetProxy = 00000000000000000000014F;
+		};
+		000000000000000000000152 = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000014C;
+			targetProxy = 000000000000000000000151;
 		};
 /* End PBXTargetDependency section */
 
@@ -971,6 +1084,49 @@
 			buildConfigurations = (
 				0000000000000000000000F5,
 				0000000000000000000000F6,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		000000000000000000000154 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				ENABLE_TESTABILITY = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoCommands;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		000000000000000000000155 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoCommands;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		00000000000000000000014E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000154,
+				000000000000000000000155,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

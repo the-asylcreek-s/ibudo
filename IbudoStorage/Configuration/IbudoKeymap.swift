@@ -61,7 +61,7 @@ public struct Shortcut: Equatable, Hashable, Sendable {
 
 public enum KeymapBindingValue: Equatable, Sendable {
   case disabled
-  case action(ActionID, payload: [String: KeymapPayloadValue])
+  case action(ActionID, payload: [String: ActionPayload])
 
   public var actionID: ActionID? {
     switch self {
@@ -72,7 +72,7 @@ public enum KeymapBindingValue: Equatable, Sendable {
     }
   }
 
-  public var payload: [String: KeymapPayloadValue] {
+  public var payload: [String: ActionPayload] {
     switch self {
     case .disabled:
       [:]
@@ -80,13 +80,6 @@ public enum KeymapBindingValue: Equatable, Sendable {
       payload
     }
   }
-}
-
-public enum KeymapPayloadValue: Equatable, Sendable {
-  case string(String)
-  case number(Double)
-  case bool(Bool)
-  case null
 }
 
 public struct IbudoKeymapLoadResult: Equatable, Sendable {

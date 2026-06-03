@@ -1,0 +1,134 @@
+import Foundation
+import IbudoCore
+
+public enum ActionDispatchConfirmation: Equatable, Sendable {
+  case notConfirmed
+  case confirmed
+}
+
+public struct ActionDispatcher: Sendable {
+  public let registry: ActionRegistry
+
+  public init(registry: ActionRegistry) {
+    self.registry = registry
+  }
+
+  public func dispatch(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation = .notConfirmed
+  ) -> ActionDispatchResult {
+    let descriptor: ActionDescriptor
+    let canonicalRequest: ActionRequest
+    switch registry.validate(request) {
+    case .valid(let success):
+      descriptor = success.descriptor
+      canonicalRequest = ActionRequest(id: success.canonicalID, payload: request.payload)
+    case .invalid(.unknownActionID(let actionID)):
+      return .failed(Self.failure(
+        actionID: actionID,
+        message: "Unknown action: \(actionID.rawValue)",
+        diagnosticCode: "unknown_action",
+        recovery: .needsUserAction
+      ))
+    case .invalid(let failure):
+      return .failed(Self.invalidPayloadFailure(failure))
+    }
+
+    switch descriptor.availability(context) {
+    case .available:
+      break
+    case .unavailable(let unavailable), .hidden(let unavailable):
+      return .unavailable(unavailable)
+    }
+
+    if descriptor.requiresConfirmation && confirmation != .confirmed {
+      return .requiresConfirmation(descriptor.confirmationPrompt ?? Self.confirmationPrompt(for: descriptor))
+    }
+
+    return descriptor.handler(canonicalRequest, context)
+  }
+
+  private static func confirmationPrompt(for descriptor: ActionDescriptor) -> ActionConfirmationPrompt {
+    ActionConfirmationPrompt(
+      title: descriptor.title,
+      message: "Confirm \(descriptor.title)?",
+      destructive: isDestructive(sideEffects: descriptor.sideEffects)
+    )
+  }
+
+  private static func isDestructive(sideEffects: ActionSideEffects) -> Bool {
+    sideEffects.contains(.mutatesExternalState)
+      || sideEffects.contains(.mutatesConfig)
+      || sideEffects.contains(.mutatesSession)
+  }
+
+  private static func invalidPayloadFailure(_ failure: ActionRequestValidationFailure) -> ActionDispatchFailure {
+    let message = invalidPayloadMessage(failure)
+    return Self.failure(
+      actionID: failure.actionID,
+      message: message,
+      diagnosticCode: "invalid_payload",
+      recovery: .needsUserAction
+    )
+  }
+
+  private static func invalidPayloadMessage(_ failure: ActionRequestValidationFailure) -> String {
+    switch failure {
+    case .unknownActionID(let actionID):
+      return "Unknown action: \(actionID.rawValue)"
+    case .unknownPayloadKey(let actionID, let key):
+      return "Invalid payload for action: \(actionID.rawValue); unknown payload key: \(key)"
+    case .wrongPayloadType(let actionID, let key, let expected):
+      return "Invalid payload for action: \(actionID.rawValue); expected \(expected.label) for payload key: \(key)"
+    case .missingRequiredPayload(let actionID, let key):
+      return "Invalid payload for action: \(actionID.rawValue); missing required payload key: \(key)"
+    }
+  }
+
+  private static func failure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String,
+    recovery: RecoveryKind
+  ) -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .system,
+        severity: .error,
+        recovery: recovery,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+}
+
+private extension ActionRequestValidationFailure {
+  var actionID: ActionID {
+    switch self {
+    case .unknownActionID(let actionID),
+         .unknownPayloadKey(let actionID, _),
+         .wrongPayloadType(let actionID, _, _),
+         .missingRequiredPayload(let actionID, _):
+      return actionID
+    }
+  }
+}
+
+private extension ActionPayloadValueType {
+  var label: String {
+    switch self {
+    case .string:
+      return "string"
+    case .number:
+      return "number"
+    case .bool:
+      return "bool"
+    case .null:
+      return "null"
+    }
+  }
+}

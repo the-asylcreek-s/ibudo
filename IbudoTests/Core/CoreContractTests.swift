@@ -20,10 +20,10 @@ final class CoreContractTests: XCTestCase {
   }
 
   func testActionRequestsCarryStableActionIdentity() {
-    let request = ActionRequest(id: "pane.split_right", payload: ["direction": "right"])
+    let request = ActionRequest(id: "pane.split_right", payload: ["direction": .string("right")])
 
     XCTAssertEqual(request.id.rawValue, "pane.split_right")
-    XCTAssertEqual(request.payload["direction"], "right")
+    XCTAssertEqual(request.payload["direction"], .string("right"))
   }
 
   func testDiagnosticContractsUseDocumentedDomains() {
