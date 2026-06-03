@@ -32,7 +32,7 @@ Status values:
 
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `storage-restore.01` | SQLite Store And Migration Runner | Storage and Restore | Not started |  |
+| `storage-restore.01` | SQLite Store And Migration Runner | Storage and Restore | Complete | `docs/specs/2026-06-02-ibudo-storage-restore-01-design.md`; `docs/plans/2026-06-02-ibudo-storage-restore-01.md`; `docs/specs/2026-06-02-ibudo-storage-restore-01-completion.md` |
 | `settings-keymaps.01` | Config And Keymap Loading | Settings and Keymaps | Not started |  |
 | `command-system.01` | Stable Action Registry | Command System | Not started |  |
 | `command-system.02` | Key Routing And Shortcut Resolution | Command System | Not started |  |

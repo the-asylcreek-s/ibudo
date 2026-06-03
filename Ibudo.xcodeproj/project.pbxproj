@@ -14,6 +14,7 @@
 		000000000000000000000024 /* WindowAccessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000D /* WindowAccessor.swift */; };
 		000000000000000000000025 /* WindowAppearanceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000E /* WindowAppearanceController.swift */; };
 		000000000000000000000026 /* IbudoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F /* IbudoApp.swift */; };
+		000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* StorageLaunchBootstrap.swift */; };
 		000000000000000000000027 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* Assets.xcassets */; };
 		000000000000000000000028 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
 		000000000000000000000029 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* SwiftUI.framework */; };
@@ -39,6 +40,27 @@
 		0000000000000000000000D2 /* libIbudoAppShell.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D0 /* libIbudoAppShell.a */; };
 		0000000000000000000000D3 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000000D4 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		0000000000000000000000E3 /* DatabasePathResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000E2 /* DatabasePathResolverTests.swift */; };
+		0000000000000000000000E4 /* libIbudoStorage.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000ED /* libIbudoStorage.a */; };
+		0000000000000000000000E5 /* libIbudoStorage.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000ED /* libIbudoStorage.a */; };
+		0000000000000000000000E6 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		0000000000000000000000E7 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000F8 /* GRDB */; };
+		0000000000000000000000E8 /* DatabasePathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000EC /* DatabasePathResolver.swift */; };
+		0000000000000000000000FE /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FA /* AppDatabase.swift */; };
+		0000000000000000000000FF /* DatabaseMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FB /* DatabaseMigration.swift */; };
+		000000000000000000000100 /* MigrationRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FC /* MigrationRunner.swift */; };
+		000000000000000000000101 /* InitialSchemaMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FD /* InitialSchemaMigration.swift */; };
+		000000000000000000000103 /* MigrationRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000102 /* MigrationRunnerTests.swift */; };
+		000000000000000000000104 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000F8 /* GRDB */; };
+		000000000000000000000105 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000F8 /* GRDB */; };
+		000000000000000000000107 /* DatabaseBootstrapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000106 /* DatabaseBootstrapperTests.swift */; };
+		000000000000000000000109 /* DatabaseSummaryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000108 /* DatabaseSummaryStoreTests.swift */; };
+		00000000000000000000010E /* DatabaseRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010A /* DatabaseRecovery.swift */; };
+		00000000000000000000010F /* DatabaseBootstrapResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010B /* DatabaseBootstrapResult.swift */; };
+		000000000000000000000110 /* DatabaseBootstrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010C /* DatabaseBootstrapper.swift */; };
+		000000000000000000000111 /* DatabaseSummaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000010D /* DatabaseSummaryStore.swift */; };
+		000000000000000000000113 /* DatabaseRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000112 /* DatabaseRecoveryTests.swift */; };
+		000000000000000000000117 /* StorageLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000116 /* StorageLaunchBootstrapTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -77,6 +99,27 @@
 			remoteGlobalIDString = 0000000000000000000000D5;
 			remoteInfo = IbudoAppShell;
 		};
+		0000000000000000000000E9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000F1;
+			remoteInfo = IbudoStorage;
+		};
+		0000000000000000000000EA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000F1;
+			remoteInfo = IbudoStorage;
+		};
+		0000000000000000000000EB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000AD;
+			remoteInfo = IbudoCore;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -87,6 +130,7 @@
 		00000000000000000000000D /* WindowAccessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowAccessor.swift; sourceTree = "<group>"; };
 		00000000000000000000000E /* WindowAppearanceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowAppearanceController.swift; sourceTree = "<group>"; };
 		00000000000000000000000F /* IbudoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IbudoApp.swift; sourceTree = "<group>"; };
+		000000000000000000000114 /* StorageLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrap.swift; sourceTree = "<group>"; };
 		000000000000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000011 /* AppLifecycleLoggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLifecycleLoggerTests.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* IbudoThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IbudoThemeTests.swift; sourceTree = "<group>"; };
@@ -110,6 +154,22 @@
 		0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleBoundaries/ModuleBoundaryDescriptors.swift; sourceTree = "<group>"; };
 		0000000000000000000000AA /* libIbudoCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		0000000000000000000000D0 /* libIbudoAppShell.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoAppShell.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000000000000000000E2 /* DatabasePathResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabasePathResolverTests.swift; sourceTree = "<group>"; };
+		0000000000000000000000EC /* DatabasePathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasePathResolver.swift; sourceTree = "<group>"; };
+		0000000000000000000000ED /* libIbudoStorage.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoStorage.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000000000000000000FA /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
+		0000000000000000000000FB /* DatabaseMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseMigration.swift; sourceTree = "<group>"; };
+		0000000000000000000000FC /* MigrationRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationRunner.swift; sourceTree = "<group>"; };
+		0000000000000000000000FD /* InitialSchemaMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InitialSchemaMigration.swift; sourceTree = "<group>"; };
+		000000000000000000000102 /* MigrationRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/MigrationRunnerTests.swift; sourceTree = "<group>"; };
+		000000000000000000000106 /* DatabaseBootstrapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabaseBootstrapperTests.swift; sourceTree = "<group>"; };
+		000000000000000000000108 /* DatabaseSummaryStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabaseSummaryStoreTests.swift; sourceTree = "<group>"; };
+		00000000000000000000010A /* DatabaseRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseRecovery.swift; sourceTree = "<group>"; };
+		00000000000000000000010B /* DatabaseBootstrapResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseBootstrapResult.swift; sourceTree = "<group>"; };
+		00000000000000000000010C /* DatabaseBootstrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseBootstrapper.swift; sourceTree = "<group>"; };
+		00000000000000000000010D /* DatabaseSummaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseSummaryStore.swift; sourceTree = "<group>"; };
+		000000000000000000000112 /* DatabaseRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabaseRecoveryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000116 /* StorageLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrapTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +182,8 @@
 				000000000000000000000029 /* SwiftUI.framework in Frameworks */,
 				0000000000000000000000D1 /* libIbudoAppShell.a in Frameworks */,
 				0000000000000000000000D4 /* libIbudoCore.a in Frameworks */,
+				0000000000000000000000E4 /* libIbudoStorage.a in Frameworks */,
+				000000000000000000000104 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -134,6 +196,8 @@
 				000000000000000000000034 /* XCTest.framework in Frameworks */,
 				0000000000000000000000B3 /* libIbudoCore.a in Frameworks */,
 				0000000000000000000000D2 /* libIbudoAppShell.a in Frameworks */,
+				0000000000000000000000E5 /* libIbudoStorage.a in Frameworks */,
+				000000000000000000000105 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -154,6 +218,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0000000000000000000000EE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			displayName = Frameworks;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000E6 /* libIbudoCore.a in Frameworks */,
+				0000000000000000000000E7 /* GRDB in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -163,6 +237,7 @@
 				000000000000000000000005,
 				0000000000000000000000C0,
 				0000000000000000000000E1,
+				0000000000000000000000F0,
 				000000000000000000000006,
 				000000000000000000000007,
 				000000000000000000000008,
@@ -173,6 +248,7 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000F,
+				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
 			);
 			name = Ibudo;
 			sourceTree = SOURCE_ROOT;
@@ -187,6 +263,12 @@
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
+				0000000000000000000000E2 /* DatabasePathResolverTests.swift */,
+				000000000000000000000102 /* MigrationRunnerTests.swift */,
+				000000000000000000000106 /* DatabaseBootstrapperTests.swift */,
+				000000000000000000000108 /* DatabaseSummaryStoreTests.swift */,
+				000000000000000000000112 /* DatabaseRecoveryTests.swift */,
+				000000000000000000000116 /* StorageLaunchBootstrapTests.swift */,
 			);
 			name = IbudoTests;
 			sourceTree = SOURCE_ROOT;
@@ -208,6 +290,7 @@
 				000000000000000000000015,
 				0000000000000000000000AA /* libIbudoCore.a */,
 				0000000000000000000000D0 /* libIbudoAppShell.a */,
+				0000000000000000000000ED /* libIbudoStorage.a */,
 			);
 			name = Products;
 			sourceTree = SOURCE_ROOT;
@@ -243,6 +326,23 @@
 			sourceTree = SOURCE_ROOT;
 			path = IbudoAppShell;
 		};
+		0000000000000000000000F0 = {
+			isa = PBXGroup;
+			children = (
+				0000000000000000000000EC /* DatabasePathResolver.swift */,
+				0000000000000000000000FA /* AppDatabase.swift */,
+				0000000000000000000000FB /* DatabaseMigration.swift */,
+				0000000000000000000000FC /* MigrationRunner.swift */,
+				0000000000000000000000FD /* InitialSchemaMigration.swift */,
+				00000000000000000000010A /* DatabaseRecovery.swift */,
+				00000000000000000000010B /* DatabaseBootstrapResult.swift */,
+				00000000000000000000010C /* DatabaseBootstrapper.swift */,
+				00000000000000000000010D /* DatabaseSummaryStore.swift */,
+			);
+			name = IbudoStorage;
+			sourceTree = SOURCE_ROOT;
+			path = IbudoStorage;
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -258,8 +358,12 @@
 			);
 			dependencies = (
 				0000000000000000000000DB,
+				0000000000000000000000F2,
 			);
 			name = Ibudo;
+			packageProductDependencies = (
+				0000000000000000000000F8 /* GRDB */,
+			);
 			productName = Ibudo;
 			productReference = 000000000000000000000014;
 			productType = "com.apple.product-type.application";
@@ -278,8 +382,12 @@
 				000000000000000000000071,
 				0000000000000000000000B2,
 				0000000000000000000000DD,
+				0000000000000000000000F3,
 			);
 			name = IbudoTests;
+			packageProductDependencies = (
+				0000000000000000000000F8 /* GRDB */,
+			);
 			productName = IbudoTests;
 			productReference = 000000000000000000000015;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -317,6 +425,26 @@
 			productReference = 0000000000000000000000D0;
 			productType = "com.apple.product-type.library.static";
 		};
+		0000000000000000000000F1 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0000000000000000000000F7;
+			buildPhases = (
+				0000000000000000000000EF,
+				0000000000000000000000EE,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0000000000000000000000F4,
+			);
+			name = IbudoStorage;
+			packageProductDependencies = (
+				0000000000000000000000F8 /* GRDB */,
+			);
+			productName = IbudoStorage;
+			productReference = 0000000000000000000000ED;
+			productType = "com.apple.product-type.library.static";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -338,6 +466,9 @@
 					0000000000000000000000D5 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					0000000000000000000000F1 = {
+						CreatedOnToolsVersion = 16.0;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000052;
@@ -348,6 +479,9 @@
 				en,
 			);
 			mainGroup = 000000000000000000000004;
+			packageReferences = (
+				0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+			);
 			productRefGroup = 000000000000000000000008;
 			projectDirPath = "";
 			projectRoot = "";
@@ -355,6 +489,7 @@
 				000000000000000000000002,
 				0000000000000000000000AD,
 				0000000000000000000000D5,
+				0000000000000000000000F1,
 				000000000000000000000003,
 			);
 		};
@@ -390,6 +525,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000026 /* IbudoApp.swift in Sources */,
+				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -404,6 +540,12 @@
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
+				0000000000000000000000E3 /* DatabasePathResolverTests.swift in Sources */,
+				000000000000000000000103 /* MigrationRunnerTests.swift in Sources */,
+				000000000000000000000107 /* DatabaseBootstrapperTests.swift in Sources */,
+				000000000000000000000109 /* DatabaseSummaryStoreTests.swift in Sources */,
+				000000000000000000000113 /* DatabaseRecoveryTests.swift in Sources */,
+				000000000000000000000117 /* StorageLaunchBootstrapTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -438,6 +580,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0000000000000000000000EF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			displayName = Sources;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000E8 /* DatabasePathResolver.swift in Sources */,
+				0000000000000000000000FE /* AppDatabase.swift in Sources */,
+				0000000000000000000000FF /* DatabaseMigration.swift in Sources */,
+				000000000000000000000100 /* MigrationRunner.swift in Sources */,
+				000000000000000000000101 /* InitialSchemaMigration.swift in Sources */,
+				00000000000000000000010E /* DatabaseRecovery.swift in Sources */,
+				00000000000000000000010F /* DatabaseBootstrapResult.swift in Sources */,
+				000000000000000000000110 /* DatabaseBootstrapper.swift in Sources */,
+				000000000000000000000111 /* DatabaseSummaryStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -465,6 +624,21 @@
 			isa = PBXTargetDependency;
 			target = 0000000000000000000000D5;
 			targetProxy = 0000000000000000000000DC;
+		};
+		0000000000000000000000F2 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000F1;
+			targetProxy = 0000000000000000000000E9;
+		};
+		0000000000000000000000F3 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000F1;
+			targetProxy = 0000000000000000000000EA;
+		};
+		0000000000000000000000F4 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000AD;
+			targetProxy = 0000000000000000000000EB;
 		};
 /* End PBXTargetDependency section */
 
@@ -684,7 +858,67 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		0000000000000000000000F5 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				ENABLE_TESTABILITY = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoStorage;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		0000000000000000000000F6 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoStorage;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		0000000000000000000000F7 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0000000000000000000000F5,
+				0000000000000000000000F6,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCBuildConfiguration section */
+/* Begin XCRemoteSwiftPackageReference section */
+		0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/groue/GRDB.swift.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 7.10.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+/* Begin XCSwiftPackageProductDependency section */
+		0000000000000000000000F8 /* GRDB */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
+			productName = GRDB;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 000000000000000000000001;
 }

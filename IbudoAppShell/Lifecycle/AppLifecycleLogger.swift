@@ -5,6 +5,9 @@ public enum LifecycleEvent: Equatable, Sendable {
   case appDidFinishLaunching
   case mainWindowDidClose
   case appWillTerminate
+  case storageBootstrapOpened(String)
+  case storageBootstrapRecovered(String)
+  case storageBootstrapFailed(String)
   case warning(String)
 
   public var message: String {
@@ -15,6 +18,12 @@ public enum LifecycleEvent: Equatable, Sendable {
       "window.main.did_close"
     case .appWillTerminate:
       "app.will_terminate"
+    case .storageBootstrapOpened(let message):
+      "storage.bootstrap.opened.\(message)"
+    case .storageBootstrapRecovered(let message):
+      "storage.bootstrap.recovered.\(message)"
+    case .storageBootstrapFailed(let message):
+      "storage.bootstrap.failed.\(message)"
     case .warning(let message):
       "warning.\(message)"
     }

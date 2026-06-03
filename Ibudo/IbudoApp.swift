@@ -6,6 +6,10 @@ struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController = WindowAppearanceController()
 
+  init() {
+    StorageLaunchBootstrap.bootstrap()
+  }
+
   var body: some Scene {
     WindowGroup {
       MainWindowView { window in
