@@ -1,0 +1,399 @@
+import AppKit
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoStorage
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+@MainActor
+final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
+  func testInstallNoOpsForNilRuntime() {
+    let store = CommandRoutingMonitorStore()
+    var factoryCallCount = 0
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: nil,
+      monitorStore: store,
+      makeMonitor: { route, eventFilter in
+        factoryCallCount += 1
+        return FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+      }
+    )
+
+    XCTAssertNil(store.monitor)
+    XCTAssertEqual(factoryCallCount, 0)
+  }
+
+  func testInstallDoesNotCreateDuplicateMonitor() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let store = CommandRoutingMonitorStore()
+    var factoryCallCount = 0
+    var createdMonitor: FakeCommandRoutingMonitor?
+    let makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in
+      factoryCallCount += 1
+      let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+      createdMonitor = monitor
+      return monitor
+    }
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      makeMonitor: makeMonitor
+    )
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      makeMonitor: makeMonitor
+    )
+
+    XCTAssertEqual(factoryCallCount, 1)
+    XCTAssertEqual(createdMonitor?.installCallCount, 1)
+    XCTAssertNotNil(store.monitor)
+  }
+
+  func testInstalledRouteConsumesUnavailableDispatchResult() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let recorder = InMemoryLifecycleRecorder()
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: recorder
+    )
+
+    let decision = createdMonitor?.route(
+      event: keyEvent(characters: "p", modifierFlags: [.command], keyCode: 35),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+    )
+
+    XCTAssertEqual(
+      decision,
+      .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
+    )
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.dispatch.unavailable action_id=command_palette.open "
+            + "diagnostic_code=missing_command_palette_ui"
+        )
+      ]
+    )
+  }
+
+  func testInstalledRouteConsumesUnavailableTerminalAction() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let recorder = InMemoryLifecycleRecorder()
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      routeContext: { _ in
+        ShortcutRouteContext(
+          activeContexts: [.terminalPane, .workspaceTab, .workspace],
+          terminalFocused: true,
+          actionContext: ActionContextSnapshot(
+            focusedPane: PaneActionContext(
+              id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+          )
+        )
+      },
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: recorder
+    )
+
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
+      ),
+      .dispatch(
+        ActionRequest(id: "terminal.clear"),
+        ActionContextSnapshot(
+          focusedPane: PaneActionContext(
+            id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+        )
+      )
+    )
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.dispatch.unavailable action_id=terminal.clear "
+            + "diagnostic_code=missing_terminal_runtime"
+        )
+      ]
+    )
+  }
+
+  func testInstalledRouteDoesNotConsumePaneOrGitShortcutsWithoutFocusedRuntimeState() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      }
+    )
+
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
+      ),
+      .appKitPassthrough
+    )
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(characters: "\r", modifierFlags: [.command], keyCode: 36),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false)
+      ),
+      .appKitPassthrough
+    )
+  }
+
+  func testInstalledRouteIgnoresEventsOutsideMainWindow() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let recorder = InMemoryLifecycleRecorder()
+    let store = CommandRoutingMonitorStore()
+    let mainWindow = NSWindow()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      mainWindow: mainWindow,
+      monitorStore: store,
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: recorder
+    )
+
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(
+          characters: "p",
+          modifierFlags: [.command],
+          keyCode: 35,
+          windowNumber: mainWindow.windowNumber + 1
+        ),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+      ),
+      .appKitPassthrough
+    )
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testInstalledRouteAcceptsReplacementMainWindowEvents() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+    let recorder = InMemoryLifecycleRecorder()
+    let store = CommandRoutingMonitorStore()
+    let firstWindow = NSWindow()
+    let replacementWindow = NSWindow()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      mainWindow: firstWindow,
+      monitorStore: store,
+      windowNumberProvider: { replacementWindow.windowNumber },
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: recorder
+    )
+
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(
+          characters: "p",
+          modifierFlags: [.command],
+          keyCode: 35,
+          windowNumber: replacementWindow.windowNumber
+        ),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+      ),
+      .dispatch(
+        ActionRequest(id: "command_palette.open"),
+        ActionContextSnapshot(focusedWindowID: "\(replacementWindow.windowNumber)")
+      )
+    )
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.dispatch.unavailable action_id=command_palette.open "
+            + "diagnostic_code=missing_command_palette_ui"
+        )
+      ]
+    )
+  }
+
+  func testInstalledRouteCanUseInjectedFocusedPaneAndGitContexts() throws {
+    let runtime = try runtimeWithAvailableActions([
+      actionDescriptor(id: "terminal.clear", context: .terminalPane),
+      actionDescriptor(id: "git.commit", context: .gitPanel)
+    ])
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      routeContext: { _ in
+        ShortcutRouteContext(
+          activeContexts: [.terminalPane, .gitPanel, .workspaceTab, .workspace],
+          actionContext: ActionContextSnapshot()
+        )
+      },
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      }
+    )
+
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(characters: "k", modifierFlags: [.command], keyCode: 40),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false)
+      ),
+      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+    )
+    XCTAssertEqual(
+      createdMonitor?.route(
+        event: keyEvent(characters: "\r", modifierFlags: [.command], keyCode: 36),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false)
+      ),
+      .dispatch(ActionRequest(id: "git.commit"), ActionContextSnapshot())
+    )
+  }
+
+  private func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
+    let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+    return ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: keymap,
+      paths: ConfigurationPaths(
+        configURL: root.appendingPathComponent("config.toml"),
+        keymapURL: root.appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .defaulted,
+      diagnostics: []
+    )
+  }
+
+  private func runtimeWithAvailableActions(
+    _ descriptors: [ActionDescriptor],
+    keymap: IbudoKeymap = .defaults
+  ) throws -> CommandRoutingRuntime {
+    let registry = try ActionRegistry(descriptors: descriptors)
+    let buildResult = EffectiveShortcutMap.build(keymap: keymap, registry: registry)
+
+    return CommandRoutingRuntime(
+      router: ShortcutRouter(map: buildResult.map),
+      dispatcher: ActionDispatcher(registry: registry),
+      diagnostics: buildResult.diagnostics,
+      conflictDiagnostics: buildResult.conflictDiagnostics
+    )
+  }
+
+  private func actionDescriptor(
+    id: ActionID,
+    context: ActionContext
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: id.rawValue,
+      category: .system,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _ in .available },
+      handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
+    )
+  }
+
+  private func keyEvent(
+    characters: String,
+    modifierFlags: NSEvent.ModifierFlags,
+    keyCode: UInt16,
+    windowNumber: Int = 0
+  ) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: modifierFlags,
+      timestamp: 0,
+      windowNumber: windowNumber,
+      context: nil,
+      characters: characters,
+      charactersIgnoringModifiers: characters,
+      isARepeat: false,
+      keyCode: keyCode
+    )!
+  }
+}
+
+@MainActor
+private final class FakeCommandRoutingMonitor: CommandRoutingMonitoring {
+  private(set) var installCallCount = 0
+  private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
+  private let eventFilter: (NSEvent) -> Bool
+
+  init(
+    route: @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
+    eventFilter: @escaping (NSEvent) -> Bool = { _ in true }
+  ) {
+    self.route = route
+    self.eventFilter = eventFilter
+  }
+
+  func install() {
+    installCallCount += 1
+  }
+
+  func route(event: NSEvent, keyEvent: ShortcutKeyEvent) -> ShortcutRouteDecision {
+    guard eventFilter(event) else {
+      return .appKitPassthrough
+    }
+    return route(event, keyEvent)
+  }
+}

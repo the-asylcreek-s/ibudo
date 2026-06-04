@@ -38,20 +38,6 @@ enum StorageLaunchBootstrap {
   }
 
   static func failureDetail(_ error: Error) -> String {
-    let nsError = error as NSError
-    let domain = sanitizedToken(nsError.domain)
-
-    return "error_domain=\(domain) error_code=\(nsError.code)"
-  }
-
-  private static func sanitizedToken(_ value: String) -> String {
-    let allowedCharacters = CharacterSet(
-      charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
-
-    return String(
-      value.unicodeScalars.map { scalar in
-        allowedCharacters.contains(scalar) ? Character(scalar) : "_"
-      }
-    )
+    LaunchFailureDetail.format(error)
   }
 }

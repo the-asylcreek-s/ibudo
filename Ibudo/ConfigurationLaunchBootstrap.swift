@@ -3,17 +3,19 @@ import IbudoAppShell
 import IbudoStorage
 
 enum ConfigurationLaunchBootstrap {
+  @discardableResult
   static func bootstrap(
     bootstrapper: ConfigurationBootstrapper = ConfigurationBootstrapper(),
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) {
+  ) -> ConfigurationBootstrapResult? {
     bootstrap(load: { try bootstrapper.bootstrap() }, recorder: recorder)
   }
 
+  @discardableResult
   static func bootstrap(
     load: () throws -> ConfigurationBootstrapResult,
     recorder: AppLifecycleRecording
-  ) {
+  ) -> ConfigurationBootstrapResult? {
     do {
       let result = try load()
       recorder.record(.configurationBootstrapLoaded(summaryDetail(result)))
@@ -21,8 +23,11 @@ enum ConfigurationLaunchBootstrap {
       if !result.diagnostics.isEmpty {
         recorder.record(.configurationBootstrapWarning(diagnosticDetail(result.diagnostics)))
       }
+
+      return result
     } catch {
       recorder.record(.configurationBootstrapWarning(failureDetail(error)))
+      return nil
     }
   }
 
@@ -45,6 +50,12 @@ enum ConfigurationLaunchBootstrap {
   }
 
   static func failureDetail(_ error: Error) -> String {
+    LaunchFailureDetail.format(error)
+  }
+}
+
+enum LaunchFailureDetail {
+  static func format(_ error: Error) -> String {
     let nsError = error as NSError
     return "error_domain=\(sanitizedToken(nsError.domain)) error_code=\(nsError.code)"
   }

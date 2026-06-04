@@ -86,17 +86,12 @@ public struct IbudoKeymapLoader {
   }
 
   private func parseShortcut(_ rawShortcut: String) throws -> Shortcut {
-    let parts = rawShortcut.lowercased().split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-    guard !parts.contains("") else {
+    guard let components = Shortcut.components(from: rawShortcut) else {
       throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut")
     }
 
-    guard let key = parts.last, !key.isEmpty else {
-      throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut")
-    }
-
-    let modifiers = try parts.dropLast().map { modifier in
-      guard let canonical = canonicalModifier(for: modifier) else {
+    let modifiers = try components.modifiers.map { modifier in
+      guard let canonical = ShortcutModifierName.canonicalModifier(for: modifier) else {
         throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut modifier")
       }
       return canonical
@@ -105,56 +100,16 @@ public struct IbudoKeymapLoader {
       throw KeymapValidationError(location: rawShortcut, summary: "Duplicate shortcut modifier")
     }
 
-    let controlKeys = Set([
-      "tab", "return", "enter", "escape", "backspace", "delete", "space", "left", "right", "up", "down"
-    ])
-    guard isPrintableShortcutKey(key) || controlKeys.contains(key) else {
+    let canonicalKey = ShortcutKeyName.canonicalKey(for: components.key)
+    guard ShortcutKeyName.isSupportedShortcutKey(canonicalKey) else {
       throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut key")
     }
-    guard !modifiers.isEmpty || controlKeys.contains(key) else {
+    guard !modifiers.isEmpty || !ShortcutKeyName.requiresModifier(canonicalKey) else {
       throw KeymapValidationError(location: rawShortcut, summary: "Shortcut requires a modifier")
     }
 
-    let sortedModifiers = modifiers.sorted { modifierRank($0) < modifierRank($1) }
-    return Shortcut((sortedModifiers + [key]).joined(separator: "-"))
-  }
-
-  private func isPrintableShortcutKey(_ key: String) -> Bool {
-    let scalars = Array(key.unicodeScalars)
-    guard scalars.count == 1 else {
-      return false
-    }
-    return (0x21...0x7E).contains(Int(scalars[0].value))
-  }
-
-  private func canonicalModifier(for modifier: String) -> String? {
-    switch modifier {
-    case "cmd", "command":
-      return "cmd"
-    case "ctrl", "control":
-      return "ctrl"
-    case "option", "opt", "alt":
-      return "option"
-    case "shift":
-      return "shift"
-    default:
-      return nil
-    }
-  }
-
-  private func modifierRank(_ modifier: String) -> Int {
-    switch modifier {
-    case "cmd":
-      return 0
-    case "ctrl":
-      return 1
-    case "option":
-      return 2
-    case "shift":
-      return 3
-    default:
-      return Int.max
-    }
+    let sortedModifiers = ShortcutModifierName.sorted(modifiers)
+    return Shortcut((sortedModifiers + [canonicalKey]).joined(separator: "-"))
   }
 
   private func parseBindingValue(_ rawValue: Any, shortcut: String) throws -> KeymapBindingValue {

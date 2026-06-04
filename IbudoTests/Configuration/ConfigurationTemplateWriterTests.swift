@@ -1,3 +1,4 @@
+import IbudoCore
 import XCTest
 
 @testable import IbudoStorage

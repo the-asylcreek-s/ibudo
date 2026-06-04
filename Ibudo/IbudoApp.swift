@@ -5,10 +5,14 @@ import SwiftUI
 struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController = WindowAppearanceController()
+  private let commandRoutingRuntime: CommandRoutingRuntime?
 
   init() {
-    ConfigurationLaunchBootstrap.bootstrap()
+    let configuration = ConfigurationLaunchBootstrap.bootstrap()
     StorageLaunchBootstrap.bootstrap()
+    commandRoutingRuntime = CommandRoutingLaunchBootstrap.runtime(
+      load: { try CommandRoutingLaunchBootstrap.runtime(configuration: configuration) }
+    )
   }
 
   var body: some Scene {
@@ -16,6 +20,7 @@ struct IbudoApp: App {
       MainWindowView { window in
         windowAppearanceController.apply(to: window)
         appDelegate.observeMainWindow(window)
+        CommandRoutingLaunchBootstrap.install(runtime: commandRoutingRuntime, mainWindow: window)
       }
     }
     .windowStyle(HiddenTitleBarWindowStyle())

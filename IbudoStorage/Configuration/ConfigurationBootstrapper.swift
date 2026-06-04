@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 
 public struct ConfigurationBootstrapResult: Equatable, Sendable {
   public let config: IbudoConfig

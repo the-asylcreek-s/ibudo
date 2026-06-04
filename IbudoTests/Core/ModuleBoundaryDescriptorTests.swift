@@ -20,6 +20,17 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
     )
   }
 
+  func testAppShellBoundaryAllowsCommandRoutingDependency() {
+    let appShell = ModuleBoundaryDescriptor.initialModules.first { $0.id == .appShell }
+    let commands = ModuleDependencyID(rawValue: "IbudoCommands")
+
+    XCTAssertNotNil(commands)
+    XCTAssertEqual(
+      appShell?.allowedDependencies.map(\.rawValue),
+      ["IbudoCore", "IbudoCommands", "SwiftUI", "AppKit"]
+    )
+  }
+
   func testFutureSubsystemTargetsAreDocumentedButNotInitial() {
     XCTAssertEqual(
       ModuleBoundaryDescriptor.futureModules.map(\.id),

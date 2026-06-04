@@ -33,6 +33,13 @@ final class ActionRegistryTests: XCTestCase {
     XCTAssertEqual(registry.descriptor(for: "pane.split_vertical")?.id, "pane.split_right")
   }
 
+  func testActionDescriptorContextUsesKeymapContext() {
+    let descriptor = Self.descriptor(id: "test.run")
+    let context: KeymapContext = descriptor.context
+
+    XCTAssertEqual(context, .workspace)
+  }
+
   func testRejectsAliasThatCollidesWithRegisteredAction() {
     XCTAssertThrowsError(
       try ActionRegistry(

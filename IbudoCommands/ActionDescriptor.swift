@@ -11,20 +11,7 @@ public enum ActionCategory: String, CaseIterable, Sendable {
   case system = "System"
 }
 
-public enum ActionContext: String, CaseIterable, Sendable {
-  case workspace = "Workspace"
-  case workspaceTab = "WorkspaceTab"
-  case terminalPane = "TerminalPane"
-  case sshPane = "SshPane"
-  case filePreviewPane = "FilePreviewPane"
-  case changesPane = "ChangesPane"
-  case gitPanel = "GitPanel"
-  case fileTreePanel = "FileTreePanel"
-  case snippetsPanel = "SnippetsPanel"
-  case composer = "Composer"
-  case settings = "Settings"
-  case commandPalette = "CommandPalette"
-}
+public typealias ActionContext = KeymapContext
 
 public struct ActionPayloadSchema: Equatable, Sendable {
   public let fields: [String: ActionPayloadField]

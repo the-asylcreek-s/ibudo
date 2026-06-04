@@ -30,11 +30,13 @@
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
 		000000000000000000000092 /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* CoreContractTests.swift */; };
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
+		000000000000000000000162 /* KeymapContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000163 /* KeymapContractTests.swift */; };
 		0000000000000000000000A5 /* IdentityTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A0 /* IdentityTypes.swift */; };
 		0000000000000000000000A6 /* PaneContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A1 /* PaneContracts.swift */; };
 		0000000000000000000000A7 /* ActionContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A2 /* ActionContracts.swift */; };
 		0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A3 /* DiagnosticsContracts.swift */; };
 		0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */; };
+		000000000000000000000164 /* KeymapContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000165 /* KeymapContracts.swift */; };
 		0000000000000000000000B3 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000000D1 /* libIbudoAppShell.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D0 /* libIbudoAppShell.a */; };
 		0000000000000000000000D2 /* libIbudoAppShell.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D0 /* libIbudoAppShell.a */; };
@@ -90,6 +92,24 @@
 		00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015C /* BuiltInActionCatalogTests.swift */; };
 		00000000000000000000015F /* BuiltInActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015E /* BuiltInActions.swift */; };
 		000000000000000000000161 /* CommandBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000160 /* CommandBoundaryTests.swift */; };
+		000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000166 /* EffectiveShortcutMapTests.swift */; };
+		000000000000000000000169 /* ShortcutResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000168 /* ShortcutResolution.swift */; };
+		00000000000000000000016B /* ShortcutContextGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000016A /* ShortcutContextGraph.swift */; };
+		00000000000000000000016D /* ShortcutContextGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000016C /* ShortcutContextGraphTests.swift */; };
+		00000000000000000000016F /* ModifierHintStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000016E /* ModifierHintStateTests.swift */; };
+		000000000000000000000171 /* ModifierHintState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000170 /* ModifierHintState.swift */; };
+		000000000000000000000173 /* ShortcutRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000172 /* ShortcutRouter.swift */; };
+		000000000000000000000175 /* ShortcutRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000174 /* ShortcutRouterTests.swift */; };
+		000000000000000000000177 /* AppShellShortcutEventAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000176 /* AppShellShortcutEventAdapterTests.swift */; };
+		00000000000000000000018B /* AppShortcutMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000018C /* AppShortcutMonitorTests.swift */; };
+		000000000000000000000178 /* ShortcutEventAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000017A /* ShortcutEventAdapter.swift */; };
+		000000000000000000000179 /* AppShortcutMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000017B /* AppShortcutMonitor.swift */; };
+		000000000000000000000187 /* AppShellRouteContextProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000188 /* AppShellRouteContextProvider.swift */; };
+		00000000000000000000017C /* libIbudoCommands.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000148 /* libIbudoCommands.a */; };
+		000000000000000000000180 /* CommandRoutingLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000181 /* CommandRoutingLaunchBootstrapTests.swift */; };
+		000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */; };
+		000000000000000000000184 /* libIbudoCommands.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000148 /* libIbudoCommands.a */; };
+		000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -163,6 +183,20 @@
 			remoteGlobalIDString = 00000000000000000000014C;
 			remoteInfo = IbudoCommands;
 		};
+		00000000000000000000017D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000014C;
+			remoteInfo = IbudoCommands;
+		};
+		000000000000000000000185 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000014C;
+			remoteInfo = IbudoCommands;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -190,11 +224,13 @@
 		000000000000000000000084 /* AppChromeDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChromeDescriptorTests.swift; sourceTree = "<group>"; };
 		000000000000000000000090 /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CoreContractTests.swift; sourceTree = "<group>"; };
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
+		000000000000000000000163 /* KeymapContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/KeymapContractTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000A0 /* IdentityTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Identity/IdentityTypes.swift; sourceTree = "<group>"; };
 		0000000000000000000000A1 /* PaneContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneContext/PaneContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A2 /* ActionContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions/ActionContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A3 /* DiagnosticsContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/DiagnosticsContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleBoundaries/ModuleBoundaryDescriptors.swift; sourceTree = "<group>"; };
+		000000000000000000000165 /* KeymapContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keymaps/KeymapContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000AA /* libIbudoCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		0000000000000000000000D0 /* libIbudoAppShell.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoAppShell.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		0000000000000000000000E2 /* DatabasePathResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/DatabasePathResolverTests.swift; sourceTree = "<group>"; };
@@ -241,6 +277,22 @@
 		00000000000000000000015C /* BuiltInActionCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/BuiltInActionCatalogTests.swift; sourceTree = "<group>"; };
 		00000000000000000000015E /* BuiltInActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInActions.swift; sourceTree = "<group>"; };
 		000000000000000000000160 /* CommandBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/CommandBoundaryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000166 /* EffectiveShortcutMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/EffectiveShortcutMapTests.swift; sourceTree = "<group>"; };
+		000000000000000000000168 /* ShortcutResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutResolution.swift; sourceTree = "<group>"; };
+		00000000000000000000016A /* ShortcutContextGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutContextGraph.swift; sourceTree = "<group>"; };
+		00000000000000000000016C /* ShortcutContextGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ShortcutContextGraphTests.swift; sourceTree = "<group>"; };
+		00000000000000000000016E /* ModifierHintStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ModifierHintStateTests.swift; sourceTree = "<group>"; };
+		000000000000000000000170 /* ModifierHintState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModifierHintState.swift; sourceTree = "<group>"; };
+		000000000000000000000172 /* ShortcutRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutRouter.swift; sourceTree = "<group>"; };
+		000000000000000000000174 /* ShortcutRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ShortcutRouterTests.swift; sourceTree = "<group>"; };
+		000000000000000000000176 /* AppShellShortcutEventAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellShortcutEventAdapterTests.swift; sourceTree = "<group>"; };
+		00000000000000000000018C /* AppShortcutMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShortcutMonitorTests.swift; sourceTree = "<group>"; };
+		00000000000000000000017A /* ShortcutEventAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ShortcutEventAdapter.swift; sourceTree = "<group>"; };
+		00000000000000000000017B /* AppShortcutMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/AppShortcutMonitor.swift; sourceTree = "<group>"; };
+		000000000000000000000188 /* AppShellRouteContextProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/AppShellRouteContextProvider.swift; sourceTree = "<group>"; };
+		000000000000000000000181 /* CommandRoutingLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrapTests.swift; sourceTree = "<group>"; };
+		000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrap.swift; sourceTree = "<group>"; };
+		00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrapRouteTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -254,6 +306,7 @@
 				0000000000000000000000D1 /* libIbudoAppShell.a in Frameworks */,
 				0000000000000000000000D4 /* libIbudoCore.a in Frameworks */,
 				0000000000000000000000E4 /* libIbudoStorage.a in Frameworks */,
+				000000000000000000000184 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000104 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -287,6 +340,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0000000000000000000000D3 /* libIbudoCore.a in Frameworks */,
+				00000000000000000000017C /* libIbudoCommands.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -332,6 +386,7 @@
 				00000000000000000000000F,
 				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
 				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
+				000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */,
 			);
 			name = Ibudo;
 			sourceTree = SOURCE_ROOT;
@@ -346,6 +401,7 @@
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
+				000000000000000000000163 /* KeymapContractTests.swift */,
 				0000000000000000000000E2 /* DatabasePathResolverTests.swift */,
 				000000000000000000000102 /* MigrationRunnerTests.swift */,
 				000000000000000000000106 /* DatabaseBootstrapperTests.swift */,
@@ -363,7 +419,15 @@
 				000000000000000000000158 /* ActionDispatcherTests.swift */,
 				00000000000000000000015C /* BuiltInActionCatalogTests.swift */,
 				000000000000000000000160 /* CommandBoundaryTests.swift */,
-			);
+				000000000000000000000166 /* EffectiveShortcutMapTests.swift */,
+				00000000000000000000016C /* ShortcutContextGraphTests.swift */,
+				00000000000000000000016E /* ModifierHintStateTests.swift */,
+					000000000000000000000174 /* ShortcutRouterTests.swift */,
+					000000000000000000000176 /* AppShellShortcutEventAdapterTests.swift */,
+					00000000000000000000018C /* AppShortcutMonitorTests.swift */,
+					000000000000000000000181 /* CommandRoutingLaunchBootstrapTests.swift */,
+					00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */,
+				);
 			name = IbudoTests;
 			sourceTree = SOURCE_ROOT;
 			path = IbudoTests;
@@ -398,6 +462,7 @@
 				0000000000000000000000A2 /* ActionContracts.swift */,
 				0000000000000000000000A3 /* DiagnosticsContracts.swift */,
 				0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */,
+				000000000000000000000165 /* KeymapContracts.swift */,
 			);
 			name = IbudoCore;
 			sourceTree = SOURCE_ROOT;
@@ -416,6 +481,9 @@
 				00000000000000000000000E /* WindowAppearanceController.swift */,
 				000000000000000000000009 /* AppDelegate.swift */,
 				00000000000000000000000A /* AppLifecycleLogger.swift */,
+				00000000000000000000017B /* AppShortcutMonitor.swift */,
+				000000000000000000000188 /* AppShellRouteContextProvider.swift */,
+				00000000000000000000017A /* ShortcutEventAdapter.swift */,
 			);
 			name = IbudoAppShell;
 			sourceTree = SOURCE_ROOT;
@@ -456,6 +524,10 @@
 				000000000000000000000157 /* ActionRegistry.swift */,
 				00000000000000000000015A /* ActionDispatcher.swift */,
 				00000000000000000000015E /* BuiltInActions.swift */,
+				000000000000000000000170 /* ModifierHintState.swift */,
+				00000000000000000000016A /* ShortcutContextGraph.swift */,
+				000000000000000000000168 /* ShortcutResolution.swift */,
+				000000000000000000000172 /* ShortcutRouter.swift */,
 			);
 			name = IbudoCommands;
 			sourceTree = SOURCE_ROOT;
@@ -477,6 +549,7 @@
 			dependencies = (
 				0000000000000000000000DB,
 				0000000000000000000000F2,
+				000000000000000000000186,
 			);
 			name = Ibudo;
 			packageProductDependencies = (
@@ -538,6 +611,7 @@
 			);
 			dependencies = (
 				0000000000000000000000D9,
+				00000000000000000000017E,
 			);
 			name = IbudoAppShell;
 			productName = IbudoAppShell;
@@ -667,6 +741,7 @@
 				000000000000000000000026 /* IbudoApp.swift in Sources */,
 				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
 				000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */,
+				000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -681,6 +756,7 @@
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
+				000000000000000000000162 /* KeymapContractTests.swift in Sources */,
 				0000000000000000000000E3 /* DatabasePathResolverTests.swift in Sources */,
 				000000000000000000000103 /* MigrationRunnerTests.swift in Sources */,
 				000000000000000000000107 /* DatabaseBootstrapperTests.swift in Sources */,
@@ -698,7 +774,15 @@
 				000000000000000000000159 /* ActionDispatcherTests.swift in Sources */,
 				00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */,
 				000000000000000000000161 /* CommandBoundaryTests.swift in Sources */,
-			);
+				000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */,
+				00000000000000000000016D /* ShortcutContextGraphTests.swift in Sources */,
+				00000000000000000000016F /* ModifierHintStateTests.swift in Sources */,
+					000000000000000000000175 /* ShortcutRouterTests.swift in Sources */,
+					000000000000000000000177 /* AppShellShortcutEventAdapterTests.swift in Sources */,
+					00000000000000000000018B /* AppShortcutMonitorTests.swift in Sources */,
+					000000000000000000000180 /* CommandRoutingLaunchBootstrapTests.swift in Sources */,
+					000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */,
+				);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		0000000000000000000000AB = {
@@ -711,6 +795,7 @@
 				0000000000000000000000A7 /* ActionContracts.swift in Sources */,
 				0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */,
 				0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */,
+				000000000000000000000164 /* KeymapContracts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -729,6 +814,9 @@
 				000000000000000000000086 /* AppChromeStyle.swift in Sources */,
 				000000000000000000000087 /* AppShellView.swift in Sources */,
 				000000000000000000000088 /* AppShellRegions.swift in Sources */,
+				000000000000000000000178 /* ShortcutEventAdapter.swift in Sources */,
+				000000000000000000000179 /* AppShortcutMonitor.swift in Sources */,
+				000000000000000000000187 /* AppShellRouteContextProvider.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -769,6 +857,10 @@
 				000000000000000000000156 /* ActionRegistry.swift in Sources */,
 				00000000000000000000015B /* ActionDispatcher.swift in Sources */,
 				00000000000000000000015F /* BuiltInActions.swift in Sources */,
+				000000000000000000000171 /* ModifierHintState.swift in Sources */,
+				00000000000000000000016B /* ShortcutContextGraph.swift in Sources */,
+				000000000000000000000169 /* ShortcutResolution.swift in Sources */,
+				000000000000000000000173 /* ShortcutRouter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -824,6 +916,16 @@
 			isa = PBXTargetDependency;
 			target = 00000000000000000000014C;
 			targetProxy = 000000000000000000000151;
+		};
+		00000000000000000000017E = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000014C;
+			targetProxy = 00000000000000000000017D;
+		};
+		000000000000000000000186 = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000014C;
+			targetProxy = 000000000000000000000185;
 		};
 /* End PBXTargetDependency section */
 

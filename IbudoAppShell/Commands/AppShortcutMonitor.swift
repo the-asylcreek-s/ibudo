@@ -1,0 +1,81 @@
+import AppKit
+import IbudoCommands
+
+@MainActor
+public final class AppShortcutMonitor {
+  private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
+  private let eventFilter: (NSEvent) -> Bool
+  private var keyMonitor: LocalEventMonitor?
+
+  public var isInstalled: Bool {
+    keyMonitor != nil
+  }
+
+  public init(
+    route: @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
+    eventFilter: @escaping (NSEvent) -> Bool = { _ in true }
+  ) {
+    self.route = route
+    self.eventFilter = eventFilter
+  }
+
+  public func install() {
+    guard keyMonitor == nil else {
+      return
+    }
+
+    keyMonitor = LocalEventMonitor(matching: .keyDown) { [weak self] event in
+      self?.handle(event) ?? event
+    }
+  }
+
+  func handle(_ event: NSEvent) -> NSEvent? {
+    guard eventFilter(event) else {
+      return event
+    }
+
+    guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
+      return event
+    }
+
+    switch route(event, keyEvent) {
+    case .handled, .dispatch:
+      return nil
+    case .terminalPassthrough, .nativeInputPassthrough, .appKitPassthrough:
+      return event
+    }
+  }
+
+  public func uninstall() {
+    guard let keyMonitor else {
+      return
+    }
+
+    keyMonitor.invalidate()
+    self.keyMonitor = nil
+  }
+}
+
+private final class LocalEventMonitor {
+  private var token: Any?
+
+  init(
+    matching mask: NSEvent.EventTypeMask,
+    handler: @escaping (NSEvent) -> NSEvent?
+  ) {
+    token = NSEvent.addLocalMonitorForEvents(matching: mask, handler: handler)
+  }
+
+  deinit {
+    invalidate()
+  }
+
+  func invalidate() {
+    guard let token else {
+      return
+    }
+
+    NSEvent.removeMonitor(token)
+    self.token = nil
+  }
+}

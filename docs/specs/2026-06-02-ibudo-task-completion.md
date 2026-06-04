@@ -35,7 +35,7 @@ Status values:
 | `storage-restore.01` | SQLite Store And Migration Runner | Storage and Restore | Complete | `docs/specs/2026-06-02-ibudo-storage-restore-01-design.md`; `docs/plans/2026-06-02-ibudo-storage-restore-01.md`; `docs/specs/2026-06-02-ibudo-storage-restore-01-completion.md` |
 | `settings-keymaps.01` | Config And Keymap Loading | Settings and Keymaps | Complete | `docs/specs/2026-06-03-ibudo-settings-keymaps-01-design.md`; `docs/plans/2026-06-03-ibudo-settings-keymaps-01.md`; `docs/specs/2026-06-03-ibudo-settings-keymaps-01-completion.md` |
 | `command-system.01` | Stable Action Registry | Command System | Complete | `docs/specs/2026-06-03-ibudo-command-system-01-design.md`; `docs/plans/2026-06-03-ibudo-command-system-01.md`; `docs/specs/2026-06-03-ibudo-command-system-01-completion.md` |
-| `command-system.02` | Key Routing And Shortcut Resolution | Command System | Not started |  |
+| `command-system.02` | Key Routing And Shortcut Resolution | Command System | Complete | `docs/specs/2026-06-03-ibudo-command-system-02-design.md`; `docs/plans/2026-06-03-ibudo-command-system-02.md`; `docs/specs/2026-06-03-ibudo-command-system-02-completion.md` |
 | `command-system.03` | Command Palette Foundation | Command System | Not started |  |
 | `command-system.04` | Ibudo CLI And Control Contract | Command System | Not started |  |
 | `activity-diagnostics.01` | Activity Event Store | Activity and Diagnostics | Not started |  |

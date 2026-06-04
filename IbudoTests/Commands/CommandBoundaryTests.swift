@@ -30,6 +30,19 @@ final class CommandBoundaryTests: XCTestCase {
     }
   }
 
+  func testIbudoCommandsDoesNotImportIbudoStorage() throws {
+    let root = repositoryRoot().appendingPathComponent("IbudoCommands")
+    let files = try swiftFiles(in: root)
+
+    XCTAssertFalse(files.isEmpty)
+    for file in files {
+      let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+      XCTAssertFalse(
+        forbiddenImport(in: source, modules: ["IbudoStorage"]),
+        "\(file) must not import IbudoStorage")
+    }
+  }
+
   func testForbiddenImportScannerMatchesTypedImportsAndIgnoresCommentsAndStrings() {
     let source = """
       // import SwiftUI
