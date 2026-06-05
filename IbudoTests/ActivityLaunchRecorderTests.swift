@@ -1,10 +1,10 @@
 import Foundation
-import XCTest
-
-@testable import Ibudo
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import XCTest
+
+@testable import Ibudo
 @testable import IbudoStorage
 
 final class ActivityLaunchRecorderTests: XCTestCase {
@@ -313,6 +313,24 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.cwd, "/tmp/fallback/pane")
   }
 
+  func testActionContextWithoutFocusedPaneUsesWorkspaceTabScope() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "workspace-tab", index: 1, title: "Workspace")
+    )
+
+    let draft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "terminal.clear",
+      reason: "Workspace tab action blocked",
+      diagnosticCode: "focus_required",
+      context: context
+    )
+
+    XCTAssertEqual(draft.context.workspaceTabID, "workspace-tab")
+    XCTAssertNil(draft.context.paneID)
+    XCTAssertEqual(draft.context.scopeType, .tab)
+    XCTAssertEqual(draft.context.scopeID, "workspace-tab")
+  }
+
   func testRecordStartupAppendsConfigurationDiagnostics() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(database: database)
@@ -351,7 +369,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
       configuration: configuration,
       storage: storage,
       store: store,
-      configurationTraceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "config-span")
+      configurationTraceContext: RuntimeTraceContext(
+        traceID: "startup-trace", spanID: "config-span")
     )
 
     let records = try store.recent(limit: 10)

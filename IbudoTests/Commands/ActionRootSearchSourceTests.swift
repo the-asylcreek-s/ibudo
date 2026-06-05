@@ -91,6 +91,17 @@ final class ActionRootSearchSourceTests: XCTestCase {
     XCTAssertEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
   }
 
+  func testWorkspaceTabCreateIsTheOnlyWorkspaceTabActionWithoutPayload() throws {
+    let registry = try ActionRegistry.builtIns()
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let workspaceTabRows = source.rows(context: .empty).filter {
+      $0.actionID?.rawValue.hasPrefix("workspace_tab.") == true
+    }
+
+    XCTAssertEqual(workspaceTabRows.map(\.id), ["action:workspace_tab.create"])
+  }
+
   private func descriptor(
     id: ActionID,
     title: String,

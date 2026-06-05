@@ -5,11 +5,35 @@ import SwiftUI
 struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerState = ComposerEmptyState.noTerminalTarget
+  private let workspaceTabModel: WorkspaceTabStripModel
+  private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+  private let currentActionContext: () -> ActionContextSnapshot
   @State private var inspectorPresented = true
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
+    self.workspaceTabModel = .placeholder
+    self.dispatchWorkspaceTabAction = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab action dispatch is not available.",
+          diagnosticCode: "workspace_tab_dispatch_unavailable"
+        ))
+    }
+    self.currentActionContext = { ActionContextSnapshot() }
+    self.commandPaletteController = commandPaletteController
+  }
+
+  init(
+    workspaceTabModel: WorkspaceTabStripModel,
+    dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult,
+    currentActionContext: @escaping () -> ActionContextSnapshot,
+    commandPaletteController: CommandPaletteController? = nil
+  ) {
+    self.workspaceTabModel = workspaceTabModel
+    self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
+    self.currentActionContext = currentActionContext
     self.commandPaletteController = commandPaletteController
   }
 
@@ -32,7 +56,7 @@ struct AppShellView: View {
         ResizeHandle(axis: .vertical)
           .frame(width: AppChromeStyle.resizeHandleWidth)
 
-        ContextHeaderView()
+        ContextHeaderView(activeTabTitle: workspaceTabModel.selectedTabTitle)
       }
       .frame(height: AppChromeStyle.contextHeaderHeight)
 
@@ -44,7 +68,9 @@ struct AppShellView: View {
           .frame(width: AppChromeStyle.resizeHandleWidth)
 
         CenterShellView(
-          composerState: composerState
+          composerState: composerState,
+          workspaceTabModel: workspaceTabModel,
+          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
         )
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -64,12 +90,7 @@ struct AppShellView: View {
         )
     }
     .task {
-      AppShellRouteContextProvider.currentActionContext = {
-        ActionContextSnapshot(
-          workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-          activePanelMode: activeSidebarMode.id
-        )
-      }
+      AppShellRouteContextProvider.currentActionContext = currentActionContext
     }
   }
 
@@ -88,11 +109,16 @@ struct AppShellView: View {
 
 struct CenterShellView: View {
   let composerState: ComposerEmptyState
+  let workspaceTabModel: WorkspaceTabStripModel
+  let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     ZStack(alignment: .bottom) {
       VStack(spacing: 0) {
-        WorkspaceTabStripView()
+        WorkspaceTabStripView(
+          model: workspaceTabModel,
+          dispatchAction: dispatchWorkspaceTabAction
+        )
           .frame(height: AppChromeStyle.tabStripHeight)
 
         PaneCanvasView()

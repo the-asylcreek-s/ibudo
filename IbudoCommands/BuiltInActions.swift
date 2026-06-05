@@ -3,19 +3,75 @@ import IbudoCore
 
 extension ActionRegistry {
   public static func builtIns() throws -> ActionRegistry {
-    try builtIns(shellActions: .unavailable)
+    try builtIns(shellActions: .unavailable, workspaceTabActions: .unavailable)
   }
 
-  public static func builtIns(shellActions: ShellActionHandlers) throws -> ActionRegistry {
-    try ActionRegistry(descriptors: BuiltInActions.descriptors(shellActions: shellActions))
+  public static func builtIns(
+    shellActions: ShellActionHandlers,
+    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable
+  ) throws -> ActionRegistry {
+    try ActionRegistry(
+      descriptors: BuiltInActions.descriptors(
+        shellActions: shellActions,
+        workspaceTabActions: workspaceTabActions
+      ))
+  }
+
+  public static func builtIns(
+    workspaceTabActions: WorkspaceTabActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(shellActions: .unavailable, workspaceTabActions: workspaceTabActions)
+  }
+}
+
+public struct WorkspaceTabActionHandlers: Sendable {
+  public let create: ActionHandler
+  public let select: ActionHandler
+  public let rename: ActionHandler
+  public let close: ActionHandler
+
+  public init(
+    create: @escaping ActionHandler,
+    select: @escaping ActionHandler,
+    rename: @escaping ActionHandler,
+    close: @escaping ActionHandler
+  ) {
+    self.create = create
+    self.select = select
+    self.rename = rename
+    self.close = close
+  }
+
+  public static let unavailable = WorkspaceTabActionHandlers(
+    create: unavailableHandler,
+    select: unavailableHandler,
+    rename: unavailableHandler,
+    close: unavailableHandler
+  )
+
+  private static let unavailableHandler: ActionHandler = { _, _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace tab runtime is not available yet.",
+        diagnosticCode: "missing_workspace_tab_runtime"
+      ))
   }
 }
 
 public enum BuiltInActions {
-  public static let descriptors: [ActionDescriptor] = descriptors(shellActions: .unavailable)
+  public static let descriptors: [ActionDescriptor] = descriptors(
+    shellActions: .unavailable,
+    workspaceTabActions: .unavailable
+  )
 
-  public static func descriptors(shellActions: ShellActionHandlers) -> [ActionDescriptor] {
-    var descriptors = defaultDescriptors(shellActions: shellActions)
+  public static func descriptors(
+    shellActions: ShellActionHandlers,
+    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable
+  ) -> [ActionDescriptor] {
+    var descriptors = defaultDescriptors(
+      shellActions: shellActions,
+      workspaceTabActions: workspaceTabActions
+    )
     descriptors.append(
       descriptor(
         id: "diagnostics.copy_action_context",
@@ -29,11 +85,17 @@ public enum BuiltInActions {
     return descriptors
   }
 
-  private static func defaultDescriptors(shellActions: ShellActionHandlers) -> [ActionDescriptor] {
+  private static func defaultDescriptors(
+    shellActions: ShellActionHandlers,
+    workspaceTabActions: WorkspaceTabActionHandlers
+  ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
       handler: { _, context in shellActions.openCommandPalette(context) }
-    ) + paneAndTerminalDescriptors() + gitDescriptors()
+    )
+      + workspaceTabDescriptors(actions: workspaceTabActions)
+      + paneAndTerminalDescriptors()
+      + gitDescriptors()
   }
 
   private static func commandPaletteDescriptors(
@@ -106,6 +168,58 @@ public enum BuiltInActions {
       )
     ]
   }
+
+  private static func workspaceTabDescriptors(
+    actions: WorkspaceTabActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace_tab.create",
+        title: "New Workspace Tab",
+        category: .workspaceTab,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: { _ in .available },
+        handler: actions.create
+      ),
+      descriptor(
+        id: "workspace_tab.select",
+        title: "Select Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabIDPayloadSchema,
+        availability: { _ in .available },
+        handler: actions.select
+      ),
+      descriptor(
+        id: "workspace_tab.rename",
+        title: "Rename Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "title": ActionPayloadField(.string),
+          "workspace_tab_id": ActionPayloadField(.string),
+        ]),
+        sideEffects: [.mutatesSession],
+        availability: { _ in .available },
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "workspace_tab.close",
+        title: "Close Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: { _ in .available },
+        handler: actions.close
+      ),
+    ]
+  }
+
+  private static let workspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+  ])
 
   private static let terminalClearAvailability: ActionAvailabilityEvaluator = { context in
     guard context.focusedPane?.kind.isTerminalLike == true else {

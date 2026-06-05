@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 
@@ -10,6 +11,31 @@ import XCTest
 
 @MainActor
 final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
+  override func setUp() {
+    super.setUp()
+    MainActor.assumeIsolated {
+      AppShellRouteContextProvider.currentActionContext = {
+        Self.defaultRouteActionContext
+      }
+      AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    }
+  }
+
+  override func tearDown() {
+    MainActor.assumeIsolated {
+      AppShellRouteContextProvider.currentActionContext = {
+        Self.defaultRouteActionContext
+      }
+      AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+    }
+    super.tearDown()
+  }
+
+  private static let defaultRouteActionContext = ActionContextSnapshot(
+    workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+    activePanelMode: .files
+  )
+
   func testInstallNoOpsForNilRuntime() {
     let store = CommandRoutingMonitorStore()
     var factoryCallCount = 0
@@ -317,6 +343,25 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       ),
       .dispatch(ActionRequest(id: "git.commit"), ActionContextSnapshot())
     )
+  }
+
+  func testInstalledRouteContextUsesWorkspaceTabRuntime() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    AppShellRouteContextProvider.currentActionContext = {
+      store.actionContext(focusedWindowID: "window-1")
+    }
+    defer {
+      AppShellRouteContextProvider.currentActionContext = {
+        ActionContextSnapshot()
+      }
+    }
+
+    let context = AppShellRouteContextProvider.currentActionContext()
+
+    XCTAssertEqual(context.focusedWindowID, "window-1")
+    XCTAssertEqual(context.workspaceTab?.id, "tab-2")
+    XCTAssertEqual(context.workspaceTab?.index, 2)
   }
 
   private func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {

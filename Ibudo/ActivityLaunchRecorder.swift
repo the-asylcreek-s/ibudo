@@ -1,9 +1,9 @@
 import Foundation
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-import IbudoAppShell
-import IbudoStorage
 import IbudoDiagnostics
+import IbudoStorage
 
 enum ActivityLaunchRecorder {
   static func draft(
@@ -286,6 +286,12 @@ enum ActivityLaunchRecorder {
   private static func eventContext(for context: ActionContextSnapshot) -> ActivityEventContext {
     let focusedPane = context.focusedPane
 
+    let scopeType =
+      focusedPane != nil
+      ? ActivityEventScopeType.pane
+      : (context.workspaceTab != nil ? .tab : .app)
+    let scopeID = focusedPane?.id.rawValue ?? context.workspaceTab?.id.rawValue
+
     return ActivityEventContext(
       workspaceID: nil,
       workspaceTabID: context.workspaceTab?.id,
@@ -296,8 +302,8 @@ enum ActivityLaunchRecorder {
       cwd: focusedPane?.localCWD ?? context.lastTerminalLikePane?.localCWD,
       repoPath: context.repo?.root,
       remoteContext: focusedPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD,
-      scopeType: focusedPane == nil ? .app : .pane,
-      scopeID: focusedPane?.id.rawValue
+      scopeType: scopeType,
+      scopeID: scopeID
     )
   }
 }

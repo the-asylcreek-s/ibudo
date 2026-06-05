@@ -1,3 +1,5 @@
+import IbudoCommands
+import IbudoCore
 import SwiftUI
 
 struct WorkspaceSidebarView: View {
@@ -51,6 +53,8 @@ struct TitlebarSidebarRegion: View {
 }
 
 struct TitlebarPathPill: View {
+  let activeTabTitle: String
+
   var body: some View {
     HStack(spacing: 8) {
       Image(systemName: "folder.fill")
@@ -63,10 +67,11 @@ struct TitlebarPathPill: View {
 
       Text("tab")
         .foregroundStyle(AppChromeStyle.secondaryText)
+        .accessibilityHidden(true)
 
       BreadcrumbDivider()
 
-      Text("no pane context")
+      Text(activeTabTitle)
         .foregroundStyle(AppChromeStyle.tertiaryText)
     }
     .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
@@ -116,9 +121,11 @@ struct RegionLabel: View {
 }
 
 struct ContextHeaderView: View {
+  let activeTabTitle: String
+
   var body: some View {
     HStack(spacing: 12) {
-      TitlebarPathPill()
+      TitlebarPathPill(activeTabTitle: activeTabTitle)
 
       Spacer(minLength: 0)
 
@@ -133,8 +140,48 @@ struct ContextHeaderView: View {
 }
 
 struct WorkspaceTabStripView: View {
+  let model: WorkspaceTabStripModel
+  let dispatchAction: (ActionRequest) -> ActionDispatchResult
+
   var body: some View {
-    EmptyView()
+    HStack(spacing: 0) {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(model.tabs) { tab in
+            Button {
+              _ = model.selectTab(tab.id, dispatch: dispatchAction)
+            } label: {
+              Text(tab.title)
+                .font(AppChromeStyle.labelFont(size: 12))
+                .foregroundStyle(tab.isSelected ? IbudoTheme.foreground : AppChromeStyle.secondaryText)
+                .padding(.horizontal, 12)
+                .frame(height: AppChromeStyle.controlHeight)
+                .background(tab.isSelected ? AppChromeStyle.selectedFill : Color.clear)
+                .overlay(
+                  RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+                    .stroke(tab.isSelected ? AppChromeStyle.selectedStroke : Color.clear, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.horizontal, AppChromeStyle.innerPadding)
+      }
+
+      Button {
+        _ = model.createTab(dispatch: dispatchAction)
+      } label: {
+        Image(systemName: "plus.circle")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(IbudoTheme.accent)
+          .frame(width: 28, height: AppChromeStyle.controlHeight)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .padding(.trailing, 8)
+    }
+    .frame(height: AppChromeStyle.tabStripHeight)
+    .padding(.vertical, 4)
   }
 }
 

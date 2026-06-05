@@ -1,0 +1,180 @@
+import Foundation
+import IbudoCore
+
+public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
+  public var id: WorkspaceTabID
+  public var displayIndex: Int
+  public var userTitleOverride: String?
+  public var fallbackTitle: String
+  public var layoutState: WorkspaceTabLayoutState
+  public var paneContents: [PaneContentRecord]
+  public var composerState: ComposerTabState
+  public var sidebarState: RightSidebarTabState
+  public var focusState: WorkspaceTabFocusState
+  public var createdAt: Date
+  public var updatedAt: Date
+
+  public var effectiveTitle: String {
+    userTitleOverride ?? fallbackTitle
+  }
+
+  public init(
+    id: WorkspaceTabID,
+    displayIndex: Int,
+    userTitleOverride: String? = nil,
+    fallbackTitle: String,
+    layoutState: WorkspaceTabLayoutState,
+    paneContents: [PaneContentRecord],
+    composerState: ComposerTabState = ComposerTabState(),
+    sidebarState: RightSidebarTabState = RightSidebarTabState(),
+    focusState: WorkspaceTabFocusState,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.displayIndex = displayIndex
+    self.userTitleOverride = userTitleOverride
+    self.fallbackTitle = fallbackTitle
+    self.layoutState = layoutState
+    self.paneContents = paneContents
+    self.composerState = composerState
+    self.sidebarState = sidebarState
+    self.focusState = focusState
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+}
+
+public struct WorkspaceTabLayoutState: Equatable, Sendable {
+  public var rootSlotID: PaneSlotID
+
+  public init(rootSlotID: PaneSlotID) {
+    self.rootSlotID = rootSlotID
+  }
+
+  public static func pending(slotID: PaneSlotID) -> WorkspaceTabLayoutState {
+    WorkspaceTabLayoutState(rootSlotID: slotID)
+  }
+}
+
+public struct PaneContentRecord: Equatable, Sendable, Identifiable {
+  public var id: PaneContentID
+  public var displayIndex: Int
+  public var kind: PaneKind
+  public var titleOverride: String?
+  public var fallbackTitle: String
+
+  public var effectiveTitle: String {
+    titleOverride ?? fallbackTitle
+  }
+
+  public init(
+    id: PaneContentID,
+    displayIndex: Int,
+    kind: PaneKind,
+    titleOverride: String? = nil,
+    fallbackTitle: String
+  ) {
+    self.id = id
+    self.displayIndex = displayIndex
+    self.kind = kind
+    self.titleOverride = titleOverride
+    self.fallbackTitle = fallbackTitle
+  }
+}
+
+public struct ComposerTabState: Equatable, Sendable {
+  public var draft: String
+  public var isExpanded: Bool
+
+  public init(draft: String = "", isExpanded: Bool = false) {
+    self.draft = draft
+    self.isExpanded = isExpanded
+  }
+}
+
+public struct RightSidebarTabState: Equatable, Sendable {
+  public var activeMode: PanelModeID
+  public var isVisible: Bool
+  public var modeWidths: [PanelModeID: Double]
+
+  public init(
+    activeMode: PanelModeID = .files,
+    isVisible: Bool = true,
+    modeWidths: [PanelModeID: Double] = [:]
+  ) {
+    self.activeMode = activeMode
+    self.isVisible = isVisible
+    self.modeWidths = modeWidths
+  }
+}
+
+public struct WorkspaceTabFocusState: Equatable, Sendable {
+  public var focusedPaneContentID: PaneContentID?
+  public var lastFocusedTerminalLikePaneContentID: PaneContentID?
+  public var focusHistory: [PaneContentID]
+
+  public init(
+    focusedPaneContentID: PaneContentID? = nil,
+    lastFocusedTerminalLikePaneContentID: PaneContentID? = nil,
+    focusHistory: [PaneContentID] = []
+  ) {
+    self.focusedPaneContentID = focusedPaneContentID
+    self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
+    self.focusHistory = focusHistory
+  }
+}
+
+public enum WorkspaceTabCreateResult: Equatable, Sendable {
+  case created(WorkspaceTabID)
+}
+
+public enum WorkspaceTabSelectResult: Equatable, Sendable {
+  case selected(WorkspaceTabID)
+  case notFound(WorkspaceTabID)
+}
+
+public enum WorkspaceTabRenameResult: Equatable, Sendable {
+  case renamed(WorkspaceTabID)
+  case invalidTitle
+  case notFound(WorkspaceTabID)
+}
+
+public enum WorkspaceTabCloseResult: Equatable, Sendable {
+  case closed(selectedTabID: WorkspaceTabID)
+  case lastTabRejected
+  case notFound(WorkspaceTabID)
+}
+
+public struct WorkspaceTabIDGenerator: Sendable {
+  private var nextIndex: Int
+  private let makeID: @Sendable (Int) -> WorkspaceTabID
+
+  public init(makeID: @escaping @Sendable (Int) -> WorkspaceTabID) {
+    self.nextIndex = 1
+    self.makeID = makeID
+  }
+
+  private init(nextIndex: Int, makeID: @escaping @Sendable (Int) -> WorkspaceTabID) {
+    self.nextIndex = nextIndex
+    self.makeID = makeID
+  }
+
+  public static func deterministic(prefix: String) -> WorkspaceTabIDGenerator {
+    WorkspaceTabIDGenerator { index in
+      WorkspaceTabID("\(prefix)-\(index)")
+    }
+  }
+
+  public static func uuid() -> WorkspaceTabIDGenerator {
+    WorkspaceTabIDGenerator { _ in
+      WorkspaceTabID(UUID().uuidString)
+    }
+  }
+
+  public mutating func nextID() -> WorkspaceTabID {
+    let id = makeID(nextIndex)
+    nextIndex += 1
+    return id
+  }
+}

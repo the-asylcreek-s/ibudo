@@ -1,8 +1,8 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoStorage
-import Foundation
 import XCTest
 
 @testable import Ibudo
@@ -35,6 +35,69 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
     XCTAssertNotNil(runtime.commandPaletteController)
     XCTAssertNotNil(runtime.commandUsageStore)
+  }
+
+  func testRuntimeRetainsWorkspaceTabStoreAndDispatchesWorkspaceTabActions() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.workspaceTabStore.actionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1", "tab-2"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
+  }
+
+  func testRuntimeKeepsWorkspaceTabLifecycleRecorderStronglyForTabMutations() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    _ = runtime.workspaceTabStore.createTab()
+
+    let record = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "workspace_tab.lifecycle.create"
+    )
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-2")
+  }
+
+  func testRuntimeRouteContextReflectsSelectedWorkspaceTab() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedWindowID, "window-1")
+    XCTAssertEqual(context.workspaceTab?.id, "tab-2")
+    XCTAssertEqual(context.workspaceTab?.index, 2)
   }
 
   func testOpenCommandPaletteActionOpensController() throws {
@@ -152,6 +215,64 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     XCTAssertEqual(events[0].draft.diagnosticCode, "missing_action_context_copy")
   }
 
+  func testFailedWorkspaceTabDispatchActivityIncludesWorkspaceTabContext() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      ActionRequest(
+        id: "workspace_tab.close",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      runtime: runtime.commandRoutingRuntime,
+      source: "test",
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: Self.testTraceRecorder(),
+        appendActivity: { result, request, context, traceContext in
+          ActivityLaunchRecorder.record(
+            result,
+            request: request,
+            context: context,
+            store: runtime.activityEventStore,
+            traceContext: traceContext
+          )
+        }
+      )
+    )
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    guard
+      let event = events.first(where: { draft in
+        draft.draft.eventType == "command.dispatch.unavailable"
+          && draft.draft.diagnosticCode == "last_workspace_tab"
+      })?.draft
+    else {
+      return XCTFail("Expected unavailable workspace tab close event to be recorded")
+    }
+
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last workspace tab.",
+          diagnosticCode: "last_workspace_tab"
+        )
+      )
+    )
+    XCTAssertEqual(event.context.workspaceTabID, "tab-1")
+    XCTAssertEqual(event.context.scopeType, .tab)
+    XCTAssertEqual(event.context.scopeID, "tab-1")
+    XCTAssertNotNil(event.traceID)
+    XCTAssertNotNil(event.spanID)
+  }
+
   func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
@@ -225,6 +346,7 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy")
     runtime.commandPaletteController.runSelected()
 
     try await Task.sleep(nanoseconds: 50_000_000)
@@ -401,7 +523,10 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     runtime.commandPaletteController.runSelected()
 
     let events = try runtime.activityEventStore.recent(limit: 10)
-    guard let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?.draft else {
+    guard
+      let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?
+        .draft
+    else {
       return XCTFail("Expected unavailable command dispatch activity event to be recorded")
     }
 

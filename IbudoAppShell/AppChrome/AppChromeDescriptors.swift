@@ -1,5 +1,6 @@
 import CoreGraphics
 import IbudoCore
+import IbudoCommands
 
 enum ShellRegionID: String, CaseIterable, Equatable {
   case workspaceSidebar
@@ -121,4 +122,60 @@ struct ComposerEmptyState: Equatable {
     detail: "Focus a terminal or SSH pane to enable send.",
     canSend: false
   )
+}
+
+public struct WorkspaceTabStripItem: Equatable, Identifiable, Sendable {
+  public let id: WorkspaceTabID
+  public let index: Int
+  public let title: String
+  public let isSelected: Bool
+
+  public init(id: WorkspaceTabID, index: Int, title: String, isSelected: Bool) {
+    self.id = id
+    self.index = index
+    self.title = title
+    self.isSelected = isSelected
+  }
+}
+
+public struct WorkspaceTabStripModel: Equatable, Sendable {
+  public let tabs: [WorkspaceTabStripItem]
+  public let selectedTabID: WorkspaceTabID
+
+  public var selectedTabTitle: String {
+    tabs.first(where: { $0.id == selectedTabID })?.title ?? "Tab"
+  }
+
+  public init(tabs: [WorkspaceTabStripItem], selectedTabID: WorkspaceTabID) {
+    self.tabs = tabs
+    self.selectedTabID = selectedTabID
+  }
+
+  public static let placeholder = WorkspaceTabStripModel(
+    tabs: [
+      WorkspaceTabStripItem(
+        id: WorkspaceTabID("workspace-tab-0"),
+        index: 1,
+        title: "Tab 1",
+        isSelected: true
+      )
+    ],
+    selectedTabID: WorkspaceTabID("workspace-tab-0")
+  )
+
+  public func createTab(dispatch: (ActionRequest) -> ActionDispatchResult) -> ActionDispatchResult {
+    dispatch(ActionRequest(id: "workspace_tab.create"))
+  }
+
+  public func selectTab(
+    _ id: WorkspaceTabID,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string(id.rawValue)]
+      )
+    )
+  }
 }

@@ -31,6 +31,8 @@
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
 		000000000000000000000092 /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* CoreContractTests.swift */; };
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
+		0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */; };
+		0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */; };
 		0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C2 /* ActivityEventContractTests.swift */; };
 		0000000000000000000001C6 /* ActivityEventMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C5 /* ActivityEventMigrationTests.swift */; };
 		0000000000000000000001F1 /* ActivityEventRedactor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F0 /* ActivityEventRedactor.swift */; };
@@ -126,6 +128,7 @@
 		00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000194 /* CommandPaletteControllerTests.swift */; };
 		00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000195 /* CommandPaletteOverlayTests.swift */; };
 		00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */; };
+		0000000000000000000002FF /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */; };
 		0000000000000000000002C1 /* RuntimeLaunchBootstrapTraceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */; };
 		000000000000000000000265 /* DiagnosticLifecycleRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000264 /* DiagnosticLifecycleRecorder.swift */; };
 		000000000000000000000200 /* RuntimeTraceContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001FF /* RuntimeTraceContractTests.swift */; };
@@ -165,6 +168,15 @@
 		000000000000000000000212 /* libIbudoDiagnostics.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000206 /* libIbudoDiagnostics.a */; };
 		000000000000000000000213 /* libIbudoDiagnostics.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000206 /* libIbudoDiagnostics.a */; };
 		000000000000000000000229 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D2 /* WorkspaceTabModels.swift */; };
+		0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D3 /* WorkspaceTabStore.swift */; };
+		0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E9 /* WorkspaceTabTracing.swift */; };
+		0000000000000000000002D7 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
+		0000000000000000000002F0 /* WorkspaceTabActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F1 /* WorkspaceTabActionTests.swift */; };
+		0000000000000000000002F2 /* WorkspaceTabActionContextProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */; };
+		0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
+		0000000000000000000002FA /* AppShellWorkspaceTabIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -273,6 +285,27 @@
 			remoteGlobalIDString = 0000000000000000000000AD;
 			remoteInfo = IbudoCore;
 		};
+		0000000000000000000002D9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000AD;
+			remoteInfo = IbudoCore;
+		};
+		0000000000000000000002DB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000002DF;
+			remoteInfo = IbudoPaneRuntime;
+		};
+		0000000000000000000002F5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000002DF;
+			remoteInfo = IbudoPaneRuntime;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -301,6 +334,8 @@
 		000000000000000000000084 /* AppChromeDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChromeDescriptorTests.swift; sourceTree = "<group>"; };
 		000000000000000000000090 /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CoreContractTests.swift; sourceTree = "<group>"; };
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
+		0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabStoreTests.swift; sourceTree = "<group>"; };
+		0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabActionContextTests.swift; sourceTree = "<group>"; };
 		000000000000000000000163 /* KeymapContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/KeymapContractTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001C2 /* ActivityEventContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ActivityEventContractTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001C5 /* ActivityEventMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/ActivityEventMigrationTests.swift; sourceTree = "<group>"; };
@@ -335,6 +370,12 @@
 		0000000000000000000000EC /* DatabasePathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabasePathResolver.swift; sourceTree = "<group>"; };
 		0000000000000000000000ED /* libIbudoStorage.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoStorage.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000206 /* libIbudoDiagnostics.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoDiagnostics.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000000000000000002D2 /* WorkspaceTabModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabModels.swift; sourceTree = "<group>"; };
+		0000000000000000000002D3 /* WorkspaceTabStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabStore.swift; sourceTree = "<group>"; };
+		0000000000000000000002E9 /* WorkspaceTabTracing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabTracing.swift; sourceTree = "<group>"; };
+		0000000000000000000002D6 /* libIbudoPaneRuntime.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoPaneRuntime.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabActionContextProjection.swift; sourceTree = "<group>"; };
+		0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellWorkspaceTabIntegrationTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000FA /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
 		0000000000000000000000FB /* DatabaseMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseMigration.swift; sourceTree = "<group>"; };
 		0000000000000000000000FC /* MigrationRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationRunner.swift; sourceTree = "<group>"; };
@@ -374,6 +415,7 @@
 		000000000000000000000158 /* ActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ActionDispatcherTests.swift; sourceTree = "<group>"; };
 		00000000000000000000015A /* ActionDispatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionDispatcher.swift; sourceTree = "<group>"; };
 		00000000000000000000015C /* BuiltInActionCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/BuiltInActionCatalogTests.swift; sourceTree = "<group>"; };
+		0000000000000000000002F1 /* WorkspaceTabActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/WorkspaceTabActionTests.swift; sourceTree = "<group>"; };
 		00000000000000000000015E /* BuiltInActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInActions.swift; sourceTree = "<group>"; };
 		000000000000000000000160 /* CommandBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/CommandBoundaryTests.swift; sourceTree = "<group>"; };
 		000000000000000000000166 /* EffectiveShortcutMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/EffectiveShortcutMapTests.swift; sourceTree = "<group>"; };
@@ -399,6 +441,7 @@
 		000000000000000000000194 /* CommandPaletteControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteControllerTests.swift; sourceTree = "<group>"; };
 		000000000000000000000195 /* CommandPaletteOverlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteOverlayTests.swift; sourceTree = "<group>"; };
 		000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapTests.swift; sourceTree = "<group>"; };
+		0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapTraceTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001FF /* RuntimeTraceContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/RuntimeTraceContractTests.swift; sourceTree = "<group>"; };
 		000000000000000000000218 /* RuntimeTraceRedactorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/RuntimeTraceRedactorTests.swift; sourceTree = "<group>"; };
@@ -437,6 +480,7 @@
 				0000000000000000000000E4 /* libIbudoStorage.a in Frameworks */,
 				000000000000000000000184 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000212 /* libIbudoDiagnostics.a in Frameworks */,
+				0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */,
 				000000000000000000000104 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -453,6 +497,7 @@
 				0000000000000000000000E5 /* libIbudoStorage.a in Frameworks */,
 				000000000000000000000144 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000213 /* libIbudoDiagnostics.a in Frameworks */,
+				0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */,
 				000000000000000000000105 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -503,6 +548,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0000000000000000000002DD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			displayName = Frameworks;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000002D7 /* libIbudoCore.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -511,6 +565,7 @@
 			children = (
 				000000000000000000000005,
 				0000000000000000000000C0,
+				0000000000000000000002E3,
 				000000000000000000000207,
 				0000000000000000000000E1,
 				0000000000000000000000F0,
@@ -531,6 +586,7 @@
 				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
 				000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */,
 				00000000000000000000019E /* RuntimeLaunchBootstrap.swift */,
+				0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */,
 			);
 			name = Ibudo;
 			sourceTree = SOURCE_ROOT;
@@ -543,9 +599,12 @@
 				000000000000000000000012,
 				000000000000000000000013,
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
+				0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
 				0000000000000000000001C2 /* ActivityEventContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
+				0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */,
+				0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */,
 				000000000000000000000232 /* SensitiveDataRedactionTests.swift */,
 				000000000000000000000163 /* KeymapContractTests.swift */,
 				0000000000000000000000E2 /* DatabasePathResolverTests.swift */,
@@ -568,6 +627,7 @@
 				000000000000000000000140 /* ActionRegistryTests.swift */,
 				000000000000000000000158 /* ActionDispatcherTests.swift */,
 				00000000000000000000015C /* BuiltInActionCatalogTests.swift */,
+				0000000000000000000002F1 /* WorkspaceTabActionTests.swift */,
 				000000000000000000000160 /* CommandBoundaryTests.swift */,
 				000000000000000000000166 /* EffectiveShortcutMapTests.swift */,
 				00000000000000000000016C /* ShortcutContextGraphTests.swift */,
@@ -582,10 +642,11 @@
 					000000000000000000000192 /* ActionRootSearchSourceTests.swift */,
 					000000000000000000000193 /* BuiltInShellActionsTests.swift */,
 					000000000000000000000194 /* CommandPaletteControllerTests.swift */,
-				000000000000000000000195 /* CommandPaletteOverlayTests.swift */,
-				000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */,
-				0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */,
-				000000000000000000000267 /* DiagnosticLifecycleRecorderTests.swift */,
+					000000000000000000000195 /* CommandPaletteOverlayTests.swift */,
+					000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */,
+					0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */,
+					0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */,
+					000000000000000000000267 /* DiagnosticLifecycleRecorderTests.swift */,
 				0000000000000000000001FF /* RuntimeTraceContractTests.swift */,
 				000000000000000000000218 /* RuntimeTraceRedactorTests.swift */,
 				000000000000000000000219 /* RuntimeTraceNDJSONEncoderTests.swift */,
@@ -618,6 +679,7 @@
 				0000000000000000000000AA /* libIbudoCore.a */,
 				0000000000000000000000D0 /* libIbudoAppShell.a */,
 				000000000000000000000206 /* libIbudoDiagnostics.a */,
+				0000000000000000000002D6 /* libIbudoPaneRuntime.a */,
 				0000000000000000000000ED /* libIbudoStorage.a */,
 				000000000000000000000148 /* libIbudoCommands.a */,
 			);
@@ -657,6 +719,17 @@
 			name = IbudoDiagnostics;
 			sourceTree = SOURCE_ROOT;
 			path = IbudoDiagnostics;
+		};
+		0000000000000000000002E3 = {
+			isa = PBXGroup;
+			children = (
+				0000000000000000000002D2 /* WorkspaceTabModels.swift */,
+				0000000000000000000002E9 /* WorkspaceTabTracing.swift */,
+				0000000000000000000002D3 /* WorkspaceTabStore.swift */,
+			);
+			name = IbudoPaneRuntime;
+			sourceTree = SOURCE_ROOT;
+			path = IbudoPaneRuntime;
 		};
 		0000000000000000000000E1 = {
 			isa = PBXGroup;
@@ -753,6 +826,7 @@
 				0000000000000000000000F2,
 				000000000000000000000186,
 				000000000000000000000223,
+				0000000000000000000002F6,
 			);
 			name = Ibudo;
 			packageProductDependencies = (
@@ -779,6 +853,7 @@
 				0000000000000000000000F3,
 				000000000000000000000152,
 				000000000000000000000224,
+				0000000000000000000002DC,
 			);
 			name = IbudoTests;
 			packageProductDependencies = (
@@ -876,6 +951,23 @@
 			productReference = 000000000000000000000206;
 			productType = "com.apple.product-type.library.static";
 		};
+		0000000000000000000002DF = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0000000000000000000002E2;
+			buildPhases = (
+				0000000000000000000002DE,
+				0000000000000000000002DD,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0000000000000000000002DA,
+			);
+			name = IbudoPaneRuntime;
+			productName = IbudoPaneRuntime;
+			productReference = 0000000000000000000002D6;
+			productType = "com.apple.product-type.library.static";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -906,6 +998,9 @@
 					000000000000000000000226 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					0000000000000000000002DF = {
+						CreatedOnToolsVersion = 16.0;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000052;
@@ -929,6 +1024,7 @@
 				0000000000000000000000F1,
 				00000000000000000000014C,
 				000000000000000000000226,
+				0000000000000000000002DF,
 				000000000000000000000003,
 			);
 		};
@@ -970,6 +1066,7 @@
 				000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */,
 				000000000000000000000265 /* DiagnosticLifecycleRecorder.swift in Sources */,
 				0000000000000000000001A1 /* RuntimeLaunchBootstrap.swift in Sources */,
+				0000000000000000000002F2 /* WorkspaceTabActionContextProjection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -982,9 +1079,12 @@
 				000000000000000000000031 /* IbudoThemeTests.swift in Sources */,
 				000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */,
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
+				0000000000000000000002FA /* AppShellWorkspaceTabIntegrationTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
 				0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
+				0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */,
+				0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */,
 				000000000000000000000162 /* KeymapContractTests.swift in Sources */,
 				0000000000000000000000E3 /* DatabasePathResolverTests.swift in Sources */,
 				000000000000000000000103 /* MigrationRunnerTests.swift in Sources */,
@@ -1002,6 +1102,7 @@
 				000000000000000000000141 /* ActionRegistryTests.swift in Sources */,
 				000000000000000000000159 /* ActionDispatcherTests.swift in Sources */,
 				00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */,
+				0000000000000000000002F0 /* WorkspaceTabActionTests.swift in Sources */,
 				000000000000000000000161 /* CommandBoundaryTests.swift in Sources */,
 				000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */,
 				00000000000000000000016D /* ShortcutContextGraphTests.swift in Sources */,
@@ -1016,10 +1117,11 @@
 				000000000000000000000198 /* RootSearchEngineTests.swift in Sources */,
 				000000000000000000000199 /* ActionRootSearchSourceTests.swift in Sources */,
 				00000000000000000000019A /* BuiltInShellActionsTests.swift in Sources */,
-				00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */,
-				00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */,
-				00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */,
-				0000000000000000000002C1 /* RuntimeLaunchBootstrapTraceTests.swift in Sources */,
+					00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */,
+					00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */,
+					00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */,
+					0000000000000000000002FF /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift in Sources */,
+					0000000000000000000002C1 /* RuntimeLaunchBootstrapTraceTests.swift in Sources */,
 				000000000000000000000266 /* DiagnosticLifecycleRecorderTests.swift in Sources */,
 				000000000000000000000200 /* RuntimeTraceContractTests.swift in Sources */,
 				00000000000000000000021A /* RuntimeTraceRedactorTests.swift in Sources */,
@@ -1149,6 +1251,17 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0000000000000000000002DE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			displayName = Sources;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */,
+				0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */,
+				0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1226,6 +1339,21 @@
 			isa = PBXTargetDependency;
 			target = 0000000000000000000000AD;
 			targetProxy = 000000000000000000000222;
+		};
+		0000000000000000000002DA = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000AD;
+			targetProxy = 0000000000000000000002D9;
+		};
+		0000000000000000000002DC = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000002DF;
+			targetProxy = 0000000000000000000002DB;
+		};
+		0000000000000000000002F6 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000002DF;
+			targetProxy = 0000000000000000000002F5;
 		};
 /* End PBXTargetDependency section */
 
@@ -1573,6 +1701,49 @@
 			buildConfigurations = (
 				00000000000000000000022D,
 				00000000000000000000022E,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		0000000000000000000002E0 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				ENABLE_TESTABILITY = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoPaneRuntime;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		0000000000000000000002E1 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoPaneRuntime;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		0000000000000000000002E2 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0000000000000000000002E0,
+				0000000000000000000002E1,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

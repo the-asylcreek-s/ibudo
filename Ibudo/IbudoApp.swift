@@ -1,8 +1,9 @@
+import Foundation
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoStorage
-import Foundation
 import SwiftUI
 
 enum AppDiagnosticsBootstrap {
@@ -32,7 +33,8 @@ enum AppDiagnosticsBootstrap {
       )
     }
 
-    let resolvedWriter = writer
+    let resolvedWriter =
+      writer
       ?? RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL)
 
     return AppDiagnosticsRuntime(
@@ -106,13 +108,15 @@ enum AppDiagnosticsBootstrap {
   ) {
     guard let writer else { return }
 
-    let retentionDays = configuration?.config.storage.runtimeLogRetentionDays
+    let retentionDays =
+      configuration?.config.storage.runtimeLogRetentionDays
       ?? RuntimeTraceRetentionPolicy.default.retentionDays
     writer.prune(policy: RuntimeTraceRetentionPolicy(retentionDays: retentionDays))
   }
 
   static func isRunningUnderXCTest(environment: [String: String]) -> Bool {
-    environment["XCTestConfigurationFilePath"] != nil || environment["XCTestSessionIdentifier"] != nil
+    environment["XCTestConfigurationFilePath"] != nil
+      || environment["XCTestSessionIdentifier"] != nil
   }
 }
 
@@ -122,6 +126,7 @@ struct IbudoApp: App {
   private let windowAppearanceController = WindowAppearanceController()
   @MainActor private let runtime: IbudoRuntime?
   @MainActor private let lifecycleRecorder: DiagnosticLifecycleRecorder
+  @State private var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
 
   init() {
     let diagnosticsRuntime = AppDiagnosticsBootstrap.runtime()
@@ -152,12 +157,26 @@ struct IbudoApp: App {
         for: configuration,
         using: diagnosticsRuntime.writer
       )
-      runtime = try RuntimeLaunchBootstrap.runtime(
+      var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
+      let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
         configuration: configuration,
         database: storage.database,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityStore,
+        postDispatchObserver: { request, _ in
+          guard request.id.rawValue.hasPrefix("workspace_tab.") else {
+            return
+          }
+          workspaceTabActionContextProjection?.refresh()
+        },
         recorder: lifecycleRecorder
+      )
+      workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
+        workspaceTabStore: initializedRuntime.workspaceTabStore
+      )
+      runtime = initializedRuntime
+      _workspaceTabActionContextProjection = State(
+        initialValue: workspaceTabActionContextProjection
       )
     } catch {
       lifecycleRecorder.record(
@@ -165,17 +184,58 @@ struct IbudoApp: App {
           "runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"
         ))
       runtime = nil
+      _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }
 
   var body: some Scene {
     WindowGroup {
-      MainWindowView(commandPaletteController: runtime?.commandPaletteController) { window in
+      let workspaceTabModel =
+        workspaceTabActionContextProjection?.model
+        ?? runtime?.workspaceTabStore.workspaceTabStripModel()
+        ?? .placeholder
+      let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult = { request in
+        guard let runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Workspace tab action dispatcher unavailable.",
+              diagnosticCode: "workspace_tab_dispatch_unavailable"
+            ))
+        }
+        return workspaceTabActionContextProjection?.dispatchWorkspaceTabAction(
+          request,
+          focusedWindowID: "main-window"
+        ) { request, context in
+          runtime.actionDispatcher.dispatch(request, context: context)
+        }
+          ?? runtime.actionDispatcher.dispatch(
+            request,
+            context: runtime.currentActionContext(focusedWindowID: "main-window")
+          )
+      }
+
+      MainWindowView(
+        commandPaletteController: runtime?.commandPaletteController,
+        workspaceTabModel: workspaceTabModel,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        currentActionContext: {
+          workspaceTabActionContextProjection?.actionContext(
+            focusedWindowID: "main-window"
+          ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
+            ?? ActionContextSnapshot()
+        }
+      ) { window in
         windowAppearanceController.apply(to: window)
         appDelegate.observeMainWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
         AppShellRouteContextProvider.isCommandPaletteOpen = {
           commandPaletteController?.isOpen == true
+        }
+        AppShellRouteContextProvider.currentActionContext = {
+          workspaceTabActionContextProjection?.actionContext(
+            focusedWindowID: "main-window"
+          ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
+            ?? ActionContextSnapshot()
         }
         CommandRoutingLaunchBootstrap.install(
           runtime: runtime?.commandRoutingRuntime,

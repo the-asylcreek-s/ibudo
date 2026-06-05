@@ -42,6 +42,7 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
         "IbudoCommands",
         "IbudoStorage",
         "IbudoDiagnostics",
+        "IbudoPaneRuntime",
         "SwiftUI",
         "AppKit",
       ]
@@ -78,8 +79,20 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
         .sqlite,
         .webKit,
         .libghostty,
-        .externalProcess
+        .externalProcess,
       ]
     )
+  }
+
+  func testPaneRuntimeBoundaryStaysBelowCommandsShellAndStorage() {
+    let paneRuntime = ModuleBoundaryDescriptor.futureModules.first { $0.id == .paneRuntime }
+
+    XCTAssertEqual(paneRuntime?.allowedDependencies, [.core])
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.appShell) == true)
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.commands) == true)
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.storage) == true)
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.sqlite) == true)
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.webKit) == true)
+    XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.externalProcess) == true)
   }
 }

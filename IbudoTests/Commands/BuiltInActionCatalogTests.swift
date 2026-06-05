@@ -13,6 +13,10 @@ final class BuiltInActionCatalogTests: XCTestCase {
 
     XCTAssertTrue(keymapActionIDs.isSubset(of: registeredActionIDs))
     XCTAssertTrue(registeredActionIDs.contains("diagnostics.copy_action_context"))
+    XCTAssertTrue(registeredActionIDs.contains("workspace_tab.create"))
+    XCTAssertTrue(registeredActionIDs.contains("workspace_tab.select"))
+    XCTAssertTrue(registeredActionIDs.contains("workspace_tab.rename"))
+    XCTAssertTrue(registeredActionIDs.contains("workspace_tab.close"))
   }
 
   func testPaneActionsMutateSession() throws {

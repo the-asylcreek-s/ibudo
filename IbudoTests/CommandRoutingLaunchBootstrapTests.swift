@@ -221,6 +221,11 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
 
   func testShortcutDispatchRecordsActionDispatchTrace() throws {
     let database = try StorageTestFixture.migratedDatabase()
+    let previousActionContext = AppShellRouteContextProvider.currentActionContext
+    AppShellRouteContextProvider.currentActionContext = {
+      self.defaultShellActionContext()
+    }
+
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults),
       shellActions: ShellActionHandlers(
@@ -234,6 +239,9 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
         }
       )
     )
+    defer {
+      AppShellRouteContextProvider.currentActionContext = previousActionContext
+    }
     let lines = InMemoryTraceLineSink()
     let store = CommandRoutingMonitorStore()
     let activityStore = ActivityEventStore(database: database)

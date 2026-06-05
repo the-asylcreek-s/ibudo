@@ -54,7 +54,8 @@ enum CommandRoutingLaunchBootstrap {
 
   static func runtime(
     configuration: ConfigurationBootstrapResult?,
-    registry: ActionRegistry
+    registry: ActionRegistry,
+    dispatcher: ActionDispatcher? = nil
   ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
       keymap: configuration?.keymap ?? .defaults,
@@ -64,7 +65,7 @@ enum CommandRoutingLaunchBootstrap {
     return CommandRoutingRuntime(
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
-      dispatcher: ActionDispatcher(registry: registry),
+      dispatcher: dispatcher ?? ActionDispatcher(registry: registry),
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics
     )
@@ -213,7 +214,8 @@ enum CommandRoutingLaunchBootstrap {
         "command_routing.dispatch.failed " + "action_id=\(failure.diagnostic.actionID.rawValue) "
         + "diagnostic_code=\(failure.diagnostic.diagnosticCode)"
       recorder.record(.warning(message))
-      draft = ActivityLaunchRecorder.draft(for: failure, context: context, traceContext: traceContext)
+      draft = ActivityLaunchRecorder.draft(
+        for: failure, context: context, traceContext: traceContext)
     }
 
     if let draft {

@@ -45,7 +45,7 @@ Status values:
 
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `panes-layout.01` | Workspace Tab Model | Panes and Layout | Not started |  |
+| `panes-layout.01` | Workspace Tab Model | Panes and Layout | Complete | `docs/specs/2026-06-05-ibudo-panes-layout-01-design.md`; `docs/plans/2026-06-05-ibudo-panes-layout-01.md`; `docs/specs/2026-06-05-ibudo-panes-layout-01-completion.md` |
 | `panes-layout.02` | Split Tree Runtime | Panes and Layout | Not started |  |
 | `panes-layout.03` | Pane Focus And Lifecycle | Panes and Layout | Not started |  |
 | `panes-layout.04` | Pane Operations | Panes and Layout | Not started |  |

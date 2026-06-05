@@ -3,6 +3,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoStorage
 
 typealias ActionDispatchActivityAppender = (
@@ -11,6 +12,41 @@ typealias ActionDispatchActivityAppender = (
   _ context: ActionContextSnapshot,
   _ traceContext: RuntimeTraceContext?
 ) -> Error?
+
+typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
+
+private final class WorkspaceTabTraceRecorder: WorkspaceTabLifecycleRecording {
+  private let runtimeTraceRecorder: RuntimeTraceRecorder
+
+  init(runtimeTraceRecorder: RuntimeTraceRecorder) {
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+  }
+
+  func recordCreate(tabID: WorkspaceTabID) {
+    startSpan(for: tabID, lifecycle: "create")
+  }
+
+  func recordSelect(tabID: WorkspaceTabID) {
+    startSpan(for: tabID, lifecycle: "select")
+  }
+
+  func recordRename(tabID: WorkspaceTabID) {
+    startSpan(for: tabID, lifecycle: "rename")
+  }
+
+  func recordClose(tabID: WorkspaceTabID) {
+    startSpan(for: tabID, lifecycle: "close")
+  }
+
+  private func startSpan(for tabID: WorkspaceTabID, lifecycle: String) {
+    let span = runtimeTraceRecorder.startSpan(
+      name: "workspace_tab.lifecycle.\(lifecycle)",
+      category: .paneLifecycle,
+      attributes: ["workspace_tab.id": .string(tabID.rawValue)]
+    )
+    span.finish(status: .succeeded)
+  }
+}
 
 struct ActionDispatchTraceContext {
   let runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -29,12 +65,164 @@ struct ActionDispatchTraceContext {
 }
 
 @MainActor
+extension WorkspaceTabActionHandlers {
+  static func storeBacked(_ store: WorkspaceTabStore) -> WorkspaceTabActionHandlers {
+    WorkspaceTabActionHandlers(
+      create: { _, _ in
+        guard Thread.isMainThread else {
+          return offMainThreadFailure(actionID: "workspace_tab.create")
+        }
+
+        return MainActor.assumeIsolated {
+          _ = store.createTab()
+          return succeeded("workspace_tab.create")
+        }
+      },
+      select: { request, _ in
+        guard Thread.isMainThread else {
+          return offMainThreadFailure(actionID: "workspace_tab.select")
+        }
+        guard let id = payloadString("workspace_tab_id", in: request) else {
+          return missingPayloadFailure(
+            actionID: "workspace_tab.select",
+            message: "Missing workspace tab ID.",
+            diagnosticCode: "missing_workspace_tab_id"
+          )
+        }
+
+        return MainActor.assumeIsolated {
+          switch store.selectTab(WorkspaceTabID(id)) {
+          case .selected:
+            return succeeded("workspace_tab.select")
+          case .notFound:
+            return workspaceTabNotFound()
+          }
+        }
+      },
+      rename: { request, _ in
+        guard Thread.isMainThread else {
+          return offMainThreadFailure(actionID: "workspace_tab.rename")
+        }
+        guard let id = payloadString("workspace_tab_id", in: request) else {
+          return missingPayloadFailure(
+            actionID: "workspace_tab.rename",
+            message: "Missing workspace tab ID.",
+            diagnosticCode: "missing_workspace_tab_id"
+          )
+        }
+        guard let title = payloadString("title", in: request) else {
+          return missingPayloadFailure(
+            actionID: "workspace_tab.rename",
+            message: "Missing workspace tab title.",
+            diagnosticCode: "missing_workspace_tab_title"
+          )
+        }
+
+        return MainActor.assumeIsolated {
+          switch store.renameTab(WorkspaceTabID(id), title: title) {
+          case .renamed:
+            return succeeded("workspace_tab.rename")
+          case .invalidTitle:
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Workspace tab title cannot be empty.",
+                diagnosticCode: "invalid_workspace_tab_title"
+              ))
+          case .notFound:
+            return workspaceTabNotFound()
+          }
+        }
+      },
+      close: { request, _ in
+        guard Thread.isMainThread else {
+          return offMainThreadFailure(actionID: "workspace_tab.close")
+        }
+        guard let id = payloadString("workspace_tab_id", in: request) else {
+          return missingPayloadFailure(
+            actionID: "workspace_tab.close",
+            message: "Missing workspace tab ID.",
+            diagnosticCode: "missing_workspace_tab_id"
+          )
+        }
+
+        return MainActor.assumeIsolated {
+          switch store.closeTab(WorkspaceTabID(id)) {
+          case .closed:
+            return succeeded("workspace_tab.close")
+          case .lastTabRejected:
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Cannot close the last workspace tab.",
+                diagnosticCode: "last_workspace_tab"
+              ))
+          case .notFound:
+            return workspaceTabNotFound()
+          }
+        }
+      }
+    )
+  }
+
+  private nonisolated static func payloadString(
+    _ key: String,
+    in request: ActionRequest
+  ) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+
+  private nonisolated static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
+    .succeeded(ActionDispatchReceipt(actionID: actionID))
+  }
+
+  private nonisolated static func workspaceTabNotFound() -> ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace tab was not found.",
+        diagnosticCode: "workspace_tab_not_found"
+      ))
+  }
+
+  private nonisolated static func offMainThreadFailure(actionID: ActionID) -> ActionDispatchResult {
+    missingPayloadFailure(
+      actionID: actionID,
+      message: "Workspace tab actions must run on the main thread.",
+      diagnosticCode: "workspace_tab_runtime_off_main_thread"
+    )
+  }
+
+  private nonisolated static func missingPayloadFailure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .system,
+          severity: .error,
+          recovery: .needsUserAction,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      ))
+  }
+}
+
+@MainActor
 final class IbudoRuntime {
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let commandRoutingRuntime: CommandRoutingRuntime
+  let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
+  let workspaceTabStore: WorkspaceTabStore
+  let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
 
@@ -44,6 +232,9 @@ final class IbudoRuntime {
     activityEventStore: ActivityEventStore,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     commandRoutingRuntime: CommandRoutingRuntime,
+    workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
+    workspaceTabStore: WorkspaceTabStore,
+    actionDispatcher: ActionDispatcher,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController
   ) {
@@ -52,8 +243,15 @@ final class IbudoRuntime {
     self.activityEventStore = activityEventStore
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.commandRoutingRuntime = commandRoutingRuntime
+    self.workspaceTabLifecycleRecorder = workspaceTabLifecycleRecorder
+    self.workspaceTabStore = workspaceTabStore
+    self.actionDispatcher = actionDispatcher
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
+  }
+
+  func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
+    workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
   }
 }
 
@@ -69,8 +267,10 @@ enum RuntimeLaunchBootstrap {
       NSPasteboard.general.setString(text, forType: .string)
     },
     shellActions: ShellActionHandlers? = nil,
+    postDispatchObserver: ActionPostDispatchObserver? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
-    usageScores: (@Sendable () throws -> [ActionID: Int])? = nil
+    usageScores: (@Sendable () throws -> [ActionID: Int])? = nil,
+    workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid()
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -84,13 +284,26 @@ enum RuntimeLaunchBootstrap {
         usageScores: usageScores
       )
       let controllerBox = CommandPaletteControllerBox()
-      let shellActions = shellActions ?? defaultShellActions(
-        controllerBox: controllerBox,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        copyToPasteboard: copyToPasteboard
-      )
+      let shellActions =
+        shellActions
+        ?? defaultShellActions(
+          controllerBox: controllerBox,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          copyToPasteboard: copyToPasteboard
+        )
 
-      let registry = try ActionRegistry.builtIns(shellActions: shellActions)
+      let workspaceTabLifecycleRecorder = WorkspaceTabTraceRecorder(
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+      let workspaceTabStore = WorkspaceTabStore(
+        idGenerator: workspaceTabIDGenerator,
+        lifecycleRecorder: workspaceTabLifecycleRecorder
+      )
+      let registry = try ActionRegistry.builtIns(
+        shellActions: shellActions,
+        workspaceTabActions: .storeBacked(workspaceTabStore)
+      )
+      let actionDispatcher = ActionDispatcher(registry: registry)
       let commandRoutingRuntime = try runtimeTraceRecorder.withSpan(
         name: "startup.command_routing",
         category: .startup,
@@ -98,7 +311,8 @@ enum RuntimeLaunchBootstrap {
       ) {
         let runtime = CommandRoutingLaunchBootstrap.runtime(
           configuration: configuration,
-          registry: registry
+          registry: registry,
+          dispatcher: actionDispatcher
         )
         CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(runtime, recorder: recorder)
         return runtime
@@ -111,7 +325,8 @@ enum RuntimeLaunchBootstrap {
         traceDependencies: CommandPaletteTraceDependencies(
           commandRoutingRuntime: commandRoutingRuntime,
           activityEventStore: activityEventStore,
-          runtimeTraceRecorder: runtimeTraceRecorder
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          postDispatchObserver: postDispatchObserver
         )
       )
       controllerBox.controller = controller
@@ -126,6 +341,9 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder,
         commandRoutingRuntime: commandRoutingRuntime,
+        workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
+        workspaceTabStore: workspaceTabStore,
+        actionDispatcher: actionDispatcher,
         commandUsageStore: usageStore,
         commandPaletteController: controller
       )
@@ -139,7 +357,8 @@ enum RuntimeLaunchBootstrap {
   }
 
   private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
-    RuntimeTraceRecorder(writer: RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL))
+    RuntimeTraceRecorder(
+      writer: RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL))
   }
 
   private static func usageScoreCache(
@@ -158,7 +377,7 @@ enum RuntimeLaunchBootstrap {
           name: "storage.command_usage.record_use",
           category: .storage,
           attributes: [
-            "action.id": .string(actionID.rawValue),
+            "action.id": .string(actionID.rawValue)
           ]
         ) {
           try usageStore.recordUse(actionID: actionID)
@@ -209,7 +428,7 @@ enum RuntimeLaunchBootstrap {
           name: "palette.search",
           category: .action,
           attributes: [
-            "query.length": .number(Double(query.rawValue.count)),
+            "query.length": .number(Double(query.rawValue.count))
           ]
         )
         let capturedContext = controllerBox.controller?.openedContext ?? ActionContextSnapshot()
@@ -221,7 +440,8 @@ enum RuntimeLaunchBootstrap {
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
         let rows = source.rows(context: context)
-        let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50).sections
+        let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
+          .sections
         let rowCount = sections.reduce(0) { count, section in
           count + section.rows.count
         }
@@ -239,7 +459,7 @@ enum RuntimeLaunchBootstrap {
           name: "palette.dispatch_selected",
           category: .action,
           attributes: [
-            "action.id": .string(request.id.rawValue),
+            "action.id": .string(request.id.rawValue)
           ]
         )
         let traceContext = ActionDispatchTraceContext(
@@ -265,6 +485,7 @@ enum RuntimeLaunchBootstrap {
           source: "command_palette",
           tracing: traceContext
         )
+        traceDependencies.postDispatchObserver?(request, result)
         selectionSpan.finish(
           status: traceStatus(for: result),
           attributes: traceAttributes(for: result)
@@ -375,6 +596,7 @@ enum RuntimeLaunchBootstrap {
     let commandRoutingRuntime: CommandRoutingRuntime
     let activityEventStore: ActivityEventStore
     let runtimeTraceRecorder: RuntimeTraceRecorder
+    let postDispatchObserver: ActionPostDispatchObserver?
   }
 
   private static func shortcutLabels(from map: EffectiveShortcutMap) -> [ActionID: String] {
@@ -407,7 +629,9 @@ enum RuntimeLaunchBootstrap {
     }
   }
 
-  private static func traceAttributes(for result: ActionDispatchResult) -> [String: RuntimeTraceAttributeValue] {
+  private static func traceAttributes(for result: ActionDispatchResult) -> [String:
+    RuntimeTraceAttributeValue]
+  {
     switch result {
     case .succeeded:
       return ["action.result": .string("succeeded")]

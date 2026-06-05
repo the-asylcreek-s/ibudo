@@ -24,6 +24,10 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
+      guard !descriptor.payloadSchema.fields.contains(where: { $0.value.isRequired }) else {
+        return nil
+      }
+
       return RootSearchRow(
         id: "action:\(descriptor.id.rawValue)",
         kind: .action,
@@ -42,7 +46,7 @@ public struct ActionRootSearchSource: Sendable {
 
   private static func searchCategory(for category: ActionCategory) -> String {
     switch category {
-    case .commandPalette, .settings, .pane, .terminal, .git:
+    case .commandPalette, .settings, .workspaceTab, .pane, .terminal, .git:
       "Navigation"
     case .diagnostics, .system:
       "System"

@@ -18,6 +18,7 @@ public enum ModuleDependencyID: String, CaseIterable, Sendable {
   case commands = "IbudoCommands"
   case storage = "IbudoStorage"
   case diagnostics = "IbudoDiagnostics"
+  case paneRuntime = "IbudoPaneRuntime"
   case swiftUI = "SwiftUI"
   case appKit = "AppKit"
   case sqlite = "SQLite"
@@ -59,7 +60,7 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
     ),
     ModuleBoundaryDescriptor(
       id: .app,
-      allowedDependencies: [.core, .appShell, .commands, .storage, .diagnostics, .swiftUI, .appKit],
+      allowedDependencies: [.core, .appShell, .commands, .storage, .diagnostics, .paneRuntime, .swiftUI, .appKit],
       forbiddenDependencies: [.sqlite, .webKit, .libghostty, .externalProcess]
     )
   ]
@@ -78,7 +79,7 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
     ModuleBoundaryDescriptor(
       id: .paneRuntime,
       allowedDependencies: [.core],
-      forbiddenDependencies: [.appShell, .sqlite, .webKit, .externalProcess]
+      forbiddenDependencies: [.appShell, .commands, .storage, .sqlite, .webKit, .externalProcess]
     ),
     ModuleBoundaryDescriptor(
       id: .terminalRuntime,
