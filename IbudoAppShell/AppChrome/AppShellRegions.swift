@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import AppKit
 import SwiftUI
 
 struct WorkspaceSidebarView: View {
@@ -52,45 +53,25 @@ struct TitlebarSidebarRegion: View {
   }
 }
 
-struct TitlebarPathPill: View {
-  let activeTabTitle: String
+struct WorkspaceHeaderTitle: View {
+  let descriptor: WorkspaceHeaderDescriptor
 
   var body: some View {
     HStack(spacing: 8) {
-      Image(systemName: "folder.fill")
-        .foregroundStyle(IbudoTheme.accent)
-
-      Text("workspace")
+      Text(descriptor.workspaceLabel)
         .foregroundStyle(AppChromeStyle.primaryText)
 
-      BreadcrumbDivider()
-
-      Text("tab")
+      Text("/")
         .foregroundStyle(AppChromeStyle.secondaryText)
-        .accessibilityHidden(true)
 
-      BreadcrumbDivider()
-
-      Text(activeTabTitle)
-        .foregroundStyle(AppChromeStyle.tertiaryText)
+      Text(descriptor.tabTitle)
+        .foregroundStyle(AppChromeStyle.selectedText)
     }
-    .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
-    .padding(.horizontal, 12)
-    .frame(height: AppChromeStyle.controlHeight)
-    .background(IbudoTheme.foreground.opacity(0.055))
-    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-  }
-}
-
-struct TitlebarTrailingControls: View {
-  var body: some View {
-    HStack(spacing: 12) {
-      Text("composer")
-      Image(systemName: "exclamationmark.triangle")
-      Image(systemName: "checkmark.circle")
-    }
-    .font(AppChromeStyle.labelFont(size: 11, weight: .medium))
-    .foregroundStyle(AppChromeStyle.secondaryText)
+    .font(
+      AppChromeStyle.labelFont(
+        size: AppChromeStyle.workspaceHeaderTitleFontSize,
+      ))
+    .lineLimit(1)
   }
 }
 
@@ -124,18 +105,17 @@ struct ContextHeaderView: View {
   let activeTabTitle: String
 
   var body: some View {
-    HStack(spacing: 12) {
-      TitlebarPathPill(activeTabTitle: activeTabTitle)
+    HStack(spacing: 0) {
+      WorkspaceHeaderTitle(
+        descriptor: WorkspaceHeaderDescriptor(tabTitle: activeTabTitle)
+      )
 
       Spacer(minLength: 0)
-
-      TitlebarTrailingControls()
     }
-    .padding(.horizontal, AppChromeStyle.innerPadding)
-    .background(AppChromeStyle.chromeFill)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
-    }
+    .frame(height: AppChromeStyle.contextHeaderHeight)
+    .padding(.horizontal, AppChromeStyle.workspaceHeaderHorizontalPadding)
+    .padding(.vertical, AppChromeStyle.workspaceHeaderVerticalPadding)
+   .background(AppChromeStyle.chromeFill)
   }
 }
 
@@ -146,42 +126,68 @@ struct WorkspaceTabStripView: View {
   var body: some View {
     HStack(spacing: 0) {
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
           ForEach(model.tabs) { tab in
+            let chrome = WorkspaceTabChromeDescriptor(isSelected: tab.isSelected)
             Button {
               _ = model.selectTab(tab.id, dispatch: dispatchAction)
             } label: {
               Text(tab.title)
-                .font(AppChromeStyle.labelFont(size: 12))
-                .foregroundStyle(tab.isSelected ? IbudoTheme.foreground : AppChromeStyle.secondaryText)
-                .padding(.horizontal, 12)
-                .frame(height: AppChromeStyle.controlHeight)
-                .background(tab.isSelected ? AppChromeStyle.selectedFill : Color.clear)
-                .overlay(
-                  RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
-                    .stroke(tab.isSelected ? AppChromeStyle.selectedStroke : Color.clear, lineWidth: 1)
-                )
+                .font(
+                  AppChromeStyle.labelFont(
+                    size: AppChromeStyle.workspaceTabTitleFontSize,
+                  ))
+                .foregroundStyle(tab.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText)
+                .frame(minWidth: AppChromeStyle.workspaceTabMinimumWidth)
+                .frame(height: AppChromeStyle.tabStripHeight)
+                .background(chrome.hasBackground ? AppChromeStyle.selectedTabFill : Color.clear)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pointingHandCursor()
           }
-        }
-        .padding(.horizontal, AppChromeStyle.innerPadding)
-      }
 
-      Button {
-        _ = model.createTab(dispatch: dispatchAction)
-      } label: {
-        Image(systemName: "plus.circle")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(IbudoTheme.accent)
-          .frame(width: 28, height: AppChromeStyle.controlHeight)
-          .contentShape(Rectangle())
+          Button {
+            _ = model.createTab(dispatch: dispatchAction)
+          } label: {
+            Image(systemName: "plus")
+              .font(.system(size: 16))
+              .foregroundStyle(IbudoTheme.accent)
+              .frame(width: 52, height: AppChromeStyle.tabStripHeight)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .pointingHandCursor()
+        }
+        .padding(.horizontal, AppChromeStyle.workspaceTabStripHorizontalPadding)
+        .padding(.vertical, AppChromeStyle.workspaceTabStripVerticalPadding)
       }
-      .buttonStyle(.plain)
-      .padding(.trailing, 8)
     }
     .frame(height: AppChromeStyle.tabStripHeight)
-    .padding(.vertical, 4)
+    .overlay(alignment: .bottom) {
+      SeparatorLine(axis: .horizontal)
+    }.overlay(alignment: .top){
+      SeparatorLine(axis: .horizontal)
+    }
+  }
+}
+
+private struct PointingHandCursorModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    content.onHover { isHovering in
+      guard AppChromeStyle.interactiveControlsUsePointingHandCursor else { return }
+      if isHovering {
+        NSCursor.pointingHand.push()
+      } else {
+        NSCursor.pop()
+      }
+    }
+  }
+}
+
+private extension View {
+  func pointingHandCursor() -> some View {
+    modifier(PointingHandCursorModifier())
   }
 }
 
@@ -307,6 +313,7 @@ struct StatusBarView: View {
     .font(AppChromeStyle.labelFont(size: 11))
     .foregroundStyle(AppChromeStyle.secondaryText)
     .padding(.horizontal, AppChromeStyle.innerPadding)
+    .frame(height: AppChromeStyle.statusBarHeight)
     .background(AppChromeStyle.activityFill)
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)

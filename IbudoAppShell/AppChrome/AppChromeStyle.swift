@@ -4,8 +4,8 @@ enum AppChromeStyle {
   static let windowMinWidth: CGFloat = 1100
   static let windowMinHeight: CGFloat = 720
   static let workspaceSidebarWidth: CGFloat = 248
-  static let contextHeaderHeight: CGFloat = 38
-  static let tabStripHeight: CGFloat = 0
+  static let contextHeaderHeight: CGFloat = 52
+  static let tabStripHeight: CGFloat = 48
   static let composerHeight: CGFloat = 132
   static let statusBarHeight: CGFloat = 28
   static let inspectorWidth: CGFloat = 292
@@ -19,6 +19,14 @@ enum AppChromeStyle {
   static let toolbarIconSize: CGFloat = 14
   static let outerPadding: CGFloat = 0
   static let innerPadding: CGFloat = 10
+  static let workspaceHeaderHorizontalPadding: CGFloat = 16
+  static let workspaceHeaderVerticalPadding: CGFloat = 0
+  static let workspaceTabStripHorizontalPadding: CGFloat = 0
+  static let workspaceTabStripVerticalPadding: CGFloat = 0
+  static let workspaceTabMinimumWidth: CGFloat = 100
+  static let workspaceHeaderTitleFontSize: CGFloat = 13
+  static let workspaceTabTitleFontSize: CGFloat = 13
+  static let interactiveControlsUsePointingHandCursor = true
 
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
   static let separator = IbudoTheme.foreground.opacity(0.10)
@@ -31,6 +39,9 @@ enum AppChromeStyle {
   static let activityFill = IbudoTheme.background.opacity(0.72)
   static let selectedFill = IbudoTheme.accent.opacity(0.20)
   static let selectedStroke = IbudoTheme.accent.opacity(0.34)
+  static let selectedTabFill = IbudoTheme.foreground.opacity(0.075)
+  static let selectedTabStroke = IbudoTheme.foreground.opacity(0.22)
+  static let selectedText = Color(hex: "#FABD2F")
   static let unavailableFill = IbudoTheme.foreground.opacity(0.055)
   static let disabledControlFill = IbudoTheme.foreground.opacity(0.035)
   static let primaryText = IbudoTheme.foreground.opacity(0.90)

@@ -124,6 +124,27 @@ struct ComposerEmptyState: Equatable {
   )
 }
 
+struct WorkspaceHeaderDescriptor: Equatable {
+  let workspaceLabel = "workspace"
+  let tabTitle: String
+}
+
+struct WorkspaceTabChromeDescriptor: Equatable {
+  let hasBackground: Bool
+  let hasBorder: Bool
+
+  static let newTabButtonHasBorder = false
+
+  init(isSelected: Bool) {
+    self.init(hasBackground: isSelected, hasBorder: isSelected)
+  }
+
+  init(hasBackground: Bool, hasBorder: Bool) {
+    self.hasBackground = hasBackground
+    self.hasBorder = hasBorder
+  }
+}
+
 public struct WorkspaceTabStripItem: Equatable, Identifiable, Sendable {
   public let id: WorkspaceTabID
   public let index: Int
