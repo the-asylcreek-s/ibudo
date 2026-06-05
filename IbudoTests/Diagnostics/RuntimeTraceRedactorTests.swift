@@ -126,7 +126,7 @@ final class RuntimeTraceRedactorTests: XCTestCase {
     let record = span(
       attributes: [:],
       events: [
-        RuntimeTraceEvent(name: "averyverylongeventname"),
+        RuntimeTraceEvent(name: "averyverylongeventname")
       ]
     )
 

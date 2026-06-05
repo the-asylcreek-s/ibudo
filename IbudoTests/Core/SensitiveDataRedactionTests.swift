@@ -17,7 +17,8 @@ final class SensitiveDataRedactionTests: XCTestCase {
   func testRedactsAuthorizationHeadersAndStandaloneTokens() {
     let redaction = SensitiveDataRedaction()
 
-    XCTAssertEqual(redaction.sanitize("Authorization: Bearer secret-token"), "Authorization: [redacted]")
+    XCTAssertEqual(
+      redaction.sanitize("Authorization: Bearer secret-token"), "Authorization: [redacted]")
     XCTAssertEqual(redaction.sanitize("authorization: Basic dGVz"), "authorization: [redacted]")
     XCTAssertEqual(redaction.sanitize("Bearer secret"), "[redacted]")
     XCTAssertEqual(redaction.sanitize("Basic secret"), "[redacted]")

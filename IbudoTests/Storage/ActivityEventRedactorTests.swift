@@ -18,7 +18,7 @@ final class ActivityEventRedactorTests: XCTestCase {
         "apiKey": .string("secret-key"),
         "private-key": .string("secret-key"),
         "privateKey": .string("secret-key"),
-        "path": .string("/Users/asyl/Documents/ibudo")
+        "path": .string("/Users/asyl/Documents/ibudo"),
       ]
     )
 

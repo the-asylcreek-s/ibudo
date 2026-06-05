@@ -1,11 +1,11 @@
-import IbudoDiagnostics
 import Foundation
 import IbudoCore
+import IbudoDiagnostics
 import IbudoStorage
 import XCTest
-@testable import IbudoAppShell
 
 @testable import Ibudo
+@testable import IbudoAppShell
 
 final class DiagnosticLifecycleRecorderTests: XCTestCase {
   func testLifecycleRecorderWritesExpectedTraceSpan() throws {
@@ -36,7 +36,8 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
       try? FileManager.default.removeItem(at: root)
     }
 
-    let writer = RuntimeTraceFileWriter(traceURL: root.appendingPathComponent("runtime.trace.ndjson"))
+    let writer = RuntimeTraceFileWriter(
+      traceURL: root.appendingPathComponent("runtime.trace.ndjson"))
     let runtime = AppDiagnosticsBootstrap.runtime(environment: [:], writer: writer)
 
     XCTAssertNotNil(runtime.writer)
@@ -67,7 +68,9 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
     )
 
     let configurationLine = lines.lines.first { $0.contains("\"name\":\"startup.configuration\"") }
-    let configurationBootstrapLine = lines.lines.first { $0.contains("\"name\":\"configuration.bootstrap\"") }
+    let configurationBootstrapLine = lines.lines.first {
+      $0.contains("\"name\":\"configuration.bootstrap\"")
+    }
     let storageLine = lines.lines.first { $0.contains("\"name\":\"startup.storage\"") }
 
     XCTAssertNotNil(configurationLine)
@@ -106,8 +109,12 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
     AppDiagnosticsBootstrap.pruneRuntimeTraceStorage(for: configuration, using: writer)
     writer.pruneForTesting(policy: RuntimeTraceRetentionPolicy(retentionDays: 3))
 
-    XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("runtime.trace.ndjson.1").path))
-    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("runtime.trace.ndjson.2").path))
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: root.appendingPathComponent("runtime.trace.ndjson.1").path))
+    XCTAssertTrue(
+      FileManager.default.fileExists(
+        atPath: root.appendingPathComponent("runtime.trace.ndjson.2").path))
   }
 
   func testIsRunningUnderXCTestEnvironment() {

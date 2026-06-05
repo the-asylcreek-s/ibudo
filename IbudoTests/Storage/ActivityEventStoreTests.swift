@@ -1,6 +1,5 @@
 import Foundation
 import GRDB
-
 import IbudoCore
 import XCTest
 
@@ -42,7 +41,7 @@ final class ActivityEventStoreTests: XCTestCase {
         "count": .number(12.5),
         "ok": .bool(true),
         "source": .string("system"),
-        "maybe": .null
+        "maybe": .null,
       ],
       traceID: "trace-1",
       spanID: "span-1"
@@ -75,7 +74,7 @@ final class ActivityEventStoreTests: XCTestCase {
         severity: .warning,
         status: .failed,
         summary: "Duplicate"
-      )
+      ),
     ]
 
     XCTAssertThrowsError(try store.append(drafts))
@@ -171,7 +170,7 @@ final class ActivityEventStoreTests: XCTestCase {
           summary: "Another system event",
           actionID: "action.system",
           context: ActivityEventContext(repoPath: "/tmp/new", hostAlias: "local")
-        )
+        ),
       ]
     )
 
@@ -261,11 +260,12 @@ final class ActivityEventStoreTests: XCTestCase {
           severity: .info,
           status: .succeeded,
           summary: "new3"
-        )
+        ),
       ]
     )
 
-    let result = try store.prune(now: now, policy: ActivityRetentionPolicy(maxEvents: 2, maxAgeDays: 30))
+    let result = try store.prune(
+      now: now, policy: ActivityRetentionPolicy(maxEvents: 2, maxAgeDays: 30))
     XCTAssertEqual(result, ActivityRetentionResult(prunedByAge: 2, prunedByCount: 1))
     XCTAssertEqual(try store.recent(limit: 10).map(\.draft.id), ["new-3", "new-2"])
   }
@@ -282,7 +282,7 @@ final class ActivityEventStoreTests: XCTestCase {
       summary: "Metadata order",
       metadata: [
         "b": .string("two"),
-        "a": .string("one")
+        "a": .string("one"),
       ]
     )
 
@@ -354,7 +354,7 @@ final class ActivityEventStoreTests: XCTestCase {
           "name": .string("typed"),
           "count": .number(42),
           "enabled": .bool(true),
-          "missing": .null
+          "missing": .null,
         ]
       )
     )

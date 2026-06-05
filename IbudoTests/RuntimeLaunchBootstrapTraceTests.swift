@@ -40,7 +40,10 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     )
 
     let events = try activityEventStore.recent(limit: 10)
-    guard let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?.draft else {
+    guard
+      let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?
+        .draft
+    else {
       return XCTFail("Expected unavailable command dispatch activity event to be recorded")
     }
 
@@ -108,7 +111,8 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     runtime.commandPaletteController.updateQuery("copy")
     runtime.commandPaletteController.runSelected()
 
-    for _ in 0..<20 where !lines.lines.contains(where: { $0.contains("storage.command_usage.record_use") }) {
+    for _ in 0..<20
+    where !lines.lines.contains(where: { $0.contains("storage.command_usage.record_use") }) {
       try await Task.sleep(nanoseconds: 20_000_000)
     }
 

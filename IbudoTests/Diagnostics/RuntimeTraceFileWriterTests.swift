@@ -29,7 +29,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
     let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 24, pendingLineLimit: 10, rotatedFileHardLimit: 16)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 24, pendingLineLimit: 10, rotatedFileHardLimit: 16)
     )
 
     writer.enqueue("{\"name\":\"one\"}")
@@ -44,7 +45,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
     let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 8)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 8)
     )
 
     for _ in 0..<5 {
@@ -61,7 +63,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
     let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 2)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 2)
     )
 
     for _ in 0..<6 {
@@ -78,7 +81,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
     let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 8)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 3, pendingLineLimit: 10, rotatedFileHardLimit: 8)
     )
 
     for _ in 0..<7 {
@@ -104,7 +108,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
 
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 2, pendingLineLimit: 10, rotatedFileHardLimit: 8)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 2, pendingLineLimit: 10, rotatedFileHardLimit: 8)
     )
     writer.enqueue("x")
     writer.enqueue("y")
@@ -119,7 +124,8 @@ final class RuntimeTraceFileWriterTests: XCTestCase {
     let url = tempRoot.appendingPathComponent("runtime.trace.ndjson")
     let writer = RuntimeTraceFileWriter(
       traceURL: url,
-      limits: RuntimeTraceWriterLimits(activeFileMaxBytes: 1_024, pendingLineLimit: 2, rotatedFileHardLimit: 16)
+      limits: RuntimeTraceWriterLimits(
+        activeFileMaxBytes: 1_024, pendingLineLimit: 2, rotatedFileHardLimit: 16)
     )
     writer.setFlushSuspendedForTesting(true)
 

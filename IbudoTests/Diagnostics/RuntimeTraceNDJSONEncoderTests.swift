@@ -12,7 +12,10 @@ final class RuntimeTraceNDJSONEncoderTests: XCTestCase {
       endedAt: Date(timeIntervalSince1970: 1_800_000_001),
       status: .failed,
       attributes: ["storage.path": .string("/tmp/ibudo.sqlite")],
-      events: [RuntimeTraceEvent(name: "storage.recovered", occurredAt: Date(timeIntervalSince1970: 1_800_000_001))],
+      events: [
+        RuntimeTraceEvent(
+          name: "storage.recovered", occurredAt: Date(timeIntervalSince1970: 1_800_000_001))
+      ],
       error: RuntimeTraceError(summary: "Storage failed", detail: "migrated fresh database")
     )
 

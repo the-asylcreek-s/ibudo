@@ -1,11 +1,12 @@
-import IbudoDiagnostics
 import Foundation
+import IbudoDiagnostics
 import XCTest
 
 final class ExternalOperationTraceRecorderTests: XCTestCase {
   func testRecordsExternalOperationFailure() throws {
     let sink = InMemoryTraceLineSink()
-    let recorder = ExternalOperationTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
+    let recorder = ExternalOperationTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
 
     recorder.recordFailure(
       operation: "git.fetch",

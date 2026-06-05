@@ -1,7 +1,6 @@
-import XCTest
-
-import IbudoDiagnostics
 import IbudoAppShell
+import IbudoDiagnostics
+import XCTest
 
 @testable import Ibudo
 @testable import IbudoStorage
@@ -58,7 +57,8 @@ final class StorageLaunchBootstrapTests: XCTestCase {
       recoveryState: .opened
     )
 
-    recorder.record(LifecycleEvent.storageBootstrapOpened(StorageLaunchBootstrap.summaryDetail(summary)))
+    recorder.record(
+      LifecycleEvent.storageBootstrapOpened(StorageLaunchBootstrap.summaryDetail(summary)))
 
     XCTAssertTrue(sink.lines.contains { $0.contains("\"category\":\"startup\"") })
     XCTAssertTrue(sink.lines.contains { $0.contains("lifecycle.storage.bootstrap") })

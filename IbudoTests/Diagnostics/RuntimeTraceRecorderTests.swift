@@ -21,7 +21,8 @@ final class RuntimeTraceRecorderTests: XCTestCase {
     )
 
     let line = try XCTUnwrap(sink.lines.first)
-    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     XCTAssertEqual(object["name"] as? String, "action.dispatch")
     XCTAssertEqual(object["status"] as? String, "succeeded")
 
@@ -65,7 +66,8 @@ final class RuntimeTraceRecorderTests: XCTestCase {
     let recorder = RuntimeTraceRecorder(lineSink: sink.enqueue)
 
     XCTAssertThrowsError(
-      try recorder.withSpan(name: "async.git_refresh", category: RuntimeTraceCategory.asyncService) {
+      try recorder.withSpan(name: "async.git_refresh", category: RuntimeTraceCategory.asyncService)
+      {
         throw CancellationError()
       }
     )
@@ -126,7 +128,8 @@ final class RuntimeTraceRecorderTests: XCTestCase {
   func testCancelRecordsCancelledStatus() {
     let sink = InMemoryTraceLineSink()
     let recorder = RuntimeTraceRecorder(lineSink: sink.enqueue)
-    let span = recorder.startSpan(name: "async.git_refresh", category: RuntimeTraceCategory.asyncService)
+    let span = recorder.startSpan(
+      name: "async.git_refresh", category: RuntimeTraceCategory.asyncService)
 
     span.cancel(attributes: ["task.id": RuntimeTraceAttributeValue.string("task-1")])
 
@@ -146,11 +149,13 @@ final class RuntimeTraceRecorderTests: XCTestCase {
 
   func testWriterInitializerWritesToFile() throws {
     let tempRoot = FileManager.default.temporaryDirectory
-      .appendingPathComponent("ibudo-runtime-trace-recorder-\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent(
+        "ibudo-runtime-trace-recorder-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-    let writer = RuntimeTraceFileWriter(traceURL: tempRoot.appendingPathComponent("runtime.trace.ndjson"))
+    let writer = RuntimeTraceFileWriter(
+      traceURL: tempRoot.appendingPathComponent("runtime.trace.ndjson"))
     let recorder = RuntimeTraceRecorder(writer: writer)
 
     let span = recorder.startSpan(name: "startup.storage", category: RuntimeTraceCategory.storage)

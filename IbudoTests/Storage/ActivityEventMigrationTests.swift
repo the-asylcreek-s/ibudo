@@ -24,10 +24,10 @@ final class ActivityEventMigrationTests: XCTestCase {
       try String.fetchAll(
         db,
         sql: """
-        SELECT name FROM sqlite_master
-        WHERE type = 'index' AND tbl_name = 'activity_events'
-        ORDER BY name
-        """
+          SELECT name FROM sqlite_master
+          WHERE type = 'index' AND tbl_name = 'activity_events'
+          ORDER BY name
+          """
       )
     }
 
@@ -39,16 +39,17 @@ final class ActivityEventMigrationTests: XCTestCase {
     XCTAssertFalse(indexes.contains("idx_activity_events_created"))
 
     let legacyTableExists = try database.queue.read { db in
-      let hasLegacyIndex = try Int.fetchOne(
-        db,
-        sql: """
-        SELECT EXISTS(
-          SELECT 1
-          FROM sqlite_master
-          WHERE type = 'table' AND name = 'activity_events_legacy'
-        )
-        """
-      ) == 1
+      let hasLegacyIndex =
+        try Int.fetchOne(
+          db,
+          sql: """
+            SELECT EXISTS(
+              SELECT 1
+              FROM sqlite_master
+              WHERE type = 'table' AND name = 'activity_events_legacy'
+            )
+            """
+        ) == 1
       return hasLegacyIndex
     }
     XCTAssertFalse(legacyTableExists)
@@ -81,14 +82,16 @@ final class ActivityEventMigrationTests: XCTestCase {
     try database.queue.write { db in
       try db.execute(
         sql: """
-        INSERT INTO activity_events (id, domain, severity, message, payload, created_at)
-        VALUES ('legacy-1', 'config', 'warning', 'Invalid config', '{"source":"config.toml"}', '2027-01-15T08:00:00.000Z')
-        """
+          INSERT INTO activity_events (id, domain, severity, message, payload, created_at)
+          VALUES ('legacy-1', 'config', 'warning', 'Invalid config', '{"source":"config.toml"}', '2027-01-15T08:00:00.000Z')
+          """
       )
     }
 
-    _ = try MigrationRunner(migrations: [.initialSchema, .commandUsageSchema, .activityEventsSchema])
-      .migrate(database)
+    _ = try MigrationRunner(migrations: [
+      .initialSchema, .commandUsageSchema, .activityEventsSchema,
+    ])
+    .migrate(database)
 
     let row = try database.queue.read { db in
       try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = 'legacy-1'")
@@ -127,7 +130,7 @@ final class ActivityEventMigrationTests: XCTestCase {
       "",
       "123",
       "[\"one\", \"two\"]",
-      "not-json"
+      "not-json",
     ]
 
     for (index, payload) in payloads.enumerated() {
@@ -164,7 +167,8 @@ final class ActivityEventMigrationTests: XCTestCase {
     _ = try MigrationRunner(migrations: [.activityEventsSchema]).migrate(database)
 
     let row = try database.queue.read { db in
-      try Row.fetchOne(db, sql: "SELECT metadata, diagnostic_code FROM activity_events WHERE id = 'legacy-secret'")
+      try Row.fetchOne(
+        db, sql: "SELECT metadata, diagnostic_code FROM activity_events WHERE id = 'legacy-secret'")
     }
 
     XCTAssertEqual(row?["metadata"] as String?, "{}")
@@ -195,9 +199,9 @@ final class ActivityEventMigrationTests: XCTestCase {
     try database.queue.write { db in
       try db.execute(
         sql: """
-        INSERT INTO activity_events (id, domain, severity, message, payload, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
+          INSERT INTO activity_events (id, domain, severity, message, payload, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          """,
         arguments: [id, "config", severity, message, payload, createdAt]
       )
     }

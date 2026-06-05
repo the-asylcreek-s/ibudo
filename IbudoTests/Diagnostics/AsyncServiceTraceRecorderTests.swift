@@ -5,7 +5,8 @@ import XCTest
 final class AsyncServiceTraceRecorderTests: XCTestCase {
   func testRecordsStaleResultDiscardEvent() throws {
     let sink = InMemoryTraceLineSink()
-    let recorder = AsyncServiceTraceRecorder(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
+    let recorder = AsyncServiceTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
     let span = recorder.startServiceSpan(name: "git.status.refresh", taskID: "task-1")
 
     recorder.recordStaleResultDiscarded(span: span, reason: "focus_changed")
