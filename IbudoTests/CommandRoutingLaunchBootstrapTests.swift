@@ -10,6 +10,83 @@ import XCTest
 
 @MainActor
 final class CommandRoutingLaunchBootstrapTests: XCTestCase {
+  func testDispatchFailureRecordsActivityEvent() async {
+    let collector = ActivityDraftCollector()
+
+    CommandRoutingLaunchBootstrap.recordDispatchResult(
+      .failed(
+        ActionDispatchFailure(
+          message: "Unknown action",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "missing.action",
+            domain: .system,
+            severity: .error,
+            recovery: .needsUserAction,
+            message: "Unknown action",
+            diagnosticCode: "unknown_action"
+          )
+        )
+      ),
+      request: ActionRequest(id: "missing.action"),
+      context: ActionContextSnapshot(),
+      recorder: InMemoryLifecycleRecorder(),
+      recordActivity: { draft in
+        collector.append(draft)
+      }
+    )
+
+    let recordedDrafts = collector.values()
+    XCTAssertEqual(recordedDrafts.count, 1)
+    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.failed")
+    XCTAssertEqual(recordedDrafts[0].actionID, "missing.action")
+    XCTAssertEqual(recordedDrafts[0].diagnosticCode, "unknown_action")
+  }
+
+  func testDispatchUnavailableRecordsActivityEvent() async {
+    let collector = ActivityDraftCollector()
+
+    CommandRoutingLaunchBootstrap.recordDispatchResult(
+      .unavailable(
+        ActionUnavailable(reason: "Feature unavailable", diagnosticCode: "feature_unavailable")
+      ),
+      request: ActionRequest(id: "settings.open"),
+      context: ActionContextSnapshot(),
+      recorder: InMemoryLifecycleRecorder(),
+      recordActivity: { draft in
+        collector.append(draft)
+      }
+    )
+
+    let recordedDrafts = collector.values()
+    XCTAssertEqual(recordedDrafts.count, 1)
+    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(recordedDrafts[0].actionID, "settings.open")
+    XCTAssertEqual(recordedDrafts[0].diagnosticCode, "feature_unavailable")
+  }
+
+  func testDispatchRequiresConfirmationRecordsActivityEvent() async {
+    let collector = ActivityDraftCollector()
+
+    CommandRoutingLaunchBootstrap.recordDispatchResult(
+      .requiresConfirmation(
+        ActionConfirmationPrompt(title: "Discard changes?", message: "Continue?", destructive: true)
+      ),
+      request: ActionRequest(id: "git.discard_selected"),
+      context: ActionContextSnapshot(),
+      recorder: InMemoryLifecycleRecorder(),
+      recordActivity: { draft in
+        collector.append(draft)
+      }
+    )
+
+    let recordedDrafts = collector.values()
+    XCTAssertEqual(recordedDrafts.count, 1)
+    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.requires_confirmation")
+    XCTAssertEqual(recordedDrafts[0].actionID, "git.discard_selected")
+    XCTAssertEqual(recordedDrafts[0].summary, "Discard changes?")
+    XCTAssertEqual(recordedDrafts[0].message, "Continue?")
+  }
+
   func testBuildsRuntimeFromValidConfiguration() throws {
     let result = bootstrapResult(keymap: .defaults)
 
@@ -145,6 +222,23 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
       keymapState: .defaulted,
       diagnostics: []
     )
+  }
+}
+
+private final class ActivityDraftCollector: @unchecked Sendable {
+  private let lock = NSLock()
+  private var drafts: [ActivityEventDraft] = []
+
+  func append(_ draft: ActivityEventDraft) {
+    lock.lock()
+    defer { lock.unlock() }
+    drafts.append(draft)
+  }
+
+  func values() -> [ActivityEventDraft] {
+    lock.lock()
+    defer { lock.unlock() }
+    return drafts
   }
 }
 

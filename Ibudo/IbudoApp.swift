@@ -1,5 +1,6 @@
 import IbudoAppShell
 import IbudoCore
+import IbudoStorage
 import SwiftUI
 
 @main
@@ -12,9 +13,16 @@ struct IbudoApp: App {
     let configuration = ConfigurationLaunchBootstrap.bootstrap()
     let storage = StorageLaunchBootstrap.bootstrap()
     do {
+      let activityStore = ActivityEventStore(database: storage.database)
+      ActivityLaunchRecorder.recordStartup(
+        configuration: configuration,
+        storage: storage,
+        store: activityStore
+      )
       runtime = try RuntimeLaunchBootstrap.runtime(
         configuration: configuration,
-        database: storage.database
+        database: storage.database,
+        activityEventStore: activityStore
       )
     } catch {
       AppLifecycleLogger.shared.record(
@@ -36,7 +44,13 @@ struct IbudoApp: App {
         }
         CommandRoutingLaunchBootstrap.install(
           runtime: runtime?.commandRoutingRuntime,
-          mainWindow: window
+          mainWindow: window,
+          recordActivity: { draft in
+            guard let runtime else {
+              return
+            }
+            ActivityLaunchRecorder.append(draft, store: runtime.activityEventStore)
+          }
         )
       }
     }
@@ -52,9 +66,16 @@ struct IbudoApp: App {
           }
 
           let context = AppShellRouteContextProvider.currentActionContext()
-          _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
-            ActionRequest(id: "command_palette.open"),
+          let request = ActionRequest(id: "command_palette.open")
+          let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+            request,
             context: context
+          )
+          ActivityLaunchRecorder.record(
+            result,
+            request: request,
+            context: context,
+            store: runtime.activityEventStore
           )
         }
         .keyboardShortcut("p", modifiers: [.command])

@@ -92,6 +92,42 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
   }
 
+  func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
+    let database = try Self.migratedDatabase()
+    let shellActions = ShellActionHandlers(
+      openCommandPalette: { _ in
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+      },
+      copyActionContext: { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      }
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      shellActions: shellActions
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
+      "diagnostics.copy_action_context"
+    )
+    runtime.commandPaletteController.runSelected()
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
+    XCTAssertEqual(events[0].draft.diagnosticCode, "missing_action_context_copy")
+  }
+
   func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(

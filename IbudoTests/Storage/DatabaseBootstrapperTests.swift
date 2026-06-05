@@ -25,36 +25,23 @@ final class DatabaseBootstrapperTests: XCTestCase {
 
     let result = try bootstrapper.bootstrap()
 
-    XCTAssertEqual(result.schemaVersion, 2)
-    XCTAssertEqual(result.appliedMigrations.map(\.version), [1, 2])
+    XCTAssertEqual(result.schemaVersion, 3)
+    XCTAssertEqual(result.appliedMigrations.map(\.version), [1, 2, 3])
     XCTAssertTrue(try result.database.tableExists("command_usage"))
   }
 
   func testDefaultBootstrapMigratesExistingInitialSchemaDatabaseToCommandUsage() throws {
     let databaseURL = temporaryDatabaseURL()
-    var database: AppDatabase? = try AppDatabase.open(at: databaseURL)
-    try database?.queue.write { db in
-      try db.execute(
-        sql: """
-          CREATE TABLE schema_migrations (
-            version INTEGER PRIMARY KEY,
-            identifier TEXT NOT NULL,
-            applied_at TEXT NOT NULL
-          )
-          """)
-      try db.execute(
-        sql: "INSERT INTO schema_migrations (version, identifier, applied_at) VALUES (?, ?, ?)",
-        arguments: [1, "001_initial_schema", "2026-06-04T00:00:00Z"]
-      )
-    }
-    XCTAssertFalse(try XCTUnwrap(database).tableExists("command_usage"))
-    database = nil
+    let v1Database: AppDatabase = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: [.initialSchema]).migrate(v1Database)
+    XCTAssertTrue(try v1Database.tableExists("activity_events"))
+    XCTAssertFalse(try v1Database.tableExists("command_usage"))
 
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
 
-    XCTAssertEqual(result.schemaVersion, 2)
-    XCTAssertEqual(result.appliedMigrations.map(\.version), [2])
+    XCTAssertEqual(result.schemaVersion, 3)
+    XCTAssertEqual(result.appliedMigrations.map(\.version), [2, 3])
     XCTAssertTrue(try result.database.tableExists("command_usage"))
   }
 

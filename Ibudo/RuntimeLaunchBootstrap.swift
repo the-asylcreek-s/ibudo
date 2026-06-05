@@ -8,6 +8,7 @@ import IbudoStorage
 final class IbudoRuntime {
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
+  let activityEventStore: ActivityEventStore
   let commandRoutingRuntime: CommandRoutingRuntime
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
@@ -15,12 +16,14 @@ final class IbudoRuntime {
   init(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
+    activityEventStore: ActivityEventStore,
     commandRoutingRuntime: CommandRoutingRuntime,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController
   ) {
     self.configuration = configuration
     self.database = database
+    self.activityEventStore = activityEventStore
     self.commandRoutingRuntime = commandRoutingRuntime
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
@@ -32,14 +35,17 @@ enum RuntimeLaunchBootstrap {
   static func runtime(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
+    activityEventStore: ActivityEventStore? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     },
+    shellActions: ShellActionHandlers? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil
   ) throws -> IbudoRuntime {
     let usageStore = CommandUsageStore(database: database)
+    let activityEventStore = activityEventStore ?? ActivityEventStore(database: database)
     let loadUsageScores =
       usageScores ?? {
         try usageStore.frecencyScores()
@@ -51,7 +57,7 @@ enum RuntimeLaunchBootstrap {
       }
     )
     let controllerBox = CommandPaletteControllerBox()
-    let shellActions = ShellActionHandlers(
+    let shellActions = shellActions ?? ShellActionHandlers(
       openCommandPalette: { context in
         runOnMainActor { controllerBox.controller?.open(context: context) }
         return .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
@@ -89,7 +95,14 @@ enum RuntimeLaunchBootstrap {
         return engine.search(query, rows: rows, usage: scores, context: context, limit: 50).sections
       },
       dispatch: { request, context in
-        commandRoutingRuntime.dispatcher.dispatch(request, context: context)
+        let result = commandRoutingRuntime.dispatcher.dispatch(request, context: context)
+        ActivityLaunchRecorder.record(
+          result,
+          request: request,
+          context: context,
+          store: activityEventStore
+        )
+        return result
       },
       recordUsage: { actionID in
         usageScoreCache.record(actionID)
@@ -103,6 +116,7 @@ enum RuntimeLaunchBootstrap {
     return IbudoRuntime(
       configuration: configuration,
       database: database,
+      activityEventStore: activityEventStore,
       commandRoutingRuntime: commandRoutingRuntime,
       commandUsageStore: usageStore,
       commandPaletteController: controller

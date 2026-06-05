@@ -137,4 +137,79 @@ public extension DatabaseMigration {
       """
     ]
   )
+
+  static let activityEventsSchema = DatabaseMigration(
+    version: 3,
+    identifier: "003_activity_events_schema",
+    statements: [
+      "ALTER TABLE activity_events RENAME TO activity_events_legacy",
+      """
+      CREATE TABLE activity_events (
+        id TEXT PRIMARY KEY,
+        occurred_at TEXT NOT NULL,
+        category TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        status TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        message TEXT,
+        action_id TEXT,
+        diagnostic_code TEXT,
+        recovery TEXT,
+        duration_ms INTEGER,
+        attention_state TEXT NOT NULL,
+        workspace_id TEXT,
+        workspace_tab_id TEXT,
+        pane_id TEXT,
+        pane_index_at_creation INTEGER,
+        pane_kind TEXT,
+        pane_title TEXT,
+        cwd TEXT,
+        repo_path TEXT,
+        host_alias TEXT,
+        remote_context TEXT,
+        scope_type TEXT,
+        scope_id TEXT,
+        metadata TEXT NOT NULL,
+        trace_id TEXT,
+        span_id TEXT
+      )
+      """,
+      """
+      INSERT INTO activity_events (
+        id,
+        occurred_at,
+        category,
+        event_type,
+        severity,
+        status,
+        summary,
+        diagnostic_code,
+        metadata,
+        attention_state
+      )
+      SELECT
+        id,
+        created_at,
+        domain,
+        'legacy.activity_event',
+        severity,
+        CASE
+          WHEN severity IN ('warning', 'error', 'fatal') THEN 'failed'
+          ELSE 'succeeded'
+        END,
+        message,
+        'legacy_metadata_replaced',
+        '{}',
+        'none'
+      FROM activity_events_legacy
+      """,
+      "DROP TABLE activity_events_legacy",
+      "CREATE INDEX idx_activity_events_occurred_at ON activity_events (occurred_at)",
+      "CREATE INDEX idx_activity_events_category_occurred_at ON activity_events (category, occurred_at)",
+      "CREATE INDEX idx_activity_events_action_occurred_at ON activity_events (action_id, occurred_at)",
+      "CREATE INDEX idx_activity_events_pane_occurred_at ON activity_events (pane_id, occurred_at)",
+      "CREATE INDEX idx_activity_events_repo_occurred_at ON activity_events (repo_path, occurred_at)"
+    ]
+  )
 }

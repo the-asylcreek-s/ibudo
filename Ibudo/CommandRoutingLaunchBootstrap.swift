@@ -4,6 +4,8 @@ import IbudoCommands
 import IbudoCore
 import IbudoStorage
 
+typealias CommandRoutingActivityRecorder = @Sendable (ActivityEventDraft) -> Void
+
 @MainActor
 protocol CommandRoutingMonitoring: AnyObject {
   func install()
@@ -90,7 +92,8 @@ enum CommandRoutingLaunchBootstrap {
     makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in
       AppShortcutMonitor(route: route, eventFilter: eventFilter)
     },
-    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in }
   ) {
     guard let runtime else {
       return
@@ -114,7 +117,13 @@ enum CommandRoutingLaunchBootstrap {
 
         if case .dispatch(let request, let context) = decision {
           let result = runtime.dispatcher.dispatch(request, context: context)
-          recordDispatchResult(result, request: request, recorder: recorder)
+          recordDispatchResult(
+            result,
+            request: request,
+            context: context,
+            recorder: recorder,
+            recordActivity: recordActivity
+          )
         }
 
         return decision
@@ -143,11 +152,14 @@ enum CommandRoutingLaunchBootstrap {
     LaunchFailureDetail.format(error)
   }
 
-  private static func recordDispatchResult(
+  static func recordDispatchResult(
     _ result: ActionDispatchResult,
     request: ActionRequest,
-    recorder: AppLifecycleRecording
+    context: ActionContextSnapshot,
+    recorder: AppLifecycleRecording,
+    recordActivity: CommandRoutingActivityRecorder
   ) {
+    let draft: ActivityEventDraft?
     switch result {
     case .succeeded:
       return
@@ -156,15 +168,31 @@ enum CommandRoutingLaunchBootstrap {
         "command_routing.dispatch.unavailable " + "action_id=\(request.id.rawValue) "
         + "diagnostic_code=\(unavailable.diagnosticCode)"
       recorder.record(.warning(message))
-    case .requiresConfirmation:
+      draft = ActivityLaunchRecorder.draft(
+        forUnavailableActionID: request.id,
+        reason: unavailable.reason,
+        diagnosticCode: unavailable.diagnosticCode,
+        context: context
+      )
+    case .requiresConfirmation(let prompt):
       let message =
         "command_routing.dispatch.requires_confirmation " + "action_id=\(request.id.rawValue)"
       recorder.record(.warning(message))
+      draft = ActivityLaunchRecorder.draft(
+        forConfirmationRequiredActionID: request.id,
+        prompt: prompt,
+        context: context
+      )
     case .failed(let failure):
       let message =
         "command_routing.dispatch.failed " + "action_id=\(failure.diagnostic.actionID.rawValue) "
         + "diagnostic_code=\(failure.diagnostic.diagnosticCode)"
       recorder.record(.warning(message))
+      draft = ActivityLaunchRecorder.draft(for: failure, context: context)
+    }
+
+    if let draft {
+      recordActivity(draft)
     }
   }
 

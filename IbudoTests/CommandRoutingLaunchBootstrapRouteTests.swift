@@ -60,6 +60,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
+    let collector = ActivityDraftCollector()
     let store = CommandRoutingMonitorStore()
     var createdMonitor: FakeCommandRoutingMonitor?
 
@@ -71,7 +72,10 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         createdMonitor = monitor
         return monitor
       },
-      recorder: recorder
+      recorder: recorder,
+      recordActivity: { draft in
+        collector.append(draft)
+      }
     )
 
     let decision = createdMonitor?.route(
@@ -92,12 +96,18 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         )
       ]
     )
+    let recordedDrafts = collector.values()
+    XCTAssertEqual(recordedDrafts.count, 1)
+    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(recordedDrafts[0].actionID, "command_palette.open")
+    XCTAssertEqual(recordedDrafts[0].diagnosticCode, "missing_command_palette_ui")
   }
 
   func testInstalledRouteConsumesUnavailableTerminalAction() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
+    let collector = ActivityDraftCollector()
     let store = CommandRoutingMonitorStore()
     var createdMonitor: FakeCommandRoutingMonitor?
 
@@ -119,7 +129,10 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         createdMonitor = monitor
         return monitor
       },
-      recorder: recorder
+      recorder: recorder,
+      recordActivity: { draft in
+        collector.append(draft)
+      }
     )
 
     XCTAssertEqual(
@@ -144,6 +157,11 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         )
       ]
     )
+    let recordedDrafts = collector.values()
+    XCTAssertEqual(recordedDrafts.count, 1)
+    XCTAssertEqual(recordedDrafts[0].eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(recordedDrafts[0].actionID, "terminal.clear")
+    XCTAssertEqual(recordedDrafts[0].diagnosticCode, "missing_terminal_runtime")
   }
 
   func testInstalledRouteDoesNotConsumePaneOrGitShortcutsWithoutFocusedRuntimeState() throws {
@@ -378,6 +396,23 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       isARepeat: false,
       keyCode: keyCode
     )!
+  }
+}
+
+private final class ActivityDraftCollector: @unchecked Sendable {
+  private let lock = NSLock()
+  private var drafts: [ActivityEventDraft] = []
+
+  func append(_ draft: ActivityEventDraft) {
+    lock.lock()
+    defer { lock.unlock() }
+    drafts.append(draft)
+  }
+
+  func values() -> [ActivityEventDraft] {
+    lock.lock()
+    defer { lock.unlock() }
+    return drafts
   }
 }
 

@@ -16,6 +16,7 @@
 		000000000000000000000026 /* IbudoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F /* IbudoApp.swift */; };
 		000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* StorageLaunchBootstrap.swift */; };
 		000000000000000000000027 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* Assets.xcassets */; };
+		0000000000000000000001FA /* ActivityLaunchRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001FB /* ActivityLaunchRecorder.swift */; };
 		000000000000000000000028 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
 		000000000000000000000029 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* SwiftUI.framework */; };
 		000000000000000000000085 /* AppChromeDescriptors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* AppChromeDescriptors.swift */; };
@@ -30,12 +31,20 @@
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
 		000000000000000000000092 /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* CoreContractTests.swift */; };
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
+		0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C2 /* ActivityEventContractTests.swift */; };
+		0000000000000000000001C6 /* ActivityEventMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C5 /* ActivityEventMigrationTests.swift */; };
+		0000000000000000000001F1 /* ActivityEventRedactor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F0 /* ActivityEventRedactor.swift */; };
+		0000000000000000000001F4 /* ActivityEventStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F6 /* ActivityEventStore.swift */; };
 		000000000000000000000162 /* KeymapContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000163 /* KeymapContractTests.swift */; };
+		0000000000000000000001F5 /* ActivityEventStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F7 /* ActivityEventStoreTests.swift */; };
+		0000000000000000000001F3 /* ActivityEventRedactorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F2 /* ActivityEventRedactorTests.swift */; };
+		0000000000000000000001F8 /* ActivityLaunchRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001F9 /* ActivityLaunchRecorderTests.swift */; };
 		0000000000000000000000A5 /* IdentityTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A0 /* IdentityTypes.swift */; };
 		0000000000000000000000A6 /* PaneContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A1 /* PaneContracts.swift */; };
 		0000000000000000000000A7 /* ActionContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A2 /* ActionContracts.swift */; };
 		0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A3 /* DiagnosticsContracts.swift */; };
 		0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */; };
+		0000000000000000000001C1 /* ActivityEventContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C0 /* ActivityEventContracts.swift */; };
 		000000000000000000000164 /* KeymapContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000165 /* KeymapContracts.swift */; };
 		0000000000000000000000B3 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000000D1 /* libIbudoAppShell.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000D0 /* libIbudoAppShell.a */; };
@@ -226,6 +235,7 @@
 		00000000000000000000000D /* WindowAccessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowAccessor.swift; sourceTree = "<group>"; };
 		00000000000000000000000E /* WindowAppearanceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowAppearanceController.swift; sourceTree = "<group>"; };
 		00000000000000000000000F /* IbudoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IbudoApp.swift; sourceTree = "<group>"; };
+		0000000000000000000001FB /* ActivityLaunchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLaunchRecorder.swift; sourceTree = "<group>"; };
 		000000000000000000000114 /* StorageLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrap.swift; sourceTree = "<group>"; };
 		000000000000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		000000000000000000000011 /* AppLifecycleLoggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLifecycleLoggerTests.swift; sourceTree = "<group>"; };
@@ -244,11 +254,19 @@
 		000000000000000000000090 /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CoreContractTests.swift; sourceTree = "<group>"; };
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
 		000000000000000000000163 /* KeymapContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/KeymapContractTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001C2 /* ActivityEventContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ActivityEventContractTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001C5 /* ActivityEventMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/ActivityEventMigrationTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001F0 /* ActivityEventRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activity/ActivityEventRedactor.swift; sourceTree = "<group>"; };
+		0000000000000000000001F6 /* ActivityEventStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Activity/ActivityEventStore.swift; sourceTree = "<group>"; };
+		0000000000000000000001F2 /* ActivityEventRedactorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/ActivityEventRedactorTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001F7 /* ActivityEventStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/ActivityEventStoreTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001F9 /* ActivityLaunchRecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLaunchRecorderTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000A0 /* IdentityTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Identity/IdentityTypes.swift; sourceTree = "<group>"; };
 		0000000000000000000000A1 /* PaneContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneContext/PaneContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A2 /* ActionContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions/ActionContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A3 /* DiagnosticsContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/DiagnosticsContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleBoundaries/ModuleBoundaryDescriptors.swift; sourceTree = "<group>"; };
+		0000000000000000000001C0 /* ActivityEventContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/ActivityEventContracts.swift; sourceTree = "<group>"; };
 		000000000000000000000165 /* KeymapContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keymaps/KeymapContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000AA /* libIbudoCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		0000000000000000000000D0 /* libIbudoAppShell.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoAppShell.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -422,6 +440,7 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000F,
+				0000000000000000000001FB /* ActivityLaunchRecorder.swift */,
 				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
 				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
 				000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */,
@@ -439,9 +458,14 @@
 				000000000000000000000013,
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
+				0000000000000000000001C2 /* ActivityEventContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
 				000000000000000000000163 /* KeymapContractTests.swift */,
 				0000000000000000000000E2 /* DatabasePathResolverTests.swift */,
+				0000000000000000000001C5 /* ActivityEventMigrationTests.swift */,
+				0000000000000000000001F9 /* ActivityLaunchRecorderTests.swift */,
+				0000000000000000000001F2 /* ActivityEventRedactorTests.swift */,
+				0000000000000000000001F7 /* ActivityEventStoreTests.swift */,
 				000000000000000000000102 /* MigrationRunnerTests.swift */,
 				000000000000000000000106 /* DatabaseBootstrapperTests.swift */,
 				000000000000000000000108 /* DatabaseSummaryStoreTests.swift */,
@@ -508,6 +532,7 @@
 				0000000000000000000000A1 /* PaneContracts.swift */,
 				0000000000000000000000A2 /* ActionContracts.swift */,
 				0000000000000000000000A3 /* DiagnosticsContracts.swift */,
+				0000000000000000000001C0 /* ActivityEventContracts.swift */,
 				0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */,
 				000000000000000000000165 /* KeymapContracts.swift */,
 			);
@@ -551,6 +576,8 @@
 				00000000000000000000010B /* DatabaseBootstrapResult.swift */,
 				00000000000000000000010C /* DatabaseBootstrapper.swift */,
 				00000000000000000000010D /* DatabaseSummaryStore.swift */,
+				0000000000000000000001F0 /* ActivityEventRedactor.swift */,
+				0000000000000000000001F6 /* ActivityEventStore.swift */,
 				000000000000000000000122 /* ConfigurationDiagnostic.swift */,
 				00000000000000000000011C /* ConfigurationPathResolver.swift */,
 				00000000000000000000011D /* ConfigurationTemplateWriter.swift */,
@@ -796,6 +823,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000026 /* IbudoApp.swift in Sources */,
+				0000000000000000000001FA /* ActivityLaunchRecorder.swift in Sources */,
 				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
 				000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */,
 				000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */,
@@ -813,6 +841,7 @@
 				000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */,
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
+				0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
 				000000000000000000000162 /* KeymapContractTests.swift in Sources */,
 				0000000000000000000000E3 /* DatabasePathResolverTests.swift in Sources */,
@@ -835,19 +864,23 @@
 				000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */,
 				00000000000000000000016D /* ShortcutContextGraphTests.swift in Sources */,
 				00000000000000000000016F /* ModifierHintStateTests.swift in Sources */,
-					000000000000000000000175 /* ShortcutRouterTests.swift in Sources */,
-					000000000000000000000177 /* AppShellShortcutEventAdapterTests.swift in Sources */,
-					00000000000000000000018B /* AppShortcutMonitorTests.swift in Sources */,
-					000000000000000000000180 /* CommandRoutingLaunchBootstrapTests.swift in Sources */,
-					000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */,
-					000000000000000000000197 /* CommandUsageStoreTests.swift in Sources */,
-					000000000000000000000198 /* RootSearchEngineTests.swift in Sources */,
-					000000000000000000000199 /* ActionRootSearchSourceTests.swift in Sources */,
-					00000000000000000000019A /* BuiltInShellActionsTests.swift in Sources */,
-					00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */,
-					00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */,
-					00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */,
-					0000000000000000000001BE /* TestFixtures.swift in Sources */,
+				000000000000000000000175 /* ShortcutRouterTests.swift in Sources */,
+				000000000000000000000177 /* AppShellShortcutEventAdapterTests.swift in Sources */,
+				00000000000000000000018B /* AppShortcutMonitorTests.swift in Sources */,
+				000000000000000000000180 /* CommandRoutingLaunchBootstrapTests.swift in Sources */,
+				000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */,
+				000000000000000000000197 /* CommandUsageStoreTests.swift in Sources */,
+				0000000000000000000001F5 /* ActivityEventStoreTests.swift in Sources */,
+				000000000000000000000198 /* RootSearchEngineTests.swift in Sources */,
+				000000000000000000000199 /* ActionRootSearchSourceTests.swift in Sources */,
+				00000000000000000000019A /* BuiltInShellActionsTests.swift in Sources */,
+				00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */,
+				00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */,
+				00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */,
+				0000000000000000000001BE /* TestFixtures.swift in Sources */,
+				0000000000000000000001C6 /* ActivityEventMigrationTests.swift in Sources */,
+				0000000000000000000001F3 /* ActivityEventRedactorTests.swift in Sources */,
+				0000000000000000000001F8 /* ActivityLaunchRecorderTests.swift in Sources */,
 				);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -860,6 +893,7 @@
 				0000000000000000000000A6 /* PaneContracts.swift in Sources */,
 				0000000000000000000000A7 /* ActionContracts.swift in Sources */,
 				0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */,
+				0000000000000000000001C1 /* ActivityEventContracts.swift in Sources */,
 				0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */,
 				000000000000000000000164 /* KeymapContracts.swift in Sources */,
 			);
@@ -909,6 +943,8 @@
 				000000000000000000000127 /* IbudoConfig.swift in Sources */,
 				000000000000000000000128 /* SimpleTomlParser.swift in Sources */,
 				000000000000000000000129 /* IbudoConfigLoader.swift in Sources */,
+				0000000000000000000001F1 /* ActivityEventRedactor.swift in Sources */,
+				0000000000000000000001F4 /* ActivityEventStore.swift in Sources */,
 				00000000000000000000012F /* IbudoKeymap.swift in Sources */,
 				000000000000000000000130 /* JSONCPreprocessor.swift in Sources */,
 				000000000000000000000131 /* IbudoKeymapLoader.swift in Sources */,
