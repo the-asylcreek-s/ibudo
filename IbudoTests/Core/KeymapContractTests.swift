@@ -17,7 +17,7 @@ final class KeymapContractTests: XCTestCase {
         "SnippetsPanel",
         "Composer",
         "Settings",
-        "CommandPalette"
+        "CommandPalette",
       ])
   }
 
@@ -67,7 +67,7 @@ final class KeymapContractTests: XCTestCase {
       Shortcut("option-backspace"),
       Shortcut("option-delete"),
       Shortcut("cmd-backspace"),
-      Shortcut("cmd-delete")
+      Shortcut("cmd-delete"),
     ] {
       XCTAssertTrue(ShortcutKeyName.nativeTextInputOwnedShortcuts.contains(shortcut))
     }

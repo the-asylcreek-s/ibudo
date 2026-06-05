@@ -16,7 +16,7 @@ final class AppLifecycleLoggerTests: XCTestCase {
       [
         .appDidFinishLaunching,
         .mainWindowDidClose,
-        .appWillTerminate
+        .appWillTerminate,
       ]
     )
   }
@@ -72,7 +72,8 @@ final class AppLifecycleLoggerTests: XCTestCase {
       activateApplication: { XCTFail("Launch activation should be skipped") }
     )
 
-    appDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    appDelegate.applicationDidFinishLaunching(
+      Notification(name: NSApplication.didFinishLaunchingNotification))
 
     XCTAssertEqual(recorder.events, [.appDidFinishLaunching])
   }

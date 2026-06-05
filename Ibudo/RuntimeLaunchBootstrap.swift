@@ -40,9 +40,10 @@ enum RuntimeLaunchBootstrap {
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil
   ) throws -> IbudoRuntime {
     let usageStore = CommandUsageStore(database: database)
-    let loadUsageScores = usageScores ?? {
-      try usageStore.frecencyScores()
-    }
+    let loadUsageScores =
+      usageScores ?? {
+        try usageStore.frecencyScores()
+      }
     let usageScoreCache = CommandUsageScoreCache(
       loadScores: loadUsageScores,
       recordUse: { actionID in
@@ -67,7 +68,8 @@ enum RuntimeLaunchBootstrap {
       configuration: configuration,
       registry: registry
     )
-    CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(commandRoutingRuntime, recorder: recorder)
+    CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(
+      commandRoutingRuntime, recorder: recorder)
     let source = ActionRootSearchSource(
       registry: registry,
       shortcutLabels: shortcutLabels(from: commandRoutingRuntime.shortcutMap)

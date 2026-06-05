@@ -1,6 +1,6 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
-import AppKit
 import SwiftUI
 import XCTest
 
@@ -52,7 +52,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
     let model = CommandPaletteRenderModel(
       sections: [
         RootSearchSection(title: "System", rows: [first]),
-        RootSearchSection(title: "Navigation", rows: [second])
+        RootSearchSection(title: "Navigation", rows: [second]),
       ],
       selectedIndex: 1,
       feedback: nil

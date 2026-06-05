@@ -21,7 +21,7 @@ final class ShortcutContextGraphTests: XCTestCase {
     let result = EffectiveShortcutMap.build(
       keymap: IbudoKeymap(bindings: [
         binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.clear"),
-        binding(context: .gitPanel, shortcut: shortcut, actionID: "git.refresh")
+        binding(context: .gitPanel, shortcut: shortcut, actionID: "git.refresh"),
       ]),
       registry: try registry("terminal.clear", "git.refresh")
     )
@@ -37,7 +37,7 @@ final class ShortcutContextGraphTests: XCTestCase {
     let result = EffectiveShortcutMap.build(
       keymap: IbudoKeymap(bindings: [
         binding(context: .workspace, shortcut: shortcut, actionID: "workspace.search"),
-        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.clear")
+        binding(context: .terminalPane, shortcut: shortcut, actionID: "terminal.clear"),
       ]),
       registry: try registry("workspace.search", "terminal.clear")
     )

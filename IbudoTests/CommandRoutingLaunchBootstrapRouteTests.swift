@@ -264,7 +264,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
   func testInstalledRouteCanUseInjectedFocusedPaneAndGitContexts() throws {
     let runtime = try runtimeWithAvailableActions([
       actionDescriptor(id: "terminal.clear", context: .terminalPane),
-      actionDescriptor(id: "git.commit", context: .gitPanel)
+      actionDescriptor(id: "git.commit", context: .gitPanel),
     ])
     let store = CommandRoutingMonitorStore()
     var createdMonitor: FakeCommandRoutingMonitor?

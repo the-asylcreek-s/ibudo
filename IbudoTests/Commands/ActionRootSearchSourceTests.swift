@@ -40,7 +40,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
         availability: { _ in
           .hidden(ActionUnavailable(reason: "Hidden.", diagnosticCode: "hidden"))
         }
-      )
+      ),
     ])
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -77,7 +77,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
         id: "diagnostics.copy_action_context",
         title: "Copy Action Context",
         context: .workspace,
-        availability: { _ in .available })
+        availability: { _ in .available }),
     ])
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 

@@ -92,7 +92,7 @@ final class CommandBoundaryTests: XCTestCase {
   private func importedModule(in tokens: [String], startingAt startIndex: Int) -> String? {
     var index = startIndex
     let accessModifiers: Set<String> = [
-      "private", "fileprivate", "internal", "package", "public", "open"
+      "private", "fileprivate", "internal", "package", "public", "open",
     ]
 
     while index < tokens.endIndex {
@@ -114,7 +114,7 @@ final class CommandBoundaryTests: XCTestCase {
     index += 1
 
     let importKinds: Set<String> = [
-      "class", "struct", "enum", "protocol", "func", "var", "let", "typealias"
+      "class", "struct", "enum", "protocol", "func", "var", "let", "typealias",
     ]
     if index < tokens.endIndex, importKinds.contains(tokens[index]) {
       index += 1

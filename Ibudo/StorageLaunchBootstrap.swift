@@ -34,7 +34,7 @@ enum StorageLaunchBootstrap {
       "schema_version=\(summary.schemaVersion)",
       "applied_migrations=\(summary.appliedMigrationVersions.count)",
       "pending_migrations=\(summary.pendingMigrationVersions.count)",
-      "tables=\(summary.rowCounts.count)"
+      "tables=\(summary.rowCounts.count)",
     ].joined(separator: " ")
   }
 

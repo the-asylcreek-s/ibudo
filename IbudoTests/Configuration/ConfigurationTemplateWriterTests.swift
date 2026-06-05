@@ -71,7 +71,7 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
         context: .gitPanel,
         shortcut: Shortcut("backspace"),
         value: .action("git.discard_custom", payload: ["target": .string("selection")])
-      )
+      ),
     ])
 
     let template = ConfigurationTemplateWriter.keymapTemplate(for: keymap)

@@ -9,7 +9,7 @@ final class RootSearchEngineTests: XCTestCase {
       Self.row(
         id: "action:diagnostics.copy_action_context",
         title: "Copy Action Context",
-        actionID: "diagnostics.copy_action_context")
+        actionID: "diagnostics.copy_action_context"),
     ]
     let engine = RootSearchEngine()
 
@@ -58,7 +58,7 @@ final class RootSearchEngineTests: XCTestCase {
         Self.row(
           id: "action:diagnostics.copy_action_context",
           title: "Copy Action Context",
-          actionID: "diagnostics.copy_action_context")
+          actionID: "diagnostics.copy_action_context"),
       ],
       usage: [:],
       context: .empty,
@@ -82,7 +82,7 @@ final class RootSearchEngineTests: XCTestCase {
         id: "action:diagnostics.copy_action_context",
         title: "Copy Action Context",
         category: "System",
-        actionID: "diagnostics.copy_action_context")
+        actionID: "diagnostics.copy_action_context"),
     ]
     let engine = RootSearchEngine()
 
@@ -124,7 +124,7 @@ final class RootSearchEngineTests: XCTestCase {
       RootSearchQuery("duplicate"),
       rows: [
         Self.row(id: "action:z.duplicate", title: "Duplicate", actionID: "z.duplicate"),
-        Self.row(id: "action:a.duplicate", title: "Duplicate", actionID: "a.duplicate")
+        Self.row(id: "action:a.duplicate", title: "Duplicate", actionID: "a.duplicate"),
       ],
       usage: [:],
       context: .empty,
@@ -199,7 +199,7 @@ final class RootSearchEngineTests: XCTestCase {
           actionID: "terminal.clear", context: .terminalPane),
         Self.row(
           id: "action:settings.open", title: "Open Settings", category: "Navigation",
-          actionID: "settings.open")
+          actionID: "settings.open"),
       ],
       usage: [:],
       context: RootSearchContext(
@@ -225,7 +225,7 @@ final class RootSearchEngineTests: XCTestCase {
           actionID: "stage_changes", context: .gitPanel),
         Self.row(
           id: "action:settings.open", title: "Open Settings", category: "Navigation",
-          actionID: "settings.open", context: .workspace)
+          actionID: "settings.open", context: .workspace),
       ],
       usage: [:],
       context: RootSearchContext(

@@ -36,7 +36,7 @@ enum ConfigurationLaunchBootstrap {
       "config=\(result.configState.rawValue)",
       "keymap=\(result.keymapState.rawValue)",
       "diagnostics=\(result.diagnostics.count)",
-      "created=\(result.createdFiles.count)"
+      "created=\(result.createdFiles.count)",
     ].joined(separator: " ")
   }
 

@@ -73,7 +73,7 @@ final class EffectiveShortcutMapTests: XCTestCase {
       result.diagnostics.map(\.actionID),
       [
         "git.discard_selected",
-        "git.discard_selected"
+        "git.discard_selected",
       ])
     XCTAssertEqual(
       result.diagnostics.first,

@@ -16,7 +16,7 @@ final class ActionRegistryTests: XCTestCase {
     XCTAssertThrowsError(
       try ActionRegistry(descriptors: [
         Self.descriptor(id: "test.run"),
-        Self.descriptor(id: "test.run")
+        Self.descriptor(id: "test.run"),
       ])
     ) { error in
       XCTAssertEqual(error as? ActionRegistryError, .duplicateActionID("test.run"))
@@ -45,7 +45,7 @@ final class ActionRegistryTests: XCTestCase {
       try ActionRegistry(
         descriptors: [
           Self.descriptor(id: "pane.split_right"),
-          Self.descriptor(id: "pane.split_vertical")
+          Self.descriptor(id: "pane.split_vertical"),
         ],
         deprecatedAliases: ["pane.split_vertical": "pane.split_right"]
       )
@@ -61,7 +61,7 @@ final class ActionRegistryTests: XCTestCase {
         descriptors: [],
         deprecatedAliases: [
           "z.missing": "missing.z",
-          "a.missing": "missing.a"
+          "a.missing": "missing.a",
         ]
       )
     ) { error in

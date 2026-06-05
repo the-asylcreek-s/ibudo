@@ -42,7 +42,7 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
         .terminalRuntime,
         .services,
         .browserRuntime,
-        .webAssets
+        .webAssets,
       ]
     )
   }

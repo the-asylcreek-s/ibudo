@@ -224,7 +224,8 @@ final class ActionDispatcherTests: XCTestCase {
   }
 
   private static func fallbackConfirmationPrompt(for sideEffects: ActionSideEffects) throws
-    -> ActionConfirmationPrompt {
+    -> ActionConfirmationPrompt
+  {
     let descriptor = Self.descriptor(
       id: "settings.reset",
       sideEffects: sideEffects,

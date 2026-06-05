@@ -34,13 +34,14 @@ final class DatabaseBootstrapperTests: XCTestCase {
     let databaseURL = temporaryDatabaseURL()
     var database: AppDatabase? = try AppDatabase.open(at: databaseURL)
     try database?.queue.write { db in
-      try db.execute(sql: """
-        CREATE TABLE schema_migrations (
-          version INTEGER PRIMARY KEY,
-          identifier TEXT NOT NULL,
-          applied_at TEXT NOT NULL
-        )
-        """)
+      try db.execute(
+        sql: """
+          CREATE TABLE schema_migrations (
+            version INTEGER PRIMARY KEY,
+            identifier TEXT NOT NULL,
+            applied_at TEXT NOT NULL
+          )
+          """)
       try db.execute(
         sql: "INSERT INTO schema_migrations (version, identifier, applied_at) VALUES (?, ?, ?)",
         arguments: [1, "001_initial_schema", "2026-06-04T00:00:00Z"]

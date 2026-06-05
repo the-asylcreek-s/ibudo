@@ -30,7 +30,7 @@ final class ConfigurationLaunchBootstrapTests: XCTestCase {
       recorder.events,
       [
         .configurationBootstrapLoaded("config=loaded keymap=loaded diagnostics=1 created=0"),
-        .configurationBootstrapWarning("config:error=1")
+        .configurationBootstrapWarning("config:error=1"),
       ]
     )
   }
@@ -91,7 +91,8 @@ final class ConfigurationLaunchBootstrapTests: XCTestCase {
   }
 
   private func bootstrapResult(diagnostics: [ConfigurationDiagnostic])
-    -> ConfigurationBootstrapResult {
+    -> ConfigurationBootstrapResult
+  {
     let root = URL(fileURLWithPath: "/Users/example/.config/ibudo", isDirectory: true)
     return ConfigurationBootstrapResult(
       config: .defaults,

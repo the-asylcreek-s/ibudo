@@ -83,7 +83,7 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
       ("cmd-right", String(UnicodeScalar(NSRightArrowFunctionKey)!), 124),
       ("cmd-down", String(UnicodeScalar(NSDownArrowFunctionKey)!), 125),
       ("cmd-up", String(UnicodeScalar(NSUpArrowFunctionKey)!), 126),
-      ("cmd-escape", "\u{1B}", 53)
+      ("cmd-escape", "\u{1B}", 53),
     ]
 
     for testCase in cases {
@@ -115,7 +115,7 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
       ("cmd--", "-", 27),
       ("cmd-`", "`", 50),
       ("cmd-+", "+", 69),
-      ("cmd-*", "*", 67)
+      ("cmd-*", "*", 67),
     ]
 
     for testCase in cases {
@@ -139,7 +139,7 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
     let cases: [(rawShortcut: String, keyCode: UInt16)] = [
       ("cmd-+", 69),
       ("cmd-*", 67),
-      ("cmd-0", 82)
+      ("cmd-0", 82),
     ]
 
     for testCase in cases {
@@ -189,7 +189,8 @@ final class AppShellShortcutEventAdapterTests: XCTestCase {
       .appendingPathComponent("ibudo-adapter-loader-tests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let url = directory.appendingPathComponent("keymap.jsonc")
-    let escapedShortcut = rawShortcut
+    let escapedShortcut =
+      rawShortcut
       .replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "\"", with: "\\\"")
     try """

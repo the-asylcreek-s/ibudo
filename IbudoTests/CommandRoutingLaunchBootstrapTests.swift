@@ -85,7 +85,7 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
         context: .terminalPane,
         shortcut: Shortcut("cmd-k"),
         value: .action("terminal.clear", payload: [:])
-      )
+      ),
     ])
 
     let runtime = CommandRoutingLaunchBootstrap.runtime(

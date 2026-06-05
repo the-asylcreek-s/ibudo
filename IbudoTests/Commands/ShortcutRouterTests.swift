@@ -81,7 +81,7 @@ final class ShortcutRouterTests: XCTestCase {
         context: .workspace,
         shortcut: Shortcut("cmd-p"),
         value: .action("command_palette.open", payload: [:])
-      )
+      ),
     ])
     let router = ShortcutRouter(
       map: EffectiveShortcutMap.build(
@@ -125,7 +125,7 @@ final class ShortcutRouterTests: XCTestCase {
       Shortcut("cmd-shift-left"),
       Shortcut("cmd-shift-right"),
       Shortcut("option-shift-left"),
-      Shortcut("option-shift-right")
+      Shortcut("option-shift-right"),
     ]
     let keymap = IbudoKeymap(
       bindings: shortcuts.map { shortcut in
@@ -166,7 +166,7 @@ final class ShortcutRouterTests: XCTestCase {
       Shortcut("cmd-backspace"),
       Shortcut("cmd-delete"),
       Shortcut("cmd-shift-backspace"),
-      Shortcut("cmd-shift-delete")
+      Shortcut("cmd-shift-delete"),
     ]
     let keymap = IbudoKeymap(
       bindings: shortcuts.map { shortcut in
@@ -326,7 +326,7 @@ final class ShortcutRouterTests: XCTestCase {
       Shortcut(ShortcutKeyName.returnKey),
       Shortcut(ShortcutKeyName.escape),
       Shortcut("up"),
-      Shortcut("down")
+      Shortcut("down"),
     ]
 
     for shortcut in shortcuts {

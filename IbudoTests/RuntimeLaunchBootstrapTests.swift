@@ -49,7 +49,8 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
       copyToPasteboard: { _ in }
     )
 
-    runtime.commandPaletteController.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    runtime.commandPaletteController.open(
+      context: ActionContextSnapshot(focusedWindowID: "window-1"))
     let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
       ActionRequest(id: "command_palette.open"),
       context: ActionContextSnapshot(focusedWindowID: "window-2")
@@ -127,7 +128,8 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
     XCTAssertNotEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
 
-    for _ in 0..<20 where runtime.commandPaletteController.results.sections.first?.title != "Recent" {
+    for _ in 0..<20 where runtime.commandPaletteController.results.sections.first?.title != "Recent"
+    {
       try await Task.sleep(nanoseconds: 20_000_000)
     }
 
@@ -187,11 +189,13 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
           context: .workspace,
           shortcut: Shortcut("cmd-shift-p"),
           value: .action("command_palette.open", payload: [:])
-        )
+        ),
       ]),
       paths: ConfigurationPaths(
-        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("config.toml"),
-        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("keymap.jsonc")
+        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+          "config.toml"),
+        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+          "keymap.jsonc")
       ),
       createdFiles: [],
       configState: .defaulted,
@@ -242,8 +246,10 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
         )
       ]),
       paths: ConfigurationPaths(
-        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("config.toml"),
-        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("keymap.jsonc")
+        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+          "config.toml"),
+        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(
+          "keymap.jsonc")
       ),
       createdFiles: [],
       configState: .defaulted,

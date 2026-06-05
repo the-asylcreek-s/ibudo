@@ -30,7 +30,8 @@ struct CommandRoutingRuntime {
 }
 
 enum CommandRoutingLaunchBootstrap {
-  static func runtime(configuration: ConfigurationBootstrapResult?) throws -> CommandRoutingRuntime {
+  static func runtime(configuration: ConfigurationBootstrapResult?) throws -> CommandRoutingRuntime
+  {
     try runtime(configuration: configuration, shellActions: .unavailable)
   }
 

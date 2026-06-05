@@ -13,7 +13,7 @@ final class AppChromeDescriptorTests: XCTestCase {
         .paneCanvas,
         .rightSidebar,
         .composerDrawer,
-        .statusBar
+        .statusBar,
       ]
     )
   }
