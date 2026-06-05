@@ -39,7 +39,7 @@ Status values:
 | `command-system.03` | Command Palette Foundation | Command System | Complete | `docs/specs/2026-06-04-ibudo-command-system-03-design.md`; `docs/plans/2026-06-04-ibudo-command-system-03.md`; `docs/specs/2026-06-04-ibudo-command-system-03-completion.md` |
 | `command-system.04` | Ibudo CLI And Control Contract | Command System | Not started |  |
 | `activity-diagnostics.01` | Activity Event Store | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-01.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-completion.md` |
-| `activity-diagnostics.02` | Runtime Trace And Log Policy | Activity and Diagnostics | Not started |  |
+| `activity-diagnostics.02` | Runtime Trace And Log Policy | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-02.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-completion.md` |
 
 ## Layer 3: Pane And Layout Runtime
 

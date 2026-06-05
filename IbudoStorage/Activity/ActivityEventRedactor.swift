@@ -29,21 +29,7 @@ public struct ActivityEventRedactionLimits: Equatable, Sendable {
 }
 
 public struct ActivityEventRedactor: Sendable {
-  private static let secretMetadataKeyMarkers: Set<String> = Set(
-    [
-    "token",
-    "secret",
-    "password",
-    "authorization",
-    "api_key",
-    "private_key",
-    "credential",
-    "apikey",
-    "privatekey"
-    ].map { normalizeMetadataKey($0) }
-  )
-  private static let authorizationPattern =
-    #"(?i)(Authorization:\s*)(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+"#
+  private let sensitiveDataRedaction = SensitiveDataRedaction(replacement: "[redacted]")
 
   public let limits: ActivityEventRedactionLimits
 
@@ -58,7 +44,7 @@ public struct ActivityEventRedactor: Sendable {
         return (key, sanitizedValue)
       }
     )
-    let sanitizedSummary = sanitizeAuthorizationSubstrings(draft.summary)
+    let sanitizedSummary = sanitizeMetadataValueForString(draft.summary, limit: limits.summaryCharacters)
 
     return ActivityEventDraft(
       id: draft.id,
@@ -67,9 +53,9 @@ public struct ActivityEventRedactor: Sendable {
       eventType: draft.eventType,
       severity: draft.severity,
       status: draft.status,
-      summary: truncate(sanitizedSummary, limit: limits.summaryCharacters),
+      summary: sanitizedSummary,
       message: draft.message.map {
-        sanitizeAndTruncate($0, limit: limits.messageCharacters)
+        sanitizeMetadataValueForString($0, limit: limits.messageCharacters)
       },
       actionID: draft.actionID,
       diagnosticCode: draft.diagnosticCode,
@@ -84,47 +70,17 @@ public struct ActivityEventRedactor: Sendable {
   }
 
   private func sanitizeMetadataValue(_ value: ActivityMetadataValue, for key: String) -> ActivityMetadataValue {
-    if Self.isSecretMetadataKey(key) {
-      return .string("[redacted]")
+    if sensitiveDataRedaction.isSensitiveKey(key) {
+      return .string(sensitiveDataRedaction.replacement)
     }
 
     guard case let .string(string) = value else { return value }
 
-    let redacted = sanitizeAuthorizationSubstrings(string)
-    return .string(truncate(redacted, limit: limits.metadataStringCharacters))
+    return .string(sanitizeMetadataValueForString(string, limit: limits.metadataStringCharacters))
   }
 
-  private static func isSecretMetadataKey(_ key: String) -> Bool {
-    let normalizedKey = normalizeMetadataKey(key)
-    return secretMetadataKeyMarkers.contains { normalizedKey.contains($0) }
+  private func sanitizeMetadataValueForString(_ value: String, limit: Int) -> String {
+    return sensitiveDataRedaction.sanitize(value, maxLength: limit)
   }
 
-  private func sanitizeAuthorizationSubstrings(_ value: String) -> String {
-    guard let regex = try? NSRegularExpression(pattern: Self.authorizationPattern, options: []) else {
-      return value
-    }
-
-    let range = NSRange(value.startIndex..., in: value)
-    return regex.stringByReplacingMatches(
-      in: value,
-      options: [],
-      range: range,
-      withTemplate: "$1[redacted]"
-    )
-  }
-
-  private func truncate(_ value: String, limit: Int) -> String {
-    let clampedLimit = max(limit, 0)
-    guard value.count > clampedLimit else { return value }
-    return String(value.prefix(clampedLimit))
-  }
-
-  private func sanitizeAndTruncate(_ value: String, limit: Int) -> String {
-    let sanitized = sanitizeAuthorizationSubstrings(value)
-    return truncate(sanitized, limit: limit)
-  }
-
-  private static func normalizeMetadataKey(_ key: String) -> String {
-    key.lowercased().filter { !$0.isWhitespace && $0 != "_" && $0 != "-" }
-  }
 }

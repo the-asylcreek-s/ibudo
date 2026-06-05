@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoStorage
 import XCTest
 
@@ -186,6 +187,17 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
     )
   }
 
+  func testCommandRoutingLifecycleRecorderWritesStartupTrace() {
+    let sink = InMemoryTraceLineSink()
+    let traceRecorder = RuntimeTraceRecorder(lineSink: { sink.enqueue($0) })
+    let recorder = DiagnosticLifecycleRecorder(traceRecorder: traceRecorder)
+
+    recorder.record(.warning("command_routing.shortcut.invalid action_id=missing.action"))
+
+    XCTAssertTrue(sink.lines.contains { $0.contains("\"category\":\"startup\"") })
+    XCTAssertTrue(sink.lines.contains { $0.contains("lifecycle.warning") })
+  }
+
   func testRuntimeRecordsWarningForBuildFailure() {
     let recorder = InMemoryLifecycleRecorder()
 
@@ -207,6 +219,117 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
     )
   }
 
+  func testShortcutDispatchRecordsActionDispatchTrace() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults),
+      shellActions: ShellActionHandlers(
+        openCommandPalette: { _ in
+          .unavailable(
+            ActionUnavailable(reason: "Missing UI", diagnosticCode: "missing_command_palette_ui")
+          )
+        },
+        copyActionContext: { _ in
+          .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        }
+      )
+    )
+    let lines = InMemoryTraceLineSink()
+    let store = CommandRoutingMonitorStore()
+    let activityStore = ActivityEventStore(database: database)
+    var createdMonitor: FakeCommandRoutingMonitor?
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: InMemoryLifecycleRecorder(),
+      recordActivity: { _ in },
+      appendActivity: { result, request, context, traceContext in
+        ActivityLaunchRecorder.record(
+          result,
+          request: request,
+          context: context,
+          store: activityStore,
+          traceContext: traceContext
+        )
+      }
+    )
+
+    let decision = createdMonitor?.route(
+      event: keyEvent(characters: "p", modifierFlags: [.command], keyCode: 35),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+    )
+
+    XCTAssertEqual(
+      decision,
+      .dispatch(ActionRequest(id: "command_palette.open"), defaultShellActionContext())
+    )
+
+    let events = try activityStore.recent(limit: 10)
+    let event = try XCTUnwrap(
+      events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })
+    )
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+
+    XCTAssertEqual(attributes["action.source"] as? String, "shortcut")
+    XCTAssertEqual(attributes["action.id"] as? String, "command_palette.open")
+    XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_command_palette_ui")
+    XCTAssertEqual(event.draft.traceID, dispatchRecord["traceId"] as? String)
+    XCTAssertEqual(event.draft.spanID, dispatchRecord["spanId"] as? String)
+  }
+
+  func testShortcutDispatchAppendFailureRecordsActivityEventAppendFailedEvent() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults),
+      shellActions: ShellActionHandlers(
+        openCommandPalette: { _ in
+          .unavailable(
+            ActionUnavailable(reason: "Missing UI", diagnosticCode: "missing_command_palette_ui")
+          )
+        },
+        copyActionContext: { _ in
+          .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        }
+      )
+    )
+    let lines = InMemoryTraceLineSink()
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+    let failure = StubFailure.generic
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      },
+      recorder: InMemoryLifecycleRecorder(),
+      recordActivity: { _ in },
+      appendActivity: { _, _, _, _ in failure }
+    )
+
+    _ = createdMonitor?.route(
+      event: keyEvent(characters: "p", modifierFlags: [.command], keyCode: 35),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
+    )
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let events = try XCTUnwrap(dispatchRecord["events"] as? [[String: Any]])
+    XCTAssertTrue(events.contains { $0["name"] as? String == "activity_event.append.failed" })
+  }
+
   private func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
     let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
 
@@ -223,6 +346,33 @@ final class CommandRoutingLaunchBootstrapTests: XCTestCase {
       diagnostics: []
     )
   }
+
+  private static func parseTraceObject(
+    from lines: [String],
+    named name: String
+  ) throws -> [String: Any] {
+    guard let line = lines.first(where: { $0.contains("\"name\":\"\(name)\"") }) else {
+      throw RuntimeTraceParseError.missingTraceLine(name: name)
+    }
+
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+  }
+
+  private func defaultShellActionContext() -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      focusedWindowID: nil,
+      workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+      activePanelMode: .files
+    )
+  }
+}
+
+private enum RuntimeTraceParseError: Error {
+  case missingTraceLine(name: String)
+}
+
+private enum StubFailure: Error {
+  case generic
 }
 
 private final class ActivityDraftCollector: @unchecked Sendable {
@@ -242,9 +392,62 @@ private final class ActivityDraftCollector: @unchecked Sendable {
   }
 }
 
+private final class FakeCommandRoutingMonitor: CommandRoutingMonitoring {
+  private(set) var installCallCount = 0
+  private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
+  private let eventFilter: (NSEvent) -> Bool
+
+  init(
+    route: @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
+    eventFilter: @escaping (NSEvent) -> Bool = { _ in true }
+  ) {
+    self.route = route
+    self.eventFilter = eventFilter
+  }
+
+  func install() {
+    installCallCount += 1
+  }
+
+  func route(event: NSEvent, keyEvent: ShortcutKeyEvent) -> ShortcutRouteDecision {
+    guard eventFilter(event) else {
+      return .appKitPassthrough
+    }
+    return route(event, keyEvent)
+  }
+}
+
+private func keyEvent(
+  characters: String,
+  modifierFlags: NSEvent.ModifierFlags,
+  keyCode: UInt16,
+  windowNumber: Int = 0
+) -> NSEvent {
+  NSEvent.keyEvent(
+    with: .keyDown,
+    location: .zero,
+    modifierFlags: modifierFlags,
+    timestamp: 0,
+    windowNumber: windowNumber,
+    context: nil,
+    characters: characters,
+    charactersIgnoringModifiers: characters,
+    isARepeat: false,
+    keyCode: keyCode
+  )!
+}
+
 extension ShortcutRouteContext {
   fileprivate static let workspace = ShortcutRouteContext(
     activeContexts: [.workspace],
     actionContext: ActionContextSnapshot()
   )
+}
+
+private final class InMemoryTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
+  }
 }

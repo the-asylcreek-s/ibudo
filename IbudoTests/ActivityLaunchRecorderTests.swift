@@ -4,6 +4,7 @@ import XCTest
 @testable import Ibudo
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 @testable import IbudoStorage
 
 final class ActivityLaunchRecorderTests: XCTestCase {
@@ -71,6 +72,48 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeType, .app)
   }
 
+  func testDispatchFailureDraftCarriesTraceContext() {
+    let traceContext = RuntimeTraceContext(traceID: "trace-1", spanID: "span-1")
+    let failure = ActionDispatchFailure(
+      message: "No terminal",
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: "terminal.clear",
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: "No focused terminal pane is available.",
+        diagnosticCode: "missing_terminal_pane"
+      )
+    )
+
+    let draft = ActivityLaunchRecorder.draft(
+      for: failure,
+      context: ActionContextSnapshot(),
+      traceContext: traceContext
+    )
+
+    XCTAssertEqual(draft.traceID, "trace-1")
+    XCTAssertEqual(draft.spanID, "span-1")
+  }
+
+  func testConfigurationDiagnosticDraftCarriesTraceContext() {
+    let traceContext = RuntimeTraceContext(traceID: "startup-trace", spanID: "config-span")
+    let draft = ActivityLaunchRecorder.draft(
+      for: ConfigurationDiagnostic(
+        domain: .config,
+        severity: .warning,
+        recovery: .needsUserAction,
+        sourcePath: "/tmp/config.toml",
+        location: "appearance.background",
+        summary: "Invalid color"
+      ),
+      traceContext: traceContext
+    )
+
+    XCTAssertEqual(draft.traceID, "startup-trace")
+    XCTAssertEqual(draft.spanID, "config-span")
+  }
+
   func testUnavailableDispatchDraftIsBlocked() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_002)
     let draft = ActivityLaunchRecorder.draft(
@@ -135,6 +178,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
     let draft = ActivityLaunchRecorder.draft(
       for: record,
+      traceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "storage-span"),
       id: "recovery-1",
       occurredAt: occurredAt
     )
@@ -147,6 +191,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.status, .recovered)
     XCTAssertEqual(draft.summary, "Database recovered")
     XCTAssertEqual(draft.recovery, .autoRecovered)
+    XCTAssertEqual(draft.traceID, "startup-trace")
+    XCTAssertEqual(draft.spanID, "storage-span")
     let expectedMetadata: [String: ActivityMetadataValue] = [
       "original_path": .string("/tmp/ibudo.sqlite"),
       "moved_path": .string("/tmp/recovered/ibudo.sqlite"),
@@ -304,13 +350,16 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     ActivityLaunchRecorder.recordStartup(
       configuration: configuration,
       storage: storage,
-      store: store
+      store: store,
+      configurationTraceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "config-span")
     )
 
     let records = try store.recent(limit: 10)
     XCTAssertEqual(records.count, 1)
     XCTAssertEqual(records[0].draft.eventType, "config.diagnostic")
     XCTAssertEqual(records[0].draft.diagnosticCode, "config")
+    XCTAssertEqual(records[0].draft.traceID, "startup-trace")
+    XCTAssertEqual(records[0].draft.spanID, "config-span")
   }
 
   func testRecordStartupAppendsRecoveredDatabaseDraft() throws {
@@ -336,12 +385,65 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     ActivityLaunchRecorder.recordStartup(
       configuration: nil,
       storage: storage,
-      store: store
+      store: store,
+      storageTraceContext: RuntimeTraceContext(traceID: "startup-trace", spanID: "storage-span")
     )
 
     let records = try store.recent(limit: 10)
     XCTAssertEqual(records.count, 1)
     XCTAssertEqual(records[0].draft.eventType, "storage.database.recovered")
     XCTAssertEqual(records[0].draft.metadata["reason"], .string("schema mismatch"))
+    XCTAssertEqual(records[0].draft.traceID, "startup-trace")
+    XCTAssertEqual(records[0].draft.spanID, "storage-span")
   }
+
+  func testRecordReturnsNilForUnavailableDispatch() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+
+    let error = ActivityLaunchRecorder.record(
+      .unavailable(
+        ActionUnavailable(reason: "Missing pane", diagnosticCode: "missing_pane")
+      ),
+      request: ActionRequest(id: "terminal.clear"),
+      context: ActionContextSnapshot(),
+      store: store
+    )
+
+    let records = try store.recent(limit: 10)
+    XCTAssertNil(error)
+    XCTAssertEqual(records.count, 1)
+  }
+
+  func testRecordReturnsNilForSuccessResult() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+
+    let error = ActivityLaunchRecorder.record(
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")),
+      request: ActionRequest(id: "command_palette.open"),
+      context: ActionContextSnapshot(),
+      store: store
+    )
+
+    let records = try store.recent(limit: 10)
+    XCTAssertNil(error)
+    XCTAssertEqual(records.count, 0)
+  }
+
+  func testAppendReturnsNilForSuccessfulAppend() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = ActivityEventStore(database: database)
+    let draft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "terminal.clear",
+      reason: "No pane",
+      diagnosticCode: "missing_pane",
+      context: ActionContextSnapshot()
+    )
+
+    let appendError = ActivityLaunchRecorder.append(draft, store: store)
+
+    XCTAssertNil(appendError)
+  }
+
 }

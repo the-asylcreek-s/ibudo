@@ -3,10 +3,12 @@ import IbudoCommands
 import IbudoCore
 import IbudoAppShell
 import IbudoStorage
+import IbudoDiagnostics
 
 enum ActivityLaunchRecorder {
   static func draft(
     for diagnostic: ConfigurationDiagnostic,
+    traceContext: RuntimeTraceContext? = nil,
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
@@ -22,13 +24,16 @@ enum ActivityLaunchRecorder {
       diagnosticCode: diagnostic.domain.rawValue,
       recovery: diagnostic.recovery,
       context: ActivityEventContext(),
-      metadata: ["source_path": .string(diagnostic.sourcePath)]
+      metadata: ["source_path": .string(diagnostic.sourcePath)],
+      traceID: traceContext?.traceID,
+      spanID: traceContext?.spanID
     )
   }
 
   static func draft(
     for failure: ActionDispatchFailure,
     context: ActionContextSnapshot,
+    traceContext: RuntimeTraceContext? = nil,
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
@@ -44,7 +49,9 @@ enum ActivityLaunchRecorder {
       actionID: failure.diagnostic.actionID,
       diagnosticCode: failure.diagnostic.diagnosticCode,
       recovery: failure.diagnostic.recovery,
-      context: eventContext(for: context)
+      context: eventContext(for: context),
+      traceID: traceContext?.traceID,
+      spanID: traceContext?.spanID
     )
   }
 
@@ -53,6 +60,7 @@ enum ActivityLaunchRecorder {
     reason: String,
     diagnosticCode: String,
     context: ActionContextSnapshot,
+    traceContext: RuntimeTraceContext? = nil,
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
@@ -67,7 +75,9 @@ enum ActivityLaunchRecorder {
       actionID: actionID,
       diagnosticCode: diagnosticCode,
       recovery: .needsUserAction,
-      context: eventContext(for: context)
+      context: eventContext(for: context),
+      traceID: traceContext?.traceID,
+      spanID: traceContext?.spanID
     )
   }
 
@@ -75,6 +85,7 @@ enum ActivityLaunchRecorder {
     forConfirmationRequiredActionID actionID: ActionID,
     prompt: ActionConfirmationPrompt,
     context: ActionContextSnapshot,
+    traceContext: RuntimeTraceContext? = nil,
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
@@ -90,12 +101,15 @@ enum ActivityLaunchRecorder {
       actionID: actionID,
       diagnosticCode: "requires_confirmation",
       recovery: .needsUserAction,
-      context: eventContext(for: context)
+      context: eventContext(for: context),
+      traceID: traceContext?.traceID,
+      spanID: traceContext?.spanID
     )
   }
 
   static func draft(
     for recoveryRecord: DatabaseRecoveryRecord,
+    traceContext: RuntimeTraceContext? = nil,
     id: String = UUID().uuidString,
     occurredAt: Date = Date()
   ) -> ActivityEventDraft {
@@ -114,65 +128,109 @@ enum ActivityLaunchRecorder {
         "moved_path": .string(recoveryRecord.movedDatabaseURL.path),
         "metadata_path": .string(recoveryRecord.metadataURL.path),
         "reason": .string(recoveryRecord.reason),
-      ]
-  )
-}
+      ],
+      traceID: traceContext?.traceID,
+      spanID: traceContext?.spanID
+    )
+  }
 
+  @discardableResult
   static func record(
     _ result: ActionDispatchResult,
     request: ActionRequest,
     context: ActionContextSnapshot,
     store: ActivityEventStore,
+    traceContext: RuntimeTraceContext? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) {
+  ) -> Error? {
     let draft: ActivityEventDraft
     switch result {
     case .succeeded:
-      return
+      return nil
     case .failed(let failure):
-      draft = ActivityLaunchRecorder.draft(for: failure, context: context)
+      draft = ActivityLaunchRecorder.draft(
+        for: failure,
+        context: context,
+        traceContext: traceContext
+      )
     case .unavailable(let unavailable):
       draft = ActivityLaunchRecorder.draft(
         forUnavailableActionID: request.id,
         reason: unavailable.reason,
         diagnosticCode: unavailable.diagnosticCode,
-        context: context
+        context: context,
+        traceContext: traceContext
       )
     case .requiresConfirmation(let prompt):
       draft = ActivityLaunchRecorder.draft(
         forConfirmationRequiredActionID: request.id,
         prompt: prompt,
-        context: context
+        context: context,
+        traceContext: traceContext
       )
     }
 
-    append(draft, store: store, recorder: recorder)
+    return append(
+      draft,
+      store: store,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      recorder: recorder
+    )
   }
 
   static func recordStartup(
     configuration: ConfigurationBootstrapResult?,
     storage: DatabaseBootstrapResult,
     store: ActivityEventStore,
+    configurationTraceContext: RuntimeTraceContext? = nil,
+    storageTraceContext: RuntimeTraceContext? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) {
     for diagnostic in configuration?.diagnostics ?? [] {
-      append(draft(for: diagnostic), store: store, recorder: recorder)
+      _ = append(
+        draft(for: diagnostic, traceContext: configurationTraceContext),
+        store: store,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder
+      )
     }
 
     if case .recovered(let recoveryRecord) = storage.recoveryState {
-      append(draft(for: recoveryRecord), store: store, recorder: recorder)
+      _ = append(
+        draft(for: recoveryRecord, traceContext: storageTraceContext),
+        store: store,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder
+      )
     }
   }
 
+  @discardableResult
   static func append(
     _ draft: ActivityEventDraft,
     store: ActivityEventStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
-  ) {
+  ) -> Error? {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.activity_event.append",
+      category: .storage,
+      attributes: [
+        "activity_event.type": .string(draft.eventType),
+        "activity_event.category": .string(draft.category.rawValue),
+      ]
+    )
+
     do {
-      try store.append(draft)
+      _ = try store.append(draft)
+      span?.finish(status: .succeeded)
+      return nil
     } catch {
+      span?.fail(error: error)
       recorder.record(.warning("activity_event.record.failed " + LaunchFailureDetail.format(error)))
+      return error
     }
   }
 

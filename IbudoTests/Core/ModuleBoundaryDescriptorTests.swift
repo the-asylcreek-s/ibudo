@@ -6,7 +6,7 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
   func testInitialModulesAreSmallAndOrdered() {
     XCTAssertEqual(
       ModuleBoundaryDescriptor.initialModules.map(\.id),
-      [.core, .appShell, .app]
+      [.core, .appShell, .diagnostics, .app]
     )
   }
 
@@ -31,18 +31,54 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
     )
   }
 
+  func testAppBoundaryAllowsDiagnosticsDependency() {
+    let app = ModuleBoundaryDescriptor.initialModules.first { $0.id == .app }
+
+    XCTAssertEqual(
+      app?.allowedDependencies.map(\.rawValue),
+      [
+        "IbudoCore",
+        "IbudoAppShell",
+        "IbudoCommands",
+        "IbudoStorage",
+        "IbudoDiagnostics",
+        "SwiftUI",
+        "AppKit",
+      ]
+    )
+  }
+
   func testFutureSubsystemTargetsAreDocumentedButNotInitial() {
     XCTAssertEqual(
       ModuleBoundaryDescriptor.futureModules.map(\.id),
       [
         .commands,
         .storage,
-        .diagnostics,
         .paneRuntime,
         .terminalRuntime,
         .services,
         .browserRuntime,
         .webAssets,
+      ]
+    )
+  }
+
+  func testDiagnosticsBoundaryDoesNotImportRuntimeOrStorageLayers() {
+    let diagnostics = ModuleBoundaryDescriptor.initialModules.first { $0.id == .diagnostics }
+
+    XCTAssertEqual(diagnostics?.allowedDependencies, [.core])
+    XCTAssertEqual(
+      diagnostics?.forbiddenDependencies,
+      [
+        .appShell,
+        .commands,
+        .storage,
+        .swiftUI,
+        .appKit,
+        .sqlite,
+        .webKit,
+        .libghostty,
+        .externalProcess
       ]
     )
   }

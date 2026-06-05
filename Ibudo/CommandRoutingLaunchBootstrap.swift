@@ -2,9 +2,16 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoStorage
 
-typealias CommandRoutingActivityRecorder = @Sendable (ActivityEventDraft) -> Void
+typealias CommandRoutingActivityRecorder = (ActivityEventDraft) -> Void
+typealias CommandRoutingActivityAppender = (
+  _ result: ActionDispatchResult,
+  _ request: ActionRequest,
+  _ context: ActionContextSnapshot,
+  _ traceContext: RuntimeTraceContext?
+) -> Error?
 
 @MainActor
 protocol CommandRoutingMonitoring: AnyObject {
@@ -82,6 +89,7 @@ enum CommandRoutingLaunchBootstrap {
     runtime: CommandRoutingRuntime?,
     mainWindow: NSWindow? = nil,
     monitorStore: CommandRoutingMonitorStore = .shared,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     routeContext: @escaping CommandRoutingRouteContextProvider =
       AppShellRouteContextProvider.routeContext,
     windowNumberProvider: @escaping CommandRoutingWindowNumberProvider = {
@@ -93,7 +101,8 @@ enum CommandRoutingLaunchBootstrap {
       AppShortcutMonitor(route: route, eventFilter: eventFilter)
     },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
-    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in }
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil }
   ) {
     guard let runtime else {
       return
@@ -116,13 +125,26 @@ enum CommandRoutingLaunchBootstrap {
         )
 
         if case .dispatch(let request, let context) = decision {
-          let result = runtime.dispatcher.dispatch(request, context: context)
-          recordDispatchResult(
-            result,
-            request: request,
+          _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
             context: context,
-            recorder: recorder,
-            recordActivity: recordActivity
+            runtime: runtime,
+            source: "shortcut",
+            tracing: ActionDispatchTraceContext(
+              runtimeTraceRecorder: runtimeTraceRecorder,
+              recorder: recorder,
+              appendActivity: { result, request, context, traceContext in
+                recordDispatchResult(
+                  result,
+                  request: request,
+                  context: context,
+                  traceContext: traceContext,
+                  recorder: recorder,
+                  recordActivity: recordActivity
+                )
+                return appendActivity(result, request, context, traceContext)
+              }
+            )
           )
         }
 
@@ -156,6 +178,7 @@ enum CommandRoutingLaunchBootstrap {
     _ result: ActionDispatchResult,
     request: ActionRequest,
     context: ActionContextSnapshot,
+    traceContext: RuntimeTraceContext? = nil,
     recorder: AppLifecycleRecording,
     recordActivity: CommandRoutingActivityRecorder
   ) {
@@ -172,7 +195,8 @@ enum CommandRoutingLaunchBootstrap {
         forUnavailableActionID: request.id,
         reason: unavailable.reason,
         diagnosticCode: unavailable.diagnosticCode,
-        context: context
+        context: context,
+        traceContext: traceContext
       )
     case .requiresConfirmation(let prompt):
       let message =
@@ -181,14 +205,15 @@ enum CommandRoutingLaunchBootstrap {
       draft = ActivityLaunchRecorder.draft(
         forConfirmationRequiredActionID: request.id,
         prompt: prompt,
-        context: context
+        context: context,
+        traceContext: traceContext
       )
     case .failed(let failure):
       let message =
         "command_routing.dispatch.failed " + "action_id=\(failure.diagnostic.actionID.rawValue) "
         + "diagnostic_code=\(failure.diagnostic.diagnosticCode)"
       recorder.record(.warning(message))
-      draft = ActivityLaunchRecorder.draft(for: failure, context: context)
+      draft = ActivityLaunchRecorder.draft(for: failure, context: context, traceContext: traceContext)
     }
 
     if let draft {

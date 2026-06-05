@@ -48,6 +48,23 @@ final class ActivityEventRedactorTests: XCTestCase {
     XCTAssertEqual(sanitized.metadata["stderr"], .string("Authorization: [redacted] failed"))
   }
 
+  func testRedactsStandaloneAuthorizationValuesInMetadataAndSummary() throws {
+    let redactor = ActivityEventRedactor()
+    let draft = ActivityEventDraft(
+      category: .system,
+      eventType: "system.auth",
+      severity: .error,
+      status: .failed,
+      summary: "Bearer secret",
+      metadata: ["auth": .string("Basic secret")]
+    )
+
+    let sanitized = try redactor.sanitize(draft)
+
+    XCTAssertEqual(sanitized.summary, "[redacted]")
+    XCTAssertEqual(sanitized.metadata["auth"], .string("[redacted]"))
+  }
+
   func testRedactsAuthorizationInSummaryAndMessage() throws {
     let redactor = ActivityEventRedactor()
     let draft = ActivityEventDraft(

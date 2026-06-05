@@ -2,13 +2,38 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoStorage
+
+typealias ActionDispatchActivityAppender = (
+  _ result: ActionDispatchResult,
+  _ request: ActionRequest,
+  _ context: ActionContextSnapshot,
+  _ traceContext: RuntimeTraceContext?
+) -> Error?
+
+struct ActionDispatchTraceContext {
+  let runtimeTraceRecorder: RuntimeTraceRecorder?
+  let recorder: AppLifecycleRecording
+  let appendActivity: ActionDispatchActivityAppender
+
+  init(
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    appendActivity: @escaping ActionDispatchActivityAppender = { _, _, _, _ in nil }
+  ) {
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+    self.recorder = recorder
+    self.appendActivity = appendActivity
+  }
+}
 
 @MainActor
 final class IbudoRuntime {
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
   let activityEventStore: ActivityEventStore
+  let runtimeTraceRecorder: RuntimeTraceRecorder
   let commandRoutingRuntime: CommandRoutingRuntime
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
@@ -17,6 +42,7 @@ final class IbudoRuntime {
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     activityEventStore: ActivityEventStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
     commandRoutingRuntime: CommandRoutingRuntime,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController
@@ -24,6 +50,7 @@ final class IbudoRuntime {
     self.configuration = configuration
     self.database = database
     self.activityEventStore = activityEventStore
+    self.runtimeTraceRecorder = runtimeTraceRecorder
     self.commandRoutingRuntime = commandRoutingRuntime
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
@@ -35,6 +62,7 @@ enum RuntimeLaunchBootstrap {
   static func runtime(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { text in
       NSPasteboard.general.clearContents()
@@ -44,22 +72,115 @@ enum RuntimeLaunchBootstrap {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil
   ) throws -> IbudoRuntime {
-    let usageStore = CommandUsageStore(database: database)
-    let activityEventStore = activityEventStore ?? ActivityEventStore(database: database)
+    let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
+    let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
+
+    do {
+      let usageStore = CommandUsageStore(database: database)
+      let activityEventStore = activityEventStore ?? ActivityEventStore(database: database)
+      let usageScoreCache = usageScoreCache(
+        usageStore: usageStore,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        usageScores: usageScores
+      )
+      let controllerBox = CommandPaletteControllerBox()
+      let shellActions = shellActions ?? defaultShellActions(
+        controllerBox: controllerBox,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        copyToPasteboard: copyToPasteboard
+      )
+
+      let registry = try ActionRegistry.builtIns(shellActions: shellActions)
+      let commandRoutingRuntime = try runtimeTraceRecorder.withSpan(
+        name: "startup.command_routing",
+        category: .startup,
+        parent: runtimeSpan.context
+      ) {
+        let runtime = CommandRoutingLaunchBootstrap.runtime(
+          configuration: configuration,
+          registry: registry
+        )
+        CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(runtime, recorder: recorder)
+        return runtime
+      }
+      let controller = commandPaletteController(
+        registry: registry,
+        controllerBox: controllerBox,
+        usageScoreCache: usageScoreCache,
+        recorder: recorder,
+        traceDependencies: CommandPaletteTraceDependencies(
+          commandRoutingRuntime: commandRoutingRuntime,
+          activityEventStore: activityEventStore,
+          runtimeTraceRecorder: runtimeTraceRecorder
+        )
+      )
+      controllerBox.controller = controller
+      usageScoreCache.onScoresChanged = { [weak controller] in
+        controller?.refreshResultsIfOpen()
+      }
+
+      runtimeSpan.finish(status: .succeeded)
+      return IbudoRuntime(
+        configuration: configuration,
+        database: database,
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        commandRoutingRuntime: commandRoutingRuntime,
+        commandUsageStore: usageStore,
+        commandPaletteController: controller
+      )
+    } catch let cancellation as CancellationError {
+      runtimeSpan.cancel()
+      throw cancellation
+    } catch {
+      runtimeSpan.fail(error: error)
+      throw error
+    }
+  }
+
+  private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
+    RuntimeTraceRecorder(writer: RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL))
+  }
+
+  private static func usageScoreCache(
+    usageStore: CommandUsageStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    usageScores: (@Sendable () throws -> [ActionID: Int])?
+  ) -> CommandUsageScoreCache {
     let loadUsageScores =
       usageScores ?? {
         try usageStore.frecencyScores()
       }
-    let usageScoreCache = CommandUsageScoreCache(
+    return CommandUsageScoreCache(
       loadScores: loadUsageScores,
       recordUse: { actionID in
-        try usageStore.recordUse(actionID: actionID)
+        try runtimeTraceRecorder.withSpan(
+          name: "storage.command_usage.record_use",
+          category: .storage,
+          attributes: [
+            "action.id": .string(actionID.rawValue),
+          ]
+        ) {
+          try usageStore.recordUse(actionID: actionID)
+        }
       }
     )
-    let controllerBox = CommandPaletteControllerBox()
-    let shellActions = shellActions ?? ShellActionHandlers(
+  }
+
+  private static func defaultShellActions(
+    controllerBox: CommandPaletteControllerBox,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    copyToPasteboard: @escaping @Sendable (String) -> Void
+  ) -> ShellActionHandlers {
+    ShellActionHandlers(
       openCommandPalette: { context in
+        let span = runtimeTraceRecorder.startSpan(
+          name: "palette.open",
+          category: .action,
+          attributes: contextAttributes(for: context)
+        )
         runOnMainActor { controllerBox.controller?.open(context: context) }
+        span.finish(status: .succeeded)
         return .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
       },
       copyActionContext: { context in
@@ -68,21 +189,29 @@ enum RuntimeLaunchBootstrap {
         return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
       }
     )
+  }
 
-    let registry = try ActionRegistry.builtIns(shellActions: shellActions)
-    let commandRoutingRuntime = CommandRoutingLaunchBootstrap.runtime(
-      configuration: configuration,
-      registry: registry
-    )
-    CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(
-      commandRoutingRuntime, recorder: recorder)
+  private static func commandPaletteController(
+    registry: ActionRegistry,
+    controllerBox: CommandPaletteControllerBox,
+    usageScoreCache: CommandUsageScoreCache,
+    recorder: AppLifecycleRecording,
+    traceDependencies: CommandPaletteTraceDependencies
+  ) -> CommandPaletteController {
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabels: shortcutLabels(from: commandRoutingRuntime.shortcutMap)
+      shortcutLabels: shortcutLabels(from: traceDependencies.commandRoutingRuntime.shortcutMap)
     )
     let engine = RootSearchEngine()
-    let controller = CommandPaletteController(
+    return CommandPaletteController(
       searchRows: { query in
+        let span = traceDependencies.runtimeTraceRecorder.startSpan(
+          name: "palette.search",
+          category: .action,
+          attributes: [
+            "query.length": .number(Double(query.rawValue.count)),
+          ]
+        )
         let capturedContext = controllerBox.controller?.openedContext ?? ActionContextSnapshot()
         let context = RootSearchContext(
           capturedActionContext: capturedContext,
@@ -92,15 +221,53 @@ enum RuntimeLaunchBootstrap {
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
         let rows = source.rows(context: context)
-        return engine.search(query, rows: rows, usage: scores, context: context, limit: 50).sections
+        let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50).sections
+        let rowCount = sections.reduce(0) { count, section in
+          count + section.rows.count
+        }
+        span.finish(
+          status: .succeeded,
+          attributes: [
+            "palette.section_count": .number(Double(sections.count)),
+            "palette.row_count": .number(Double(rowCount)),
+          ]
+        )
+        return sections
       },
       dispatch: { request, context in
-        let result = commandRoutingRuntime.dispatcher.dispatch(request, context: context)
-        ActivityLaunchRecorder.record(
-          result,
-          request: request,
+        let selectionSpan = traceDependencies.runtimeTraceRecorder.startSpan(
+          name: "palette.dispatch_selected",
+          category: .action,
+          attributes: [
+            "action.id": .string(request.id.rawValue),
+          ]
+        )
+        let traceContext = ActionDispatchTraceContext(
+          runtimeTraceRecorder: traceDependencies.runtimeTraceRecorder,
+          recorder: recorder,
+          appendActivity: { result, request, context, traceContext in
+            ActivityLaunchRecorder.record(
+              result,
+              request: request,
+              context: context,
+              store: traceDependencies.activityEventStore,
+              traceContext: traceContext,
+              runtimeTraceRecorder: traceDependencies.runtimeTraceRecorder,
+              recorder: recorder
+            )
+          }
+        )
+
+        let result = dispatchWithTrace(
+          request,
           context: context,
-          store: activityEventStore
+          runtime: traceDependencies.commandRoutingRuntime,
+          source: "command_palette",
+          tracing: traceContext
+        )
+        selectionSpan.finish(
+          status: traceStatus(for: result),
+          attributes: traceAttributes(for: result)
         )
         return result
       },
@@ -108,19 +275,106 @@ enum RuntimeLaunchBootstrap {
         usageScoreCache.record(actionID)
       }
     )
-    controllerBox.controller = controller
-    usageScoreCache.onScoresChanged = { [weak controller] in
-      controller?.refreshResultsIfOpen()
+  }
+
+  @discardableResult
+  static func dispatchWithTrace(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: CommandRoutingRuntime,
+    source: String,
+    tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
+  ) -> ActionDispatchResult {
+    let span = tracing.runtimeTraceRecorder?.startSpan(
+      name: "action.dispatch",
+      category: .action,
+      attributes: dispatchSpanAttributes(request: request, source: source, context: context)
+    )
+    let result = runtime.dispatcher.dispatch(request, context: context)
+    let appendFailure = tracing.appendActivity(result, request, context, span?.context)
+    if let appendFailure {
+      span?.addEvent(
+        name: "activity_event.append.failed",
+        attributes: [
+          "action.id": .string(request.id.rawValue),
+          "diagnostic.code": .string("activity_event.append.failed"),
+          "failure.message": .string(LaunchFailureDetail.format(appendFailure)),
+        ]
+      )
+    }
+    span?.finish(
+      status: RuntimeLaunchBootstrap.traceStatus(for: result),
+      attributes: traceAttributes(for: result)
+    )
+
+    return result
+  }
+
+  static func dispatchSpanAttributes(
+    request: ActionRequest,
+    source: String,
+    context: ActionContextSnapshot
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "action.id": .string(request.id.rawValue),
+      "action.source": .string(source),
+    ]
+
+    if let windowID = context.focusedWindowID {
+      attributes["context.window_id"] = .string(windowID)
     }
 
-    return IbudoRuntime(
-      configuration: configuration,
-      database: database,
-      activityEventStore: activityEventStore,
-      commandRoutingRuntime: commandRoutingRuntime,
-      commandUsageStore: usageStore,
-      commandPaletteController: controller
-    )
+    if let workspaceTabID = context.workspaceTab?.id {
+      attributes["context.workspace_tab_id"] = .string(workspaceTabID.rawValue)
+    }
+
+    if let paneID = context.focusedPane?.id {
+      attributes["context.pane_id"] = .string(paneID.rawValue)
+    }
+
+    if let repoPath = context.repo?.root {
+      attributes["context.repo_path"] = .string(repoPath)
+    }
+
+    if let panelMode = context.activePanelMode {
+      attributes["context.panel_mode"] = .string(panelMode.rawValue)
+    }
+
+    return attributes
+  }
+
+  private nonisolated static func contextAttributes(
+    for context: ActionContextSnapshot
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [:]
+
+    if let windowID = context.focusedWindowID {
+      attributes["context.window_id"] = .string(windowID)
+    }
+
+    if let workspaceTabID = context.workspaceTab?.id {
+      attributes["context.workspace_tab_id"] = .string(workspaceTabID.rawValue)
+    }
+
+    if let paneID = context.focusedPane?.id {
+      attributes["context.pane_id"] = .string(paneID.rawValue)
+    }
+
+    if let repoPath = context.repo?.root {
+      attributes["context.repo_path"] = .string(repoPath)
+    }
+
+    if let panelMode = context.activePanelMode {
+      attributes["context.panel_mode"] = .string(panelMode.rawValue)
+    }
+
+    return attributes
+  }
+
+  private struct CommandPaletteTraceDependencies {
+    let commandRoutingRuntime: CommandRoutingRuntime
+    let activityEventStore: ActivityEventStore
+    let runtimeTraceRecorder: RuntimeTraceRecorder
   }
 
   private static func shortcutLabels(from map: EffectiveShortcutMap) -> [ActionID: String] {
@@ -141,6 +395,37 @@ enum RuntimeLaunchBootstrap {
       Task { @MainActor in
         operation()
       }
+    }
+  }
+
+  private static func traceStatus(for result: ActionDispatchResult) -> RuntimeTraceStatus {
+    switch result {
+    case .succeeded:
+      return .succeeded
+    case .failed, .unavailable, .requiresConfirmation:
+      return .failed
+    }
+  }
+
+  private static func traceAttributes(for result: ActionDispatchResult) -> [String: RuntimeTraceAttributeValue] {
+    switch result {
+    case .succeeded:
+      return ["action.result": .string("succeeded")]
+    case .failed(let failure):
+      return [
+        "action.result": .string("failed"),
+        "diagnostic.code": .string(failure.diagnostic.diagnosticCode),
+      ]
+    case .unavailable(let unavailable):
+      return [
+        "action.result": .string("unavailable"),
+        "diagnostic.code": .string(unavailable.diagnosticCode),
+      ]
+    case .requiresConfirmation:
+      return [
+        "action.result": .string("requires_confirmation"),
+        "diagnostic.code": .string("requires_confirmation"),
+      ]
     }
   }
 }

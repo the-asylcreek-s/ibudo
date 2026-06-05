@@ -1,5 +1,7 @@
 import XCTest
 
+import IbudoDiagnostics
+
 @testable import Ibudo
 @testable import IbudoAppShell
 @testable import IbudoStorage
@@ -49,6 +51,20 @@ final class ConfigurationLaunchBootstrapTests: XCTestCase {
       recorder.events,
       [.configurationBootstrapWarning("error_domain=com.example.config_failure error_code=7")]
     )
+  }
+
+  func testBootstrapLifecycleRecorderWritesStartupTrace() throws {
+    let sink = InMemoryTraceLineSink()
+    let traceRecorder = RuntimeTraceRecorder(lineSink: { sink.enqueue($0) })
+    let recorder = DiagnosticLifecycleRecorder(traceRecorder: traceRecorder)
+
+    ConfigurationLaunchBootstrap.bootstrap(
+      load: { self.bootstrapResult(diagnostics: []) },
+      recorder: recorder
+    )
+
+    XCTAssertTrue(sink.lines.contains { $0.contains("\"category\":\"startup\"") })
+    XCTAssertTrue(sink.lines.contains { $0.contains("lifecycle.configuration.bootstrap.loaded") })
   }
 
   func testSummaryDetailDoesNotExposeConfigPaths() throws {
@@ -117,5 +133,13 @@ final class ConfigurationLaunchBootstrapTests: XCTestCase {
       location: "appearance.background_opacity",
       summary: "Invalid value"
     )
+  }
+}
+
+private final class InMemoryTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
   }
 }

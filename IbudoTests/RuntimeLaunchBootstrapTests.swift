@@ -1,6 +1,8 @@
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoStorage
+import Foundation
 import XCTest
 
 @testable import Ibudo
@@ -8,11 +10,26 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapTests: XCTestCase {
-  func testRuntimeCreatesPaletteControllerAndUsageStore() throws {
+  func testRuntimeRetainsRuntimeTraceRecorder() throws {
     let database = try Self.migratedDatabase()
+    let traceRecorder = RuntimeTraceRecorder(lineSink: { _ in })
+
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: traceRecorder
+    )
+
+    XCTAssertTrue(runtime.runtimeTraceRecorder === traceRecorder)
+  }
+
+  func testRuntimeCreatesPaletteControllerAndUsageStore() throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in }
     )
 
@@ -22,9 +39,11 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testOpenCommandPaletteActionOpensController() throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in }
     )
 
@@ -43,9 +62,11 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testOpenCommandPaletteActionDoesNotCloseAlreadyOpenPalette() throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in }
     )
 
@@ -66,9 +87,11 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testOpenCommandPaletteActionCanDispatchOffMainActor() async throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in }
     )
     let dispatcher = runtime.commandRoutingRuntime.dispatcher
@@ -109,6 +132,7 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       shellActions: shellActions
     )
@@ -130,9 +154,11 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
         Thread.sleep(forTimeInterval: 0.4)
@@ -150,9 +176,11 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
         Thread.sleep(forTimeInterval: 0.05)
@@ -178,11 +206,13 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
 
   func testInitialUsageScoreLoadCannotOverwriteRecordedUse() async throws {
     let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
     let firstLoadCanFinish = DispatchSemaphore(value: 0)
     let loadCounter = UsageScoreLoadCounter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
         if loadCounter.next() == 1 {
@@ -243,6 +273,7 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
       try RuntimeLaunchBootstrap.runtime(
         configuration: configuration,
         database: database,
+        runtimeTraceRecorder: Self.testTraceRecorder(),
         copyToPasteboard: { _ in }
       ))
   }
@@ -296,6 +327,7 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     _ = try RuntimeLaunchBootstrap.runtime(
       configuration: configuration,
       database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       recorder: recorder
     )
@@ -311,8 +343,116 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     )
   }
 
+  func testRuntimeStartupCommandRoutingSpanIsChildOfRuntimeSpan() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    _ = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in }
+    )
+
+    let runtimeRecord = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "startup.runtime"
+    )
+    let commandRoutingRecord = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "startup.command_routing"
+    )
+
+    let runtimeTraceID = try XCTUnwrap(runtimeRecord["traceId"] as? String)
+    let runtimeSpanID = try XCTUnwrap(runtimeRecord["spanId"] as? String)
+    let commandRoutingTraceID = try XCTUnwrap(commandRoutingRecord["traceId"] as? String)
+    let commandRoutingParentSpanID = try XCTUnwrap(commandRoutingRecord["parentSpanId"] as? String)
+
+    XCTAssertEqual(runtimeTraceID, commandRoutingTraceID)
+    XCTAssertEqual(runtimeSpanID, commandRoutingParentSpanID)
+  }
+
+  func testPaletteDispatchUnavailableActionCarriesTraceContextToActivityEvent() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let activityEventStore = ActivityEventStore(database: database)
+    let shellActions = ShellActionHandlers(
+      openCommandPalette: { _ in
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+      },
+      copyActionContext: { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      }
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      shellActions: shellActions
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.runSelected()
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    guard let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?.draft else {
+      return XCTFail("Expected unavailable command dispatch activity event to be recorded")
+    }
+
+    XCTAssertEqual(event.actionID, "diagnostics.copy_action_context")
+    let eventTraceID = try XCTUnwrap(event.traceID)
+    let eventSpanID = try XCTUnwrap(event.spanID)
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let traceID = try XCTUnwrap(dispatchRecord["traceId"] as? String)
+    let spanID = try XCTUnwrap(dispatchRecord["spanId"] as? String)
+
+    XCTAssertEqual(eventTraceID, traceID)
+    XCTAssertEqual(eventSpanID, spanID)
+
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["action.id"] as? String, "diagnostics.copy_action_context")
+    XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
+    XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
+  }
+
   private static func migratedDatabase() throws -> AppDatabase {
     try StorageTestFixture.migratedDatabase()
+  }
+
+  private static func testTraceRecorder(
+    lineSink: @escaping @Sendable (String) -> Void = { _ in }
+  ) -> RuntimeTraceRecorder {
+    RuntimeTraceRecorder(lineSink: lineSink)
+  }
+
+  private static func parseTraceObject(
+    from lines: [String],
+    named name: String
+  ) throws -> [String: Any] {
+    guard let line = lines.first(where: { $0.contains("\"name\":\"\(name)\"") }) else {
+      throw RuntimeTraceParseError.missingTraceLine(name: name)
+    }
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+  }
+}
+
+private enum RuntimeTraceParseError: Error {
+  case missingTraceLine(name: String)
+}
+
+private final class InMemoryTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
   }
 }
 
