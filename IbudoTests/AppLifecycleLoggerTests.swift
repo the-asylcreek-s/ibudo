@@ -64,6 +64,19 @@ final class AppLifecycleLoggerTests: XCTestCase {
     XCTAssertEqual(recorder.events, [.mainWindowDidClose])
   }
 
+  func testLaunchActivationCanBeSkippedForTestHost() {
+    let recorder = InMemoryLifecycleRecorder()
+    let appDelegate = AppDelegate(
+      recorder: recorder,
+      shouldActivateApplication: { false },
+      activateApplication: { XCTFail("Launch activation should be skipped") }
+    )
+
+    appDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+
+    XCTAssertEqual(recorder.events, [.appDidFinishLaunching])
+  }
+
   func testRestoreMainWindowOrdersExistingWindowFront() {
     let recorder = InMemoryLifecycleRecorder()
     let appDelegate = AppDelegate(recorder: recorder)

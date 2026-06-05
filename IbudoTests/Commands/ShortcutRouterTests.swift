@@ -35,6 +35,31 @@ final class ShortcutRouterTests: XCTestCase {
     )
   }
 
+  func testSSHPaneInheritsTerminalShortcutContext() throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("cmd-k"),
+            value: .action("terminal.clear", payload: [:])
+          )
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+
+    XCTAssertEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
+        context: ShortcutRouteContext(
+          activeContexts: [.sshPane, .terminalPane, .workspace],
+          actionContext: ActionContextSnapshot()
+        )
+      ),
+      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+    )
+  }
+
   func testUnboundTerminalKeyPassesThroughToTerminal() throws {
     XCTAssertEqual(
       try defaultRouter().route(
@@ -285,13 +310,64 @@ final class ShortcutRouterTests: XCTestCase {
     )
   }
 
-  func testPaletteStateHandlesPaletteNavigation() throws {
+  func testPaletteStatePassesNavigationToFocusedInput() throws {
     XCTAssertEqual(
       try defaultRouter().route(
         ShortcutKeyEvent(shortcut: Shortcut("down"), isTextInput: false),
+        context: .paletteOpenInputFocused
+      ),
+      .nativeInputPassthrough
+    )
+  }
+
+  func testPaletteStateConsumesOwnedKeysUntilInputIsFocused() throws {
+    let shortcuts = [
+      Shortcut("cmd-k"),
+      Shortcut(ShortcutKeyName.returnKey),
+      Shortcut(ShortcutKeyName.escape),
+      Shortcut("up"),
+      Shortcut("down")
+    ]
+
+    for shortcut in shortcuts {
+      XCTAssertEqual(
+        try defaultRouter().route(
+          ShortcutKeyEvent(shortcut: shortcut, isTextInput: false),
+          context: .paletteOpen
+        ),
+        .handled(.commandPalette),
+        shortcut.normalized
+      )
+    }
+  }
+
+  func testPaletteStatePassesNonPaletteNativeKeysThroughWhenInputIsFocused() throws {
+    XCTAssertEqual(
+      try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-left"), isTextInput: false),
+        context: .paletteOpenInputFocused
+      ),
+      .nativeInputPassthrough
+    )
+  }
+
+  func testPaletteStatePassesTextInputWhenInputIsNotYetFocused() throws {
+    XCTAssertEqual(
+      try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("a"), isTextInput: true),
         context: .paletteOpen
       ),
-      .handled(.commandPalette)
+      .appKitPassthrough
+    )
+  }
+
+  func testPaletteStatePassesTextInputToFocusedInput() throws {
+    XCTAssertEqual(
+      try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("a"), isTextInput: true),
+        context: .paletteOpenInputFocused
+      ),
+      .nativeInputPassthrough
     )
   }
 
@@ -353,6 +429,13 @@ extension ShortcutRouteContext {
   fileprivate static let paletteOpen = ShortcutRouteContext(
     activeContexts: [.commandPalette, .workspace],
     commandPaletteOpen: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let paletteOpenInputFocused = ShortcutRouteContext(
+    activeContexts: [.commandPalette, .workspace],
+    commandPaletteOpen: true,
+    nativeTextInputFocused: true,
     actionContext: ActionContextSnapshot()
   )
 }

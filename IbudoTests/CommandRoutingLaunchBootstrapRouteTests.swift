@@ -81,7 +81,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
 
     XCTAssertEqual(
       decision,
-      .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
+      .dispatch(ActionRequest(id: "command_palette.open"), defaultShellActionContext())
     )
     XCTAssertEqual(
       recorder.events,
@@ -247,7 +247,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       ),
       .dispatch(
         ActionRequest(id: "command_palette.open"),
-        ActionContextSnapshot(focusedWindowID: "\(replacementWindow.windowNumber)")
+        defaultShellActionContext(focusedWindowID: "\(replacementWindow.windowNumber)")
       )
     )
     XCTAssertEqual(
@@ -326,10 +326,19 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     let buildResult = EffectiveShortcutMap.build(keymap: keymap, registry: registry)
 
     return CommandRoutingRuntime(
+      shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: ActionDispatcher(registry: registry),
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics
+    )
+  }
+
+  private func defaultShellActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      focusedWindowID: focusedWindowID,
+      workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+      activePanelMode: .files
     )
   }
 

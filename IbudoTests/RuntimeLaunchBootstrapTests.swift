@@ -1,0 +1,293 @@
+import IbudoCommands
+import IbudoCore
+import IbudoStorage
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+@MainActor
+final class RuntimeLaunchBootstrapTests: XCTestCase {
+  func testRuntimeCreatesPaletteControllerAndUsageStore() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in }
+    )
+
+    XCTAssertNotNil(runtime.commandPaletteController)
+    XCTAssertNotNil(runtime.commandUsageStore)
+  }
+
+  func testOpenCommandPaletteActionOpensController() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in }
+    )
+
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testOpenCommandPaletteActionDoesNotCloseAlreadyOpenPalette() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: ActionContextSnapshot(focusedWindowID: "window-2")
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-2")
+  }
+
+  func testOpenCommandPaletteActionCanDispatchOffMainActor() async throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in }
+    )
+    let dispatcher = runtime.commandRoutingRuntime.dispatcher
+
+    let result = await Task.detached {
+      dispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: ActionContextSnapshot(focusedWindowID: "window-1")
+      )
+    }.value
+
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        Thread.sleep(forTimeInterval: 0.4)
+        return [:]
+      }
+    )
+
+    let start = Date()
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy")
+
+    XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
+  }
+
+  func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        Thread.sleep(forTimeInterval: 0.05)
+        return ["diagnostics.copy_action_context": 80]
+      }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+
+    XCTAssertNotEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+
+    for _ in 0..<20 where runtime.commandPaletteController.results.sections.first?.title != "Recent" {
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+
+    XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+    XCTAssertEqual(
+      runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
+      "diagnostics.copy_action_context"
+    )
+  }
+
+  func testInitialUsageScoreLoadCannotOverwriteRecordedUse() async throws {
+    let database = try Self.migratedDatabase()
+    let firstLoadCanFinish = DispatchSemaphore(value: 0)
+    let loadCounter = UsageScoreLoadCounter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        if loadCounter.next() == 1 {
+          _ = firstLoadCanFinish.wait(timeout: .now() + 2)
+          return [:]
+        }
+
+        return ["diagnostics.copy_action_context": 80]
+      }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.runSelected()
+
+    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(loadCounter.current, 1)
+    firstLoadCanFinish.signal()
+    try await Task.sleep(nanoseconds: 50_000_000)
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+
+    XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+    XCTAssertEqual(
+      runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
+      "diagnostics.copy_action_context"
+    )
+  }
+
+  func testDuplicateShortcutActionBindingsDoNotCrashRuntimeBootstrap() throws {
+    let database = try Self.migratedDatabase()
+    let configuration = ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .workspace,
+          shortcut: Shortcut("cmd-p"),
+          value: .action("command_palette.open", payload: [:])
+        ),
+        KeymapBinding(
+          context: .workspace,
+          shortcut: Shortcut("cmd-shift-p"),
+          value: .action("command_palette.open", payload: [:])
+        )
+      ]),
+      paths: ConfigurationPaths(
+        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("config.toml"),
+        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .loaded,
+      diagnostics: []
+    )
+
+    XCTAssertNoThrow(
+      try RuntimeLaunchBootstrap.runtime(
+        configuration: configuration,
+        database: database,
+        copyToPasteboard: { _ in }
+      ))
+  }
+
+  func testRootSearchContextIncludesFocusedPaneAndPanelContexts() {
+    let contexts = ActionContextDeriver.activeContexts(
+      for: ActionContextSnapshot(
+        workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal"),
+        activePanelMode: .git
+      ))
+
+    XCTAssertEqual(contexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
+  }
+
+  func testRootSearchContextIncludesTerminalLikeContextsForSSHTerminalPane() {
+    let contexts = ActionContextDeriver.activeContexts(
+      for: ActionContextSnapshot(
+        workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "SSH"),
+        activePanelMode: .git
+      ))
+
+    XCTAssertEqual(contexts, [.sshPane, .terminalPane, .gitPanel, .workspaceTab, .workspace])
+  }
+
+  func testRuntimeRecordsShortcutDiagnosticsAtLaunch() throws {
+    let database = try Self.migratedDatabase()
+    let recorder = InMemoryLifecycleRecorder()
+    let configuration = ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .workspace,
+          shortcut: Shortcut("cmd-y"),
+          value: .action("missing.action", payload: [:])
+        )
+      ]),
+      paths: ConfigurationPaths(
+        configURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("config.toml"),
+        keymapURL: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .loaded,
+      diagnostics: []
+    )
+
+    _ = try RuntimeLaunchBootstrap.runtime(
+      configuration: configuration,
+      database: database,
+      copyToPasteboard: { _ in },
+      recorder: recorder
+    )
+
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.shortcut.invalid action_id=missing.action "
+            + "context=Workspace shortcut=cmd-y diagnostic_code=unknown_action_id"
+        )
+      ]
+    )
+  }
+
+  private static func migratedDatabase() throws -> AppDatabase {
+    try StorageTestFixture.migratedDatabase()
+  }
+}
+
+private final class UsageScoreLoadCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = 0
+
+  func next() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    value += 1
+    return value
+  }
+
+  var current: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+}

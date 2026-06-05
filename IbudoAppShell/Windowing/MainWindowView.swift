@@ -2,9 +2,14 @@ import AppKit
 import SwiftUI
 
 public struct MainWindowView: View {
+  private let commandPaletteController: CommandPaletteController?
   private let onWindowResolved: (NSWindow) -> Void
 
-  public init(onWindowResolved: @escaping (NSWindow) -> Void) {
+  public init(
+    commandPaletteController: CommandPaletteController? = nil,
+    onWindowResolved: @escaping (NSWindow) -> Void
+  ) {
+    self.commandPaletteController = commandPaletteController
     self.onWindowResolved = onWindowResolved
   }
 
@@ -17,7 +22,7 @@ public struct MainWindowView: View {
         .opacity(IbudoTheme.backgroundOpacity)
         .ignoresSafeArea()
 
-      AppShellView()
+      AppShellView(commandPaletteController: commandPaletteController)
     }
     .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)

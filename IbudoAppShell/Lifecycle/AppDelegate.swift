@@ -3,19 +3,29 @@ import AppKit
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private let recorder: AppLifecycleRecording
+  private let shouldActivateApplication: () -> Bool
+  private let activateApplication: () -> Void
 
   public override convenience init() {
     self.init(recorder: AppLifecycleLogger.shared)
   }
 
-  init(recorder: AppLifecycleRecording) {
+  init(
+    recorder: AppLifecycleRecording,
+    shouldActivateApplication: @escaping () -> Bool = { !AppRuntimeEnvironment.isRunningTests },
+    activateApplication: @escaping () -> Void = { NSApp.setActivationPolicy(.regular) }
+  ) {
     self.recorder = recorder
+    self.shouldActivateApplication = shouldActivateApplication
+    self.activateApplication = activateApplication
     super.init()
   }
 
   public func applicationDidFinishLaunching(_ notification: Notification) {
     recorder.record(.appDidFinishLaunching)
-    NSApp.setActivationPolicy(.regular)
+    if shouldActivateApplication() {
+      activateApplication()
+    }
   }
 
   public func applicationWillTerminate(_ notification: Notification) {
@@ -76,5 +86,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     window.makeKeyAndOrderFront(nil)
     return true
+  }
+}
+
+enum AppRuntimeEnvironment {
+  static var isRunningTests: Bool {
+    ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+      || NSClassFromString("XCTestCase") != nil
   }
 }

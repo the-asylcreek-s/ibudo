@@ -110,6 +110,25 @@
 		000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */; };
 		000000000000000000000184 /* libIbudoCommands.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000148 /* libIbudoCommands.a */; };
 		000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */; };
+		000000000000000000000197 /* CommandUsageStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000190 /* CommandUsageStoreTests.swift */; };
+		000000000000000000000198 /* RootSearchEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000191 /* RootSearchEngineTests.swift */; };
+		000000000000000000000199 /* ActionRootSearchSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000192 /* ActionRootSearchSourceTests.swift */; };
+		00000000000000000000019A /* BuiltInShellActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000193 /* BuiltInShellActionsTests.swift */; };
+		00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000194 /* CommandPaletteControllerTests.swift */; };
+		00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000195 /* CommandPaletteOverlayTests.swift */; };
+		00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */; };
+		0000000000000000000001BE /* TestFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001BF /* TestFixtures.swift */; };
+		0000000000000000000001A1 /* RuntimeLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000019E /* RuntimeLaunchBootstrap.swift */; };
+		0000000000000000000001A2 /* CommandPaletteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000019F /* CommandPaletteController.swift */; };
+		0000000000000000000001A3 /* CommandPaletteOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001A0 /* CommandPaletteOverlay.swift */; };
+		0000000000000000000001A5 /* CommandPaletteSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001A4 /* CommandPaletteSearchField.swift */; };
+		0000000000000000000001B6 /* CommandUsageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B0 /* CommandUsageStore.swift */; };
+		0000000000000000000001B7 /* RootSearchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B1 /* RootSearchModels.swift */; };
+		0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */; };
+		0000000000000000000001B9 /* RootSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B3 /* RootSearchEngine.swift */; };
+		0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B4 /* ActionRootSearchSource.swift */; };
+		0000000000000000000001BB /* BuiltInShellActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B5 /* BuiltInShellActions.swift */; };
+		0000000000000000000001BD /* ActionContextDeriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001BC /* ActionContextDeriver.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -293,6 +312,25 @@
 		000000000000000000000181 /* CommandRoutingLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrapTests.swift; sourceTree = "<group>"; };
 		000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrap.swift; sourceTree = "<group>"; };
 		00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandRoutingLaunchBootstrapRouteTests.swift; sourceTree = "<group>"; };
+		000000000000000000000190 /* CommandUsageStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage/CommandUsageStoreTests.swift; sourceTree = "<group>"; };
+		000000000000000000000191 /* RootSearchEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/RootSearchEngineTests.swift; sourceTree = "<group>"; };
+		000000000000000000000192 /* ActionRootSearchSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ActionRootSearchSourceTests.swift; sourceTree = "<group>"; };
+		000000000000000000000193 /* BuiltInShellActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/BuiltInShellActionsTests.swift; sourceTree = "<group>"; };
+		000000000000000000000194 /* CommandPaletteControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteControllerTests.swift; sourceTree = "<group>"; };
+		000000000000000000000195 /* CommandPaletteOverlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteOverlayTests.swift; sourceTree = "<group>"; };
+		000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapTests.swift; sourceTree = "<group>"; };
+		0000000000000000000001BF /* TestFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport/TestFixtures.swift; sourceTree = "<group>"; };
+		00000000000000000000019E /* RuntimeLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrap.swift; sourceTree = "<group>"; };
+		00000000000000000000019F /* CommandPaletteController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPalette/CommandPaletteController.swift; sourceTree = "<group>"; };
+		0000000000000000000001A0 /* CommandPaletteOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPalette/CommandPaletteOverlay.swift; sourceTree = "<group>"; };
+		0000000000000000000001A4 /* CommandPaletteSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPalette/CommandPaletteSearchField.swift; sourceTree = "<group>"; };
+		0000000000000000000001B0 /* CommandUsageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandUsage/CommandUsageStore.swift; sourceTree = "<group>"; };
+		0000000000000000000001B1 /* RootSearchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchModels.swift; sourceTree = "<group>"; };
+		0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchFuzzyMatcher.swift; sourceTree = "<group>"; };
+		0000000000000000000001B3 /* RootSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchEngine.swift; sourceTree = "<group>"; };
+		0000000000000000000001B4 /* ActionRootSearchSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/ActionRootSearchSource.swift; sourceTree = "<group>"; };
+		0000000000000000000001B5 /* BuiltInShellActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInShellActions.swift; sourceTree = "<group>"; };
+		0000000000000000000001BC /* ActionContextDeriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionContextDeriver.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -387,6 +425,7 @@
 				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
 				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
 				000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */,
+				00000000000000000000019E /* RuntimeLaunchBootstrap.swift */,
 			);
 			name = Ibudo;
 			sourceTree = SOURCE_ROOT;
@@ -427,6 +466,14 @@
 					00000000000000000000018C /* AppShortcutMonitorTests.swift */,
 					000000000000000000000181 /* CommandRoutingLaunchBootstrapTests.swift */,
 					00000000000000000000018A /* CommandRoutingLaunchBootstrapRouteTests.swift */,
+					000000000000000000000190 /* CommandUsageStoreTests.swift */,
+					000000000000000000000191 /* RootSearchEngineTests.swift */,
+					000000000000000000000192 /* ActionRootSearchSourceTests.swift */,
+					000000000000000000000193 /* BuiltInShellActionsTests.swift */,
+					000000000000000000000194 /* CommandPaletteControllerTests.swift */,
+					000000000000000000000195 /* CommandPaletteOverlayTests.swift */,
+					000000000000000000000196 /* RuntimeLaunchBootstrapTests.swift */,
+					0000000000000000000001BF /* TestFixtures.swift */,
 				);
 			name = IbudoTests;
 			sourceTree = SOURCE_ROOT;
@@ -484,6 +531,9 @@
 				00000000000000000000017B /* AppShortcutMonitor.swift */,
 				000000000000000000000188 /* AppShellRouteContextProvider.swift */,
 				00000000000000000000017A /* ShortcutEventAdapter.swift */,
+				00000000000000000000019F /* CommandPaletteController.swift */,
+				0000000000000000000001A0 /* CommandPaletteOverlay.swift */,
+				0000000000000000000001A4 /* CommandPaletteSearchField.swift */,
 			);
 			name = IbudoAppShell;
 			sourceTree = SOURCE_ROOT;
@@ -511,6 +561,7 @@
 				00000000000000000000012D /* JSONCPreprocessor.swift */,
 				00000000000000000000012E /* IbudoKeymapLoader.swift */,
 				000000000000000000000134 /* ConfigurationBootstrapper.swift */,
+				0000000000000000000001B0 /* CommandUsageStore.swift */,
 			);
 			name = IbudoStorage;
 			sourceTree = SOURCE_ROOT;
@@ -522,12 +573,18 @@
 				000000000000000000000146 /* ActionDescriptor.swift */,
 				000000000000000000000147 /* ActionContextSnapshot.swift */,
 				000000000000000000000157 /* ActionRegistry.swift */,
+				0000000000000000000001BC /* ActionContextDeriver.swift */,
 				00000000000000000000015A /* ActionDispatcher.swift */,
 				00000000000000000000015E /* BuiltInActions.swift */,
+				0000000000000000000001B5 /* BuiltInShellActions.swift */,
 				000000000000000000000170 /* ModifierHintState.swift */,
 				00000000000000000000016A /* ShortcutContextGraph.swift */,
 				000000000000000000000168 /* ShortcutResolution.swift */,
 				000000000000000000000172 /* ShortcutRouter.swift */,
+				0000000000000000000001B1 /* RootSearchModels.swift */,
+				0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */,
+				0000000000000000000001B3 /* RootSearchEngine.swift */,
+				0000000000000000000001B4 /* ActionRootSearchSource.swift */,
 			);
 			name = IbudoCommands;
 			sourceTree = SOURCE_ROOT;
@@ -742,6 +799,7 @@
 				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
 				000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */,
 				000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */,
+				0000000000000000000001A1 /* RuntimeLaunchBootstrap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -782,6 +840,14 @@
 					00000000000000000000018B /* AppShortcutMonitorTests.swift in Sources */,
 					000000000000000000000180 /* CommandRoutingLaunchBootstrapTests.swift in Sources */,
 					000000000000000000000189 /* CommandRoutingLaunchBootstrapRouteTests.swift in Sources */,
+					000000000000000000000197 /* CommandUsageStoreTests.swift in Sources */,
+					000000000000000000000198 /* RootSearchEngineTests.swift in Sources */,
+					000000000000000000000199 /* ActionRootSearchSourceTests.swift in Sources */,
+					00000000000000000000019A /* BuiltInShellActionsTests.swift in Sources */,
+					00000000000000000000019B /* CommandPaletteControllerTests.swift in Sources */,
+					00000000000000000000019C /* CommandPaletteOverlayTests.swift in Sources */,
+					00000000000000000000019D /* RuntimeLaunchBootstrapTests.swift in Sources */,
+					0000000000000000000001BE /* TestFixtures.swift in Sources */,
 				);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -817,6 +883,9 @@
 				000000000000000000000178 /* ShortcutEventAdapter.swift in Sources */,
 				000000000000000000000179 /* AppShortcutMonitor.swift in Sources */,
 				000000000000000000000187 /* AppShellRouteContextProvider.swift in Sources */,
+				0000000000000000000001A2 /* CommandPaletteController.swift in Sources */,
+				0000000000000000000001A3 /* CommandPaletteOverlay.swift in Sources */,
+				0000000000000000000001A5 /* CommandPaletteSearchField.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -844,6 +913,7 @@
 				000000000000000000000130 /* JSONCPreprocessor.swift in Sources */,
 				000000000000000000000131 /* IbudoKeymapLoader.swift in Sources */,
 				000000000000000000000135 /* ConfigurationBootstrapper.swift in Sources */,
+				0000000000000000000001B6 /* CommandUsageStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -855,12 +925,18 @@
 				000000000000000000000142 /* ActionDescriptor.swift in Sources */,
 				000000000000000000000143 /* ActionContextSnapshot.swift in Sources */,
 				000000000000000000000156 /* ActionRegistry.swift in Sources */,
+				0000000000000000000001BD /* ActionContextDeriver.swift in Sources */,
 				00000000000000000000015B /* ActionDispatcher.swift in Sources */,
 				00000000000000000000015F /* BuiltInActions.swift in Sources */,
+				0000000000000000000001BB /* BuiltInShellActions.swift in Sources */,
 				000000000000000000000171 /* ModifierHintState.swift in Sources */,
 				00000000000000000000016B /* ShortcutContextGraph.swift in Sources */,
 				000000000000000000000169 /* ShortcutResolution.swift in Sources */,
 				000000000000000000000173 /* ShortcutRouter.swift in Sources */,
+				0000000000000000000001B7 /* RootSearchModels.swift in Sources */,
+				0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */,
+				0000000000000000000001B9 /* RootSearchEngine.swift in Sources */,
+				0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

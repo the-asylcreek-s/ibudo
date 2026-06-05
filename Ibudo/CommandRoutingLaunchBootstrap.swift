@@ -22,6 +22,7 @@ typealias CommandRoutingRouteContextProvider = @MainActor (NSEvent) -> ShortcutR
 typealias CommandRoutingWindowNumberProvider = () -> Int?
 
 struct CommandRoutingRuntime {
+  let shortcutMap: EffectiveShortcutMap
   let router: ShortcutRouter
   let dispatcher: ActionDispatcher
   let diagnostics: [ShortcutResolutionDiagnostic]
@@ -30,13 +31,28 @@ struct CommandRoutingRuntime {
 
 enum CommandRoutingLaunchBootstrap {
   static func runtime(configuration: ConfigurationBootstrapResult?) throws -> CommandRoutingRuntime {
-    let registry = try ActionRegistry.builtIns()
+    try runtime(configuration: configuration, shellActions: .unavailable)
+  }
+
+  static func runtime(
+    configuration: ConfigurationBootstrapResult?,
+    shellActions: ShellActionHandlers
+  ) throws -> CommandRoutingRuntime {
+    let registry = try ActionRegistry.builtIns(shellActions: shellActions)
+    return runtime(configuration: configuration, registry: registry)
+  }
+
+  static func runtime(
+    configuration: ConfigurationBootstrapResult?,
+    registry: ActionRegistry
+  ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
       keymap: configuration?.keymap ?? .defaults,
       registry: registry
     )
 
     return CommandRoutingRuntime(
+      shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: ActionDispatcher(registry: registry),
       diagnostics: buildResult.diagnostics,
@@ -151,7 +167,7 @@ enum CommandRoutingLaunchBootstrap {
     }
   }
 
-  private static func recordShortcutDiagnostics(
+  static func recordShortcutDiagnostics(
     _ runtime: CommandRoutingRuntime,
     recorder: AppLifecycleRecording
   ) {

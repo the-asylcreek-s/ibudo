@@ -1,0 +1,225 @@
+import Foundation
+import IbudoCore
+
+public struct RootSearchContext: Equatable, Sendable {
+  public let capturedActionContext: ActionContextSnapshot
+  public let activeContexts: [ActionContext]
+  public let paletteOpen: Bool
+
+  public init(
+    capturedActionContext: ActionContextSnapshot,
+    activeContexts: [ActionContext],
+    paletteOpen: Bool
+  ) {
+    self.capturedActionContext = capturedActionContext
+    self.activeContexts = activeContexts
+    self.paletteOpen = paletteOpen
+  }
+
+  public static let empty = RootSearchContext(
+    capturedActionContext: ActionContextSnapshot(),
+    activeContexts: [],
+    paletteOpen: false
+  )
+}
+
+public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
+  public let rawValue: String
+
+  public init(_ rawValue: String) {
+    self.rawValue = rawValue
+  }
+
+  public init(stringLiteral value: String) {
+    rawValue = value
+  }
+
+  var normalized: String {
+    rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+}
+
+public enum RootSearchResultKind: Equatable, Sendable {
+  case action
+  case snippet
+  case file
+  case pane
+  case gitBranch
+  case recentLocation
+  case diagnostic
+
+  public var typeLabel: String {
+    switch self {
+    case .action:
+      "Command"
+    case .snippet:
+      "Snippet"
+    case .file:
+      "File"
+    case .pane:
+      "Pane"
+    case .gitBranch:
+      "Branch"
+    case .recentLocation:
+      "Recent"
+    case .diagnostic:
+      "Diagnostic"
+    }
+  }
+}
+
+public struct RootSearchAction: Equatable, Sendable {
+  public let title: String
+  public let actionID: ActionID?
+  public let enabled: Bool
+
+  public init(title: String, actionID: ActionID?, enabled: Bool) {
+    self.title = title
+    self.actionID = actionID
+    self.enabled = enabled
+  }
+}
+
+public struct RootSearchMatchRange: Equatable, Sendable {
+  public let location: Int
+  public let length: Int
+
+  public init(location: Int, length: Int) {
+    self.location = location
+    self.length = length
+  }
+}
+
+public struct RootSearchRow: Equatable, Identifiable, Sendable {
+  public let id: String
+  public let kind: RootSearchResultKind
+  public let title: String
+  public let subtitle: String?
+  public let category: String
+  public let typeLabel: String
+  public let actionID: ActionID?
+  public let context: ActionContext
+  public let shortcutLabel: String?
+  public let primaryAction: RootSearchAction
+  public let secondaryActions: [RootSearchAction]
+  public let score: Int
+  public let matchedRanges: [RootSearchMatchRange]
+  let searchableTitle: String
+  let searchableActionID: String
+  let searchableHaystack: String
+
+  public init(
+    id: String,
+    kind: RootSearchResultKind,
+    title: String,
+    subtitle: String?,
+    category: String,
+    typeLabel: String,
+    actionID: ActionID?,
+    context: ActionContext = .workspace,
+    shortcutLabel: String?,
+    primaryAction: RootSearchAction,
+    secondaryActions: [RootSearchAction],
+    score: Int = 0,
+    matchedRanges: [RootSearchMatchRange] = []
+  ) {
+    let searchableTitle = title.lowercased()
+    let searchableSubtitle = subtitle?.lowercased() ?? ""
+    let searchableActionID = actionID?.rawValue.lowercased() ?? ""
+    let searchableHaystack = [searchableTitle, searchableSubtitle, searchableActionID]
+      .joined(separator: " ")
+    self.init(
+      id: id,
+      kind: kind,
+      title: title,
+      subtitle: subtitle,
+      category: category,
+      typeLabel: typeLabel,
+      actionID: actionID,
+      context: context,
+      shortcutLabel: shortcutLabel,
+      primaryAction: primaryAction,
+      secondaryActions: secondaryActions,
+      score: score,
+      matchedRanges: matchedRanges,
+      searchableTitle: searchableTitle,
+      searchableActionID: searchableActionID,
+      searchableHaystack: searchableHaystack
+    )
+  }
+
+  private init(
+    id: String,
+    kind: RootSearchResultKind,
+    title: String,
+    subtitle: String?,
+    category: String,
+    typeLabel: String,
+    actionID: ActionID?,
+    context: ActionContext,
+    shortcutLabel: String?,
+    primaryAction: RootSearchAction,
+    secondaryActions: [RootSearchAction],
+    score: Int,
+    matchedRanges: [RootSearchMatchRange],
+    searchableTitle: String,
+    searchableActionID: String,
+    searchableHaystack: String
+  ) {
+    self.id = id
+    self.kind = kind
+    self.title = title
+    self.subtitle = subtitle
+    self.category = category
+    self.typeLabel = typeLabel
+    self.actionID = actionID
+    self.context = context
+    self.shortcutLabel = shortcutLabel
+    self.primaryAction = primaryAction
+    self.secondaryActions = secondaryActions
+    self.score = score
+    self.matchedRanges = matchedRanges
+    self.searchableTitle = searchableTitle
+    self.searchableActionID = searchableActionID
+    self.searchableHaystack = searchableHaystack
+  }
+
+  public func scored(_ score: Int, matchedRanges: [RootSearchMatchRange]) -> RootSearchRow {
+    RootSearchRow(
+      id: id,
+      kind: kind,
+      title: title,
+      subtitle: subtitle,
+      category: category,
+      typeLabel: typeLabel,
+      actionID: actionID,
+      context: context,
+      shortcutLabel: shortcutLabel,
+      primaryAction: primaryAction,
+      secondaryActions: secondaryActions,
+      score: score,
+      matchedRanges: matchedRanges,
+      searchableTitle: searchableTitle,
+      searchableActionID: searchableActionID,
+      searchableHaystack: searchableHaystack
+    )
+  }
+}
+
+public struct RootSearchSection: Equatable, Sendable {
+  public let title: String
+  public let rows: [RootSearchRow]
+
+  public init(title: String, rows: [RootSearchRow]) {
+    self.title = title
+    self.rows = rows
+  }
+}
+
+public struct RootSearchResult: Equatable, Sendable {
+  public let sections: [RootSearchSection]
+
+  public init(sections: [RootSearchSection]) {
+    self.sections = sections
+  }
+}

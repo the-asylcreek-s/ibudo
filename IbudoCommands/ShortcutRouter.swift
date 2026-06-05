@@ -88,10 +88,22 @@ public struct ShortcutRouter: Sendable {
     }
 
     if context.commandPaletteOpen {
-      if Self.commandPaletteHandledShortcuts.contains(event.shortcut) {
+      if context.nativeTextInputFocused && (
+        event.isTextInput
+        || Self.commandPaletteHandledShortcuts.contains(event.shortcut)
+        || Self.nativeInputOwns(event)
+      ) {
+        return .nativeInputPassthrough
+      }
+
+      if event.isTextInput {
+        return .appKitPassthrough
+      }
+
+      if Self.commandPaletteOwns(event) {
         return .handled(.commandPalette)
       }
-      return .nativeInputPassthrough
+      return .appKitPassthrough
     }
 
     if context.composerFocused && Self.composerHandledShortcuts.contains(event.shortcut) {
@@ -117,15 +129,16 @@ public struct ShortcutRouter: Sendable {
     return .appKitPassthrough
   }
 
-  private static let commandPaletteHandledShortcuts: Set<Shortcut> = [
-    Shortcut(ShortcutKeyName.upArrow),
-    Shortcut(ShortcutKeyName.downArrow),
-    Shortcut(ShortcutKeyName.returnKey),
+  private static let composerHandledShortcuts: Set<Shortcut> = [
+    Shortcut("cmd-return"),
     Shortcut(ShortcutKeyName.escape)
   ]
 
-  private static let composerHandledShortcuts: Set<Shortcut> = [
-    Shortcut("cmd-return"),
+  private static let commandPaletteHandledShortcuts: Set<Shortcut> = [
+    Shortcut("cmd-k"),
+    Shortcut(ShortcutKeyName.upArrow),
+    Shortcut(ShortcutKeyName.downArrow),
+    Shortcut(ShortcutKeyName.returnKey),
     Shortcut(ShortcutKeyName.escape)
   ]
 
@@ -153,6 +166,10 @@ public struct ShortcutRouter: Sendable {
     event.isTextInput
       || nativeInputOwnedShortcuts.contains(event.shortcut)
       || isOptionTextInputShortcut(event.shortcut)
+  }
+
+  private static func commandPaletteOwns(_ event: ShortcutKeyEvent) -> Bool {
+    commandPaletteHandledShortcuts.contains(event.shortcut)
   }
 
   private static func isOptionTextInputShortcut(_ shortcut: Shortcut) -> Bool {

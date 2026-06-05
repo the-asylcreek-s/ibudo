@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-public final class AppDatabase {
+public final class AppDatabase: @unchecked Sendable {
   let queue: DatabaseQueue
 
   private init(queue: DatabaseQueue) {

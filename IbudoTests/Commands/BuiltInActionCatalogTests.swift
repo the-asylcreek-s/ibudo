@@ -8,10 +8,11 @@ final class BuiltInActionCatalogTests: XCTestCase {
   func testBuiltInRegistryContainsCurrentDefaultKeymapActionIDs() throws {
     let registry = try ActionRegistry.builtIns()
 
-    XCTAssertEqual(
-      Set(registry.allDescriptors().map(\.id)),
-      Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
-    )
+    let registeredActionIDs = Set(registry.allDescriptors().map(\.id))
+    let keymapActionIDs = Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
+
+    XCTAssertTrue(keymapActionIDs.isSubset(of: registeredActionIDs))
+    XCTAssertTrue(registeredActionIDs.contains("diagnostics.copy_action_context"))
   }
 
   func testPaneActionsMutateSession() throws {

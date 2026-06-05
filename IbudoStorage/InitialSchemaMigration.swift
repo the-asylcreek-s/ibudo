@@ -78,13 +78,6 @@ public extension DatabaseMigration {
       )
       """,
       """
-      CREATE TABLE IF NOT EXISTS command_usage (
-        action_id TEXT PRIMARY KEY,
-        use_count INTEGER NOT NULL,
-        last_used_at TEXT NOT NULL
-      )
-      """,
-      """
       CREATE TABLE IF NOT EXISTS recent_locations (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -128,6 +121,20 @@ public extension DatabaseMigration {
       "CREATE INDEX IF NOT EXISTS idx_session_pane_tabs_workspace_position ON session_pane_tabs (workspace_tab_id, position)",
       "CREATE INDEX IF NOT EXISTS idx_recent_locations_kind_used ON recent_locations (kind, last_used_at)",
       "CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events (created_at)"
+    ]
+  )
+
+  static let commandUsageSchema = DatabaseMigration(
+    version: 2,
+    identifier: "002_command_usage_schema",
+    statements: [
+      """
+      CREATE TABLE IF NOT EXISTS command_usage (
+        action_id TEXT PRIMARY KEY,
+        use_count INTEGER NOT NULL,
+        last_used_at TEXT NOT NULL
+      )
+      """
     ]
   )
 }

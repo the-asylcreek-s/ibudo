@@ -1,0 +1,258 @@
+import IbudoCommands
+import IbudoCore
+import XCTest
+
+final class RootSearchEngineTests: XCTestCase {
+  func testExactPrefixBeatsWeakFrecencyMatch() {
+    let rows = [
+      Self.row(id: "action:settings.open", title: "Open Settings", actionID: "settings.open"),
+      Self.row(
+        id: "action:diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        actionID: "diagnostics.copy_action_context")
+    ]
+    let engine = RootSearchEngine()
+
+    let result = engine.search(
+      RootSearchQuery("open"),
+      rows: rows,
+      usage: ["diagnostics.copy_action_context": 200],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(result.sections.flatMap(\.rows).first?.id, "action:settings.open")
+  }
+
+  func testSubsequenceSearchFindsAction() {
+    let engine = RootSearchEngine()
+
+    let result = engine.search(
+      RootSearchQuery("cac"),
+      rows: [
+        Self.row(
+          id: "action:diagnostics.copy_action_context",
+          title: "Copy Action Context",
+          actionID: "diagnostics.copy_action_context")
+      ],
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(
+      result.sections.flatMap(\.rows).map(\.id),
+      [
+        "action:diagnostics.copy_action_context"
+      ])
+  }
+
+  func testActionIDPrefixBeatsTitlePrefix() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery("diag"),
+      rows: [
+        Self.row(
+          id: "action:settings.diagonalize",
+          title: "Diagonalize Layout",
+          actionID: "settings.diagonalize"),
+        Self.row(
+          id: "action:diagnostics.copy_action_context",
+          title: "Copy Action Context",
+          actionID: "diagnostics.copy_action_context")
+      ],
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(
+      result.sections.flatMap(\.rows).first?.id,
+      "action:diagnostics.copy_action_context"
+    )
+  }
+
+  func testEmptyQueryGroupsRecentAndSystemSections() {
+    let rows = [
+      Self.row(
+        id: "action:settings.open",
+        title: "Open Settings",
+        category: "Navigation",
+        actionID: "settings.open"),
+      Self.row(
+        id: "action:diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        category: "System",
+        actionID: "diagnostics.copy_action_context")
+    ]
+    let engine = RootSearchEngine()
+
+    let result = engine.search(
+      RootSearchQuery(""),
+      rows: rows,
+      usage: ["diagnostics.copy_action_context": 50],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(result.sections.map(\.title), ["Recent", "Navigation"])
+    XCTAssertEqual(result.sections.first?.rows.first?.id, "action:diagnostics.copy_action_context")
+    XCTAssertFalse(
+      result.sections.dropFirst().flatMap(\.rows).contains {
+        $0.id == "action:diagnostics.copy_action_context"
+      })
+  }
+
+  func testResultLimitAppliesToActiveQuery() {
+    let rows = (0..<5).map { index in
+      Self.row(
+        id: "action:test.\(index)", title: "Test \(index)", actionID: ActionID("test.\(index)"))
+    }
+
+    let result = RootSearchEngine().search(
+      RootSearchQuery("test"),
+      rows: rows,
+      usage: [:],
+      context: .empty,
+      limit: 3
+    )
+
+    XCTAssertEqual(result.sections.flatMap(\.rows).count, 3)
+  }
+
+  func testEqualScoreAndTitleRowsAreOrderedByActionID() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery("duplicate"),
+      rows: [
+        Self.row(id: "action:z.duplicate", title: "Duplicate", actionID: "z.duplicate"),
+        Self.row(id: "action:a.duplicate", title: "Duplicate", actionID: "a.duplicate")
+      ],
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(
+      result.sections.flatMap(\.rows).map(\.id),
+      ["action:a.duplicate", "action:z.duplicate"]
+    )
+  }
+
+  func testResultLimitAppliesToEmptyQueryAcrossSections() {
+    let rows = (0..<8).map { index in
+      Self.row(
+        id: "action:test.\(index)",
+        title: "Test \(index)",
+        category: index.isMultiple(of: 2) ? "Navigation" : "System",
+        actionID: ActionID("test.\(index)")
+      )
+    }
+
+    let result = RootSearchEngine().search(
+      RootSearchQuery(""),
+      rows: rows,
+      usage: ["test.0": 10],
+      context: .empty,
+      limit: 3
+    )
+
+    XCTAssertLessThanOrEqual(result.sections.flatMap(\.rows).count, 3)
+  }
+
+  func testRowsCarryPrimaryAndSecondaryActionMetadata() {
+    let value = Self.row(
+      id: "action:diagnostics.copy_action_context",
+      title: "Copy Action Context",
+      actionID: "diagnostics.copy_action_context"
+    )
+
+    XCTAssertEqual(value.kind, .action)
+    XCTAssertEqual(value.typeLabel, "Command")
+    XCTAssertEqual(value.primaryAction.title, "Open Command")
+    XCTAssertEqual(value.secondaryActions.first?.title, "Actions")
+  }
+
+  func testActiveQueryRowsCarryScoreAndMatchedRanges() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery("copy"),
+      rows: [
+        Self.row(
+          id: "action:diagnostics.copy_action_context",
+          title: "Copy Action Context",
+          actionID: "diagnostics.copy_action_context")
+      ],
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+
+    let row = result.sections.flatMap(\.rows).first
+    XCTAssertEqual(row?.score, 900)
+    XCTAssertEqual(row?.matchedRanges, [RootSearchMatchRange(location: 0, length: 4)])
+  }
+
+  func testEmptyQueryGroupsCurrentSurfaceRows() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery(""),
+      rows: [
+        Self.row(
+          id: "action:terminal.clear", title: "Clear Terminal", category: "Navigation",
+          actionID: "terminal.clear", context: .terminalPane),
+        Self.row(
+          id: "action:settings.open", title: "Open Settings", category: "Navigation",
+          actionID: "settings.open")
+      ],
+      usage: [:],
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+        ),
+        activeContexts: [.terminalPane, .workspace],
+        paletteOpen: false
+      ),
+      limit: 10
+    )
+
+    XCTAssertEqual(result.sections.map(\.title), ["Current Surface", "Navigation"])
+    XCTAssertEqual(result.sections.first?.rows.map(\.id), ["action:terminal.clear"])
+  }
+
+  func testEmptyQueryGroupsCurrentSurfaceRowsByActionContext() {
+    let result = RootSearchEngine().search(
+      RootSearchQuery(""),
+      rows: [
+        Self.row(
+          id: "action:stage_changes", title: "Stage Changes", category: "System",
+          actionID: "stage_changes", context: .gitPanel),
+        Self.row(
+          id: "action:settings.open", title: "Open Settings", category: "Navigation",
+          actionID: "settings.open", context: .workspace)
+      ],
+      usage: [:],
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(activePanelMode: .git),
+        activeContexts: [.gitPanel, .workspace],
+        paletteOpen: false
+      ),
+      limit: 10
+    )
+
+    XCTAssertEqual(result.sections.map(\.title), ["Current Surface", "Navigation"])
+    XCTAssertEqual(result.sections.first?.rows.map(\.id), ["action:stage_changes"])
+  }
+
+  private static func row(
+    id: String,
+    title: String,
+    category: String = "System",
+    actionID: ActionID,
+    context: ActionContext = .workspace
+  ) -> RootSearchRow {
+    RootSearchRowFixture.action(
+      actionID: actionID,
+      title: title,
+      category: category,
+      context: context,
+      secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]
+    )
+  }
+}

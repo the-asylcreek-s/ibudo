@@ -7,7 +7,7 @@ final class DatabaseSummaryStoreTests: XCTestCase {
     let databaseURL = temporaryDatabaseURL()
     let bootstrapper = DatabaseBootstrapper(
       pathResolver: .testing(databaseURL: databaseURL),
-      migrationRunner: MigrationRunner(migrations: [.initialSchema])
+      migrationRunner: MigrationRunner(migrations: [.initialSchema, .commandUsageSchema])
     )
     let result = try bootstrapper.bootstrap()
 
@@ -18,10 +18,10 @@ final class DatabaseSummaryStoreTests: XCTestCase {
     )
 
     XCTAssertEqual(summary.databaseURL, databaseURL)
-    XCTAssertEqual(summary.schemaVersion, 1)
-    XCTAssertEqual(summary.appliedMigrationVersions, [1])
+    XCTAssertEqual(summary.schemaVersion, 2)
+    XCTAssertEqual(summary.appliedMigrationVersions, [1, 2])
     XCTAssertEqual(summary.pendingMigrationVersions, [])
-    XCTAssertEqual(summary.rowCounts["schema_migrations"], 1)
+    XCTAssertEqual(summary.rowCounts["schema_migrations"], 2)
     XCTAssertEqual(summary.rowCounts["session_windows"], 0)
   }
 

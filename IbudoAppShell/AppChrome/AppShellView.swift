@@ -1,12 +1,29 @@
+import IbudoCommands
+import IbudoCore
 import SwiftUI
 
 struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
-  private let activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   private let composerState = ComposerEmptyState.noTerminalTarget
   @State private var inspectorPresented = true
+  @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
+  private let commandPaletteController: CommandPaletteController?
+
+  init(commandPaletteController: CommandPaletteController? = nil) {
+    self.commandPaletteController = commandPaletteController
+  }
 
   var body: some View {
+    ZStack(alignment: .top) {
+      shell
+
+      if let commandPaletteController {
+        CommandPaletteOverlay(controller: commandPaletteController)
+      }
+    }
+  }
+
+  private var shell: some View {
     VStack(spacing: 0) {
       HStack(spacing: 0) {
         TitlebarSidebarRegion()
@@ -45,6 +62,14 @@ struct AppShellView: View {
           ideal: activeModeDefaultWidth,
           max: activeModeMaximumWidth
         )
+    }
+    .task {
+      AppShellRouteContextProvider.currentActionContext = {
+        ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+          activePanelMode: activeSidebarMode.id
+        )
+      }
     }
   }
 

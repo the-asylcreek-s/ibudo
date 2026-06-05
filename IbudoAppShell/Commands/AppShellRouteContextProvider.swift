@@ -3,17 +3,32 @@ import IbudoCommands
 import IbudoCore
 
 public enum AppShellRouteContextProvider {
+  @MainActor public static var isCommandPaletteOpen: () -> Bool = { false }
+  @MainActor public static var currentActionContext: () -> ActionContextSnapshot = {
+    ActionContextSnapshot()
+  }
+
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
-    ShortcutRouteContext(
-      activeContexts: installedShellContexts,
+    routeContext(for: event, currentActionContext: currentActionContext)
+  }
+
+  @MainActor
+  static func routeContext(
+    for event: NSEvent,
+    currentActionContext: () -> ActionContextSnapshot
+  ) -> ShortcutRouteContext {
+    var actionContext = currentActionContext()
+    actionContext.focusedWindowID = event.window.map { String($0.windowNumber) }
+
+    return ShortcutRouteContext(
+      activeContexts: activeContexts(for: actionContext),
+      commandPaletteOpen: isCommandPaletteOpen(),
       nativeTextInputFocused: event.window?.firstResponder is NSTextInputClient,
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(
         event.window?.firstResponder
       ),
-      actionContext: ActionContextSnapshot(
-        focusedWindowID: event.window.map { String($0.windowNumber) }
-      )
+      actionContext: actionContext
     )
   }
 
@@ -21,4 +36,14 @@ public enum AppShellRouteContextProvider {
     .workspaceTab,
     .workspace
   ]
+
+  private static func activeContexts(for actionContext: ActionContextSnapshot) -> [KeymapContext] {
+    var contexts = ActionContextDeriver.activeContexts(for: actionContext).filter {
+      !installedShellContexts.contains($0)
+    }
+    for context in installedShellContexts where !contexts.contains(context) {
+      contexts.append(context)
+    }
+    return contexts
+  }
 }
