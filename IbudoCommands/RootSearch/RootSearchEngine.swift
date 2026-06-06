@@ -123,7 +123,9 @@ public struct RootSearchEngine: Sendable {
         selected.append(candidate)
         continue
       }
-      guard let worstIndex = worstMatchIndex(in: selected), ranksBefore(candidate, selected[worstIndex]) else {
+      guard let worstIndex = worstMatchIndex(in: selected),
+        ranksBefore(candidate, selected[worstIndex])
+      else {
         continue
       }
       selected[worstIndex] = candidate
@@ -136,7 +138,8 @@ public struct RootSearchEngine: Sendable {
     guard var worstIndex = matches.indices.first else {
       return nil
     }
-    for index in matches.indices.dropFirst() where ranksBefore(matches[worstIndex], matches[index]) {
+    for index in matches.indices.dropFirst() where ranksBefore(matches[worstIndex], matches[index])
+    {
       worstIndex = index
     }
     return worstIndex
@@ -166,13 +169,16 @@ public struct RootSearchEngine: Sendable {
     isCurrentSurface(row: row, activeSurfaceContexts: activeSurfaceContexts) ? 25 : 0
   }
 
-  private func isCurrentSurface(row: RootSearchRow, activeSurfaceContexts: Set<ActionContext>) -> Bool {
+  private func isCurrentSurface(row: RootSearchRow, activeSurfaceContexts: Set<ActionContext>)
+    -> Bool
+  {
     activeSurfaceContexts.contains(row.context)
   }
 
   private func currentSurfaceContexts(from context: RootSearchContext) -> Set<ActionContext> {
-    Set(context.activeContexts.filter {
-      $0 != .workspace && $0 != .workspaceTab
-    })
+    Set(
+      context.activeContexts.filter {
+        $0 != .workspace && $0 != .workspaceTab
+      })
   }
 }

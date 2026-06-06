@@ -79,7 +79,8 @@ public final class WindowAppearanceController {
       for child in view.subviews {
         let childName = NSStringFromClass(type(of: child))
         if childName.contains("NSTitlebarDecorationView")
-          || childName.contains("NSTitlebarBackgroundView") {
+          || childName.contains("NSTitlebarBackgroundView")
+        {
           child.isHidden = true
         }
         if childName.contains("NSTitlebarView") {

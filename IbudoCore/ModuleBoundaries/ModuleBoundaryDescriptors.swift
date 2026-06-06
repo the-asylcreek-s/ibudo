@@ -56,13 +56,18 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
     ModuleBoundaryDescriptor(
       id: .diagnostics,
       allowedDependencies: [.core],
-      forbiddenDependencies: [.appShell, .commands, .storage, .swiftUI, .appKit, .sqlite, .webKit, .libghostty, .externalProcess]
+      forbiddenDependencies: [
+        .appShell, .commands, .storage, .swiftUI, .appKit, .sqlite, .webKit, .libghostty,
+        .externalProcess,
+      ]
     ),
     ModuleBoundaryDescriptor(
       id: .app,
-      allowedDependencies: [.core, .appShell, .commands, .storage, .diagnostics, .paneRuntime, .swiftUI, .appKit],
+      allowedDependencies: [
+        .core, .appShell, .commands, .storage, .diagnostics, .paneRuntime, .swiftUI, .appKit,
+      ],
       forbiddenDependencies: [.sqlite, .webKit, .libghostty, .externalProcess]
-    )
+    ),
   ]
 
   public static let futureModules: [ModuleBoundaryDescriptor] = [
@@ -100,6 +105,6 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
       id: .webAssets,
       allowedDependencies: [.core],
       forbiddenDependencies: [.appShell, .swiftUI, .appKit, .sqlite, .libghostty, .externalProcess]
-    )
+    ),
   ]
 }

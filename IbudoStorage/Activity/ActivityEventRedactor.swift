@@ -1,5 +1,4 @@
 import Foundation
-
 import IbudoCore
 
 public struct ActivityEventRedactionLimits: Equatable, Sendable {
@@ -44,7 +43,8 @@ public struct ActivityEventRedactor: Sendable {
         return (key, sanitizedValue)
       }
     )
-    let sanitizedSummary = sanitizeMetadataValueForString(draft.summary, limit: limits.summaryCharacters)
+    let sanitizedSummary = sanitizeMetadataValueForString(
+      draft.summary, limit: limits.summaryCharacters)
 
     return ActivityEventDraft(
       id: draft.id,
@@ -69,12 +69,14 @@ public struct ActivityEventRedactor: Sendable {
     )
   }
 
-  private func sanitizeMetadataValue(_ value: ActivityMetadataValue, for key: String) -> ActivityMetadataValue {
+  private func sanitizeMetadataValue(_ value: ActivityMetadataValue, for key: String)
+    -> ActivityMetadataValue
+  {
     if sensitiveDataRedaction.isSensitiveKey(key) {
       return .string(sensitiveDataRedaction.replacement)
     }
 
-    guard case let .string(string) = value else { return value }
+    guard case .string(let string) = value else { return value }
 
     return .string(sanitizeMetadataValueForString(string, limit: limits.metadataStringCharacters))
   }

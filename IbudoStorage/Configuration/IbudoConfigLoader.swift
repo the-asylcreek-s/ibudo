@@ -69,16 +69,19 @@ public struct IbudoConfigLoader {
 
   private static let appliers: [String: ConfigApplier] = [
     "appearance.theme_source": { value, config in
-      config.appearance.themeSource = try enumValue(value, key: "appearance.theme_source", type: IbudoConfig.ThemeSource.self)
+      config.appearance.themeSource = try enumValue(
+        value, key: "appearance.theme_source", type: IbudoConfig.ThemeSource.self)
     },
     "appearance.theme": { value, config in
       config.appearance.theme = try nonEmptyString(value, key: "appearance.theme")
     },
     "appearance.background_opacity": { value, config in
-      config.appearance.backgroundOpacity = try double(value, key: "appearance.background_opacity", range: 0...1)
+      config.appearance.backgroundOpacity = try double(
+        value, key: "appearance.background_opacity", range: 0...1)
     },
     "appearance.background_blur": { value, config in
-      config.appearance.backgroundBlur = try double(value, key: "appearance.background_blur", range: 0...100)
+      config.appearance.backgroundBlur = try double(
+        value, key: "appearance.background_blur", range: 0...100)
     },
     "ghostty.config_path": { value, config in
       config.ghostty.configPath = try nonEmptyString(value, key: "ghostty.config_path")
@@ -87,13 +90,16 @@ public struct IbudoConfigLoader {
       config.ghostty.readUserConfig = try bool(value, key: "ghostty.read_user_config")
     },
     "terminal.profile.global.font_family": { value, config in
-      config.terminal.global.fontFamily = try nonEmptyString(value, key: "terminal.profile.global.font_family")
+      config.terminal.global.fontFamily = try nonEmptyString(
+        value, key: "terminal.profile.global.font_family")
     },
     "terminal.profile.global.font_size": { value, config in
-      config.terminal.global.fontSize = try double(value, key: "terminal.profile.global.font_size", range: 6...48)
+      config.terminal.global.fontSize = try double(
+        value, key: "terminal.profile.global.font_size", range: 6...48)
     },
     "terminal.profile.global.shell_integration": { value, config in
-      config.terminal.global.shellIntegration = try bool(value, key: "terminal.profile.global.shell_integration")
+      config.terminal.global.shellIntegration = try bool(
+        value, key: "terminal.profile.global.shell_integration")
     },
     "terminal.profile.per_pane.enabled": { value, config in
       config.terminal.perPane.enabled = try bool(value, key: "terminal.profile.per_pane.enabled")
@@ -106,7 +112,8 @@ public struct IbudoConfigLoader {
       )
     },
     "session.restore_terminal_scrollback": { value, config in
-      config.session.restoreTerminalScrollback = try bool(value, key: "session.restore_terminal_scrollback")
+      config.session.restoreTerminalScrollback = try bool(
+        value, key: "session.restore_terminal_scrollback")
     },
     "session.restore_composer_draft": { value, config in
       config.session.restoreComposerDraft = try enumValue(
@@ -116,16 +123,20 @@ public struct IbudoConfigLoader {
       )
     },
     "storage.composer_sent_limit": { value, config in
-      config.storage.composerSentLimit = try int(value, key: "storage.composer_sent_limit", range: 0...1000)
+      config.storage.composerSentLimit = try int(
+        value, key: "storage.composer_sent_limit", range: 0...1000)
     },
     "storage.recent_locations_limit": { value, config in
-      config.storage.recentLocationsLimit = try int(value, key: "storage.recent_locations_limit", range: 0...1000)
+      config.storage.recentLocationsLimit = try int(
+        value, key: "storage.recent_locations_limit", range: 0...1000)
     },
     "storage.github_cache_ttl_minutes": { value, config in
-      config.storage.githubCacheTTLMinutes = try int(value, key: "storage.github_cache_ttl_minutes", range: 0...1440)
+      config.storage.githubCacheTTLMinutes = try int(
+        value, key: "storage.github_cache_ttl_minutes", range: 0...1440)
     },
     "storage.runtime_log_retention_days": { value, config in
-      config.storage.runtimeLogRetentionDays = try int(value, key: "storage.runtime_log_retention_days", range: 0...365)
+      config.storage.runtimeLogRetentionDays = try int(
+        value, key: "storage.runtime_log_retention_days", range: 0...365)
     },
     "notifications.macos_enabled": { value, config in
       config.notifications.macosEnabled = try bool(value, key: "notifications.macos_enabled")
@@ -134,11 +145,13 @@ public struct IbudoConfigLoader {
       config.notifications.soundEnabled = try bool(value, key: "notifications.sound_enabled")
     },
     "notifications.keep_recent": { value, config in
-      config.notifications.keepRecent = try int(value, key: "notifications.keep_recent", range: 0...5000)
+      config.notifications.keepRecent = try int(
+        value, key: "notifications.keep_recent", range: 0...5000)
     },
     "notifications.dock_badge_enabled": { value, config in
-      config.notifications.dockBadgeEnabled = try bool(value, key: "notifications.dock_badge_enabled")
-    }
+      config.notifications.dockBadgeEnabled = try bool(
+        value, key: "notifications.dock_badge_enabled")
+    },
   ]
 
   private static func nonEmptyString(_ value: SimpleTomlValue, key: String) throws -> String {
@@ -155,14 +168,18 @@ public struct IbudoConfigLoader {
     return bool
   }
 
-  private static func int(_ value: SimpleTomlValue, key: String, range: ClosedRange<Int>) throws -> Int {
+  private static func int(_ value: SimpleTomlValue, key: String, range: ClosedRange<Int>) throws
+    -> Int
+  {
     guard case .int(let int) = value, range.contains(int) else {
       throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
     }
     return int
   }
 
-  private static func double(_ value: SimpleTomlValue, key: String, range: ClosedRange<Double>) throws -> Double {
+  private static func double(_ value: SimpleTomlValue, key: String, range: ClosedRange<Double>)
+    throws -> Double
+  {
     let number: Double
     switch value {
     case .double(let double):
@@ -178,7 +195,9 @@ public struct IbudoConfigLoader {
     return number
   }
 
-  private static func enumValue<T: RawRepresentable>(_ value: SimpleTomlValue, key: String, type: T.Type) throws -> T
+  private static func enumValue<T: RawRepresentable>(
+    _ value: SimpleTomlValue, key: String, type: T.Type
+  ) throws -> T
   where T.RawValue == String {
     guard case .string(let string) = value, let parsed = T(rawValue: string) else {
       throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")

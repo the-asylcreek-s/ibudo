@@ -119,7 +119,7 @@ struct CenterShellView: View {
           model: workspaceTabModel,
           dispatchAction: dispatchWorkspaceTabAction
         )
-          .frame(height: AppChromeStyle.tabStripHeight)
+        .frame(height: AppChromeStyle.tabStripHeight)
 
         PaneCanvasView()
           .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -120,7 +120,7 @@ public enum BuiltInActions {
           reason: "Settings UI is not available yet.",
           diagnosticCode: "missing_settings_ui"
         )
-      )
+      ),
     ]
   }
 
@@ -165,7 +165,7 @@ public enum BuiltInActions {
           reason: "Pane runtime is not available yet.",
           diagnosticCode: "missing_pane_runtime"
         )
-      )
+      ),
     ]
   }
 
@@ -218,7 +218,7 @@ public enum BuiltInActions {
   }
 
   private static let workspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
-    "workspace_tab_id": ActionPayloadField(.string),
+    "workspace_tab_id": ActionPayloadField(.string)
   ])
 
   private static let terminalClearAvailability: ActionAvailabilityEvaluator = { context in
@@ -262,7 +262,7 @@ public enum BuiltInActions {
         ),
         recordsActivity: true,
         availability: gitDiscardAvailability
-      )
+      ),
     ]
   }
 

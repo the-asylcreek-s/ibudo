@@ -25,15 +25,21 @@ public struct IbudoConfig: Equatable, Sendable {
   }
 
   public static let defaults = IbudoConfig(
-    appearance: Appearance(themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.7, backgroundBlur: 20),
+    appearance: Appearance(
+      themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.7, backgroundBlur: 20),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
       global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
       perPane: Terminal.PerPane(enabled: true)
     ),
-    session: Session(restoreOnStartup: .lastSession, restoreTerminalScrollback: false, restoreComposerDraft: .crashOnly),
-    storage: Storage(composerSentLimit: 50, recentLocationsLimit: 100, githubCacheTTLMinutes: 10, runtimeLogRetentionDays: 7),
-    notifications: Notifications(macosEnabled: true, soundEnabled: false, keepRecent: 200, dockBadgeEnabled: true)
+    session: Session(
+      restoreOnStartup: .lastSession, restoreTerminalScrollback: false,
+      restoreComposerDraft: .crashOnly),
+    storage: Storage(
+      composerSentLimit: 50, recentLocationsLimit: 100, githubCacheTTLMinutes: 10,
+      runtimeLogRetentionDays: 7),
+    notifications: Notifications(
+      macosEnabled: true, soundEnabled: false, keepRecent: 200, dockBadgeEnabled: true)
   )
 
   public struct Appearance: Equatable, Sendable {

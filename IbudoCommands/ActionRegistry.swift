@@ -107,7 +107,8 @@ public struct ActionRegistry: Sendable {
       }
 
       if !field.valueType.matches(value) {
-        return .invalid(.wrongPayloadType(actionID: canonicalID, key: key, expected: field.valueType))
+        return .invalid(
+          .wrongPayloadType(actionID: canonicalID, key: key, expected: field.valueType))
       }
     }
 

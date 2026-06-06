@@ -1,7 +1,7 @@
 import Foundation
 
-public extension DatabaseMigration {
-  static let initialSchema = DatabaseMigration(
+extension DatabaseMigration {
+  public static let initialSchema = DatabaseMigration(
     version: 1,
     identifier: "001_initial_schema",
     statements: [
@@ -120,11 +120,11 @@ public extension DatabaseMigration {
       "CREATE INDEX IF NOT EXISTS idx_session_workspace_tabs_window_position ON session_workspace_tabs (window_id, position)",
       "CREATE INDEX IF NOT EXISTS idx_session_pane_tabs_workspace_position ON session_pane_tabs (workspace_tab_id, position)",
       "CREATE INDEX IF NOT EXISTS idx_recent_locations_kind_used ON recent_locations (kind, last_used_at)",
-      "CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events (created_at)"
+      "CREATE INDEX IF NOT EXISTS idx_activity_events_created ON activity_events (created_at)",
     ]
   )
 
-  static let commandUsageSchema = DatabaseMigration(
+  public static let commandUsageSchema = DatabaseMigration(
     version: 2,
     identifier: "002_command_usage_schema",
     statements: [
@@ -138,7 +138,7 @@ public extension DatabaseMigration {
     ]
   )
 
-  static let activityEventsSchema = DatabaseMigration(
+  public static let activityEventsSchema = DatabaseMigration(
     version: 3,
     identifier: "003_activity_events_schema",
     statements: [
@@ -209,7 +209,7 @@ public extension DatabaseMigration {
       "CREATE INDEX idx_activity_events_category_occurred_at ON activity_events (category, occurred_at)",
       "CREATE INDEX idx_activity_events_action_occurred_at ON activity_events (action_id, occurred_at)",
       "CREATE INDEX idx_activity_events_pane_occurred_at ON activity_events (pane_id, occurred_at)",
-      "CREATE INDEX idx_activity_events_repo_occurred_at ON activity_events (repo_path, occurred_at)"
+      "CREATE INDEX idx_activity_events_repo_occurred_at ON activity_events (repo_path, occurred_at)",
     ]
   )
 }

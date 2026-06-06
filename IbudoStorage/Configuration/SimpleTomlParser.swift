@@ -15,7 +15,9 @@ enum SimpleTomlParserError: Error, Equatable {
 }
 
 struct SimpleTomlParser {
-  func parse(_ source: String, including includedKeys: Set<String>? = nil) throws -> [String: SimpleTomlValue] {
+  func parse(_ source: String, including includedKeys: Set<String>? = nil) throws -> [String:
+    SimpleTomlValue]
+  {
     var section: [String] = []
     var values: [String: SimpleTomlValue] = [:]
 

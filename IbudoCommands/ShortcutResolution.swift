@@ -113,12 +113,13 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
 
       let canonicalID = registry.canonicalID(for: actionID)
       if canonicalID != actionID {
-        diagnostics.append(.deprecatedAlias(
-          alias: actionID,
-          canonicalID: canonicalID,
-          context: binding.context,
-          shortcut: binding.shortcut
-        ))
+        diagnostics.append(
+          .deprecatedAlias(
+            alias: actionID,
+            canonicalID: canonicalID,
+            context: binding.context,
+            shortcut: binding.shortcut
+          ))
       }
 
       let validation = registry.validate(ActionRequest(id: actionID, payload: payload))
@@ -130,18 +131,20 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
           actionID: success.canonicalID,
           payload: payload
         )
-        entriesByContext[binding.context, default: [:]][binding.shortcut] = .resolved(resolvedBinding)
+        entriesByContext[binding.context, default: [:]][binding.shortcut] = .resolved(
+          resolvedBinding)
         latestResolvedIndexByBinding[BindingKey(binding)] = resolvedBindings.count
         resolvedBindings.append(resolvedBinding)
 
       case .invalid(let failure):
-        diagnostics.append(diagnostic(
-          for: failure,
-          requestedActionID: actionID,
-          registry: registry,
-          context: binding.context,
-          shortcut: binding.shortcut
-        ))
+        diagnostics.append(
+          diagnostic(
+            for: failure,
+            requestedActionID: actionID,
+            registry: registry,
+            context: binding.context,
+            shortcut: binding.shortcut
+          ))
       }
     }
 
@@ -208,11 +211,12 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     in bindings: [ResolvedShortcut],
     graph: ShortcutContextGraph
   ) -> [(diagnostic: ShortcutConflictDiagnostic, left: ResolvedShortcut, right: ResolvedShortcut)] {
-    var conflicts: [(
-      diagnostic: ShortcutConflictDiagnostic,
-      left: ResolvedShortcut,
-      right: ResolvedShortcut
-    )] = []
+    var conflicts:
+      [(
+        diagnostic: ShortcutConflictDiagnostic,
+        left: ResolvedShortcut,
+        right: ResolvedShortcut
+      )] = []
 
     for shortcutBindings in Dictionary(grouping: bindings, by: \.shortcut).values {
       for leftIndex in shortcutBindings.indices {
@@ -221,17 +225,18 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
           let right = shortcutBindings[rightIndex]
           guard graph.overlaps(left.context, right.context) else { continue }
 
-          conflicts.append((
-            diagnostic: .conflict(
-              shortcut: left.shortcut,
-              leftContext: left.context,
-              rightContext: right.context,
-              leftActionID: left.actionID,
-              rightActionID: right.actionID
-            ),
-            left: left,
-            right: right
-          ))
+          conflicts.append(
+            (
+              diagnostic: .conflict(
+                shortcut: left.shortcut,
+                leftContext: left.context,
+                rightContext: right.context,
+                leftActionID: left.actionID,
+                rightActionID: right.actionID
+              ),
+              left: left,
+              right: right
+            ))
         }
       }
     }

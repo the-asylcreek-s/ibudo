@@ -22,7 +22,8 @@ public struct IbudoKeymapLoader {
       }
       let bindingOrders = try OrderedKeymapBindingReader().bindingOrders(from: json)
       let parsed = try parse(groups: groups, bindingOrders: bindingOrders, sourcePath: url.path)
-      return IbudoKeymapLoadResult(keymap: parsed.keymap, state: .loaded, diagnostics: parsed.diagnostics)
+      return IbudoKeymapLoadResult(
+        keymap: parsed.keymap, state: .loaded, diagnostics: parsed.diagnostics)
     } catch let error as KeymapValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {
@@ -43,11 +44,13 @@ public struct IbudoKeymapLoader {
       guard let rawContext = group["context"] as? String,
         let context = KeymapContext(rawValue: rawContext)
       else {
-        throw KeymapValidationError(location: group["context"] as? String, summary: "Unknown keymap context")
+        throw KeymapValidationError(
+          location: group["context"] as? String, summary: "Unknown keymap context")
       }
 
       guard let bindings = group["bindings"] as? [String: Any] else {
-        throw KeymapValidationError(location: rawContext, summary: "Keymap group must include bindings")
+        throw KeymapValidationError(
+          location: rawContext, summary: "Keymap group must include bindings")
       }
 
       let orderedBindings =
@@ -69,7 +72,8 @@ public struct IbudoKeymapLoader {
               recovery: .autoRecovered,
               sourcePath: sourcePath,
               location: rawShortcut,
-              summary: existing.value == value ? "Duplicate keymap binding" : "Duplicate keymap shortcut"
+              summary: existing.value == value
+                ? "Duplicate keymap binding" : "Duplicate keymap shortcut"
             )
           )
           orderedKeys.removeAll { $0 == key }
@@ -120,17 +124,22 @@ public struct IbudoKeymapLoader {
       return .action(ActionID(actionID), payload: [:])
     }
     if let array = rawValue as? [Any], array.count == 2,
-      let actionID = array[0] as? String, !actionID.isEmpty {
+      let actionID = array[0] as? String, !actionID.isEmpty
+    {
       guard let payloadObject = array[1] as? [String: Any] else {
-        throw KeymapValidationError(location: shortcut, summary: "Parameterized binding payload must be an object")
+        throw KeymapValidationError(
+          location: shortcut, summary: "Parameterized binding payload must be an object")
       }
-      return .action(ActionID(actionID), payload: try parsePayload(payloadObject, shortcut: shortcut))
+      return .action(
+        ActionID(actionID), payload: try parsePayload(payloadObject, shortcut: shortcut))
     }
 
     throw KeymapValidationError(location: shortcut, summary: "Invalid keymap binding")
   }
 
-  private func parsePayload(_ payloadObject: [String: Any], shortcut: String) throws -> [String: ActionPayload] {
+  private func parsePayload(_ payloadObject: [String: Any], shortcut: String) throws -> [String:
+    ActionPayload]
+  {
     var payload: [String: ActionPayload] = [:]
 
     for (key, value) in payloadObject {
@@ -284,7 +293,9 @@ private struct OrderedJSONParser {
 
   private mutating func parseLiteral() throws -> Any {
     var token = ""
-    while let character = peek(), character != ",", character != "}", character != "]", !character.isWhitespace {
+    while let character = peek(), character != ",", character != "}", character != "]",
+      !character.isWhitespace
+    {
       token.append(character)
       advance()
     }

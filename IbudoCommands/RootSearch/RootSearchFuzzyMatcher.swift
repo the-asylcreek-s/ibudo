@@ -27,7 +27,8 @@ public enum RootSearchFuzzy {
       return RootSearchMatch(score: 700, ranges: titleRanges(query: query, title: title))
     }
     if isSubsequence(query, of: title) || acronym(title).hasPrefix(query)
-      || isSubsequence(query, of: action) {
+      || isSubsequence(query, of: action)
+    {
       return RootSearchMatch(score: 500, ranges: titleSubsequenceRanges(query: query, title: title))
     }
     return nil
@@ -62,7 +63,8 @@ public enum RootSearchFuzzy {
     ]
   }
 
-  private static func titleSubsequenceRanges(query: String, title: String) -> [RootSearchMatchRange] {
+  private static func titleSubsequenceRanges(query: String, title: String) -> [RootSearchMatchRange]
+  {
     var ranges: [RootSearchMatchRange] = []
     var queryIndex = query.startIndex
     for (offset, character) in title.enumerated() where queryIndex < query.endIndex {

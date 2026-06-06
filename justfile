@@ -6,7 +6,7 @@ default:
     @just --list
 
 format:
-    swift-format format --recursive --in-place Ibudo IbudoTests
+    swift-format format --recursive --in-place Ibudo IbudoAppShell IbudoCommands IbudoCore IbudoStorage IbudoTests
     swiftlint --fix --no-cache
 
 lint:

@@ -21,28 +21,32 @@ public struct ShellActionHandlers: Sendable {
 
   public static let unavailable = ShellActionHandlers(
     openCommandPaletteAvailability: { _ in
-      .unavailable(ActionUnavailable(
-        reason: "Command palette UI is not available yet.",
-        diagnosticCode: "missing_command_palette_ui"
-      ))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Command palette UI is not available yet.",
+          diagnosticCode: "missing_command_palette_ui"
+        ))
     },
     openCommandPalette: { _ in
-      .unavailable(ActionUnavailable(
-        reason: "Command palette UI is not available.",
-        diagnosticCode: "missing_command_palette_ui"
-      ))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Command palette UI is not available.",
+          diagnosticCode: "missing_command_palette_ui"
+        ))
     },
     copyActionContextAvailability: { _ in
-      .unavailable(ActionUnavailable(
-        reason: "Action context copying is not available yet.",
-        diagnosticCode: "missing_action_context_copy"
-      ))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action context copying is not available yet.",
+          diagnosticCode: "missing_action_context_copy"
+        ))
     },
     copyActionContext: { _ in
-      .unavailable(ActionUnavailable(
-        reason: "Action context copying is not available.",
-        diagnosticCode: "missing_action_context_copy"
-      ))
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action context copying is not available.",
+          diagnosticCode: "missing_action_context_copy"
+        ))
     }
   )
 }
@@ -58,7 +62,7 @@ public enum ShellActionContextFormatter {
       "focused_pane: \(context.focusedPane?.title ?? "none")",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
       "selected_panel_item: \(context.selectedPanelItemID ?? "none")",
-      "repo: \(context.repo?.root ?? "none")"
+      "repo: \(context.repo?.root ?? "none")",
     ]
 
     let text = lines.joined(separator: "\n")

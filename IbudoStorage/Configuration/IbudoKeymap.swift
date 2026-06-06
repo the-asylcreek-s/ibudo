@@ -1,19 +1,33 @@
 import IbudoCore
 
-public extension IbudoKeymap {
-  static let defaults = IbudoKeymap(bindings: [
-    KeymapBinding(context: .workspace, shortcut: Shortcut("cmd-p"), value: .action("command_palette.open", payload: [:])),
-    KeymapBinding(context: .workspace, shortcut: Shortcut("cmd-,"), value: .action("settings.open", payload: [:])),
-    KeymapBinding(context: .terminalPane, shortcut: Shortcut("cmd-d"), value: .action("pane.split_right", payload: [:])),
-    KeymapBinding(context: .terminalPane, shortcut: Shortcut("cmd-shift-d"), value: .action("pane.split_down", payload: [:])),
-    KeymapBinding(context: .terminalPane, shortcut: Shortcut("cmd-k"), value: .action("terminal.clear", payload: [:])),
-    KeymapBinding(context: .terminalPane, shortcut: Shortcut("cmd-w"), value: .action("pane.close", payload: [:])),
-    KeymapBinding(context: .gitPanel, shortcut: Shortcut("cmd-return"), value: .action("git.commit", payload: [:])),
+extension IbudoKeymap {
+  public static let defaults = IbudoKeymap(bindings: [
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-p"),
+      value: .action("command_palette.open", payload: [:])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-,"),
+      value: .action("settings.open", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-d"),
+      value: .action("pane.split_right", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-shift-d"),
+      value: .action("pane.split_down", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-k"),
+      value: .action("terminal.clear", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-w"),
+      value: .action("pane.close", payload: [:])),
+    KeymapBinding(
+      context: .gitPanel, shortcut: Shortcut("cmd-return"),
+      value: .action("git.commit", payload: [:])),
     KeymapBinding(
       context: .gitPanel,
       shortcut: Shortcut("backspace"),
       value: .action("git.discard_selected", payload: ["target": .string("selection")])
-    )
+    ),
   ])
 }
 

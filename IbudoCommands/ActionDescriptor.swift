@@ -133,8 +133,10 @@ public enum ActionDispatchResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
-public typealias ActionAvailabilityEvaluator = @Sendable (ActionContextSnapshot) -> ActionAvailability
-public typealias ActionHandler = @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+public typealias ActionAvailabilityEvaluator =
+  @Sendable (ActionContextSnapshot) -> ActionAvailability
+public typealias ActionHandler =
+  @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
 public struct ActionDescriptor: Sendable {
   public let id: ActionID

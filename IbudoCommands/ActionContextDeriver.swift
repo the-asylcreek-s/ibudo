@@ -13,7 +13,9 @@ public enum ActionContextDeriver {
     return contexts
   }
 
-  private static func appendPaneContext(from paneKind: PaneKind?, to contexts: inout [ActionContext]) {
+  private static func appendPaneContext(
+    from paneKind: PaneKind?, to contexts: inout [ActionContext]
+  ) {
     switch paneKind {
     case .terminal:
       contexts.append(.terminalPane)
@@ -29,7 +31,9 @@ public enum ActionContextDeriver {
     }
   }
 
-  private static func appendPanelContext(from panelMode: PanelModeID?, to contexts: inout [ActionContext]) {
+  private static func appendPanelContext(
+    from panelMode: PanelModeID?, to contexts: inout [ActionContext]
+  ) {
     switch panelMode {
     case .git:
       contexts.append(.gitPanel)

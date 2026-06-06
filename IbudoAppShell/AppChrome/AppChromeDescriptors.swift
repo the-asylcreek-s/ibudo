@@ -1,6 +1,6 @@
 import CoreGraphics
-import IbudoCore
 import IbudoCommands
+import IbudoCore
 
 enum ShellRegionID: String, CaseIterable, Equatable {
   case workspaceSidebar
@@ -23,7 +23,7 @@ struct ShellRegionDescriptor: Equatable {
     ShellRegionDescriptor(id: .paneCanvas, label: "Pane Canvas"),
     ShellRegionDescriptor(id: .rightSidebar, label: "Right Sidebar"),
     ShellRegionDescriptor(id: .composerDrawer, label: "Composer"),
-    ShellRegionDescriptor(id: .statusBar, label: "Status Bar")
+    ShellRegionDescriptor(id: .statusBar, label: "Status Bar"),
   ]
 }
 
@@ -106,7 +106,7 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       minimumWidth: 240,
       defaultWidth: 300,
       maximumWidth: 380
-    )
+    ),
   ]
 
   static let defaultMode = defaultModes[0]

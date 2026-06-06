@@ -27,7 +27,8 @@ public struct DatabasePathResolver {
       create: true
     )
 
-    return applicationSupportURL
+    return
+      applicationSupportURL
       .appendingPathComponent("Ibudo", isDirectory: true)
       .appendingPathComponent("ibudo.sqlite", isDirectory: false)
   }

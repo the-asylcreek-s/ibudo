@@ -57,10 +57,12 @@ public struct ConfigurationBootstrapper {
       templateDiagnostics = []
     } catch let error as ConfigurationTemplateWriteError {
       templateResult = error.result
-      templateDiagnostics = Self.templateWriteDiagnostics(paths: paths, failedFiles: error.failedFiles)
+      templateDiagnostics = Self.templateWriteDiagnostics(
+        paths: paths, failedFiles: error.failedFiles)
     } catch {
       templateResult = ConfigurationTemplateWriteResult(createdFiles: [])
-      templateDiagnostics = Self.templateWriteDiagnostics(paths: paths, failedFiles: [.config, .keymap])
+      templateDiagnostics = Self.templateWriteDiagnostics(
+        paths: paths, failedFiles: [.config, .keymap])
     }
 
     let configResult = configLoader.loadConfig(from: paths.configURL)
@@ -77,7 +79,9 @@ public struct ConfigurationBootstrapper {
     )
   }
 
-  public func reload(previousValid: ConfigurationBootstrapResult) throws -> ConfigurationBootstrapResult {
+  public func reload(previousValid: ConfigurationBootstrapResult) throws
+    -> ConfigurationBootstrapResult
+  {
     let paths = try pathResolver.paths()
     let configResult = configLoader.loadConfig(from: paths.configURL)
     let keymapResult = keymapLoader.loadKeymap(from: paths.keymapURL)

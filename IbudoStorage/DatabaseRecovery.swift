@@ -34,14 +34,17 @@ public struct DatabaseRecovery {
 
   public func moveAside(databaseURL: URL, reason: String) throws -> DatabaseRecoveryRecord {
     let createdAt = clock()
-    let recoveryDirectoryURL = databaseURL
+    let recoveryDirectoryURL =
+      databaseURL
       .deletingLastPathComponent()
       .appendingPathComponent("Recovered", isDirectory: true)
     let recoveryID = "\(Int(createdAt.timeIntervalSince1970))-\(UUID().uuidString)"
-    let movedDatabaseURL = recoveryDirectoryURL
+    let movedDatabaseURL =
+      recoveryDirectoryURL
       .appendingPathComponent(recoveryID)
       .appendingPathExtension(databaseURL.pathExtension)
-    let metadataURL = recoveryDirectoryURL
+    let metadataURL =
+      recoveryDirectoryURL
       .appendingPathComponent(recoveryID)
       .appendingPathExtension("json")
 

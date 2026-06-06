@@ -26,7 +26,8 @@ public enum ShortcutEventAdapter {
     }
 
     if let textField = responder as? NSTextField,
-       let editor = textField.currentEditor() as? NSTextInputClient {
+      let editor = textField.currentEditor() as? NSTextInputClient
+    {
       return editor.hasMarkedText()
     }
 
@@ -59,7 +60,8 @@ public enum ShortcutEventAdapter {
   private static func isPlainTextInput(_ event: NSEvent) -> Bool {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
       .subtracting([.shift, .option])
-    guard flags.isEmpty, let characters = event.characters, characters.unicodeScalars.count == 1 else {
+    guard flags.isEmpty, let characters = event.characters, characters.unicodeScalars.count == 1
+    else {
       return false
     }
 

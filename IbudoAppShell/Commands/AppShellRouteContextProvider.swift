@@ -34,7 +34,7 @@ public enum AppShellRouteContextProvider {
 
   public static let installedShellContexts: [KeymapContext] = [
     .workspaceTab,
-    .workspace
+    .workspace,
   ]
 
   private static func activeContexts(for actionContext: ActionContextSnapshot) -> [KeymapContext] {

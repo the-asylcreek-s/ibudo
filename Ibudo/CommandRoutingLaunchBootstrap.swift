@@ -21,11 +21,10 @@ protocol CommandRoutingMonitoring: AnyObject {
 extension AppShortcutMonitor: CommandRoutingMonitoring {}
 
 typealias CommandRoutingMonitorFactory =
-  @MainActor
-(
-  @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
-  @escaping (NSEvent) -> Bool
-) -> CommandRoutingMonitoring
+  @MainActor (
+    @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
+    @escaping (NSEvent) -> Bool
+  ) -> CommandRoutingMonitoring
 
 typealias CommandRoutingRouteContextProvider = @MainActor (NSEvent) -> ShortcutRouteContext
 typealias CommandRoutingWindowNumberProvider = () -> Int?

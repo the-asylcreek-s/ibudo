@@ -1,6 +1,6 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
-import AppKit
 import SwiftUI
 
 struct WorkspaceSidebarView: View {
@@ -70,7 +70,8 @@ struct WorkspaceHeaderTitle: View {
     .font(
       AppChromeStyle.labelFont(
         size: AppChromeStyle.workspaceHeaderTitleFontSize,
-      ))
+      )
+    )
     .lineLimit(1)
   }
 }
@@ -115,7 +116,7 @@ struct ContextHeaderView: View {
     .frame(height: AppChromeStyle.contextHeaderHeight)
     .padding(.horizontal, AppChromeStyle.workspaceHeaderHorizontalPadding)
     .padding(.vertical, AppChromeStyle.workspaceHeaderVerticalPadding)
-   .background(AppChromeStyle.chromeFill)
+    .background(AppChromeStyle.chromeFill)
   }
 }
 
@@ -128,19 +129,37 @@ struct WorkspaceTabStripView: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 0) {
           ForEach(model.tabs) { tab in
-            let chrome = WorkspaceTabChromeDescriptor(isSelected: tab.isSelected)
+            let chrome = WorkspaceTabChromeDescriptor(
+              isSelected: tab.isSelected
+            )
             Button {
-              _ = model.selectTab(tab.id, dispatch: dispatchAction)
+              _ = model.selectTab(
+                tab.id,
+                dispatch: dispatchAction
+              )
             } label: {
               Text(tab.title)
                 .font(
                   AppChromeStyle.labelFont(
-                    size: AppChromeStyle.workspaceTabTitleFontSize,
-                  ))
-                .foregroundStyle(tab.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText)
-                .frame(minWidth: AppChromeStyle.workspaceTabMinimumWidth)
+                    size: AppChromeStyle
+                      .workspaceTabTitleFontSize,
+                  )
+                )
+                .foregroundStyle(
+                  tab.isSelected
+                    ? AppChromeStyle.selectedText
+                    : AppChromeStyle.secondaryText
+                )
+                .frame(
+                  minWidth: AppChromeStyle
+                    .workspaceTabMinimumWidth
+                )
                 .frame(height: AppChromeStyle.tabStripHeight)
-                .background(chrome.hasBackground ? AppChromeStyle.selectedTabFill : Color.clear)
+                .background(
+                  chrome.hasBackground
+                    ? AppChromeStyle.selectedTabFill
+                    : Color.clear
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -153,20 +172,29 @@ struct WorkspaceTabStripView: View {
             Image(systemName: "plus")
               .font(.system(size: 16))
               .foregroundStyle(IbudoTheme.accent)
-              .frame(width: 52, height: AppChromeStyle.tabStripHeight)
+              .frame(
+                width: 52,
+                height: AppChromeStyle.tabStripHeight
+              )
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .pointingHandCursor()
         }
-        .padding(.horizontal, AppChromeStyle.workspaceTabStripHorizontalPadding)
-        .padding(.vertical, AppChromeStyle.workspaceTabStripVerticalPadding)
+        .padding(
+          .horizontal,
+          AppChromeStyle.workspaceTabStripHorizontalPadding
+        )
+        .padding(
+          .vertical,
+          AppChromeStyle.workspaceTabStripVerticalPadding
+        )
       }
     }
     .frame(height: AppChromeStyle.tabStripHeight)
     .overlay(alignment: .bottom) {
       SeparatorLine(axis: .horizontal)
-    }.overlay(alignment: .top){
+    }.overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
   }
@@ -175,7 +203,9 @@ struct WorkspaceTabStripView: View {
 private struct PointingHandCursorModifier: ViewModifier {
   func body(content: Content) -> some View {
     content.onHover { isHovering in
-      guard AppChromeStyle.interactiveControlsUsePointingHandCursor else { return }
+      guard AppChromeStyle.interactiveControlsUsePointingHandCursor else {
+        return
+      }
       if isHovering {
         NSCursor.pointingHand.push()
       } else {
@@ -185,8 +215,8 @@ private struct PointingHandCursorModifier: ViewModifier {
   }
 }
 
-private extension View {
-  func pointingHandCursor() -> some View {
+extension View {
+  fileprivate func pointingHandCursor() -> some View {
     modifier(PointingHandCursorModifier())
   }
 }
@@ -222,7 +252,12 @@ struct RightSidebarView: View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "sidebar.right")
-          .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+          .font(
+            .system(
+              size: AppChromeStyle.toolbarIconSize,
+              weight: .medium
+            )
+          )
           .foregroundStyle(AppChromeStyle.secondaryText)
 
         Text("Inspector")
@@ -341,8 +376,10 @@ struct ResizeHandle: View {
     Rectangle()
       .fill(AppChromeStyle.separator)
       .frame(
-        maxWidth: axis == .vertical ? AppChromeStyle.resizeHandleWidth : .infinity,
-        maxHeight: axis == .horizontal ? AppChromeStyle.resizeHandleHeight : .infinity
+        maxWidth: axis == .vertical
+          ? AppChromeStyle.resizeHandleWidth : .infinity,
+        maxHeight: axis == .horizontal
+          ? AppChromeStyle.resizeHandleHeight : .infinity
       )
   }
 }

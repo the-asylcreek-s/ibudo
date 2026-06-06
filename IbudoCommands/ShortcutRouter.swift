@@ -88,11 +88,11 @@ public struct ShortcutRouter: Sendable {
     }
 
     if context.commandPaletteOpen {
-      if context.nativeTextInputFocused && (
-        event.isTextInput
-        || Self.commandPaletteHandledShortcuts.contains(event.shortcut)
-        || Self.nativeInputOwns(event)
-      ) {
+      if context.nativeTextInputFocused
+        && (event.isTextInput
+          || Self.commandPaletteHandledShortcuts.contains(event.shortcut)
+          || Self.nativeInputOwns(event))
+      {
         return .nativeInputPassthrough
       }
 
@@ -131,7 +131,7 @@ public struct ShortcutRouter: Sendable {
 
   private static let composerHandledShortcuts: Set<Shortcut> = [
     Shortcut("cmd-return"),
-    Shortcut(ShortcutKeyName.escape)
+    Shortcut(ShortcutKeyName.escape),
   ]
 
   private static let commandPaletteHandledShortcuts: Set<Shortcut> = [
@@ -139,14 +139,14 @@ public struct ShortcutRouter: Sendable {
     Shortcut(ShortcutKeyName.upArrow),
     Shortcut(ShortcutKeyName.downArrow),
     Shortcut(ShortcutKeyName.returnKey),
-    Shortcut(ShortcutKeyName.escape)
+    Shortcut(ShortcutKeyName.escape),
   ]
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
 
   private static let modalHandledShortcuts: Set<Shortcut> = [
     Shortcut(ShortcutKeyName.escape),
-    Shortcut(ShortcutKeyName.returnKey)
+    Shortcut(ShortcutKeyName.returnKey),
   ]
 
   private static func modalPassthroughDecision(
@@ -179,8 +179,10 @@ public struct ShortcutRouter: Sendable {
     }
 
     let modifiers = Array(parts.dropLast())
-    guard modifiers == [ShortcutModifierName.option]
-      || modifiers == [ShortcutModifierName.option, ShortcutModifierName.shift] else {
+    guard
+      modifiers == [ShortcutModifierName.option]
+        || modifiers == [ShortcutModifierName.option, ShortcutModifierName.shift]
+    else {
       return false
     }
 

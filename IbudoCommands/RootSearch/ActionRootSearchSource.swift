@@ -16,7 +16,8 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
-      guard context.activeContexts.isEmpty || context.activeContexts.contains(descriptor.context) else {
+      guard context.activeContexts.isEmpty || context.activeContexts.contains(descriptor.context)
+      else {
         return nil
       }
 
@@ -38,7 +39,8 @@ public struct ActionRootSearchSource: Sendable {
         actionID: descriptor.id,
         context: descriptor.context,
         shortcutLabel: shortcutLabels[descriptor.id],
-        primaryAction: RootSearchAction(title: "Open Command", actionID: descriptor.id, enabled: true),
+        primaryAction: RootSearchAction(
+          title: "Open Command", actionID: descriptor.id, enabled: true),
         secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]
       )
     }

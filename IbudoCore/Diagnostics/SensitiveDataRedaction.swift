@@ -42,7 +42,8 @@ public struct SensitiveDataRedaction: Sendable {
   private func sanitizeAuthorizationToken(_ string: String) -> String {
     let range = NSRange(string.startIndex..., in: string)
     if let fullValueRedactionRegex = Self.fullAuthorizationValueRegex,
-       fullValueRedactionRegex.firstMatch(in: string, options: [], range: range) != nil {
+      fullValueRedactionRegex.firstMatch(in: string, options: [], range: range) != nil
+    {
       return replacement
     }
 
@@ -89,8 +90,8 @@ public struct SensitiveDataRedaction: Sendable {
   }
 }
 
-private extension Sequence where Element == String {
-  var toSet: Set<String> {
+extension Sequence where Element == String {
+  fileprivate var toSet: Set<String> {
     .init(self)
   }
 }

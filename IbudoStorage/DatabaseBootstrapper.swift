@@ -8,7 +8,9 @@ public struct DatabaseBootstrapper {
 
   public init(
     pathResolver: DatabasePathResolver = .production(),
-    migrationRunner: MigrationRunner = MigrationRunner(migrations: [.initialSchema, .commandUsageSchema, .activityEventsSchema]),
+    migrationRunner: MigrationRunner = MigrationRunner(migrations: [
+      .initialSchema, .commandUsageSchema, .activityEventsSchema,
+    ]),
     recovery: DatabaseRecovery = DatabaseRecovery()
   ) {
     self.pathResolver = pathResolver
@@ -59,23 +61,23 @@ public struct DatabaseBootstrapper {
     try database.queue.write { db in
       try db.execute(
         sql: """
-        INSERT INTO storage_recovery_events (
-          id,
-          original_path,
-          moved_path,
-          reason,
-          metadata_path,
-          created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
+          INSERT INTO storage_recovery_events (
+            id,
+            original_path,
+            moved_path,
+            reason,
+            metadata_path,
+            created_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?)
+          """,
         arguments: [
           record.movedDatabaseURL.deletingPathExtension().lastPathComponent,
           record.originalDatabaseURL.path,
           record.movedDatabaseURL.path,
           record.reason,
           record.metadataURL.path,
-          Self.timestamp(record.createdAt)
+          Self.timestamp(record.createdAt),
         ]
       )
     }

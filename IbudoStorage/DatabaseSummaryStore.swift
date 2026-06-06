@@ -26,7 +26,7 @@ public struct DatabaseSummaryStore {
     "git_repo_cache",
     "github_cache",
     "file_tree_index",
-    "search_records"
+    "search_records",
   ]
 
   private let database: AppDatabase
@@ -66,10 +66,11 @@ public struct DatabaseSummaryStore {
         continue
       }
 
-      counts[tableName] = try Int.fetchOne(
-        db,
-        sql: "SELECT COUNT(*) FROM \(tableName)"
-      ) ?? 0
+      counts[tableName] =
+        try Int.fetchOne(
+          db,
+          sql: "SELECT COUNT(*) FROM \(tableName)"
+        ) ?? 0
     }
 
     return counts

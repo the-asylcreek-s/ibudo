@@ -44,7 +44,8 @@ public struct Shortcut: Equatable, Hashable, Sendable {
 
     let modifiers = ShortcutModifierName.sorted(
       components.modifiers.map { ShortcutModifierName.canonicalModifier(for: $0) ?? $0 })
-    normalized = (modifiers + [ShortcutKeyName.canonicalKey(for: components.key)]).joined(separator: "-")
+    normalized = (modifiers + [ShortcutKeyName.canonicalKey(for: components.key)]).joined(
+      separator: "-")
   }
 
   public static func components(from rawValue: String) -> (modifiers: [String], key: String)? {
@@ -55,7 +56,8 @@ public struct Shortcut: Equatable, Hashable, Sendable {
 
     if lowercased.hasSuffix("--") {
       let modifierSource = String(lowercased.dropLast(2))
-      let modifiers = modifierSource.isEmpty
+      let modifiers =
+        modifierSource.isEmpty
         ? []
         : modifierSource.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
       guard !modifiers.contains("") else {
@@ -104,7 +106,7 @@ public enum ShortcutModifierName {
       command ? Self.command : nil,
       control ? Self.control : nil,
       option ? Self.option : nil,
-      shift ? Self.shift : nil
+      shift ? Self.shift : nil,
     ].compactMap { $0 }
   }
 
@@ -152,7 +154,7 @@ public enum ShortcutKeyName {
     123: leftArrow,
     124: rightArrow,
     125: downArrow,
-    126: upArrow
+    126: upArrow,
   ]
 
   public static let baseKeyNamesByKeyCode: [UInt16: String] = [
@@ -218,7 +220,7 @@ public enum ShortcutKeyName {
     88: "6",
     89: "7",
     91: "8",
-    92: "9"
+    92: "9",
   ]
 
   public static let controlKeys: Set<String> = [
@@ -231,7 +233,7 @@ public enum ShortcutKeyName {
     leftArrow,
     rightArrow,
     upArrow,
-    downArrow
+    downArrow,
   ]
 
   public static let nativeTextInputOwnedShortcuts: Set<Shortcut> = Set([
@@ -249,7 +251,7 @@ public enum ShortcutKeyName {
     Shortcut("cmd-v"),
     Shortcut("cmd-x"),
     Shortcut("cmd-z"),
-    Shortcut("cmd-shift-z")
+    Shortcut("cmd-shift-z"),
   ]).union(nativeTextNavigationShortcuts)
     .union(nativeTextDeletionShortcuts)
 
@@ -295,14 +297,15 @@ public enum ShortcutKeyName {
       "cmd",
       "cmd-shift",
       "option",
-      "option-shift"
+      "option-shift",
     ]
 
-    return Set(modifierGroups.flatMap { modifier in
-      arrows.map { arrow in
-        Shortcut(modifier.isEmpty ? arrow : "\(modifier)-\(arrow)")
-      }
-    })
+    return Set(
+      modifierGroups.flatMap { modifier in
+        arrows.map { arrow in
+          Shortcut(modifier.isEmpty ? arrow : "\(modifier)-\(arrow)")
+        }
+      })
   }()
 
   private static let nativeTextDeletionShortcuts: Set<Shortcut> = {
@@ -313,14 +316,15 @@ public enum ShortcutKeyName {
       "cmd",
       "cmd-shift",
       "option",
-      "option-shift"
+      "option-shift",
     ]
 
-    return Set(modifierGroups.flatMap { modifier in
-      deletionKeys.map { key in
-        Shortcut(modifier.isEmpty ? key : "\(modifier)-\(key)")
-      }
-    })
+    return Set(
+      modifierGroups.flatMap { modifier in
+        deletionKeys.map { key in
+          Shortcut(modifier.isEmpty ? key : "\(modifier)-\(key)")
+        }
+      })
   }()
 }
 

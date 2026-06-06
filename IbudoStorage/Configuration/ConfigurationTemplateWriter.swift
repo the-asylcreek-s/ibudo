@@ -33,7 +33,9 @@ public struct ConfigurationTemplateWriter {
     self.writeText = writeText
   }
 
-  public func writeMissingTemplates(paths: ConfigurationPaths) throws -> ConfigurationTemplateWriteResult {
+  public func writeMissingTemplates(paths: ConfigurationPaths) throws
+    -> ConfigurationTemplateWriteResult
+  {
     var createdFiles = Set<ConfigurationTemplateFile>()
     var failedFiles = Set<ConfigurationTemplateFile>()
 
@@ -85,45 +87,46 @@ public struct ConfigurationTemplateWriter {
 
   static func configTemplate(for config: IbudoConfig) -> String {
     """
-  [appearance]
-  theme_source = \(tomlString(config.appearance.themeSource.rawValue))
-  theme = \(tomlString(config.appearance.theme))
-  background_opacity = \(number(config.appearance.backgroundOpacity))
-  background_blur = \(number(config.appearance.backgroundBlur))
+    [appearance]
+    theme_source = \(tomlString(config.appearance.themeSource.rawValue))
+    theme = \(tomlString(config.appearance.theme))
+    background_opacity = \(number(config.appearance.backgroundOpacity))
+    background_blur = \(number(config.appearance.backgroundBlur))
 
-  [ghostty]
-  config_path = \(tomlString(config.ghostty.configPath))
-  read_user_config = \(config.ghostty.readUserConfig)
+    [ghostty]
+    config_path = \(tomlString(config.ghostty.configPath))
+    read_user_config = \(config.ghostty.readUserConfig)
 
-  [terminal.profile.global]
-  font_family = \(tomlString(config.terminal.global.fontFamily))
-  font_size = \(number(config.terminal.global.fontSize))
-  shell_integration = \(config.terminal.global.shellIntegration)
+    [terminal.profile.global]
+    font_family = \(tomlString(config.terminal.global.fontFamily))
+    font_size = \(number(config.terminal.global.fontSize))
+    shell_integration = \(config.terminal.global.shellIntegration)
 
-  [terminal.profile.per_pane]
-  enabled = \(config.terminal.perPane.enabled)
+    [terminal.profile.per_pane]
+    enabled = \(config.terminal.perPane.enabled)
 
-  [session]
-  restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
-  restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)
-  restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
+    [session]
+    restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
+    restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)
+    restore_composer_draft = \(tomlString(config.session.restoreComposerDraft.rawValue))
 
-  [storage]
-  composer_sent_limit = \(config.storage.composerSentLimit)
-  recent_locations_limit = \(config.storage.recentLocationsLimit)
-  github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
-  runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
+    [storage]
+    composer_sent_limit = \(config.storage.composerSentLimit)
+    recent_locations_limit = \(config.storage.recentLocationsLimit)
+    github_cache_ttl_minutes = \(config.storage.githubCacheTTLMinutes)
+    runtime_log_retention_days = \(config.storage.runtimeLogRetentionDays)
 
-  [notifications]
-  macos_enabled = \(config.notifications.macosEnabled)
-  sound_enabled = \(config.notifications.soundEnabled)
-  keep_recent = \(config.notifications.keepRecent)
-  dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
-  """
+    [notifications]
+    macos_enabled = \(config.notifications.macosEnabled)
+    sound_enabled = \(config.notifications.soundEnabled)
+    keep_recent = \(config.notifications.keepRecent)
+    dock_badge_enabled = \(config.notifications.dockBadgeEnabled)
+    """
   }
 
   static func keymapTemplate(for keymap: IbudoKeymap) -> String {
-    let contexts = KeymapContext.allCases.compactMap { context -> (KeymapContext, [KeymapBinding])? in
+    let contexts = KeymapContext.allCases.compactMap {
+      context -> (KeymapContext, [KeymapBinding])? in
       let bindings = keymap.bindings.filter { $0.context == context }
       return bindings.isEmpty ? nil : (context, bindings)
     }
@@ -131,26 +134,27 @@ public struct ConfigurationTemplateWriter {
     let groups = contexts.map { context, bindings in
       let renderedBindings = bindings.enumerated().map { index, binding in
         let suffix = index == bindings.count - 1 ? "" : ","
-        return "      \(jsonString(binding.shortcut.normalized)): \(bindingValue(binding.value))\(suffix)"
+        return
+          "      \(jsonString(binding.shortcut.normalized)): \(bindingValue(binding.value))\(suffix)"
       }
 
       return """
-    {
-      "context": \(jsonString(context.rawValue)),
-      "bindings": {
-  \(renderedBindings.joined(separator: "\n"))
-      }
-    }
-  """
+          {
+            "context": \(jsonString(context.rawValue)),
+            "bindings": {
+        \(renderedBindings.joined(separator: "\n"))
+            }
+          }
+        """
     }
 
     return """
-  [
-  \(groups.enumerated().map { index, group in
-    index == groups.count - 1 ? group : "\(group),"
-  }.joined(separator: "\n"))
-  ]
-  """
+      [
+      \(groups.enumerated().map { index, group in
+        index == groups.count - 1 ? group : "\(group),"
+      }.joined(separator: "\n"))
+      ]
+      """
   }
 
   private static func bindingValue(_ value: KeymapBindingValue) -> String {
@@ -189,7 +193,8 @@ public struct ConfigurationTemplateWriter {
   }
 
   private static func jsonString(_ value: String) -> String {
-    let escaped = value
+    let escaped =
+      value
       .replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "\"", with: "\\\"")
     return "\"\(escaped)\""

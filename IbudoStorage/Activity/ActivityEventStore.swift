@@ -6,38 +6,38 @@ public struct ActivityEventStore: Sendable {
   private let database: AppDatabase
   private let redactor: ActivityEventRedactor
   private static let insertActivityEventSQL = """
-  INSERT INTO activity_events (
-    id,
-    occurred_at,
-    category,
-    event_type,
-    severity,
-    status,
-    summary,
-    message,
-    action_id,
-    diagnostic_code,
-    recovery,
-    duration_ms,
-    attention_state,
-    workspace_id,
-    workspace_tab_id,
-    pane_id,
-    pane_index_at_creation,
-    pane_kind,
-    pane_title,
-    cwd,
-    repo_path,
-    host_alias,
-    remote_context,
-    scope_type,
-    scope_id,
-    metadata,
-    trace_id,
-    span_id
-  )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  """
+    INSERT INTO activity_events (
+      id,
+      occurred_at,
+      category,
+      event_type,
+      severity,
+      status,
+      summary,
+      message,
+      action_id,
+      diagnostic_code,
+      recovery,
+      duration_ms,
+      attention_state,
+      workspace_id,
+      workspace_tab_id,
+      pane_id,
+      pane_index_at_creation,
+      pane_kind,
+      pane_title,
+      cwd,
+      repo_path,
+      host_alias,
+      remote_context,
+      scope_type,
+      scope_id,
+      metadata,
+      trace_id,
+      span_id
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
 
   public init(database: AppDatabase, redactor: ActivityEventRedactor = ActivityEventRedactor()) {
     self.database = database
@@ -117,20 +117,27 @@ public struct ActivityEventStore: Sendable {
       draft.context.scopeID,
       serializeMetadata(draft.metadata),
       draft.traceID,
-      draft.spanID
+      draft.spanID,
     ]
   }
 
-  private func fetchSurvivorRecords(for ids: [String], in db: Database) throws -> [ActivityEventRecord] {
+  private func fetchSurvivorRecords(for ids: [String], in db: Database) throws
+    -> [ActivityEventRecord]
+  {
     try ids.compactMap { id in
-      guard let row = try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id]) else {
+      guard
+        let row = try Row.fetchOne(
+          db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+      else {
         return nil
       }
       return try Self.record(from: row)
     }
   }
 
-  public func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws -> [ActivityEventRecord] {
+  public func recent(limit: Int, filter: ActivityEventFilter = ActivityEventFilter()) throws
+    -> [ActivityEventRecord]
+  {
     guard limit > 0 else {
       return []
     }
@@ -142,11 +149,11 @@ public struct ActivityEventStore: Sendable {
       return try Row.fetchAll(
         db,
         sql: """
-        SELECT * FROM activity_events
-        \(filtered.whereSQL)
-        ORDER BY occurred_at DESC, id DESC
-        LIMIT ?
-        """,
+          SELECT * FROM activity_events
+          \(filtered.whereSQL)
+          ORDER BY occurred_at DESC, id DESC
+          LIMIT ?
+          """,
         arguments: queryArguments
       ).map(Self.record(from:))
     }
@@ -163,13 +170,17 @@ public struct ActivityEventStore: Sendable {
     }
   }
 
-  public func prune(now: Date, policy: ActivityRetentionPolicy = .default) throws -> ActivityRetentionResult {
+  public func prune(now: Date, policy: ActivityRetentionPolicy = .default) throws
+    -> ActivityRetentionResult
+  {
     try database.queue.write { db in
       try Self.prune(now: now, policy: policy, in: db)
     }
   }
 
-  private static func prune(now: Date, policy: ActivityRetentionPolicy, in db: Database) throws -> ActivityRetentionResult {
+  private static func prune(now: Date, policy: ActivityRetentionPolicy, in db: Database) throws
+    -> ActivityRetentionResult
+  {
     let maxEvents = max(policy.maxEvents, 0)
     let maxAgeDays = max(policy.maxAgeDays, 0)
     let ageLimit = now.addingTimeInterval(-Double(maxAgeDays) * 86_400)
@@ -188,34 +199,38 @@ public struct ActivityEventStore: Sendable {
       )
     }
 
-      let keptIDs = try String.fetchAll(
-        db,
-        sql: """
+    let keptIDs = try String.fetchAll(
+      db,
+      sql: """
         SELECT id FROM activity_events
         ORDER BY occurred_at DESC, id DESC
         LIMIT ?
         """,
-        arguments: [maxEvents]
-      )
+      arguments: [maxEvents]
+    )
 
     guard !keptIDs.isEmpty else {
       return ActivityRetentionResult(prunedByAge: prunedByAge, prunedByCount: 0)
     }
 
     let placeholders = keptIDs.map { _ in "?" }.joined(separator: ",")
-      try db.execute(
-        sql: "DELETE FROM activity_events WHERE id NOT IN (\(placeholders))",
-        arguments: StatementArguments(keptIDs)
-      )
-      return ActivityRetentionResult(
-        prunedByAge: prunedByAge,
-        prunedByCount: try Int.fetchOne(db, sql: "SELECT changes()") ?? 0
-      )
+    try db.execute(
+      sql: "DELETE FROM activity_events WHERE id NOT IN (\(placeholders))",
+      arguments: StatementArguments(keptIDs)
+    )
+    return ActivityRetentionResult(
+      prunedByAge: prunedByAge,
+      prunedByCount: try Int.fetchOne(db, sql: "SELECT changes()") ?? 0
+    )
   }
 
   private func fetchRow(by id: String, in db: Database) throws -> Row {
-    guard let row = try Row.fetchOne(db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id]) else {
-      throw DatabaseError(resultCode: .SQLITE_MISMATCH, message: "Missing activity_events row for id \(id)")
+    guard
+      let row = try Row.fetchOne(
+        db, sql: "SELECT * FROM activity_events WHERE id = ?", arguments: [id])
+    else {
+      throw DatabaseError(
+        resultCode: .SQLITE_MISMATCH, message: "Missing activity_events row for id \(id)")
     }
     return row
   }
@@ -231,8 +246,10 @@ public struct ActivityEventStore: Sendable {
     let diagnosticCode: String? = row["diagnostic_code"]
     let recovery: RecoveryKind? = (row["recovery"] as String?).flatMap(RecoveryKind.init(rawValue:))
     let durationMS: Int? = row["duration_ms"]
-    let workspaceID: WorkspaceID? = (row["workspace_id"] as String?).flatMap(WorkspaceID.init(rawValue:))
-    let workspaceTabID: WorkspaceTabID? = (row["workspace_tab_id"] as String?).flatMap(WorkspaceTabID.init(rawValue:))
+    let workspaceID: WorkspaceID? = (row["workspace_id"] as String?).flatMap(
+      WorkspaceID.init(rawValue:))
+    let workspaceTabID: WorkspaceTabID? = (row["workspace_tab_id"] as String?).flatMap(
+      WorkspaceTabID.init(rawValue:))
     let paneID: PaneContentID? = (row["pane_id"] as String?).flatMap(PaneContentID.init(rawValue:))
     let paneIndexAtCreation: Int? = row["pane_index_at_creation"]
     let paneKind: PaneKind? = (row["pane_kind"] as String?).flatMap(PaneKind.init(rawValue:))
@@ -241,7 +258,8 @@ public struct ActivityEventStore: Sendable {
     let repoPath: String? = row["repo_path"]
     let hostAlias: String? = row["host_alias"]
     let remoteContext: String? = row["remote_context"]
-    let scopeType: ActivityEventScopeType? = (row["scope_type"] as String?).flatMap(ActivityEventScopeType.init(rawValue:))
+    let scopeType: ActivityEventScopeType? = (row["scope_type"] as String?).flatMap(
+      ActivityEventScopeType.init(rawValue:))
     let scopeID: String? = row["scope_id"]
     let traceID: String? = row["trace_id"]
     let spanID: String? = row["span_id"]
@@ -295,7 +313,9 @@ public struct ActivityEventStore: Sendable {
     )
   }
 
-  private static func decodeMetadata(from rawMetadata: String) throws -> [String: ActivityMetadataValue] {
+  private static func decodeMetadata(from rawMetadata: String) throws -> [String:
+    ActivityMetadataValue]
+  {
     guard let data = rawMetadata.data(using: .utf8) else {
       return [:]
     }
@@ -311,7 +331,8 @@ public struct ActivityEventStore: Sendable {
     }
   }
 
-  private static func requiredEnum<T: RawRepresentable>(_ value: String, as type: T.Type) throws -> T
+  private static func requiredEnum<T: RawRepresentable>(_ value: String, as type: T.Type) throws
+    -> T
   where T.RawValue == String {
     guard let decoded = T(rawValue: value) else {
       throw DatabaseError(
@@ -338,14 +359,14 @@ public struct ActivityEventStore: Sendable {
 
   private static func encodeMetadataValue(_ value: ActivityMetadataValue) throws -> String {
     switch value {
-    case let .string(text):
+    case .string(let text):
       return try encodeJSONValue(text)
-    case let .number(number):
+    case .number(let number):
       guard number.isFinite else {
         return "null"
       }
       return try encodeJSONValue(number)
-    case let .bool(flag):
+    case .bool(let flag):
       return try encodeJSONValue(flag)
     case .null:
       return "null"
@@ -434,11 +455,11 @@ private enum JSONMetadataValue: Decodable {
 
   var activityMetadataValue: ActivityMetadataValue {
     switch self {
-    case let .string(value):
+    case .string(let value):
       .string(value)
-    case let .number(value):
+    case .number(let value):
       .number(value)
-    case let .bool(value):
+    case .bool(let value):
       .bool(value)
     case .null:
       .null

@@ -27,7 +27,8 @@ public struct ModifierHintState: Equatable, Sendable {
     routeBlocked: Bool
   ) {
     self.flags = flags
-    showHints = !routeBlocked
+    showHints =
+      !routeBlocked
       && !flags.isDisjoint(with: [.command, .control])
       && elapsedSinceHoldStart >= Self.defaultDelay
   }
