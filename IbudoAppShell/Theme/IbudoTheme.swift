@@ -3,9 +3,32 @@ import SwiftUI
 
 enum IbudoTheme {
   static let name = "Gruvbox"
-  static let accentHex = "#458588"
-  static let backgroundHex = "#282828"
-  static let foregroundHex = "#EBDBB2"
+  static let backgroundHex = "#1d2021"
+  static let foregroundHex = "#ebdbb2"
+  static let selectionBackgroundHex = "#ebdbb2"
+  static let selectionForegroundHex = "#1d2021"
+  static let cursorColorHex = "#ebdbb2"
+  static let cursorTextHex = "#1d2021"
+  static let paletteHexByIndex = [
+    "#1d2021",
+    "#cc241d",
+    "#98971a",
+    "#d79921",
+    "#458588",
+    "#b16286",
+    "#689d6a",
+    "#a89984",
+    "#928374",
+    "#fb4934",
+    "#b8bb26",
+    "#fabd2f",
+    "#83a598",
+    "#d3869b",
+    "#8ec07c",
+    "#ebdbb2",
+  ]
+  static let accentHex = paletteHex(at: 4)
+  static let selectedTextHex = paletteHex(at: 11)
   static let uiFontName = "Maple Mono"
   static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
@@ -16,6 +39,7 @@ enum IbudoTheme {
   static let accent = Color(hex: accentHex)
   static let background = Color(hex: backgroundHex)
   static let foreground = Color(hex: foregroundHex)
+  static let selectedText = Color(hex: selectedTextHex)
   static let nsBackground = NSColor(hex: backgroundHex)
   static let nsForeground = NSColor(hex: foregroundHex)
 
@@ -32,6 +56,10 @@ enum IbudoTheme {
       return .custom(uiFontName, size: size).weight(weight)
     }
     return .system(size: size, weight: weight, design: .monospaced)
+  }
+
+  static func paletteHex(at index: Int) -> String {
+    paletteHexByIndex[index]
   }
 
   private static func font(named name: String, size: CGFloat, weight: NSFont.Weight) -> NSFont {

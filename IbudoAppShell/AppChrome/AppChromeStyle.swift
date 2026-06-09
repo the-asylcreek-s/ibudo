@@ -37,7 +37,7 @@ enum AppChromeStyle {
   static let selectedStroke = IbudoTheme.accent.opacity(0.34)
   static let selectedTabFill = IbudoTheme.foreground.opacity(0.075)
   static let selectedTabStroke = IbudoTheme.foreground.opacity(0.22)
-  static let selectedText = Color(hex: "#FABD2F")
+  static let selectedText = IbudoTheme.selectedText
   static let unavailableFill = IbudoTheme.foreground.opacity(0.055)
   static let disabledControlFill = IbudoTheme.foreground.opacity(0.035)
   static let primaryText = IbudoTheme.foreground.opacity(0.90)
