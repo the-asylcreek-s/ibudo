@@ -4,7 +4,7 @@ import IbudoCore
 public enum ActionCategory: String, CaseIterable, Sendable {
   case commandPalette = "Command Palette"
   case settings = "Settings"
-  case workspaceTab = "Workspace Tab"
+  case workspaceTab = "Tab"
   case pane = "Pane"
   case terminal = "Terminal"
   case git = "Git"

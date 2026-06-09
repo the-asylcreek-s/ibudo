@@ -49,31 +49,11 @@ struct AppShellView: View {
 
   private var shell: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 0) {
-        TitlebarSidebarRegion()
-          .frame(width: AppChromeStyle.workspaceSidebarWidth)
-
-        ResizeHandle(axis: .vertical)
-          .frame(width: AppChromeStyle.resizeHandleWidth)
-
-        ContextHeaderView(activeTabTitle: workspaceTabModel.selectedTabTitle)
-      }
-      .frame(height: AppChromeStyle.contextHeaderHeight)
-
-      HStack(spacing: 0) {
-        WorkspaceSidebarView()
-          .frame(width: AppChromeStyle.workspaceSidebarWidth)
-
-        ResizeHandle(axis: .vertical)
-          .frame(width: AppChromeStyle.resizeHandleWidth)
-
-        CenterShellView(
-          composerState: composerState,
-          workspaceTabModel: workspaceTabModel,
-          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
-        )
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      CenterShellView(
+        composerState: composerState,
+        workspaceTabModel: workspaceTabModel,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+      )
 
       StatusBarView(modes: sidebarModes, activeMode: activeSidebarMode)
         .frame(height: AppChromeStyle.statusBarHeight)

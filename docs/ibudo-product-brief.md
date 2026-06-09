@@ -12,7 +12,8 @@ Ibudo is not an agent-first IDE and not a code editor. Agents may run inside ter
 - Desktop app first, starting with macOS.
 - GUI and terminal both matter; use each where it fits.
 - Terminal and SSH panes are first-class, not embedded afterthoughts.
-- Workspaces save layout and app state, not a single bound project directory.
+- Ibudo currently presents one predefined workspace; tabs save layout and app state inside it.
+- Future user-managed workspaces should not be bound to a single project directory.
 - Focused terminal or SSH pane drives cwd-dependent panels.
 - Panes may have their own scoped context when created.
 - Features should be available from the command palette wherever possible.
@@ -23,8 +24,8 @@ Ibudo is not an agent-first IDE and not a code editor. Agents may run inside ter
 
 Ibudo has one main window with:
 
-- Workspace list
-- Tabs
+- One predefined workspace
+- Tabs inside that workspace
 - Split panes inside each tab
 - Left or right sidebars for panels
 - Global-per-tab composer
@@ -62,6 +63,7 @@ Expected panels:
 - Remote Git and remote ports in the first version
 - Process/session restore after app restart
 - Full accessibility audit or localization
+- User-managed multiple workspaces
 
 ## Name
 

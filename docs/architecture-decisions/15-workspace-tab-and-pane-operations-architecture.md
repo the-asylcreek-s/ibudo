@@ -8,23 +8,25 @@ Decision:
 - Maximize/zoom is session-only per workspace tab.
 - Pane geometry is persisted after meaningful layout changes.
 - Pane geometry is not written continuously for every divider-drag frame.
+- Current runtime behavior uses one predefined workspace; users manage tabs inside it.
+- Future/deferred behavior introduces user-created workspaces, list ordering, and user-level workspace switching/deletion while preserving existing internal models.
 
 Core objects:
 
 | Object | Meaning |
 | --- | --- |
-| Workspace | User-created container for saved app/layout state |
+| Workspace | Current: fixed single workspace container for current product; Future: user-created container for saved app/layout state |
 | Workspace tab | Owns one Bonsplit controller, composer draft, right-sidebar state, focus state |
 | Pane slot | Bonsplit pane/leaf |
 | Pane content | Terminal, SSH, browser, changes, file preview, activity, settings, etc. |
-| Focused pane content | Drives breadcrumb, composer target, and status bar |
+| Focused pane content | Drives status context and composer target |
 | Last focused terminal-like pane | Drives cwd-dependent right-sidebar panels |
 
 Operations:
 
 | Operation | Rule |
 | --- | --- |
-| New workspace | Creates workspace with one tab and one terminal pane |
+| New workspace (deferred) | Creates workspace with one tab and one terminal pane |
 | New workspace tab | Creates tab with one terminal pane inheriting cwd from focused terminal/SSH pane |
 | New pane content | Opens in focused pane slot unless action says split |
 | Split right/down | Creates new pane slot and new terminal pane inheriting cwd |
@@ -56,7 +58,7 @@ Close behavior:
 | --- | --- |
 | Terminal/SSH with running process | Confirm before close |
 | Browser with normal page | Close without confirmation |
-| Composer draft exists | Closing workspace tab/workspace should confirm |
+| Composer draft exists | Closing workspace tab should confirm |
 | Changes pane without pending text entry | Close without confirmation |
 | Git commit message in progress | Confirm before close |
 | Multiple close | One confirmation listing affected risky items |
@@ -66,9 +68,9 @@ Focus behavior:
 
 | Event | Result |
 | --- | --- |
-| Focus terminal/SSH | Updates breadcrumb, status bar, composer target, and right-sidebar cwd context |
-| Focus browser/input | Updates composer target and breadcrumb; right-sidebar cwd context remains last terminal-like pane |
-| Focus changes pane | Breadcrumb uses captured repo; right-sidebar cwd context remains last terminal-like pane |
+| Focus terminal/SSH | Updates status context, composer target, and right-sidebar cwd context |
+| Focus browser/input | Updates composer target and status context; right-sidebar cwd context remains last terminal-like pane |
+| Focus changes pane | Status context uses captured repo; right-sidebar cwd context remains last terminal-like pane |
 | Split pane | New pane becomes focused |
 | Close focused pane | Restore most-recent valid pane, then nearest remaining pane |
 | Switch workspace tab | Restore that tab's last focused pane content |
@@ -76,7 +78,7 @@ Focus behavior:
 
 Persistence:
 
-- Workspace list and ordering are persisted.
+- Workspace list and ordering persistence is deferred until user-managed workspaces are enabled.
 - Workspace tabs are persisted.
 - Bonsplit layout snapshots are persisted per workspace tab.
 - Pane content records are persisted separately from Bonsplit geometry.

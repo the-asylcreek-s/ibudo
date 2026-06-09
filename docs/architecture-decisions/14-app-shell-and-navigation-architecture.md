@@ -3,69 +3,70 @@
 Decision:
 
 - Ibudo uses one main native macOS window.
-- The left sidebar is for workspace navigation.
-- The main content area is for workspace tabs and Bonsplit-managed panes.
-- The right sidebar is the home for contextual panels.
+- The left sidebar is deferred because the product currently uses one predefined workspace.
+- The main content area is for the workspace tab strip, Bonsplit-managed pane canvas, composer, and status bar.
+- The right sidebar is the home for contextual panels (inspector).
 - The bottom drawer is the composer.
 - The bottom status bar contains focused-surface status and right-sidebar toggles.
-- The top header is a context breadcrumb, not an app title.
+- The visible top context header is deferred; current shells show no workspace/tab breadcrumb header.
+- Tabs are user-managed inside the single predefined workspace.
 
 Main window layout:
 
 ```text
-┌──────────────┬──────────────────────────────────────────────┬──────────────────┐
-│ Workspaces   │ Workspace > Tab > Pane cwd > Branch          │ Right Sidebar    │
-│              ├──────────────────────────────────────────────┤                  │
-│              │ Workspace tabs                               │ Files            │
-│              ├──────────────────────────────────────────────┤ Git              │
-│              │ Bonsplit pane grid                           │ Snippets         │
-│              │                                              │ Ports            │
-│              │                                              │ Activity         │
-│              │                                              │ SSH              │
-│              ├──────────────────────────────────────────────┤                  │
-│              │ Composer bottom drawer                       │                  │
-│              ├──────────────────────────────────────────────┤                  │
-│              │ Status bar + right-sidebar mode toggles      │                  │
-└──────────────┴──────────────────────────────────────────────┴──────────────────┘
+┌──────────────────────────────────────────────────────────────┬──────────────────┐
+│ Tab strip + Bonsplit pane canvas                              │ Right Sidebar    │
+│                                                              │                  │
+│                                                              │ Files            │
+│ Bonsplit pane grid                                            │ Git              │
+│                                                              │ Snippets         │
+│                                                              │ Ports            │
+│                                                              │ Activity         │
+│                                                              │ SSH              │
+│                                                              ├──────────────────┤
+│ Composer bottom drawer                                        │                  │
+│ Status bar + right-sidebar mode toggles                        │                  │
+└──────────────────────────────────────────────────────────────┴──────────────────┘
 ```
 
 Regions:
 
 | Region | Responsibility |
 | --- | --- |
-| Left sidebar | Workspace switcher/list, workspace groups later, minimal metadata |
-| Top context header | Breadcrumb for the current workspace, tab, focused pane context, and branch |
-| Workspace tab strip | Tabs inside the active workspace |
+| Left sidebar | Deferred workspace surface: workspace switcher/list/sorting for future releases |
+| Top context header | Deferred workspace header: breadcrumb for current workspace/tab/focus for future releases |
+| Workspace tab strip | Tabs inside the active (single predefined) workspace |
 | Main pane grid | Bonsplit-managed panes and pane content |
 | Right sidebar | Context panels driven by the focused terminal/SSH context |
 | Bottom drawer | Per-workspace-tab composer |
 | Bottom status bar | Focused surface state and right-sidebar mode toggles |
 | Command palette | Universal action access |
 
-Top context breadcrumb:
+Top context breadcrumb (deferred, current product has no visible breadcrumb):
 
 ```text
+Future header format when workspace surface is reintroduced:
 Workspace > Tab > Pane cwd / remote cwd > Branch
 ```
 
-Examples:
+Example target format (future workspace surface):
 
 ```text
-Personal > API servers > ~/code/thelm > dev
-Client Work > Prod SSH > ssh:app-01:/var/www > release
-Scratch > Logs > ~/Downloads
+Single Workspace > Tab > ~/code/thelm > dev
+Single Workspace > SSH Session > ssh:app-01:/var/www > release
+Single Workspace > Logs > ~/Downloads
 ```
 
-Breadcrumb segment behavior:
+Future breadcrumb segment behavior (deferred):
 
 | Segment | Click behavior |
 | --- | --- |
-| Workspace | Opens workspace switcher |
+| Workspace (deferred) | Opens workspace switcher |
 | Tab | Opens tab switcher and tab actions |
 | Pane cwd / remote cwd | Opens context/root actions such as copy path, reveal, open terminal here |
 | Branch | Opens branch/stash switcher and Git branch actions |
 
-Breadcrumb rendering rules:
+Future breadcrumb rendering rules (deferred):
 
 | Focused surface | Breadcrumb |
 | --- | --- |
@@ -105,7 +106,7 @@ Scope rules:
 - Workspaces are not bound to a directory.
 - Tabs are not bound to a directory by default.
 - Terminal and SSH panes own their current directory context.
-- The breadcrumb shows the current focused pane context.
+- There is no visible breadcrumb in current architecture; focused pane context is still represented in status/composer controls.
 - The right sidebar follows the focused terminal/SSH pane context.
 - Focusing a non-terminal pane does not retarget cwd-dependent panels unless that pane has an explicit captured context such as a Changes pane.
 

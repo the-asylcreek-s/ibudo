@@ -175,7 +175,7 @@ public enum BuiltInActions {
     [
       descriptor(
         id: "workspace_tab.create",
-        title: "New Workspace Tab",
+        title: "New Tab",
         category: .workspaceTab,
         context: .workspace,
         sideEffects: [.mutatesSession],
@@ -184,7 +184,7 @@ public enum BuiltInActions {
       ),
       descriptor(
         id: "workspace_tab.select",
-        title: "Select Workspace Tab",
+        title: "Select Tab",
         category: .workspaceTab,
         context: .workspaceTab,
         payloadSchema: workspaceTabIDPayloadSchema,
@@ -193,7 +193,7 @@ public enum BuiltInActions {
       ),
       descriptor(
         id: "workspace_tab.rename",
-        title: "Rename Workspace Tab",
+        title: "Rename Tab",
         category: .workspaceTab,
         context: .workspaceTab,
         payloadSchema: ActionPayloadSchema(fields: [
@@ -206,7 +206,7 @@ public enum BuiltInActions {
       ),
       descriptor(
         id: "workspace_tab.close",
-        title: "Close Workspace Tab",
+        title: "Close Tab",
         category: .workspaceTab,
         context: .workspaceTab,
         payloadSchema: workspaceTabIDPayloadSchema,

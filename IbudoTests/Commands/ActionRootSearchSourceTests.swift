@@ -100,6 +100,9 @@ final class ActionRootSearchSourceTests: XCTestCase {
     }
 
     XCTAssertEqual(workspaceTabRows.map(\.id), ["action:workspace_tab.create"])
+    let firstRow = try XCTUnwrap(workspaceTabRows.first)
+    XCTAssertEqual(firstRow.title, "New Tab")
+    XCTAssertEqual(firstRow.subtitle, "Tab")
   }
 
   private func descriptor(

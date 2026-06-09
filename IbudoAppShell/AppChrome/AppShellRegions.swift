@@ -3,79 +3,6 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
-struct WorkspaceSidebarView: View {
-  var body: some View {
-    VStack(spacing: 0) {
-      HStack {
-        Text("left sidebar")
-          .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-
-        Spacer(minLength: 0)
-
-        Text("workspace")
-          .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(IbudoTheme.accent)
-      }
-      .frame(height: 34)
-      .padding(.horizontal, AppChromeStyle.innerPadding)
-      .overlay(alignment: .bottom) {
-        SeparatorLine(axis: .horizontal)
-      }
-
-      Spacer(minLength: 0)
-
-      Text("persistent workspace\nnavigation region")
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
-        .multilineTextAlignment(.center)
-
-      Spacer(minLength: 0)
-    }
-    .background(AppChromeStyle.regionRaisedFill)
-    .overlay(alignment: .trailing) {
-      SeparatorLine(axis: .vertical)
-    }
-  }
-}
-
-struct TitlebarSidebarRegion: View {
-  var body: some View {
-    Rectangle()
-      .fill(AppChromeStyle.chromeFill)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .overlay(alignment: .trailing) {
-        SeparatorLine(axis: .vertical)
-      }
-      .overlay(alignment: .bottom) {
-        SeparatorLine(axis: .horizontal)
-      }
-  }
-}
-
-struct WorkspaceHeaderTitle: View {
-  let descriptor: WorkspaceHeaderDescriptor
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Text(descriptor.workspaceLabel)
-        .foregroundStyle(AppChromeStyle.primaryText)
-
-      Text("/")
-        .foregroundStyle(AppChromeStyle.secondaryText)
-
-      Text(descriptor.tabTitle)
-        .foregroundStyle(AppChromeStyle.selectedText)
-    }
-    .font(
-      AppChromeStyle.labelFont(
-        size: AppChromeStyle.workspaceHeaderTitleFontSize,
-      )
-    )
-    .lineLimit(1)
-  }
-}
-
 struct RegionLabel: View {
   let title: String
   let detail: String?
@@ -102,30 +29,15 @@ struct RegionLabel: View {
   }
 }
 
-struct ContextHeaderView: View {
-  let activeTabTitle: String
-
-  var body: some View {
-    HStack(spacing: 0) {
-      WorkspaceHeaderTitle(
-        descriptor: WorkspaceHeaderDescriptor(tabTitle: activeTabTitle)
-      )
-
-      Spacer(minLength: 0)
-    }
-    .frame(height: AppChromeStyle.contextHeaderHeight)
-    .padding(.horizontal, AppChromeStyle.workspaceHeaderHorizontalPadding)
-    .padding(.vertical, AppChromeStyle.workspaceHeaderVerticalPadding)
-    .background(AppChromeStyle.chromeFill)
-  }
-}
-
 struct WorkspaceTabStripView: View {
   let model: WorkspaceTabStripModel
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     HStack(spacing: 0) {
+      Color.clear
+        .frame(width: AppChromeStyle.windowControlsReservedWidth)
+
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 0) {
           ForEach(model.tabs) { tab in
@@ -182,7 +94,7 @@ struct WorkspaceTabStripView: View {
           .pointingHandCursor()
         }
         .padding(
-          .horizontal,
+          .trailing,
           AppChromeStyle.workspaceTabStripHorizontalPadding
         )
         .padding(

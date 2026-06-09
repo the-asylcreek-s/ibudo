@@ -12,28 +12,28 @@ final class WorkspaceTabActionTests: XCTestCase {
 
     assertWorkspaceTabDescriptor(
       try XCTUnwrap(registry.descriptor(for: "workspace_tab.create")),
-      title: "New Workspace Tab",
+      title: "New Tab",
       context: .workspace,
       payloadFields: [:],
       mutatesSession: true
     )
     assertWorkspaceTabDescriptor(
       try XCTUnwrap(registry.descriptor(for: "workspace_tab.select")),
-      title: "Select Workspace Tab",
+      title: "Select Tab",
       context: .workspaceTab,
       payloadFields: ["workspace_tab_id": .string],
       mutatesSession: false
     )
     assertWorkspaceTabDescriptor(
       try XCTUnwrap(registry.descriptor(for: "workspace_tab.rename")),
-      title: "Rename Workspace Tab",
+      title: "Rename Tab",
       context: .workspaceTab,
       payloadFields: ["title": .string, "workspace_tab_id": .string],
       mutatesSession: true
     )
     assertWorkspaceTabDescriptor(
       try XCTUnwrap(registry.descriptor(for: "workspace_tab.close")),
-      title: "Close Workspace Tab",
+      title: "Close Tab",
       context: .workspaceTab,
       payloadFields: ["workspace_tab_id": .string],
       mutatesSession: true
@@ -116,6 +116,7 @@ final class WorkspaceTabActionTests: XCTestCase {
   ) {
     XCTAssertEqual(descriptor.title, title)
     XCTAssertEqual(descriptor.category, .workspaceTab)
+    XCTAssertEqual(descriptor.category.rawValue, "Tab")
     XCTAssertEqual(descriptor.context, context)
     XCTAssertEqual(descriptor.payloadSchema.fields.keys.sorted(), payloadFields.keys.sorted())
     for (key, valueType) in payloadFields {

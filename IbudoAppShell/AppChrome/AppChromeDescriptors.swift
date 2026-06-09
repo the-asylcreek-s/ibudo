@@ -3,8 +3,6 @@ import IbudoCommands
 import IbudoCore
 
 enum ShellRegionID: String, CaseIterable, Equatable {
-  case workspaceSidebar
-  case contextHeader
   case workspaceTabStrip
   case paneCanvas
   case rightSidebar
@@ -17,9 +15,7 @@ struct ShellRegionDescriptor: Equatable {
   let label: String
 
   static let defaultRegions: [ShellRegionDescriptor] = [
-    ShellRegionDescriptor(id: .workspaceSidebar, label: "Workspaces"),
-    ShellRegionDescriptor(id: .contextHeader, label: "Context Header"),
-    ShellRegionDescriptor(id: .workspaceTabStrip, label: "Workspace Tabs"),
+    ShellRegionDescriptor(id: .workspaceTabStrip, label: "Tabs"),
     ShellRegionDescriptor(id: .paneCanvas, label: "Pane Canvas"),
     ShellRegionDescriptor(id: .rightSidebar, label: "Right Sidebar"),
     ShellRegionDescriptor(id: .composerDrawer, label: "Composer"),
@@ -122,11 +118,6 @@ struct ComposerEmptyState: Equatable {
     detail: "Focus a terminal or SSH pane to enable send.",
     canSend: false
   )
-}
-
-struct WorkspaceHeaderDescriptor: Equatable {
-  let workspaceLabel = "workspace"
-  let tabTitle: String
 }
 
 struct WorkspaceTabChromeDescriptor: Equatable {
