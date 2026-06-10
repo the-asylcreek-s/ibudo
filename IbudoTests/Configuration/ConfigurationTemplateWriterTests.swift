@@ -15,7 +15,7 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: paths.configURL.path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: paths.keymapURL.path))
     XCTAssertTrue(
-      try String(contentsOf: paths.configURL, encoding: .utf8).contains("background_opacity = 0.7"))
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains("background_opacity = 0.5"))
     XCTAssertTrue(
       try String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
         "\"cmd-p\": \"command_palette.open\""))
@@ -51,12 +51,15 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
     var config = IbudoConfig.defaults
     config.appearance.theme = "solarized-dark"
     config.appearance.backgroundOpacity = 0.42
+    config.appearance.backgroundGlass = .clear
     config.notifications.keepRecent = 321
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
 
     XCTAssertTrue(template.contains("theme = \"solarized-dark\""))
     XCTAssertTrue(template.contains("background_opacity = 0.42"))
+    XCTAssertTrue(template.contains("background_glass = \"clear\""))
+    XCTAssertFalse(template.contains("background_blur"))
     XCTAssertTrue(template.contains("keep_recent = 321"))
   }
 

@@ -47,22 +47,21 @@ Do not migrate `WorkspaceTabStore`, session persistence, action routing, pane ow
 
 - [x] **Step 1: Add failing appearance-plan tests**
 
-In `IbudoTests/WindowAppearancePlanTests.swift`, update `testDefaultPlanIsLiquidGlassReadyWithoutPrivateBlur`:
+In `IbudoTests/WindowAppearancePlanTests.swift`, update `testDefaultPlanIsLiquidGlassReady`:
 
 ```swift
-func testDefaultPlanIsLiquidGlassReadyWithoutPrivateBlur() {
+func testDefaultPlanIsLiquidGlassReady() {
   let plan = WindowAppearancePlan.default
 
   XCTAssertEqual(plan.title, "Ibudo")
   XCTAssertFalse(plan.isOpaque)
   XCTAssertTrue(plan.prefersLiquidGlass)
-  XCTAssertFalse(plan.usesPrivateCompositorBlur)
   XCTAssertEqual(plan.backgroundColor, NSColor.clear)
   XCTAssertEqual(plan.titlebarTabChrome, .native)
 }
 ```
 
-Add tests below `testPlanKeepsFutureBlurIsolated`:
+Add tests below the default plan coverage:
 
 ```swift
 func testPlanCanDisableNativeTitlebarTabChrome() {
@@ -71,7 +70,6 @@ func testPlanCanDisableNativeTitlebarTabChrome() {
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    usesPrivateCompositorBlur: false,
     titlebarTabChrome: .current
   )
 
@@ -111,7 +109,6 @@ func testCurrentChromePreservesExistingFullSizeHiddenTitleBehavior() {
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    usesPrivateCompositorBlur: false,
     titlebarTabChrome: .current
   )
 
@@ -158,7 +155,6 @@ public static let `default` = WindowAppearancePlan(
   isOpaque: false,
   backgroundColor: .clear,
   prefersLiquidGlass: true,
-  usesPrivateCompositorBlur: false,
   titlebarTabChrome: .native
 )
 ```
@@ -171,14 +167,12 @@ public init(
   isOpaque: Bool,
   backgroundColor: NSColor,
   prefersLiquidGlass: Bool,
-  usesPrivateCompositorBlur: Bool,
   titlebarTabChrome: WindowTitlebarTabChrome = .native
 ) {
   self.title = title
   self.isOpaque = isOpaque
   self.backgroundColor = backgroundColor
   self.prefersLiquidGlass = prefersLiquidGlass
-  self.usesPrivateCompositorBlur = usesPrivateCompositorBlur
   self.titlebarTabChrome = titlebarTabChrome
 }
 ```

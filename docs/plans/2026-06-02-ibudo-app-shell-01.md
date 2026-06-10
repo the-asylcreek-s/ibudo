@@ -56,7 +56,7 @@ The Xcode project should have one app target named `Ibudo` and one test target n
 
 - Do not add repository commands to this plan or to execution notes.
 - Do not add workspaces, panes, terminal runtime, storage, restore, command registry, settings, or keymaps.
-- Do not implement private compositor blur in this task.
+- Do not implement a legacy private compositor blur path in this task.
 - Do not implement a theme picker, import flow, copy theme action, or persisted settings.
 - Do not introduce global product state for future surfaces.
 - Use build and runtime evidence before marking the task complete.
@@ -466,26 +466,13 @@ import XCTest
 
 @MainActor
 final class WindowAppearancePlanTests: XCTestCase {
-    func testDefaultPlanIsLiquidGlassReadyWithoutPrivateBlur() {
+    func testDefaultPlanIsLiquidGlassReady() {
         let plan = WindowAppearancePlan.default
 
         XCTAssertEqual(plan.title, "Ibudo")
         XCTAssertFalse(plan.isOpaque)
         XCTAssertTrue(plan.prefersLiquidGlass)
-        XCTAssertFalse(plan.usesPrivateCompositorBlur)
         XCTAssertEqual(plan.backgroundColor, NSColor.clear)
-    }
-
-    func testPlanKeepsFutureBlurIsolated() {
-        let plan = WindowAppearancePlan(
-            title: "Ibudo",
-            isOpaque: false,
-            backgroundColor: .clear,
-            prefersLiquidGlass: true,
-            usesPrivateCompositorBlur: true
-        )
-
-        XCTAssertTrue(plan.usesPrivateCompositorBlur)
     }
 }
 ```
@@ -512,14 +499,12 @@ struct WindowAppearancePlan: Equatable {
     let isOpaque: Bool
     let backgroundColor: NSColor
     let prefersLiquidGlass: Bool
-    let usesPrivateCompositorBlur: Bool
 
     static let `default` = WindowAppearancePlan(
         title: "Ibudo",
         isOpaque: false,
         backgroundColor: .clear,
-        prefersLiquidGlass: true,
-        usesPrivateCompositorBlur: false
+        prefersLiquidGlass: true
     )
 }
 
@@ -897,7 +882,7 @@ app.will_terminate
 
 The first window used the static Gruvbox/Maple Mono visual baseline and Liquid Glass-ready material/window policy.
 
-No workspaces, tabs, panes, terminal runtime, storage, restore, command registry, settings, keymaps, theme picker, or private compositor blur were added.
+No workspaces, tabs, panes, terminal runtime, storage, restore, command registry, settings, keymaps, theme picker, or legacy private compositor blur were added.
 ````
 
 - [ ] **Step 3: Verify tracker and evidence files are present**

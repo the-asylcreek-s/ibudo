@@ -91,7 +91,7 @@ public struct ConfigurationTemplateWriter {
     theme_source = \(tomlString(config.appearance.themeSource.rawValue))
     theme = \(tomlString(config.appearance.theme))
     background_opacity = \(number(config.appearance.backgroundOpacity))
-    background_blur = \(number(config.appearance.backgroundBlur))
+    background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
 
     [ghostty]
     config_path = \(tomlString(config.ghostty.configPath))

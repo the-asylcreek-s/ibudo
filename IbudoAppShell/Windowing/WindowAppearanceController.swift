@@ -11,7 +11,6 @@ public struct WindowAppearancePlan: Equatable {
   public let isOpaque: Bool
   public let backgroundColor: NSColor
   public let prefersLiquidGlass: Bool
-  public let usesPrivateCompositorBlur: Bool
   public let titlebarTabChrome: WindowTitlebarTabChrome
 
   public static let `default` = WindowAppearancePlan(
@@ -19,7 +18,6 @@ public struct WindowAppearancePlan: Equatable {
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    usesPrivateCompositorBlur: false,
     titlebarTabChrome: .native
   )
 
@@ -28,14 +26,12 @@ public struct WindowAppearancePlan: Equatable {
     isOpaque: Bool,
     backgroundColor: NSColor,
     prefersLiquidGlass: Bool,
-    usesPrivateCompositorBlur: Bool,
     titlebarTabChrome: WindowTitlebarTabChrome = .native
   ) {
     self.title = title
     self.isOpaque = isOpaque
     self.backgroundColor = backgroundColor
     self.prefersLiquidGlass = prefersLiquidGlass
-    self.usesPrivateCompositorBlur = usesPrivateCompositorBlur
     self.titlebarTabChrome = titlebarTabChrome
   }
 }

@@ -158,7 +158,7 @@ Excluded from `app-shell.02`:
 - composer paste/send behavior
 - Activity Log persistence or diagnostics UI
 - settings
-- private compositor blur
+- legacy private compositor blur
 
 ## Testing
 

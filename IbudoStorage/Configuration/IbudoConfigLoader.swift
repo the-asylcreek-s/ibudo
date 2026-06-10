@@ -79,9 +79,9 @@ public struct IbudoConfigLoader {
       config.appearance.backgroundOpacity = try double(
         value, key: "appearance.background_opacity", range: 0...1)
     },
-    "appearance.background_blur": { value, config in
-      config.appearance.backgroundBlur = try double(
-        value, key: "appearance.background_blur", range: 0...100)
+    "appearance.background_glass": { value, config in
+      config.appearance.backgroundGlass = try enumValue(
+        value, key: "appearance.background_glass", type: IbudoConfig.BackgroundGlass.self)
     },
     "ghostty.config_path": { value, config in
       config.ghostty.configPath = try nonEmptyString(value, key: "ghostty.config_path")

@@ -10,8 +10,8 @@ Status: agreed.
 - Theme is app-wide, not workspace-specific.
 - Ghostty-shaped settings stay Ghostty-owned where possible.
 - Ibudo-shaped settings stay Ibudo-owned.
-- Opacity and blur are Ibudo-owned effective appearance settings.
-- Opacity and blur apply live and do not require a libghostty config reload.
+- Opacity and glass style are Ibudo-owned effective appearance settings.
+- Opacity and glass style apply live and do not require a libghostty config reload.
 - External edits to Ibudo TOML are hot-reloaded.
 - External edits to the configured Ghostty config are hot-reloaded.
 
@@ -26,7 +26,7 @@ Config ownership:
 | Activity log settings | Ibudo | Ibudo TOML |
 | App shortcuts | Ibudo | Ibudo TOML |
 | Window opacity | Ibudo | Ibudo TOML |
-| Window blur | Ibudo | Ibudo TOML |
+| Window glass style | Ibudo | Ibudo TOML |
 | Terminal theme | Ghostty | Ghostty config |
 | Terminal font | Ghostty | Ghostty config |
 | Terminal palette | Ghostty | Ghostty config |
@@ -40,8 +40,8 @@ Initial config shape:
 [appearance]
 theme_source = "ghostty"
 theme = "gruvbox"
-background_opacity = 0.9
-background_blur = 20
+background_opacity = 0.5
+background_glass = "regular"
 
 [ghostty]
 config_path = "~/.config/ghostty/config"
@@ -71,7 +71,7 @@ background-opacity = 0
 background-blur = 0
 ```
 
-The override file prevents double opacity and double blur. Ibudo reads the Ghostty theme, font, palette, and cursor values, but applies effective window opacity and blur itself at the native window/chrome layer.
+The override file prevents double opacity and double background effects. Ibudo reads the Ghostty theme, font, palette, and cursor values, but applies effective window opacity and glass style itself at the native window/chrome layer.
 
 Runtime components:
 
@@ -87,7 +87,7 @@ AppearanceStore
 
 WindowAppearanceController
   applies opacity to NSWindow and native chrome
-  applies blur through compositor-level window blur
+  applies native macOS 26+ glass style
   syncs titlebar/chrome background
 
 GhosttyConfigController
@@ -102,27 +102,27 @@ Live update behavior:
 | Trigger | Behavior |
 | --- | --- |
 | Opacity slider drag | Apply to native window and app chrome immediately |
-| Blur slider drag | Apply compositor blur immediately |
+| Glass style change | Apply native glass style immediately |
 | Slider release | Commit final value to TOML immediately |
 | GUI setting change | Update live model and write TOML |
 | Ibudo TOML external edit | Reload, validate, and apply changed settings live |
-| Ghostty config external edit | Reload libghostty config, refresh terminal surfaces, update derived colors, reapply Ibudo-owned opacity/blur |
+| Ghostty config external edit | Reload libghostty config, refresh terminal surfaces, update derived colors, reapply Ibudo-owned opacity/glass |
 | Config parse error | Keep current live settings, surface the error, and log activity |
 
 Appearance rules:
 
 - App chrome derives base colors from the resolved Ghostty theme.
 - Background opacity scales chrome surfaces consistently.
-- Blur is applied at the native window layer, not inside terminal cells.
+- Glass is applied at the native window layer, not inside terminal cells.
 - Fullscreen or platform states that cannot safely render transparency may force opacity to `1.0`.
 - Terminal surfaces must be refreshed after Ghostty config reloads.
 - Native panes and panels must observe `AppearanceStore`, not query Ghostty config independently.
 
 Reference lessons:
 
-- Warp stores opacity and blur as app/window settings and applies slider changes live.
+- Warp stores opacity and window background effects as app/window settings and applies changes live.
 - Warp watches `settings.toml`, reloads public settings from disk, and pushes changes into settings models.
-- Warp applies blur through a native window blur API and renders workspace backgrounds from effective opacity.
+- Warp applies background effects at the native window layer and renders workspace backgrounds from effective opacity.
 - Macterm's wrapper config approach cleanly avoids double opacity/blur while preserving Ghostty config compatibility.
 - Macterm derives app UI colors from Ghostty background, foreground, and palette values.
 - cmux shows that config reload must refresh terminal surfaces, host backgrounds, and native chrome together to avoid stale theme state.

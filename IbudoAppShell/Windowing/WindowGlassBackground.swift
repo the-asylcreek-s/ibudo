@@ -2,17 +2,38 @@ import AppKit
 import SwiftUI
 
 @MainActor
+enum WindowGlassStyle: Equatable {
+  case off
+  case regular
+  case clear
+
+  var nsGlassStyle: NSGlassEffectView.Style {
+    switch self {
+    case .off, .regular:
+      return .regular
+    case .clear:
+      return .clear
+    }
+  }
+}
+
+@MainActor
 enum WindowGlassEffectConfiguration {
   static var tintColor: NSColor {
     IbudoTheme.nsBackground.withAlphaComponent(IbudoTheme.backgroundOpacity)
   }
 
   static func apply(to glassEffectView: NSGlassEffectView) {
-    apply(to: glassEffectView, tintColor: tintColor)
+    apply(to: glassEffectView, tintColor: tintColor, glassStyle: IbudoTheme.backgroundGlass)
   }
 
-  static func apply(to glassEffectView: NSGlassEffectView, tintColor: NSColor) {
-    glassEffectView.style = .regular
+  static func apply(
+    to glassEffectView: NSGlassEffectView,
+    tintColor: NSColor,
+    glassStyle: WindowGlassStyle
+  ) {
+    glassEffectView.isHidden = glassStyle == .off
+    glassEffectView.style = glassStyle.nsGlassStyle
     glassEffectView.tintColor = tintColor
     glassEffectView.cornerRadius = 0
   }
@@ -47,9 +68,13 @@ final class WindowGlassBackgroundRootView: NSView {
     updateTitlebarInset()
   }
 
-  func updateTheme() {
+  func updateTheme(glassStyle: WindowGlassStyle = IbudoTheme.backgroundGlass) {
     layer?.backgroundColor = NSColor.clear.cgColor
-    WindowGlassEffectConfiguration.apply(to: glassEffectView)
+    WindowGlassEffectConfiguration.apply(
+      to: glassEffectView,
+      tintColor: WindowGlassEffectConfiguration.tintColor,
+      glassStyle: glassStyle
+    )
     updateTitlebarInset()
   }
 

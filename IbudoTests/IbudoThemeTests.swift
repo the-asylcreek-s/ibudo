@@ -39,9 +39,9 @@ final class IbudoThemeTests: XCTestCase {
     XCTAssertEqual(IbudoTheme.codeFontName, "Maple Mono")
     XCTAssertTrue(IbudoTheme.translucentSidebarEnabled)
     XCTAssertEqual(IbudoTheme.contrastReference, 60)
-    XCTAssertEqual(IbudoTheme.backgroundOpacity, 0.65)
-    XCTAssertEqual(IbudoTheme.backgroundBlur, 20)
-    XCTAssertEqual(IbudoTheme.nsBackgroundSurface.alphaComponent, 0.65, accuracy: 0.0001)
+    XCTAssertEqual(IbudoTheme.backgroundOpacity, 0.5)
+    XCTAssertEqual(IbudoTheme.backgroundGlass, .regular)
+    XCTAssertEqual(IbudoTheme.nsBackgroundSurface.alphaComponent, 0.5, accuracy: 0.0001)
   }
 
   func testFontFallbackKeepsAppLaunchableWithoutMapleMono() {

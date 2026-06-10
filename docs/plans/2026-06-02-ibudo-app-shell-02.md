@@ -896,7 +896,7 @@ Workspace sidebar, context header, tab strip, pane canvas, right sidebar, compos
 
 The shell rendered polished inert app chrome with truthful empty and unavailable states.
 
-No Bonsplit integration, workspace model, tab model, terminal runtime, SSH runtime, browser pane, file preview pane, Changes pane, storage, restore, command registry, keymaps, sidebar data, panel retargeting, composer send behavior, settings, or private compositor blur was added.
+No Bonsplit integration, workspace model, tab model, terminal runtime, SSH runtime, browser pane, file preview pane, Changes pane, storage, restore, command registry, keymaps, sidebar data, panel retargeting, composer send behavior, settings, or legacy private compositor blur was added.
 ````
 
 Review checkpoint: completion evidence is factual and based on observed commands/runtime behavior.

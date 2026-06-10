@@ -26,7 +26,7 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public static let defaults = IbudoConfig(
     appearance: Appearance(
-      themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.7, backgroundBlur: 20),
+      themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.5, backgroundGlass: .regular),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
       global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
@@ -46,11 +46,17 @@ public struct IbudoConfig: Equatable, Sendable {
     public var themeSource: ThemeSource
     public var theme: String
     public var backgroundOpacity: Double
-    public var backgroundBlur: Double
+    public var backgroundGlass: BackgroundGlass
   }
 
   public enum ThemeSource: String, Sendable {
     case ghostty
+  }
+
+  public enum BackgroundGlass: String, Sendable {
+    case off
+    case regular
+    case clear
   }
 
   public struct Ghostty: Equatable, Sendable {

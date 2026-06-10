@@ -24,4 +24,4 @@ app.will_terminate
 
 The first window used the static Gruvbox/Maple Mono visual baseline and Liquid Glass-ready material/window policy.
 
-No workspaces, tabs, panes, terminal runtime, storage, restore, command registry, settings, keymaps, theme picker, or private compositor blur were added.
+No workspaces, tabs, panes, terminal runtime, storage, restore, command registry, settings, keymaps, theme picker, or legacy private compositor blur were added.

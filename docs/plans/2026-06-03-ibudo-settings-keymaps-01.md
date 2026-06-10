@@ -171,7 +171,7 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
     XCTAssertEqual(result.createdFiles, [.config, .keymap])
     XCTAssertTrue(FileManager.default.fileExists(atPath: paths.configURL.path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: paths.keymapURL.path))
-    XCTAssertTrue(try String(contentsOf: paths.configURL).contains("background_opacity = 0.7"))
+    XCTAssertTrue(try String(contentsOf: paths.configURL).contains("background_opacity = 0.5"))
     XCTAssertTrue(try String(contentsOf: paths.keymapURL).contains("\"cmd-p\": \"command_palette.open\""))
   }
 
@@ -252,8 +252,8 @@ public struct ConfigurationTemplateWriter {
   [appearance]
   theme_source = "ghostty"
   theme = "gruvbox"
-  background_opacity = 0.7
-  background_blur = 20
+  background_opacity = 0.5
+  background_glass = "regular"
 
   [ghostty]
   config_path = "~/.config/ghostty/config"
@@ -357,7 +357,7 @@ final class IbudoConfigLoaderTests: XCTestCase {
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     XCTAssertEqual(result.state, .loaded)
-    XCTAssertEqual(result.config.appearance.backgroundOpacity, 0.7)
+    XCTAssertEqual(result.config.appearance.backgroundOpacity, 0.5)
     XCTAssertEqual(result.config.session.restoreOnStartup, .lastSession)
     XCTAssertTrue(result.diagnostics.isEmpty)
   }
@@ -367,8 +367,8 @@ final class IbudoConfigLoaderTests: XCTestCase {
     [appearance]
     theme_source = "ghostty"
     theme = "gruvbox"
-    background_opacity = 0.7
-    background_blur = 20
+    background_opacity = 0.5
+    background_glass = "regular"
     unknown = "ignored"
 
     [future]
@@ -475,7 +475,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public var notifications: Notifications
 
   public static let defaults = IbudoConfig(
-    appearance: Appearance(themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.7, backgroundBlur: 20),
+    appearance: Appearance(themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.5, backgroundGlass: .regular),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true), perPane: Terminal.PerPane(enabled: true)),
     session: Session(restoreOnStartup: .lastSession, restoreTerminalScrollback: false, restoreComposerDraft: .crashOnly),
@@ -487,11 +487,17 @@ public struct IbudoConfig: Equatable, Sendable {
     public var themeSource: ThemeSource
     public var theme: String
     public var backgroundOpacity: Double
-    public var backgroundBlur: Double
+    public var backgroundGlass: BackgroundGlass
   }
 
   public enum ThemeSource: String, Sendable {
     case ghostty
+  }
+
+  public enum BackgroundGlass: String, Sendable {
+    case off
+    case regular
+    case clear
   }
 
   public struct Ghostty: Equatable, Sendable {
@@ -728,8 +734,8 @@ public struct IbudoConfigLoader {
         config.appearance.theme = try nonEmptyString(value, key: key)
       case "appearance.background_opacity":
         config.appearance.backgroundOpacity = try double(value, key: key, range: 0...1)
-      case "appearance.background_blur":
-        config.appearance.backgroundBlur = try double(value, key: key, range: 0...100)
+      case "appearance.background_glass":
+        config.appearance.backgroundGlass = try enumValue(value, key: key, type: IbudoConfig.BackgroundGlass.self)
       case "ghostty.config_path":
         config.ghostty.configPath = try nonEmptyString(value, key: key)
       case "ghostty.read_user_config":

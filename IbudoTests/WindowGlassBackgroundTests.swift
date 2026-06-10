@@ -19,6 +19,22 @@ final class WindowGlassBackgroundTests: XCTestCase {
     XCTAssertEqual(view.glassEffectView.cornerRadius, 0)
   }
 
+  func testGlassBackgroundCanUseClearStyle() {
+    let view = WindowGlassBackgroundRootView()
+
+    view.updateTheme(glassStyle: .clear)
+
+    XCTAssertEqual(view.glassEffectView.style, .clear)
+  }
+
+  func testGlassBackgroundCanBeHidden() {
+    let view = WindowGlassBackgroundRootView()
+
+    view.updateTheme(glassStyle: .off)
+
+    XCTAssertTrue(view.glassEffectView.isHidden)
+  }
+
   func testGlassBackgroundExtendsUnderTitlebarSafeArea() {
     let view = WindowGlassBackgroundRootView()
     let themeFrame = FakeThemeFrameView(frame: .zero)

@@ -81,7 +81,7 @@ For `app-shell.01`, it should only apply public, low-risk setup:
 - lifecycle-safe `NSWindow` access
 - no private compositor calls
 
-The design allows a later isolated `CompositorBlurAdapter` for terminal-grade background blur. Private CGS/compositor blur is allowed by architecture because local terminal references use that level of window control, but `app-shell.01` does not implement it.
+The design uses public macOS 26+ glass as the window background primitive. It does not reserve a private CGS/compositor blur adapter.
 
 Public Liquid Glass or AppKit material usage is allowed in `app-shell.01`. Any custom glass behavior should stay inside `WindowAppearanceController` or theme-backed root surfaces, not spread through unrelated view code.
 
@@ -166,8 +166,7 @@ Excluded:
 - storage, SQLite, migrations, and restore
 - command/action registry
 - settings and keymaps
-- actual opacity and blur controls
-- private CGS/compositor blur implementation
+- actual opacity and glass controls
 - Activity Log or diagnostics UI
 
 ## Relationship To Adjacent Tasks

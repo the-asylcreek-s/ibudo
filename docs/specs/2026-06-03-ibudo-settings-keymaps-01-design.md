@@ -77,8 +77,8 @@ The starter template should be:
 [appearance]
 theme_source = "ghostty"
 theme = "gruvbox"
-background_opacity = 0.7
-background_blur = 20
+background_opacity = 0.5
+background_glass = "regular"
 
 [ghostty]
 config_path = "~/.config/ghostty/config"
@@ -126,7 +126,7 @@ Initial validation rules:
 | `appearance.theme_source` | `"ghostty"` initially. |
 | `appearance.theme` | Non-empty string. |
 | `appearance.background_opacity` | Number from `0.0` through `1.0`. |
-| `appearance.background_blur` | Number from `0` through `100`. |
+| `appearance.background_glass` | One of `"off"`, `"regular"`, or `"clear"`. |
 | `ghostty.config_path` | Non-empty string. |
 | `ghostty.read_user_config` | Boolean. |
 | `terminal.profile.global.font_family` | Non-empty string. |

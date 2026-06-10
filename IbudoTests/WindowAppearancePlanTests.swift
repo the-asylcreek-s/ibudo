@@ -6,27 +6,13 @@ import XCTest
 
 @MainActor
 final class WindowAppearancePlanTests: XCTestCase {
-  func testDefaultPlanIsLiquidGlassReadyWithoutPrivateBlur() {
+  func testDefaultPlanIsLiquidGlassReady() {
     let plan = WindowAppearancePlan.default
 
     XCTAssertEqual(plan.title, "Ibudo")
     XCTAssertFalse(plan.isOpaque)
     XCTAssertTrue(plan.prefersLiquidGlass)
-    XCTAssertFalse(plan.usesPrivateCompositorBlur)
     XCTAssertEqual(plan.backgroundColor, NSColor.clear)
-    XCTAssertEqual(plan.titlebarTabChrome, .native)
-  }
-
-  func testPlanKeepsFutureBlurIsolated() {
-    let plan = WindowAppearancePlan(
-      title: "Ibudo",
-      isOpaque: false,
-      backgroundColor: .clear,
-      prefersLiquidGlass: true,
-      usesPrivateCompositorBlur: true
-    )
-
-    XCTAssertTrue(plan.usesPrivateCompositorBlur)
     XCTAssertEqual(plan.titlebarTabChrome, .native)
   }
 
@@ -83,7 +69,6 @@ final class WindowAppearancePlanTests: XCTestCase {
       isOpaque: false,
       backgroundColor: .clear,
       prefersLiquidGlass: true,
-      usesPrivateCompositorBlur: false,
       titlebarTabChrome: .current
     )
 
@@ -285,7 +270,6 @@ final class WindowAppearancePlanTests: XCTestCase {
       isOpaque: false,
       backgroundColor: .clear,
       prefersLiquidGlass: true,
-      usesPrivateCompositorBlur: false,
       titlebarTabChrome: .current
     )
     let nativeToolbarIdentifier = NSToolbar.Identifier("com.ibudo.native.titlebar.toolbar")
@@ -349,7 +333,6 @@ private func nativeTitlebarPlan() -> WindowAppearancePlan {
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    usesPrivateCompositorBlur: false,
     titlebarTabChrome: .native
   )
 }

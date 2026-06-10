@@ -18,7 +18,8 @@ final class IbudoConfigLoaderTests: XCTestCase {
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     XCTAssertEqual(result.state, .loaded)
-    XCTAssertEqual(result.config.appearance.backgroundOpacity, 0.7)
+    XCTAssertEqual(result.config.appearance.backgroundOpacity, 0.5)
+    XCTAssertEqual(result.config.appearance.backgroundGlass, .regular)
     XCTAssertEqual(result.config.session.restoreOnStartup, .lastSession)
     XCTAssertTrue(result.diagnostics.isEmpty)
   }
@@ -29,8 +30,8 @@ final class IbudoConfigLoaderTests: XCTestCase {
       [appearance]
       theme_source = "ghostty"
       theme = "gruvbox"
-      background_opacity = 0.7
-      background_blur = 20
+      background_opacity = 0.5
+      background_glass = "regular"
       unknown = "ignored"
 
       [future]
@@ -119,6 +120,21 @@ final class IbudoConfigLoaderTests: XCTestCase {
     XCTAssertEqual(result.diagnostics.first?.domain, .config)
     XCTAssertEqual(result.diagnostics.first?.location, "appearance.background_opacity")
     XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), source)
+  }
+
+  func testInvalidBackgroundGlassRejectsConfig() throws {
+    let source = """
+      [appearance]
+      background_glass = "frosted"
+      """
+    let url = try writeConfig(source)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    XCTAssertEqual(result.config, .defaults)
+    XCTAssertEqual(result.state, .defaulted)
+    XCTAssertEqual(result.diagnostics.first?.domain, .config)
+    XCTAssertEqual(result.diagnostics.first?.location, "appearance.background_glass")
   }
 
   func testInvalidTomlRejectsConfigAndKeepsFileUntouched() throws {
