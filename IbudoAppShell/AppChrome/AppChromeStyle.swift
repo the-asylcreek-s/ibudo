@@ -27,9 +27,9 @@ enum AppChromeStyle {
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
   static let separator = IbudoTheme.foreground.opacity(0.10)
   static let resizeHandleFill = Color.clear
-  static let regionFill = IbudoTheme.background.opacity(0.52)
+  static let regionFill = IbudoTheme.backgroundSurface
   static let regionRaisedFill = IbudoTheme.background.opacity(0.66)
-  static let regionSunkenFill = IbudoTheme.background.opacity(0.52)
+  static let regionSunkenFill = IbudoTheme.backgroundSurface
   static let inspectorFill = IbudoTheme.background.opacity(0.84)
   static let chromeFill = IbudoTheme.background.opacity(0.70)
   static let activityFill = IbudoTheme.background.opacity(0.72)

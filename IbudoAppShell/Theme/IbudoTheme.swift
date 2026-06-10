@@ -33,7 +33,7 @@ enum IbudoTheme {
   static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
-  static let backgroundOpacity = 0.72
+  static let backgroundOpacity = 0.65
   static let backgroundBlur = 20
 
   static let accent = Color(hex: accentHex)
@@ -42,6 +42,11 @@ enum IbudoTheme {
   static let selectedText = Color(hex: selectedTextHex)
   static let nsBackground = NSColor(hex: backgroundHex)
   static let nsForeground = NSColor(hex: foregroundHex)
+  static let nsBackgroundSurface = NSColor(hex: backgroundHex).withAlphaComponent(backgroundOpacity)
+
+  static var backgroundSurface: Color {
+    background.opacity(backgroundOpacity)
+  }
 
   static func uiFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
     font(named: uiFontName, size: size, weight: weight)

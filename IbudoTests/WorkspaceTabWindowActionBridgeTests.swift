@@ -1,0 +1,259 @@
+import AppKit
+import IbudoCommands
+import IbudoCore
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+@MainActor
+final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
+  func testNativeWindowCoordinatorDispatchesSelectForRegisteredWindow() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let window = Self.window()
+    var requests: [ActionRequest] = []
+
+    coordinator.register(window, tabID: "tab-1")
+    let result = coordinator.dispatchSelectionIfNeeded(
+      for: window,
+      currentSelectedTabID: "tab-2"
+    ) { request in
+      requests.append(request)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")))
+    XCTAssertEqual(
+      requests,
+      [
+        ActionRequest(
+          id: "workspace_tab.select",
+          payload: ["workspace_tab_id": .string("tab-1")]
+        )
+      ]
+    )
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_selection_observed"),
+        .warning("native_tab_selection_dispatched"),
+      ])
+  }
+
+  func testNativeWindowCoordinatorSkipsSelectionWhenWindowIsAlreadyCurrent() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let window = Self.window()
+
+    coordinator.register(window, tabID: "tab-1")
+    let result = coordinator.dispatchSelectionIfNeeded(
+      for: window,
+      currentSelectedTabID: "tab-1"
+    ) { _ in
+      XCTFail("Already-current native tab should not dispatch selection")
+      return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
+    }
+
+    XCTAssertNil(result)
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_selection_observed"),
+        .warning("native_tab_selection_already_current"),
+      ])
+  }
+
+  func testNativeWindowCoordinatorRecordsMissingMapping() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+
+    let result = coordinator.dispatchSelectionIfNeeded(
+      for: Self.window(),
+      currentSelectedTabID: "tab-1"
+    ) { _ in
+      XCTFail("Unmapped native tab should not dispatch selection")
+      return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
+    }
+
+    XCTAssertNil(result)
+    XCTAssertEqual(recorder.events, [.warning("native_tab_selection_missing_mapping")])
+  }
+
+  func testNativeWindowCoordinatorRecordsMissingWindowForProgrammaticSelection() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+
+    coordinator.selectNativeWindow(for: "tab-1")
+
+    XCTAssertEqual(recorder.events, [.warning("native_tab_selection_missing_window")])
+  }
+
+  func testNativeWindowCoordinatorUnregistersWindowAndRemovesSelectionObservers() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let window = Self.window()
+    var observedSelections = 0
+
+    coordinator.register(window, tabID: "tab-1")
+    coordinator.onWindowSelectionObserved = { _ in observedSelections += 1 }
+    coordinator.unregister(window)
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+    let result = coordinator.dispatchSelectionIfNeeded(
+      for: window,
+      currentSelectedTabID: "tab-2"
+    ) { _ in
+      XCTFail("Unregistered native tab should not dispatch selection")
+      return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
+    }
+
+    XCTAssertNil(result)
+    XCTAssertEqual(observedSelections, 0)
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_window_unregistered"),
+        .warning("native_tab_selection_missing_mapping"),
+      ])
+  }
+
+  func testNativeWindowCoordinatorUnregistersWindowWhenItCloses() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let window = Self.window()
+
+    coordinator.register(window, tabID: "tab-1")
+    NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+
+    XCTAssertNil(coordinator.tabID(for: window))
+    XCTAssertNil(coordinator.window(for: "tab-1"))
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_window_unregistered"),
+      ])
+  }
+
+  func testCreateActionCreatesChildWindowAfterSuccessfulDispatch() {
+    let parentWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    var createdChildWindow: NSWindow?
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { parentWindow },
+      createChildWindow: { _ in
+        let child = NSWindow(
+          contentRect: NSRect(x: 20, y: 20, width: 720, height: 540),
+          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+          backing: .buffered,
+          defer: false
+        )
+        createdChildWindow = child
+        return child
+      }
+    )
+
+    bridge.createWindowIfNeeded(
+      ActionRequest(id: "workspace_tab.create"),
+      after: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+    )
+
+    XCTAssertNotNil(createdChildWindow)
+  }
+
+  func testNativeTabCreateDispatchesWorkspaceTabCreateAction() {
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { nil },
+      createChildWindow: { _ in nil }
+    )
+    var capturedRequest: ActionRequest?
+
+    let result = bridge.dispatchNativeTabCreate {
+      capturedRequest = $0
+      return .succeeded(ActionDispatchReceipt(actionID: $0.id))
+    }
+
+    XCTAssertEqual(capturedRequest, ActionRequest(id: "workspace_tab.create"))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+  }
+
+  func testOtherWorkspaceTabActionsDoNotCreateWindow() {
+    let parentWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { parentWindow },
+      createChildWindow: { _ in
+        XCTFail("Expected create action path to create child window only")
+        return nil
+      }
+    )
+
+    bridge.createWindowIfNeeded(
+      ActionRequest(id: "workspace_tab.close"),
+      after: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+  }
+
+  func testFailedCreateActionDoesNotCreateWindow() {
+    let parentWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { parentWindow },
+      createChildWindow: { _ in
+        XCTFail("Failed create action should not create a child window")
+        return nil
+      }
+    )
+
+    bridge.createWindowIfNeeded(
+      ActionRequest(id: "workspace_tab.create"),
+      after: .unavailable(ActionUnavailable(reason: "no", diagnosticCode: "nope"))
+    )
+  }
+
+  func testCreateActionWithoutActiveParentWindowSkipsNativeCreation() {
+    var missingActiveWindowCount = 0
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { nil },
+      createChildWindow: { _ in
+        XCTFail("Missing parent window should prevent window creation")
+        return nil
+      },
+      onMissingActiveWindow: { missingActiveWindowCount += 1 }
+    )
+
+    bridge.createWindowIfNeeded(
+      ActionRequest(id: "workspace_tab.create"),
+      after: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+    )
+
+    XCTAssertEqual(missingActiveWindowCount, 1)
+  }
+
+  private static func window() -> NSWindow {
+    NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+  }
+}

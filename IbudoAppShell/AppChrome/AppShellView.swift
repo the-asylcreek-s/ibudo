@@ -5,34 +5,20 @@ import SwiftUI
 struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
   private let composerState = ComposerEmptyState.noTerminalTarget
-  private let workspaceTabModel: WorkspaceTabStripModel
-  private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let currentActionContext: () -> ActionContextSnapshot
   @State private var inspectorPresented = true
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
-    self.workspaceTabModel = .placeholder
-    self.dispatchWorkspaceTabAction = { _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Workspace tab action dispatch is not available.",
-          diagnosticCode: "workspace_tab_dispatch_unavailable"
-        ))
-    }
     self.currentActionContext = { ActionContextSnapshot() }
     self.commandPaletteController = commandPaletteController
   }
 
   init(
-    workspaceTabModel: WorkspaceTabStripModel,
-    dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult,
     currentActionContext: @escaping () -> ActionContextSnapshot,
     commandPaletteController: CommandPaletteController? = nil
   ) {
-    self.workspaceTabModel = workspaceTabModel
-    self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.currentActionContext = currentActionContext
     self.commandPaletteController = commandPaletteController
   }
@@ -50,9 +36,7 @@ struct AppShellView: View {
   private var shell: some View {
     VStack(spacing: 0) {
       CenterShellView(
-        composerState: composerState,
-        workspaceTabModel: workspaceTabModel,
-        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+        composerState: composerState
       )
 
       StatusBarView(modes: sidebarModes, activeMode: activeSidebarMode)
@@ -60,7 +44,6 @@ struct AppShellView: View {
     }
     .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .ignoresSafeArea(.container, edges: .top)
     .inspector(isPresented: $inspectorPresented) {
       RightSidebarView(modes: sidebarModes, activeMode: activeSidebarMode)
         .inspectorColumnWidth(
@@ -89,21 +72,11 @@ struct AppShellView: View {
 
 struct CenterShellView: View {
   let composerState: ComposerEmptyState
-  let workspaceTabModel: WorkspaceTabStripModel
-  let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      VStack(spacing: 0) {
-        WorkspaceTabStripView(
-          model: workspaceTabModel,
-          dispatchAction: dispatchWorkspaceTabAction
-        )
-        .frame(height: AppChromeStyle.tabStripHeight)
-
-        PaneCanvasView()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-      }
+      PaneCanvasView()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
       ComposerDrawerView(state: composerState)
         .frame(height: AppChromeStyle.composerHeight)

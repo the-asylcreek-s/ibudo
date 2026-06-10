@@ -7,7 +7,6 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(
       ShellRegionDescriptor.defaultRegions.map(\.id),
       [
-        .workspaceTabStrip,
         .paneCanvas,
         .rightSidebar,
         .composerDrawer,
@@ -17,7 +16,6 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(
       ShellRegionDescriptor.defaultRegions.map(\.label),
       [
-        "Tabs",
         "Pane Canvas",
         "Right Sidebar",
         "Composer",

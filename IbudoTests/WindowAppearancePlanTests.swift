@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -13,6 +14,7 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertTrue(plan.prefersLiquidGlass)
     XCTAssertFalse(plan.usesPrivateCompositorBlur)
     XCTAssertEqual(plan.backgroundColor, NSColor.clear)
+    XCTAssertEqual(plan.titlebarTabChrome, .native)
   }
 
   func testPlanKeepsFutureBlurIsolated() {
@@ -25,5 +27,337 @@ final class WindowAppearancePlanTests: XCTestCase {
     )
 
     XCTAssertTrue(plan.usesPrivateCompositorBlur)
+    XCTAssertEqual(plan.titlebarTabChrome, .native)
+  }
+
+  func testClearTitlebarBackgroundResolvesToSharedAppSurface() {
+    let resolvedBackground = WindowAppearanceController.resolvedTitlebarBackground(for: .clear)
+
+    XCTAssertEqual(resolvedBackground, IbudoTheme.nsBackgroundSurface)
+    XCTAssertEqual(
+      resolvedBackground.alphaComponent, IbudoTheme.backgroundOpacity, accuracy: 0.0001)
+  }
+
+  func testOpaqueTitlebarBackgroundIsNotUsedForClearAppSurface() {
+    let resolvedBackground = WindowAppearanceController.resolvedTitlebarBackground(for: .clear)
+
+    XCTAssertNotEqual(resolvedBackground.alphaComponent, IbudoTheme.nsBackground.alphaComponent)
+  }
+
+  func testDefaultPlanPreservesExistingWindowTitleForNativeTabLabel() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.title = "API"
+
+    let resolvedTitle = WindowAppearanceController.resolvedWindowTitle(
+      for: .default,
+      in: window
+    )
+
+    XCTAssertEqual(resolvedTitle, "API")
+  }
+
+  func testDefaultPlanFallsBackToAppTitleWhenWindowTitleIsEmpty() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    let resolvedTitle = WindowAppearanceController.resolvedWindowTitle(
+      for: .default,
+      in: window
+    )
+
+    XCTAssertEqual(resolvedTitle, "Ibudo")
+  }
+
+  func testPlanCanDisableNativeTitlebarTabChrome() {
+    let plan = WindowAppearancePlan(
+      title: "Ibudo",
+      isOpaque: false,
+      backgroundColor: .clear,
+      prefersLiquidGlass: true,
+      usesPrivateCompositorBlur: false,
+      titlebarTabChrome: .current
+    )
+
+    XCTAssertEqual(plan.titlebarTabChrome, .current)
+  }
+
+  func testNativeTitlebarTabChromeUsesCenteredTitleItem() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let titleItemIdentifier = NSToolbarItem.Identifier("com.ibudo.native.titlebar.title")
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+
+    XCTAssertEqual(window.title, "Ibudo")
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertTrue(window.tabbingMode == .preferred || window.tabbingMode == .automatic)
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(
+      window.toolbar?.identifier, NSToolbar.Identifier("com.ibudo.native.titlebar.toolbar"))
+    XCTAssertEqual(window.toolbarStyle, .unifiedCompact)
+    guard let toolbar = window.toolbar else {
+      return XCTFail("toolbar should exist")
+    }
+    let delegate = toolbar.delegate
+    let allowed = delegate?.toolbarAllowedItemIdentifiers?(toolbar) ?? []
+    let defaultItems = delegate?.toolbarDefaultItemIdentifiers?(toolbar) ?? []
+
+    XCTAssertEqual(
+      allowed,
+      [.flexibleSpace, titleItemIdentifier, .flexibleSpace]
+    )
+    XCTAssertEqual(
+      defaultItems,
+      [.flexibleSpace, titleItemIdentifier, .flexibleSpace]
+    )
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testNativeTitlebarDecorationsMatchMainWindowBackground() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let themeFrame = try XCTUnwrap(window.contentView?.superview)
+    let titlebarContainer = FakeNSTitlebarContainerView(
+      frame: NSRect(x: 0, y: 0, width: 800, height: 40))
+    let titlebarBackground = FakeNSTitlebarBackgroundView(frame: titlebarContainer.bounds)
+    let titlebarView = FakeNSTitlebarView(frame: titlebarContainer.bounds)
+    titlebarContainer.addSubview(titlebarBackground)
+    titlebarContainer.addSubview(titlebarView)
+    themeFrame.addSubview(titlebarContainer)
+
+    XCTAssertTrue(
+      WindowAppearanceController.applyNativeTitlebarDecorations(
+        to: window,
+        backgroundColor: IbudoTheme.nsBackgroundSurface
+      )
+    )
+
+    let titlebarBackingColor = try XCTUnwrap(
+      NSColor(cgColor: try XCTUnwrap(titlebarContainer.layer?.backgroundColor))?
+        .usingColorSpace(.sRGB)
+    )
+    let expectedBackgroundColor = try XCTUnwrap(IbudoTheme.nsBackground.usingColorSpace(.sRGB))
+
+    XCTAssertNil(titlebarContainer.subviews.first { $0 is NSGlassEffectView })
+    XCTAssertEqual(
+      titlebarBackingColor.redComponent, expectedBackgroundColor.redComponent, accuracy: 0.0001)
+    XCTAssertEqual(
+      titlebarBackingColor.greenComponent, expectedBackgroundColor.greenComponent, accuracy: 0.0001)
+    XCTAssertEqual(
+      titlebarBackingColor.blueComponent, expectedBackgroundColor.blueComponent, accuracy: 0.0001)
+    XCTAssertEqual(
+      titlebarBackingColor.alphaComponent, IbudoTheme.backgroundOpacity, accuracy: 0.0001)
+    XCTAssertEqual(titlebarView.layer?.backgroundColor, NSColor.clear.cgColor)
+    XCTAssertTrue(titlebarBackground.isHidden)
+  }
+
+  func testNativeTabTitleLabelsUseIbudoUIFont() {
+    let tabBar = FakeNSTabBar(frame: NSRect(x: 0, y: 0, width: 400, height: 32))
+    let label = NSTextField(labelWithString: "Ibudo")
+    label.font = .systemFont(ofSize: 13)
+    tabBar.addSubview(label)
+
+    NativeTitlebarTabChromeCoordinator.applyTabTitleFont(in: tabBar)
+
+    XCTAssertEqual(label.font?.fontName, IbudoTheme.uiFont(size: 13, weight: .medium).fontName)
+    XCTAssertEqual(label.font?.pointSize, 13)
+  }
+
+  func testNativeTitlebarTabChromeApplyIsIdempotent() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+    let toolbar = try XCTUnwrap(window.toolbar)
+    let firstDelegate = toolbar.delegate
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+
+    XCTAssertTrue(toolbar.delegate === firstDelegate)
+    XCTAssertEqual(window.toolbar, toolbar)
+    XCTAssertEqual(
+      window.toolbar?.identifier, NSToolbar.Identifier("com.ibudo.native.titlebar.toolbar"))
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testNativeTitlebarTitleItemCollapsesWhenTabBarExists() {
+    let model = TitlebarTitleItemModel(title: "Ibudo", hasTabBar: false)
+    let host = NSHostingView(rootView: TitlebarTitleItem(model: model))
+
+    XCTAssertGreaterThan(host.fittingSize.width, 2)
+
+    model.hasTabBar = true
+    host.layoutSubtreeIfNeeded()
+
+    XCTAssertLessThanOrEqual(host.fittingSize.width, 2)
+  }
+
+  func testNativeChromeDetachesToolbarDelegateWhenWindowCloses() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+    let toolbar = try XCTUnwrap(window.toolbar)
+
+    XCTAssertNotNil(toolbar.delegate)
+
+    window.close()
+
+    XCTAssertNil(toolbar.delegate)
+  }
+
+  func testNativeChromeDetachesToolbarDelegateWhenTabbedWindowCloses() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let parentWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let childWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    parentWindow.isReleasedWhenClosed = false
+    childWindow.isReleasedWhenClosed = false
+
+    controller.apply(nativeTitlebarPlan(), to: parentWindow)
+    controller.apply(nativeTitlebarPlan(), to: childWindow)
+    parentWindow.addTabbedWindow(childWindow, ordered: .above)
+
+    let childToolbar = try XCTUnwrap(childWindow.toolbar)
+    XCTAssertNotNil(childToolbar.delegate)
+
+    childWindow.close()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+
+    XCTAssertNil(childToolbar.delegate)
+
+    parentWindow.close()
+  }
+
+  func testCurrentChromeClearsNativeTitlebarCoordinatorState() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let plan = WindowAppearancePlan(
+      title: "Ibudo",
+      isOpaque: false,
+      backgroundColor: .clear,
+      prefersLiquidGlass: true,
+      usesPrivateCompositorBlur: false,
+      titlebarTabChrome: .current
+    )
+    let nativeToolbarIdentifier = NSToolbar.Identifier("com.ibudo.native.titlebar.toolbar")
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+    controller.apply(plan, to: window)
+
+    XCTAssertNil(window.toolbar?.identifier)
+    XCTAssertNotEqual(window.toolbar?.identifier, nativeToolbarIdentifier)
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(recorder.events, [.warning("window_appearance_tab_chrome_fallback")])
+  }
+
+  func testNativeTabPlusActionRequestsAppTabCreation() {
+    var createRequestCount = 0
+    let controller = WindowAppearanceController(
+      recorder: InMemoryLifecycleRecorder(),
+      onNativeTabCreateRequested: {
+        createRequestCount += 1
+      }
+    )
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+    XCTAssertTrue(window.tryToPerform(#selector(NSResponder.newWindowForTab(_:)), with: nil))
+
+    XCTAssertEqual(createRequestCount, 1)
+  }
+
+  func testNativeChromeUnavailableFallsBackToCurrentChrome() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(nativeTitlebarPlan(), to: window)
+
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("window_appearance_tab_chrome_unavailable"),
+        .warning("window_appearance_tab_chrome_fallback"),
+      ])
   }
 }
+
+@MainActor
+private func nativeTitlebarPlan() -> WindowAppearancePlan {
+  WindowAppearancePlan(
+    title: "Ibudo",
+    isOpaque: false,
+    backgroundColor: .clear,
+    prefersLiquidGlass: true,
+    usesPrivateCompositorBlur: false,
+    titlebarTabChrome: .native
+  )
+}
+
+private final class FakeNSTitlebarContainerView: NSView {}
+
+private final class FakeNSTitlebarBackgroundView: NSView {}
+
+private final class FakeNSTitlebarView: NSView {}
+
+private final class FakeNSTabBar: NSView {}

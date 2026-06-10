@@ -1,5 +1,10 @@
 import AppKit
 
+public enum WindowTitlebarTabChrome: Equatable, Sendable {
+  case native
+  case current
+}
+
 @MainActor
 public struct WindowAppearancePlan: Equatable {
   public let title: String
@@ -7,13 +12,15 @@ public struct WindowAppearancePlan: Equatable {
   public let backgroundColor: NSColor
   public let prefersLiquidGlass: Bool
   public let usesPrivateCompositorBlur: Bool
+  public let titlebarTabChrome: WindowTitlebarTabChrome
 
   public static let `default` = WindowAppearancePlan(
     title: "Ibudo",
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    usesPrivateCompositorBlur: false
+    usesPrivateCompositorBlur: false,
+    titlebarTabChrome: .native
   )
 
   public init(
@@ -21,25 +28,42 @@ public struct WindowAppearancePlan: Equatable {
     isOpaque: Bool,
     backgroundColor: NSColor,
     prefersLiquidGlass: Bool,
-    usesPrivateCompositorBlur: Bool
+    usesPrivateCompositorBlur: Bool,
+    titlebarTabChrome: WindowTitlebarTabChrome = .native
   ) {
     self.title = title
     self.isOpaque = isOpaque
     self.backgroundColor = backgroundColor
     self.prefersLiquidGlass = prefersLiquidGlass
     self.usesPrivateCompositorBlur = usesPrivateCompositorBlur
+    self.titlebarTabChrome = titlebarTabChrome
   }
 }
 
+@MainActor
 public final class WindowAppearanceController {
   private let recorder: AppLifecycleRecording
+  private let onNativeTabCreateRequested: (@MainActor () -> Void)?
+  private static var nativeTitlebarCoordinators:
+    [ObjectIdentifier: NativeTitlebarTabChromeCoordinator] = [:]
+  private static var nativeTabCreateResponders: [ObjectIdentifier: NativeTabCreateResponder] = [:]
+  static let nativeTabBarResyncDelays: [DispatchTimeInterval] = [
+    .milliseconds(0),
+    .milliseconds(16),
+    .milliseconds(64),
+    .milliseconds(150),
+  ]
 
   public convenience init() {
     self.init(recorder: AppLifecycleLogger.shared)
   }
 
-  init(recorder: AppLifecycleRecording) {
+  public init(
+    recorder: AppLifecycleRecording,
+    onNativeTabCreateRequested: (@MainActor () -> Void)? = nil
+  ) {
     self.recorder = recorder
+    self.onNativeTabCreateRequested = onNativeTabCreateRequested
   }
 
   @MainActor
@@ -48,13 +72,50 @@ public final class WindowAppearanceController {
       recorder.record(.warning("window_appearance_missing_window"))
       return
     }
+    let title = Self.resolvedWindowTitle(for: plan, in: window)
 
-    window.title = plan.title
+    window.title = title
     window.isOpaque = plan.isOpaque
     window.backgroundColor = plan.backgroundColor
     window.contentView?.wantsLayer = true
     window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 
+    switch plan.titlebarTabChrome {
+    case .native:
+      guard window.styleMask.contains(.titled) else {
+        recorder.record(.warning("window_appearance_tab_chrome_unavailable"))
+        recorder.record(.warning("window_appearance_tab_chrome_fallback"))
+        Self.applyCurrentChrome(plan, to: window)
+        return
+      }
+
+      let coordinator = Self.coordinator(
+        for: window,
+        recorder: recorder,
+        onNativeTabCreateRequested: onNativeTabCreateRequested
+      )
+      Self.installNativeTabCreateResponder(
+        for: window,
+        onNativeTabCreateRequested: onNativeTabCreateRequested
+      )
+      coordinator.apply(
+        title: title,
+        backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor)
+      )
+    case .current:
+      recorder.record(.warning("window_appearance_tab_chrome_fallback"))
+      Self.applyCurrentChrome(plan, to: window)
+    }
+  }
+
+  @MainActor
+  private static func applyCurrentChrome(_ plan: WindowAppearancePlan, to window: NSWindow) {
+    WindowAppearanceController.removeNativeTitlebarCoordinator(for: window)
+    WindowAppearanceController.removeNativeTabCreateResponder(for: window)
+    if window.toolbar?.identifier == nativeTitlebarToolbarIdentifier {
+      window.toolbar = nil
+    }
+    window.toolbarStyle = .automatic
     if plan.prefersLiquidGlass {
       window.titlebarAppearsTransparent = true
       window.titleVisibility = .hidden
@@ -65,7 +126,187 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
-  private static func hideTitlebarDecoration(in window: NSWindow) {
+  private static func coordinator(
+    for window: NSWindow,
+    recorder: AppLifecycleRecording,
+    onNativeTabCreateRequested: (@MainActor () -> Void)?
+  ) -> NativeTitlebarTabChromeCoordinator {
+    let key = ObjectIdentifier(window)
+
+    if let existing = nativeTitlebarCoordinators[key] {
+      existing.onNativeTabCreateRequested = onNativeTabCreateRequested
+      return existing
+    }
+
+    let coordinator = NativeTitlebarTabChromeCoordinator(
+      window: window,
+      recorder: recorder,
+      onNativeTabCreateRequested: onNativeTabCreateRequested
+    )
+    nativeTitlebarCoordinators[key] = coordinator
+    return coordinator
+  }
+
+  @MainActor
+  private static func installNativeTabCreateResponder(
+    for window: NSWindow,
+    onNativeTabCreateRequested: (@MainActor () -> Void)?
+  ) {
+    let key = ObjectIdentifier(window)
+
+    guard let onNativeTabCreateRequested else {
+      removeNativeTabCreateResponder(for: window)
+      return
+    }
+
+    if let existing = nativeTabCreateResponders[key] {
+      existing.onCreate = onNativeTabCreateRequested
+      return
+    }
+
+    nativeTabCreateResponders[key] = NativeTabCreateResponder(
+      window: window,
+      onCreate: onNativeTabCreateRequested
+    )
+  }
+
+  @MainActor
+  private static func removeNativeTabCreateResponder(for window: NSWindow) {
+    removeNativeTabCreateResponder(forWindowID: ObjectIdentifier(window))
+  }
+
+  @MainActor
+  static func removeNativeTabCreateResponder(forWindowID windowIdentifier: ObjectIdentifier) {
+    nativeTabCreateResponders.removeValue(forKey: windowIdentifier)?.invalidate()
+  }
+
+  @MainActor
+  static func removeNativeTitlebarCoordinator(for window: NSWindow) {
+    removeNativeTitlebarCoordinator(
+      forWindowID: ObjectIdentifier(window),
+      skipCoordinatorInvalidation: false
+    )
+  }
+
+  @MainActor
+  static func removeNativeTitlebarCoordinator(
+    forWindowID windowIdentifier: ObjectIdentifier,
+    skipCoordinatorInvalidation: Bool = false
+  ) {
+    guard let coordinator = nativeTitlebarCoordinators.removeValue(forKey: windowIdentifier)
+    else { return }
+    if !skipCoordinatorInvalidation {
+      coordinator.invalidate()
+    }
+    removeNativeTabCreateResponder(forWindowID: windowIdentifier)
+  }
+
+  @MainActor
+  static func resolvedTitlebarBackground(for color: NSColor) -> NSColor {
+    if color == .clear { return IbudoTheme.nsBackgroundSurface }
+    return color
+  }
+
+  @MainActor
+  static func resolvedWindowTitle(for plan: WindowAppearancePlan, in window: NSWindow) -> String {
+    if plan.title == WindowAppearancePlan.default.title,
+      !window.title.isEmpty,
+      window.title != WindowAppearancePlan.default.title
+    {
+      return window.title
+    }
+    return plan.title
+  }
+}
+
+@MainActor
+private final class NativeTabCreateResponder: NSResponder {
+  private weak var window: NSWindow?
+  var onCreate: (@MainActor () -> Void)?
+
+  init(window: NSWindow, onCreate: @escaping @MainActor () -> Void) {
+    self.window = window
+    self.onCreate = onCreate
+    super.init()
+    nextResponder = window.nextResponder
+    window.nextResponder = self
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  func invalidate() {
+    guard let window else { return }
+    if window.nextResponder === self {
+      window.nextResponder = nextResponder
+    }
+    nextResponder = nil
+  }
+
+  @IBAction override func newWindowForTab(_ sender: Any?) {
+    onCreate?()
+  }
+}
+
+extension WindowAppearanceController {
+  private static let titlebarGlassIdentifier = NSUserInterfaceItemIdentifier(
+    "com.ibudo.titlebar.glass"
+  )
+
+  @MainActor
+  static func applyNativeTitlebarDecorations(to window: NSWindow, backgroundColor: NSColor) -> Bool
+  {
+    guard window.styleMask.contains(.titled) else { return false }
+    guard let themeFrame = window.contentView?.superview else { return false }
+    var appliedDecorations = false
+
+    for view in themeFrame.subviews {
+      let name = NSStringFromClass(type(of: view))
+      guard name.contains("NSTitlebarContainerView") else { continue }
+      appliedDecorations = true
+
+      view.wantsLayer = true
+      view.layer?.backgroundColor = backgroundColor.cgColor
+      view.layer?.isOpaque = false
+      removeTitlebarGlass(from: view)
+
+      for child in view.subviews {
+        let childName = NSStringFromClass(type(of: child))
+
+        if childName.contains("NSTitlebarBackgroundView")
+          || childName.contains("NSTitlebarDecorationView")
+        {
+          child.isHidden = true
+          continue
+        }
+
+        if childName.contains("NSTitlebarView") {
+          child.wantsLayer = true
+          child.layer?.backgroundColor = NSColor.clear.cgColor
+          child.layer?.isOpaque = false
+          continue
+        }
+
+        if childName.contains("NSVisualEffectView") {
+          child.isHidden = true
+        }
+      }
+    }
+
+    return appliedDecorations
+  }
+
+  @MainActor
+  private static func removeTitlebarGlass(from titlebarContainer: NSView) {
+    for subview in titlebarContainer.subviews where subview.identifier == titlebarGlassIdentifier {
+      subview.removeFromSuperview()
+    }
+  }
+
+  @MainActor
+  static func hideTitlebarDecoration(in window: NSWindow) {
     guard let themeFrame = window.contentView?.superview else { return }
 
     for view in themeFrame.subviews {
@@ -93,11 +334,9 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
-  private static func neutralizeTitlebarSafeArea(in window: NSWindow) {
-    if #available(macOS 26.0, *) {
-      guard let contentView = window.contentView else { return }
-      contentView.additionalSafeAreaInsets.top = 0
-      contentView.additionalSafeAreaInsets.top = -contentView.safeAreaInsets.top
-    }
+  static func neutralizeTitlebarSafeArea(in window: NSWindow) {
+    guard let contentView = window.contentView else { return }
+    contentView.additionalSafeAreaInsets.top = 0
+    contentView.additionalSafeAreaInsets.top = -contentView.safeAreaInsets.top
   }
 }

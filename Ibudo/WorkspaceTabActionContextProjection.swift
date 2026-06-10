@@ -7,6 +7,18 @@ import Observation
 
 @MainActor
 extension WorkspaceTabStore {
+  func workspaceTabContext(for id: WorkspaceTabID) -> WorkspaceTabContext? {
+    guard let tab = tabs.first(where: { $0.id == id }) else {
+      return nil
+    }
+
+    return WorkspaceTabContext(
+      id: tab.id,
+      index: tab.displayIndex,
+      title: tab.effectiveTitle
+    )
+  }
+
   func selectedWorkspaceTabContext() -> WorkspaceTabContext? {
     guard let selectedTab else {
       return nil
@@ -24,6 +36,18 @@ extension WorkspaceTabStore {
       focusedWindowID: focusedWindowID,
       workspaceTab: selectedWorkspaceTabContext(),
       activePanelMode: selectedTab?.sidebarState.activeMode
+    )
+  }
+
+  func actionContext(
+    tabID: WorkspaceTabID,
+    focusedWindowID: String? = nil
+  ) -> ActionContextSnapshot {
+    let tab = tabs.first { $0.id == tabID }
+    return ActionContextSnapshot(
+      focusedWindowID: focusedWindowID,
+      workspaceTab: workspaceTabContext(for: tabID),
+      activePanelMode: tab?.sidebarState.activeMode
     )
   }
 
@@ -71,6 +95,13 @@ public final class WorkspaceTabActionContextProjection {
 
   public func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
+  }
+
+  public func actionContext(
+    tabID: WorkspaceTabID,
+    focusedWindowID: String? = nil
+  ) -> ActionContextSnapshot {
+    workspaceTabStore.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
   }
 
   public func refresh() {

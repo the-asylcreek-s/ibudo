@@ -10,6 +10,10 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapTests: XCTestCase {
+  func testCommandPaletteMenuPlacementBelongsToViewMenu() {
+    XCTAssertEqual(IbudoCommandMenuDescriptor.commandPaletteMenu, .view)
+  }
+
   func testRuntimeRetainsRuntimeTraceRecorder() throws {
     let database = try Self.migratedDatabase()
     let traceRecorder = RuntimeTraceRecorder(lineSink: { _ in })
