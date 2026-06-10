@@ -32,7 +32,7 @@ State storage:
 | Right sidebar state | SQLite | Restore active panel, widths, and collapsed state |
 | Composer draft | Memory/session state | Survives tab switching; crash recovery only across app restart |
 | Comment chips | Composer draft only | Cleared on send/discard/normal app quit |
-| Focus state | SQLite and runtime | Restore active workspace/tab/pane best-effort |
+| Focus state | SQLite and runtime | Restore active workspace (predefined today), tab, and pane best-effort |
 | Git status/cache | Runtime only | Refresh after restore |
 | File tree expanded state | SQLite | Restore where useful |
 | Activity log | SQLite | Persist |

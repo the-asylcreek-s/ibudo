@@ -34,7 +34,7 @@ UI surfaces and embedded renderers never write SQLite, TOML, JSONC, Keychain, or
 
 | Category | Examples | Recovery rule |
 | --- | --- | --- |
-| User-authored data | Snippets, custom workspace titles, custom pane titles | Preserve carefully; never silently drop. |
+| User-authored data | Snippets, future custom workspace titles, custom pane titles | Preserve carefully; never silently drop. |
 | Preferences | TOML config, JSONC keymaps | Preserve carefully; invalid files stay untouched. |
 | Secrets | Tokens, credentials, relay/session auth material | Keychain only; never export by default. |
 | User history | Activity events, notifications, recent locations, command usage | Preserve when readable; retention may prune bounded history. |
@@ -127,7 +127,7 @@ Crash recovery for unsent drafts is allowed as a later explicit design, but norm
 
 | Action | Allowed effect |
 | --- | --- |
-| Reset session restore | Clear only resettable `session_*` state and restore to a default usable workspace. |
+| Reset session restore | Clear only resettable `session_*` state and restore to the predefined usable workspace. |
 | Clear caches | Clear rebuildable Git/GitHub/file/search caches. |
 | Rebuild indexes | Recompute derived file/search indexes from source data. |
 | Clear activity log | Clear activity history only after explicit confirmation. |

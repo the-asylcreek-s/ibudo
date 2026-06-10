@@ -25,7 +25,7 @@ Status values:
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `app-shell.01` | Buildable macOS App Skeleton | App Shell | Complete | `docs/specs/2026-06-02-ibudo-app-shell-01-design.md`; `docs/plans/2026-06-02-ibudo-app-shell-01.md`; build/test/runtime evidence from implementation notes |
-| `app-shell.02` | Main Window And App Chrome | App Shell | Complete | `docs/specs/2026-06-02-ibudo-app-shell-02-design.md`; `docs/plans/2026-06-02-ibudo-app-shell-02.md`; `docs/specs/2026-06-02-ibudo-app-shell-02-completion.md` |
+| `app-shell.02` | Main Window And App Chrome | App Shell | Complete | `docs/specs/2026-06-02-ibudo-app-shell-02-design.md`; `docs/plans/2026-06-02-ibudo-app-shell-02.md`; `docs/specs/2026-06-02-ibudo-app-shell-02-completion.md`; `docs/specs/2026-06-09-single-fixed-workspace-surface-design.md`; `docs/plans/2026-06-09-single-fixed-workspace-surface.md`; `docs/specs/2026-06-09-native-titlebar-tab-chrome-design.md`; `docs/plans/2026-06-09-native-titlebar-tab-chrome.md`; `docs/specs/2026-06-09-native-titlebar-tab-chrome-completion.md` |
 | `app-shell.03` | App Module Boundaries | App Shell | Complete | `docs/specs/2026-06-02-ibudo-app-shell-03-design.md`; `docs/plans/2026-06-02-ibudo-app-shell-03.md`; `docs/specs/2026-06-02-ibudo-app-shell-03-completion.md` |
 
 ## Layer 2: Identity, Actions, Storage, Diagnostics

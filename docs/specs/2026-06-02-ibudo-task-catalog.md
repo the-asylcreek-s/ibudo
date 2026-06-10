@@ -62,7 +62,7 @@ Size: L
 Technical risk: medium
 UX risk: high
 
-Purpose: Define workspaces, workspace tabs, split layouts, pane contents, focused pane, last focused terminal-like pane, and panel retargeting rules.
+Purpose: Define the workspace-aware hierarchy, workspace tabs, split layouts, pane contents, focused pane, last focused terminal-like pane, and panel retargeting rules. Current UI exposes one predefined workspace while keeping room for future workspace management controls.
 
 Explicit prerequisites: Product boundary contract.
 
@@ -169,7 +169,7 @@ Size: M
 Technical risk: medium
 UX risk: high
 
-Purpose: Establish the main window, base navigation regions, and app-owned chrome for workspaces, tabs, pane area, sidebars, and composer area.
+Purpose: Establish the main window, base navigation regions, native titlebar tab chrome, pane area, sidebars, composer area, and single predefined workspace surface.
 
 Explicit prerequisites: Buildable macOS app skeleton.
 
@@ -181,11 +181,13 @@ Exit criteria / evidence:
 Main window opens consistently.
 Window frame and app lifecycle events are observable.
 Base regions can be shown without content overlap at desktop sizes.
+The current product shows one predefined workspace without a visible workspace sidebar or breadcrumb header.
+Native macOS titlebar tabs are the primary visible tab chrome.
 ```
 
 Unblocks: panes-layout.01, command-system.02, settings-keymaps.02
 
-Reference notes: Muxy and cmux both make panes central to the visible app shell.
+Reference notes: Muxy and cmux both make panes central to the visible app shell. Ghostty's native titlebar tabs inform the current tab chrome, while durable tab identity remains in the workspace-tab runtime.
 
 ### app-shell.03: App Module Boundaries
 
@@ -1624,7 +1626,7 @@ Exit criteria / evidence:
 
 ```text
 ibudo --help and --version work without app connection.
-CLI can list current workspace/pane tree.
+CLI can list the current workspace tab and pane tree, with workspace-level addressing available when workspace controls are introduced.
 CLI can focus panes and run safe actions.
 JSON output is stable for scripting commands.
 Errors use stable codes.

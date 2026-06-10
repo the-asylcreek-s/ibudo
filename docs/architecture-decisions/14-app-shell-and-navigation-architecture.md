@@ -4,7 +4,8 @@ Decision:
 
 - Ibudo uses one main native macOS window.
 - The left sidebar is deferred because the product currently uses one predefined workspace.
-- The main content area is for the workspace tab strip, Bonsplit-managed pane canvas, composer, and status bar.
+- Native macOS titlebar tabs are the primary visible tab chrome.
+- The main content area is for the Bonsplit-managed pane canvas, composer, and status bar.
 - The right sidebar is the home for contextual panels (inspector).
 - The bottom drawer is the composer.
 - The bottom status bar contains focused-surface status and right-sidebar toggles.
@@ -15,7 +16,7 @@ Main window layout:
 
 ```text
 ┌──────────────────────────────────────────────────────────────┬──────────────────┐
-│ Tab strip + Bonsplit pane canvas                              │ Right Sidebar    │
+│ Native titlebar tabs above Bonsplit pane canvas                │ Right Sidebar    │
 │                                                              │                  │
 │                                                              │ Files            │
 │ Bonsplit pane grid                                            │ Git              │
@@ -35,7 +36,7 @@ Regions:
 | --- | --- |
 | Left sidebar | Deferred workspace surface: workspace switcher/list/sorting for future releases |
 | Top context header | Deferred workspace header: breadcrumb for current workspace/tab/focus for future releases |
-| Workspace tab strip | Tabs inside the active (single predefined) workspace |
+| Native titlebar tabs | Tabs inside the active predefined workspace; workspace controls remain hidden |
 | Main pane grid | Bonsplit-managed panes and pane content |
 | Right sidebar | Context panels driven by the focused terminal/SSH context |
 | Bottom drawer | Per-workspace-tab composer |

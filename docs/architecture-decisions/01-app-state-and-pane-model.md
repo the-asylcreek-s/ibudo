@@ -3,7 +3,9 @@
 Status: agreed.
 
 - Ibudo has one main window.
-- A workspace is a user-created container for saved layout and app state.
+- A workspace is a container for saved layout and app state.
+- The current product starts with one predefined workspace and hides workspace creation/management controls.
+- The model keeps room for user-created workspaces when those controls are introduced later.
 - Workspaces are not bound to a single cwd.
 - A workspace contains workspace tabs.
 - A workspace tab contains a split/pane layout, one composer draft, sidebar state, and focus state.

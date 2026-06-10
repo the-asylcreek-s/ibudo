@@ -65,7 +65,7 @@ Data categories:
 
 | Category | Data | Recovery rule |
 | --- | --- | --- |
-| User-authored | snippets, custom workspace titles, custom pane titles | Preserve carefully. |
+| User-authored | snippets, future custom workspace titles, custom pane titles | Preserve carefully. |
 | Preferences | TOML config, JSONC keymaps | Preserve carefully. |
 | User history | sent composer messages, activity events, recent locations | Preserve when possible. |
 | Session state | open workspace tabs, pane layout, cwd restore | Resettable if corrupted. |

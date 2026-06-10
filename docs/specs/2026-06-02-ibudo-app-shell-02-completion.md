@@ -17,6 +17,9 @@ Runtime launch:
 Visual observation:
 The user-provided screenshot showed workspace sidebar, context header, tab strip, pane canvas, right sidebar, composer drawer, and status bar rendered without content overlap at the default desktop size.
 
+Current status note:
+Later app-shell work hides workspace creation/management controls behind one predefined workspace and moves visible tab chrome to native macOS titlebar tabs. The sidebar/header observation above is historical evidence for this task, not current UI guidance.
+
 Lifecycle:
 Existing app-shell.01 lifecycle tests continued to pass. Runtime close/quit lifecycle logs were not re-captured for this task.
 ```

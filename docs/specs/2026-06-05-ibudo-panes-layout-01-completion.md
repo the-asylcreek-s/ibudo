@@ -8,7 +8,8 @@ Implemented `panes-layout.01: Workspace Tab Model`.
 
 - Added an in-memory `IbudoPaneRuntime` workspace-tab model via `WorkspaceTabStore`/records.
 - Implemented workspace-tab actions (`create`, `select`, `rename`, `close`) and wired them through the action registry/dispatch path.
-- Updated shell projection/adaptation so tab strip, breadcrumb/header title, and selected-tab/action-context projection read from runtime-projected workspace-tab state.
+- Updated shell projection/adaptation so then-visible tab chrome, breadcrumb/header title, and selected-tab/action-context projection read from runtime-projected workspace-tab state.
+- Current status note: later app-shell work keeps this workspace-tab runtime and projection path, but visible tab chrome now lives in native macOS titlebar tabs and workspace management controls remain hidden behind one predefined workspace.
 - Status bar behavior remains on the app default/static path (no live selected-tab right-sidebar mode projection in this scope).
 - Integrated launch-time action handler wiring so runtime mutations and action context derive from selected tab state.
 - Added workspace-tab diagnostics traces and Activity Event context for action outcomes.

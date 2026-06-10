@@ -65,7 +65,7 @@ Bonsplit integration, nested split geometry, pane operations, terminal/browser/f
 | `IbudoCore` | Stable identifiers and neutral contracts already shared by commands, storage, diagnostics, and shell. |
 | `IbudoCommands` | Stable action descriptors for workspace-tab create, select, rename, and close, plus dispatcher metadata and payload validation. |
 | `IbudoPaneRuntime` | In-memory workspace tab records, tab collection state, title/index allocation, focus/sidebar/composer state values, pure tab operations, and action context derivation. |
-| `IbudoAppShell` | Rendering workspace tab strip, breadcrumb tab segment, selected-tab context projection, and unavailable pane canvas from runtime state. Composer/right-sidebar/status rendering remains on default/static behavior in this task. |
+| `IbudoAppShell` | Rendering selected-tab context projection and unavailable pane canvas from runtime state. Current visible tab chrome is native titlebar tabs; breadcrumb/header chrome is hidden. Composer/right-sidebar/status rendering remains on default/static behavior in this task. |
 | `Ibudo` | Runtime assembly, action handlers that call the workspace tab store, and injection of selected-tab context into the app shell and command route context provider. |
 
 `IbudoPaneRuntime` may depend on `IbudoCore`, Foundation, and `IbudoDiagnostics` only if trace recorder injection is needed. It must not depend on SwiftUI, AppKit, Bonsplit, GRDB, WebKit, libghostty, shell commands, storage implementations, or `IbudoCommands`.
@@ -165,11 +165,13 @@ Per-tab independence evidence:
 
 `AppShellView` should receive a workspace tab store or an observable shell model derived from it.
 
+Current status note: later app-shell work keeps workspace-tab runtime ownership but uses native macOS titlebar tabs for visible tab chrome and hides workspace creation/management controls behind one predefined workspace.
+
 Visible changes:
 
-- left workspace sidebar can remain inert
-- context header uses selected workspace/tab title instead of hard-coded `Workspace > Tab`
-- workspace tab strip renders real tabs
+- workspace sidebar remains hidden while workspace management controls are deferred
+- no app-owned context breadcrumb/header is visible in the primary chrome path
+- native titlebar tabs render real tabs in the primary chrome path
 - create/select/rename/close controls can be plain shell affordances until command bindings arrive
 - pane canvas keeps the truthful `Pane runtime pending` state
 - composer drawer and right sidebar remain on static/default render paths for now

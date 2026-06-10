@@ -8,6 +8,8 @@ This document defines the design for `app-shell.02: Main Window And App Chrome`.
 
 The task replaces the buildable skeleton card with Ibudo's first real native app chrome. It establishes the main window regions for workspaces, tabs, pane area, sidebars, composer, and status without adding real workspace state, pane runtime, storage, restore, command routing, or panel retargeting.
 
+Current status note: later app-shell work keeps the workspace-aware architecture but hides workspace creation/management controls behind one predefined workspace. Native macOS titlebar tabs are now the primary visible tab chrome; the earlier left workspace sidebar and breadcrumb/header are no longer current UI guidance.
+
 ## Decision
 
 Ibudo should implement `app-shell.02` as polished inert product chrome with explicit empty and unavailable states.
@@ -32,15 +34,15 @@ This design cites:
 
 `MainWindowView` should stop rendering the skeleton card and become the native root for real shell composition.
 
-Initial units:
+Initial units from the original implementation pass:
 
 | Unit | Responsibility |
 | --- | --- |
 | `MainWindowView` | Owns window background, window accessor, and top-level shell mount. |
 | `AppShellView` | Lays out all app-owned chrome regions. |
-| `WorkspaceSidebarView` | Left workspace navigation surface and inert workspace shell state. |
-| `ContextHeaderView` | Top breadcrumb region, not an app title. |
-| `WorkspaceTabStripView` | Workspace tab strip region without a real tab model. |
+| `WorkspaceSidebarView` | Superseded left workspace navigation surface from the original inert shell pass. |
+| `ContextHeaderView` | Superseded top breadcrumb region from the original inert shell pass. |
+| `WorkspaceTabStripView` | Superseded app-owned tab strip from the original inert shell pass. |
 | `PaneCanvasView` | Central pane canvas with an explicit pane-runtime-pending state. |
 | `RightSidebarView` | Right-sidebar mode shell and selected-mode unavailable state. |
 | `ComposerDrawerView` | Bottom composer drawer with no valid terminal target. |
@@ -82,9 +84,9 @@ Initial visible behavior:
 
 | Region | Behavior |
 | --- | --- |
-| Left sidebar | Shows workspace navigation chrome without persisted workspace data. |
-| Header | Shows a minimal breadcrumb without cwd or branch segments. |
-| Tab strip | Shows one inert current-tab region without tab operations. |
+| Left sidebar | Historical: showed workspace navigation chrome without persisted workspace data. Current UI hides workspace controls. |
+| Header | Historical: showed a minimal breadcrumb without cwd or branch segments. Current UI has no visible breadcrumb/header. |
+| Tab strip | Historical: showed one inert current-tab region without tab operations. Current UI uses native titlebar tabs. |
 | Pane canvas | Shows an explicit pending state for pane runtime and layout engine work. |
 | Right sidebar | Shows stable modes and one selected mode with context unavailable. |
 | Composer drawer | Shows compact composer chrome with target unavailable and send disabled. |

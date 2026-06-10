@@ -7,7 +7,8 @@ This document captures product and architecture decisions made during early brai
 - Ibudo is a standalone desktop app.
 - It should be local-only.
 - It should have one main window.
-- It should support manually created workspaces.
+- It should eventually support manually created workspaces.
+- The current product starts with one predefined workspace and hides workspace management controls.
 - Workspaces are not automatically created from directories or flows.
 - Workspaces persist layout and app state.
 - Workspaces are not bound to one cwd.

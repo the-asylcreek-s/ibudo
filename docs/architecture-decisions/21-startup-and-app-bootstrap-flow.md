@@ -139,7 +139,7 @@ Testing:
 | DB success | DB opens and migrations run before restore. |
 | DB recovery | Corrupt DB is moved aside, fresh DB is migrated, and default session launches. |
 | Restore planning | Valid records restore; invalid records are dropped with warnings. |
-| Empty restore | Default workspace/tab/local terminal is created. |
+| Empty restore | Predefined workspace, default tab, and local terminal are created. |
 | Terminal restore | Fresh shell starts at saved cwd and previous commands are not rerun. |
 | SSH restore | Interactive SSH starts and helper bootstrap runs in parallel. |
 | Helper failure | Remote panels degrade without breaking the SSH terminal. |

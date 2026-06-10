@@ -18,7 +18,7 @@ Pane contents own durable context. Contextual panels may retarget. Captured pane
 
 ## State Hierarchy
 
-The authoritative product hierarchy is:
+The authoritative product hierarchy allows multiple workspaces, even though the current product presents one predefined workspace and hides workspace creation/management controls:
 
 ```text
 AppState
@@ -247,7 +247,8 @@ Persist structural intent and pane context, not live runtime state.
 
 Persisted:
 
-- workspace and workspace tab order
+- workspace order when user-managed workspaces are enabled
+- workspace tab order
 - split layout snapshots
 - pane slot and pane content records
 - pane context fields
