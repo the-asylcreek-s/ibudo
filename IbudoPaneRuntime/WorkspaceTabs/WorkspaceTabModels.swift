@@ -45,18 +45,6 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
   }
 }
 
-public struct WorkspaceTabLayoutState: Equatable, Sendable {
-  public var rootSlotID: PaneSlotID
-
-  public init(rootSlotID: PaneSlotID) {
-    self.rootSlotID = rootSlotID
-  }
-
-  public static func pending(slotID: PaneSlotID) -> WorkspaceTabLayoutState {
-    WorkspaceTabLayoutState(rootSlotID: slotID)
-  }
-}
-
 public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var id: PaneContentID
   public var displayIndex: Int

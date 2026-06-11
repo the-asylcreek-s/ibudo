@@ -4,6 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoStorage
 import SwiftUI
 
@@ -396,6 +397,9 @@ private func createNativeWorkspaceTabWindow(
     rootView: MainWindowView(
       commandPaletteController: runtime.commandPaletteController,
       currentActionContext: currentActionContext,
+      currentBonsplitSurface: {
+        workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)
+      },
       onWindowResolved: { window in
         nativeWindowCoordinator.register(window, tabID: workspaceTabID)
         windowAppearanceController.apply(to: window)
@@ -635,7 +639,9 @@ struct IbudoApp: App {
       )
       runtimeForPostDispatchObserver = initializedRuntime
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
-        workspaceTabStore: initializedRuntime.workspaceTabStore
+        workspaceTabStore: initializedRuntime.workspaceTabStore,
+        paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
+          as? PaneLayoutLifecycleRecording
       )
       installNativeTabSelectionDispatch(
         nativeWindowCoordinator: nativeWindowCoordinator,
@@ -726,6 +732,14 @@ struct IbudoApp: App {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
+        currentBonsplitSurface: {
+          if let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow,
+            let tabID = nativeWindowCoordinator.tabID(for: activeWindow)
+          {
+            return workspaceTabActionContextProjection?.bonsplitSurface(for: tabID)
+          }
+          return workspaceTabActionContextProjection?.selectedBonsplitSurface()
+        },
         onWindowResolved: onWindowResolved
       )
     }

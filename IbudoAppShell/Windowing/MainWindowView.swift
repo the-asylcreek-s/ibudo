@@ -6,15 +6,18 @@ import SwiftUI
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let currentActionContext: () -> ActionContextSnapshot
+  private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let onWindowResolved: (NSWindow) -> Void
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
+    currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
     self.currentActionContext = currentActionContext
+    self.currentBonsplitSurface = currentBonsplitSurface
     self.onWindowResolved = onWindowResolved
   }
 
@@ -25,6 +28,7 @@ public struct MainWindowView: View {
 
       AppShellView(
         currentActionContext: currentActionContext,
+        currentBonsplitSurface: currentBonsplitSurface,
         commandPaletteController: commandPaletteController
       )
     }

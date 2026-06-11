@@ -15,7 +15,9 @@ typealias ActionDispatchActivityAppender = (
 
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
 
-private final class WorkspaceTabTraceRecorder: WorkspaceTabLifecycleRecording {
+private final class WorkspaceTabTraceRecorder:
+  WorkspaceTabLifecycleRecording, PaneLayoutLifecycleRecording
+{
   private let runtimeTraceRecorder: RuntimeTraceRecorder
 
   init(runtimeTraceRecorder: RuntimeTraceRecorder) {
@@ -38,6 +40,77 @@ private final class WorkspaceTabTraceRecorder: WorkspaceTabLifecycleRecording {
     startSpan(for: tabID, lifecycle: "close")
   }
 
+  func recordSplitRight(
+    tabID: WorkspaceTabID,
+    sourceSlotID: PaneSlotID?,
+    createdSlotID: PaneSlotID,
+    createdPaneContentID: PaneContentID,
+    splitID: String?
+  ) {
+    startPaneLayoutSpan(
+      name: "pane_layout.split_right",
+      tabID: tabID,
+      selectedSlotID: nil,
+      slotCount: nil,
+      additional: splitAttributes(
+        sourceSlotID: sourceSlotID,
+        createdSlotID: createdSlotID,
+        createdPaneContentID: createdPaneContentID,
+        splitID: splitID
+      )
+    )
+  }
+
+  func recordSplitDown(
+    tabID: WorkspaceTabID,
+    sourceSlotID: PaneSlotID?,
+    createdSlotID: PaneSlotID,
+    createdPaneContentID: PaneContentID,
+    splitID: String?
+  ) {
+    startPaneLayoutSpan(
+      name: "pane_layout.split_down",
+      tabID: tabID,
+      selectedSlotID: nil,
+      slotCount: nil,
+      additional: splitAttributes(
+        sourceSlotID: sourceSlotID,
+        createdSlotID: createdSlotID,
+        createdPaneContentID: createdPaneContentID,
+        splitID: splitID
+      )
+    )
+  }
+
+  func recordReconcile(
+    tabID: WorkspaceTabID,
+    selectedSlotID: PaneSlotID?,
+    slotCount: Int
+  ) {
+    startPaneLayoutSpan(
+      name: "pane_layout.reconcile",
+      tabID: tabID,
+      selectedSlotID: selectedSlotID,
+      slotCount: slotCount
+    )
+  }
+
+  func recordValidationFailed(
+    tabID: WorkspaceTabID,
+    selectedSlotID: PaneSlotID?,
+    slotCount: Int,
+    reason: String
+  ) {
+    startPaneLayoutSpan(
+      name: "pane_layout.validation_failed",
+      tabID: tabID,
+      selectedSlotID: selectedSlotID,
+      slotCount: slotCount,
+      additional: ["pane_layout.validation_reason": .string(reason)],
+      status: .failed
+    )
+  }
+
   private func startSpan(for tabID: WorkspaceTabID, lifecycle: String) {
     let span = runtimeTraceRecorder.startSpan(
       name: "workspace_tab.lifecycle.\(lifecycle)",
@@ -45,6 +118,52 @@ private final class WorkspaceTabTraceRecorder: WorkspaceTabLifecycleRecording {
       attributes: ["workspace_tab.id": .string(tabID.rawValue)]
     )
     span.finish(status: .succeeded)
+  }
+
+  private func splitAttributes(
+    sourceSlotID: PaneSlotID?,
+    createdSlotID: PaneSlotID,
+    createdPaneContentID: PaneContentID,
+    splitID: String?
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "pane_layout.created_slot_id": .string(createdSlotID.rawValue),
+      "pane_layout.created_pane_content_id": .string(createdPaneContentID.rawValue),
+    ]
+    if let sourceSlotID {
+      attributes["pane_layout.source_slot_id"] = .string(sourceSlotID.rawValue)
+    }
+    if let splitID {
+      attributes["pane_layout.split_id"] = .string(splitID)
+    }
+    return attributes
+  }
+
+  private func startPaneLayoutSpan(
+    name: String,
+    tabID: WorkspaceTabID,
+    selectedSlotID: PaneSlotID?,
+    slotCount: Int?,
+    additional: [String: RuntimeTraceAttributeValue] = [:],
+    status: RuntimeTraceStatus = .succeeded
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace_tab.id": .string(tabID.rawValue)
+    ]
+    if let selectedSlotID {
+      attributes["pane_layout.selected_slot_id"] = .string(selectedSlotID.rawValue)
+    }
+    if let slotCount {
+      attributes["pane_layout.slot_count"] = .number(Double(slotCount))
+    }
+    attributes.merge(additional, uniquingKeysWith: { _, new in new })
+
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .paneLifecycle,
+      attributes: attributes
+    )
+    span.finish(status: status)
   }
 }
 

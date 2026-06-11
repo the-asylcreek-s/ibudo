@@ -71,9 +71,15 @@ extension WorkspaceTabStore {
 public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
   private let workspaceTabStore: WorkspaceTabStore
+  private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
+  private var bonsplitSurfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
 
-  public init(workspaceTabStore: WorkspaceTabStore) {
+  public init(
+    workspaceTabStore: WorkspaceTabStore,
+    paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
+  ) {
     self.workspaceTabStore = workspaceTabStore
+    self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.model = workspaceTabStore.workspaceTabStripModel()
   }
 
@@ -104,7 +110,44 @@ public final class WorkspaceTabActionContextProjection {
     workspaceTabStore.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
   }
 
+  public func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
+    bonsplitSurface(for: workspaceTabStore.selectedTabID)
+  }
+
+  public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
+    if let surface = bonsplitSurfaces[tabID] {
+      return surface
+    }
+    guard
+      let tab = workspaceTabStore.tabs.first(where: { $0.id == tabID }),
+      tab.layoutState.validationResult(contentIDs: tab.paneContents.map(\.id)) == .valid
+    else {
+      return nil
+    }
+
+    let surface = BonsplitWorkspaceTabSurface(
+      workspaceTabID: tab.id,
+      layoutState: tab.layoutState,
+      paneContents: tab.paneContents,
+      reservePane: { [workspaceTabStore] in
+        workspaceTabStore.reservePlaceholderPaneIdentity(for: tab.id)
+      },
+      applySnapshot: { [workspaceTabStore] snapshot, paneContent in
+        workspaceTabStore.applyBonsplitLayoutSnapshot(
+          snapshot,
+          to: tab.id,
+          appendingPaneContent: paneContent
+        )
+      },
+      layoutLifecycleRecorder: paneLayoutLifecycleRecorder
+    )
+    bonsplitSurfaces[tabID] = surface
+    return surface
+  }
+
   public func refresh() {
     model = workspaceTabStore.workspaceTabStripModel()
+    let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
+    bonsplitSurfaces = bonsplitSurfaces.filter { activeTabIDs.contains($0.key) }
   }
 }

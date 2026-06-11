@@ -25,6 +25,9 @@
 		000000000000000000000086 /* AppChromeStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* AppChromeStyle.swift */; };
 		000000000000000000000087 /* AppShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082 /* AppShellView.swift */; };
 		000000000000000000000088 /* AppShellRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083 /* AppShellRegions.swift */; };
+		00000000000000000000030A /* BonsplitWorkspaceTabSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000030B /* BonsplitWorkspaceTabSurface.swift */; };
+		00000000000000000000030C /* BonsplitPaneLayoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000030D /* BonsplitPaneLayoutView.swift */; };
+		00000000000000000000030E /* PanePlaceholderContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000030F /* PanePlaceholderContentView.swift */; };
 		000000000000000000000030 /* AppLifecycleLoggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011 /* AppLifecycleLoggerTests.swift */; };
 		000000000000000000000031 /* IbudoThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* IbudoThemeTests.swift */; };
 		000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000013 /* WindowAppearancePlanTests.swift */; };
@@ -33,9 +36,11 @@
 		000000000000000000000033 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
 		000000000000000000000034 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000018 /* XCTest.framework */; };
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
+		000000000000000000000310 /* AppShellBonsplitLayoutAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */; };
 		000000000000000000000092 /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* CoreContractTests.swift */; };
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
 		0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */; };
+		000000000000000000000304 /* WorkspaceTabLayoutSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */; };
 		0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */; };
 		0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C2 /* ActivityEventContractTests.swift */; };
 		0000000000000000000001C6 /* ActivityEventMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C5 /* ActivityEventMigrationTests.swift */; };
@@ -62,6 +67,9 @@
 		0000000000000000000000E5 /* libIbudoStorage.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000ED /* libIbudoStorage.a */; };
 		0000000000000000000000E6 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000000E7 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 0000000000000000000000F8 /* GRDB */; };
+		000000000000000000000301 /* Bonsplit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000300 /* Bonsplit */; };
+		000000000000000000000312 /* Bonsplit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000300 /* Bonsplit */; };
+		000000000000000000000313 /* Bonsplit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000300 /* Bonsplit */; };
 		0000000000000000000000E8 /* DatabasePathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000EC /* DatabasePathResolver.swift */; };
 		0000000000000000000000FE /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FA /* AppDatabase.swift */; };
 		0000000000000000000000FF /* DatabaseMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000FB /* DatabaseMigration.swift */; };
@@ -175,11 +183,13 @@
 		0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D2 /* WorkspaceTabModels.swift */; };
 		0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D3 /* WorkspaceTabStore.swift */; };
 		0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E9 /* WorkspaceTabTracing.swift */; };
+		000000000000000000000303 /* WorkspaceTabLayoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000305 /* WorkspaceTabLayoutModels.swift */; };
 		0000000000000000000002D7 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
 		0000000000000000000002F0 /* WorkspaceTabActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F1 /* WorkspaceTabActionTests.swift */; };
 		0000000000000000000002F2 /* WorkspaceTabActionContextProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */; };
 		0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
+		000000000000000000000307 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
 		0000000000000000000002FA /* AppShellWorkspaceTabIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -310,6 +320,13 @@
 			remoteGlobalIDString = 0000000000000000000002DF;
 			remoteInfo = IbudoPaneRuntime;
 		};
+		000000000000000000000309 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000002DF;
+			remoteInfo = IbudoPaneRuntime;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -334,6 +351,10 @@
 		000000000000000000000081 /* AppChromeStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppChromeStyle.swift; sourceTree = "<group>"; };
 		000000000000000000000082 /* AppShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppShellView.swift; sourceTree = "<group>"; };
 		000000000000000000000083 /* AppShellRegions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppShellRegions.swift; sourceTree = "<group>"; };
+		00000000000000000000030B /* BonsplitWorkspaceTabSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/BonsplitWorkspaceTabSurface.swift; sourceTree = "<group>"; };
+		00000000000000000000030D /* BonsplitPaneLayoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/BonsplitPaneLayoutView.swift; sourceTree = "<group>"; };
+		00000000000000000000030F /* PanePlaceholderContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/PanePlaceholderContentView.swift; sourceTree = "<group>"; };
+		000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellBonsplitLayoutAdapterTests.swift; sourceTree = "<group>"; };
 		000000000000000000000014 /* Ibudo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ibudo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000015 /* IbudoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = IbudoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000016 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
@@ -343,6 +364,7 @@
 		000000000000000000000090 /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CoreContractTests.swift; sourceTree = "<group>"; };
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabStoreTests.swift; sourceTree = "<group>"; };
+		000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabLayoutSnapshotTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabActionContextTests.swift; sourceTree = "<group>"; };
 		000000000000000000000163 /* KeymapContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/KeymapContractTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001C2 /* ActivityEventContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ActivityEventContractTests.swift; sourceTree = "<group>"; };
@@ -379,6 +401,7 @@
 		0000000000000000000000ED /* libIbudoStorage.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoStorage.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000206 /* libIbudoDiagnostics.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoDiagnostics.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		0000000000000000000002D2 /* WorkspaceTabModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabModels.swift; sourceTree = "<group>"; };
+		000000000000000000000305 /* WorkspaceTabLayoutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabLayoutModels.swift; sourceTree = "<group>"; };
 		0000000000000000000002D3 /* WorkspaceTabStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabStore.swift; sourceTree = "<group>"; };
 		0000000000000000000002E9 /* WorkspaceTabTracing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabTracing.swift; sourceTree = "<group>"; };
 		0000000000000000000002D6 /* libIbudoPaneRuntime.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoPaneRuntime.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -490,6 +513,7 @@
 				000000000000000000000212 /* libIbudoDiagnostics.a in Frameworks */,
 				0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */,
 				000000000000000000000104 /* GRDB in Frameworks */,
+				000000000000000000000312 /* Bonsplit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -507,6 +531,7 @@
 				000000000000000000000213 /* libIbudoDiagnostics.a in Frameworks */,
 				0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */,
 				000000000000000000000105 /* GRDB in Frameworks */,
+				000000000000000000000313 /* Bonsplit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -523,8 +548,10 @@
 			displayName = Frameworks;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000301 /* Bonsplit in Frameworks */,
 				0000000000000000000000D3 /* libIbudoCore.a in Frameworks */,
 				00000000000000000000017C /* libIbudoCommands.a in Frameworks */,
+				000000000000000000000307 /* libIbudoPaneRuntime.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -609,10 +636,12 @@
 				0000000000000000000003A0 /* WorkspaceTabWindowActionBridgeTests.swift */,
 				0000000000000000000003C2 /* WindowGlassBackgroundTests.swift */,
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
+				000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */,
 				0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
 				0000000000000000000001C2 /* ActivityEventContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
+				000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */,
 				0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */,
 				0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */,
 				000000000000000000000232 /* SensitiveDataRedactionTests.swift */,
@@ -734,6 +763,7 @@
 			isa = PBXGroup;
 			children = (
 				0000000000000000000002D2 /* WorkspaceTabModels.swift */,
+				000000000000000000000305 /* WorkspaceTabLayoutModels.swift */,
 				0000000000000000000002E9 /* WorkspaceTabTracing.swift */,
 				0000000000000000000002D3 /* WorkspaceTabStore.swift */,
 			);
@@ -746,6 +776,9 @@
 			children = (
 				000000000000000000000080 /* AppChromeDescriptors.swift */,
 				000000000000000000000081 /* AppChromeStyle.swift */,
+				00000000000000000000030B /* BonsplitWorkspaceTabSurface.swift */,
+				00000000000000000000030D /* BonsplitPaneLayoutView.swift */,
+				00000000000000000000030F /* PanePlaceholderContentView.swift */,
 				000000000000000000000083 /* AppShellRegions.swift */,
 				000000000000000000000082 /* AppShellView.swift */,
 				00000000000000000000000B /* IbudoTheme.swift */,
@@ -843,6 +876,7 @@
 			name = Ibudo;
 			packageProductDependencies = (
 				0000000000000000000000F8 /* GRDB */,
+				000000000000000000000300 /* Bonsplit */,
 			);
 			productName = Ibudo;
 			productReference = 000000000000000000000014;
@@ -870,6 +904,7 @@
 			name = IbudoTests;
 			packageProductDependencies = (
 				0000000000000000000000F8 /* GRDB */,
+				000000000000000000000300 /* Bonsplit */,
 			);
 			productName = IbudoTests;
 			productReference = 000000000000000000000015;
@@ -903,8 +938,12 @@
 			dependencies = (
 				0000000000000000000000D9,
 				00000000000000000000017E,
+				000000000000000000000308,
 			);
 			name = IbudoAppShell;
+			packageProductDependencies = (
+				000000000000000000000300 /* Bonsplit */,
+			);
 			productName = IbudoAppShell;
 			productReference = 0000000000000000000000D0;
 			productType = "com.apple.product-type.library.static";
@@ -1025,6 +1064,7 @@
 			mainGroup = 000000000000000000000004;
 			packageReferences = (
 				0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+				000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */,
 			);
 			productRefGroup = 000000000000000000000008;
 			projectDirPath = "";
@@ -1093,10 +1133,12 @@
 				0000000000000000000003A1 /* WorkspaceTabWindowActionBridgeTests.swift in Sources */,
 				0000000000000000000003C3 /* WindowGlassBackgroundTests.swift in Sources */,
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
+				000000000000000000000310 /* AppShellBonsplitLayoutAdapterTests.swift in Sources */,
 				0000000000000000000002FA /* AppShellWorkspaceTabIntegrationTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
 				0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
+				000000000000000000000304 /* WorkspaceTabLayoutSnapshotTests.swift in Sources */,
 				0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */,
 				0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */,
 				000000000000000000000162 /* KeymapContractTests.swift in Sources */,
@@ -1203,6 +1245,9 @@
 				0000000000000000000003C1 /* WindowGlassBackground.swift in Sources */,
 				000000000000000000000085 /* AppChromeDescriptors.swift in Sources */,
 				000000000000000000000086 /* AppChromeStyle.swift in Sources */,
+				00000000000000000000030A /* BonsplitWorkspaceTabSurface.swift in Sources */,
+				00000000000000000000030C /* BonsplitPaneLayoutView.swift in Sources */,
+				00000000000000000000030E /* PanePlaceholderContentView.swift in Sources */,
 				000000000000000000000087 /* AppShellView.swift in Sources */,
 				000000000000000000000088 /* AppShellRegions.swift in Sources */,
 				000000000000000000000178 /* ShortcutEventAdapter.swift in Sources */,
@@ -1273,6 +1318,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */,
+				000000000000000000000303 /* WorkspaceTabLayoutModels.swift in Sources */,
 				0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */,
 				0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */,
 			);
@@ -1370,6 +1416,11 @@
 			isa = PBXTargetDependency;
 			target = 0000000000000000000002DF;
 			targetProxy = 0000000000000000000002F5;
+		};
+		000000000000000000000308 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000002DF;
+			targetProxy = 000000000000000000000309;
 		};
 /* End PBXTargetDependency section */
 
@@ -1774,12 +1825,25 @@
 				minimumVersion = 7.10.0;
 			};
 		};
+		000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/almonk/bonsplit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.1.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 /* Begin XCSwiftPackageProductDependency section */
 		0000000000000000000000F8 /* GRDB */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
 			productName = GRDB;
+		};
+		000000000000000000000300 /* Bonsplit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */;
+			productName = Bonsplit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

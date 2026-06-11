@@ -134,21 +134,33 @@ extension View {
 }
 
 struct PaneCanvasView: View {
+  let surface: BonsplitWorkspaceTabSurface?
+
+  init(surface: BonsplitWorkspaceTabSurface? = nil) {
+    self.surface = surface
+  }
+
   var body: some View {
-    VStack(spacing: 8) {
-      Image(systemName: "square.grid.3x3.fill")
-        .font(.system(size: 17, weight: .medium))
-        .foregroundStyle(IbudoTheme.accent)
+    Group {
+      if let surface {
+        BonsplitPaneLayoutView(surface: surface)
+      } else {
+        VStack(spacing: 8) {
+          Image(systemName: "square.grid.3x3.fill")
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(IbudoTheme.accent)
 
-      Text("main body")
-        .font(AppChromeStyle.titleFont(size: 13))
-        .foregroundStyle(AppChromeStyle.secondaryText)
+          Text("main body")
+            .font(AppChromeStyle.titleFont(size: 13))
+            .foregroundStyle(AppChromeStyle.secondaryText)
 
-      Text("pane/split region only")
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: 520)
+          Text("pane/split region only")
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 520)
+        }
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(.bottom, AppChromeStyle.composerHeight)

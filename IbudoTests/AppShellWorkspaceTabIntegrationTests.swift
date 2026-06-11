@@ -105,6 +105,88 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(projection.model.tabs.map(\.id), ["tab-1"])
   }
 
+  func testWorkspaceTabProjectionCreatesBonsplitSurfaceBackedBySelectedTabLayout() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard let surface = projection.selectedBonsplitSurface() else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+    guard let paneID = surface.controller.focusedPaneId else {
+      return XCTFail("Expected focused Bonsplit pane")
+    }
+
+    surface.splitRight(from: paneID)
+
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+    XCTAssertEqual(store.selectedTab?.paneContents.count, 2)
+  }
+
+  func testCreatingBonsplitSurfaceDoesNotMutateStoredWorkspaceTab() {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      now: Date(timeIntervalSince1970: 10)
+    )
+    let originalTab = store.selectedTab
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    _ = projection.selectedBonsplitSurface()
+
+    XCTAssertEqual(store.selectedTab, originalTab)
+  }
+
+  func testCachedBonsplitSurfaceReservesPaneIndexesForOwningWorkspaceTab() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard let firstTabSurface = projection.bonsplitSurface(for: "tab-1") else {
+      return XCTFail("Expected first workspace tab Bonsplit surface")
+    }
+    guard let firstTabPaneID = firstTabSurface.controller.focusedPaneId else {
+      return XCTFail("Expected first workspace tab focused Bonsplit pane")
+    }
+
+    _ = store.createTab()
+    firstTabSurface.splitRight(from: firstTabPaneID)
+
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+    XCTAssertEqual(store.tabs[0].paneContents.map(\.id), ["pane-1", "pane-3"])
+    XCTAssertEqual(store.tabs[0].paneContents.map(\.displayIndex), [1, 2])
+    XCTAssertEqual(store.tabs[0].paneContents.map(\.effectiveTitle), ["Terminal 1", "Terminal 2"])
+    XCTAssertEqual(store.tabs[0].layoutState.slotRecords.map(\.id), ["slot-1", "slot-3"])
+    XCTAssertEqual(store.tabs[1].paneContents.map(\.id), ["pane-2"])
+    XCTAssertEqual(store.tabs[1].paneContents.map(\.displayIndex), [1])
+    XCTAssertEqual(store.tabs[1].paneContents.map(\.effectiveTitle), ["Terminal 1"])
+  }
+
+  func testRecreatedBonsplitSurfacePreservesStoredSplitLayout() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let firstProjection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard let firstSurface = firstProjection.selectedBonsplitSurface() else {
+      return XCTFail("Expected initial Bonsplit surface")
+    }
+    guard let paneID = firstSurface.controller.focusedPaneId else {
+      return XCTFail("Expected focused Bonsplit pane")
+    }
+
+    firstSurface.splitRight(from: paneID)
+
+    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+
+    let recreatedProjection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    guard let recreatedSurface = recreatedProjection.selectedBonsplitSurface() else {
+      return XCTFail("Expected recreated Bonsplit surface")
+    }
+
+    XCTAssertEqual(recreatedSurface.ibudoPaneCount, 2)
+    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+    guard case .split = store.selectedTab?.layoutState.root else {
+      return XCTFail("Expected stored layout to remain split")
+    }
+  }
+
   func testCommandPaletteWorkspaceTabCreateRefreshesProjectionModel() throws {
     let database = try StorageTestFixture.migratedDatabase()
     var projection: WorkspaceTabActionContextProjection?

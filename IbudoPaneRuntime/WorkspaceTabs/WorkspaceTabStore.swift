@@ -7,6 +7,7 @@ public final class WorkspaceTabStore {
   public private(set) var selectedTabID: WorkspaceTabID
   private weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
   private var nextPaneSlotIndex: Int
+  private var nextPaneContentIndex: Int
 
   private var idGenerator: WorkspaceTabIDGenerator
 
@@ -29,6 +30,7 @@ public final class WorkspaceTabStore {
     )
     self.idGenerator = generator
     self.nextPaneSlotIndex = 2
+    self.nextPaneContentIndex = 2
     self.lifecycleRecorder = lifecycleRecorder
     self.tabs = [tab]
     self.selectedTabID = tab.id
@@ -38,6 +40,7 @@ public final class WorkspaceTabStore {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex
     nextPaneSlotIndex += 1
+    nextPaneContentIndex = max(nextPaneContentIndex, paneSlotIndex + 1)
     let tab = Self.makeTab(
       id: idGenerator.nextID(),
       displayIndex: displayIndex,
@@ -120,6 +123,59 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
   }
 
+  public func reservePlaceholderPaneIdentity(
+    for tabID: WorkspaceTabID? = nil
+  ) -> ReservedPanePlaceholder {
+    let paneDisplayIndex = nextPaneDisplayIndex(for: tabID ?? selectedTabID)
+    let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
+    let paneContentID = PaneContentID("pane-\(nextPaneContentIndex)")
+    nextPaneSlotIndex += 1
+    nextPaneContentIndex += 1
+
+    return ReservedPanePlaceholder(
+      slotID: slotID,
+      paneContent: PaneContentRecord(
+        id: paneContentID,
+        displayIndex: paneDisplayIndex,
+        kind: .terminal,
+        fallbackTitle: "Terminal \(paneDisplayIndex)"
+      )
+    )
+  }
+
+  @discardableResult
+  public func applyBonsplitLayoutSnapshot(
+    _ snapshot: WorkspaceTabLayoutState,
+    to tabID: WorkspaceTabID? = nil,
+    appendingPaneContent paneContent: PaneContentRecord? = nil,
+    now: Date = Date()
+  ) -> ApplyBonsplitLayoutSnapshotResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let index = tabs.firstIndex(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    var contentIDs = Set(tabs[index].paneContents.map(\.id))
+    if let paneContent {
+      contentIDs.insert(paneContent.id)
+    }
+
+    let validationResult = snapshot.validationResult(contentIDs: contentIDs)
+    guard validationResult == .valid else {
+      if case let .invalid(reason) = validationResult {
+        return .rejected(reason)
+      }
+      return .rejected("invalid_layout")
+    }
+
+    tabs[index].layoutState = snapshot
+    if let paneContent, !tabs[index].paneContents.contains(where: { $0.id == paneContent.id }) {
+      tabs[index].paneContents.append(paneContent)
+    }
+    tabs[index].updatedAt = now
+    return .applied(targetTabID)
+  }
+
   private static func makeTab(
     id: WorkspaceTabID,
     displayIndex: Int,
@@ -131,19 +187,26 @@ public final class WorkspaceTabStore {
       id: paneID,
       displayIndex: 1,
       kind: .terminal,
-      fallbackTitle: "Terminal"
+      fallbackTitle: "Terminal 1"
     )
 
     return WorkspaceTabRecord(
       id: id,
       displayIndex: displayIndex,
       fallbackTitle: "Tab \(displayIndex)",
-      layoutState: .pending(slotID: slotID),
+      layoutState: .initial(slotID: slotID, paneContentID: paneID, now: now),
       paneContents: [pane],
       focusState: WorkspaceTabFocusState(),
       createdAt: now,
       updatedAt: now
     )
+  }
+
+  private func nextPaneDisplayIndex(for tabID: WorkspaceTabID) -> Int {
+    guard let tab = tabs.first(where: { $0.id == tabID }) else {
+      return 1
+    }
+    return (tab.paneContents.map(\.displayIndex).max() ?? 0) + 1
   }
 
   private func reindexTabs(updatedAt: Date? = nil) {
