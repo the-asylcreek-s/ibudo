@@ -1,15 +1,6 @@
 {
-  "originHash" : "c842264ec3f239a8d9fbd34373e5834d21969695534c6d0ab24175f990040d57",
+  "originHash" : "69af18545a9ebabbc2f70ea05eb558aed1fccba3c1961e2c357c23437d8df20c",
   "pins" : [
-    {
-      "identity" : "bonsplit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/almonk/bonsplit.git",
-      "state" : {
-        "revision" : "7c322f078c388438e4b7896a86c57598aa7e203d",
-        "version" : "1.1.1"
-      }
-    },
     {
       "identity" : "grdb.swift",
       "kind" : "remoteSourceControl",

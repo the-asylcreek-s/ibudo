@@ -1,9 +1,10 @@
 import Bonsplit
 import CoreGraphics
-import IbudoAppShell
 import IbudoCore
 import IbudoPaneRuntime
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
@@ -14,6 +15,18 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.ibudoPaneCount, 1)
     XCTAssertEqual(surface.mappedTabCount, 1)
     XCTAssertEqual(surface.controller.allTabIds.count, 1)
+  }
+
+  func testSurfaceUsesClearBonsplitLocalBackdrops() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    let appearance = surface.controller.configuration.appearance
+
+    XCTAssertTrue(appearance.usesSharedBackdrop)
+    XCTAssertEqual(appearance.chromeColors.backgroundHex, IbudoTheme.backgroundHex)
+    XCTAssertEqual(appearance.chromeColors.tabBarBackgroundHex, "#00000000")
+    XCTAssertEqual(appearance.chromeColors.splitButtonBackdropHex, "#00000000")
+    XCTAssertEqual(appearance.chromeColors.paneBackgroundHex, "#00000000")
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {
@@ -32,9 +45,10 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     XCTAssertEqual(surface.ibudoPaneCount, 2)
     XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2"])
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs), ["pane-1", "pane-2"])
+    XCTAssertEqual(
+      harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs), ["pane-1", "pane-2"])
 
-    guard case let .split(branch) = harness.appliedSnapshots.last?.root else {
+    guard case .split(let branch) = harness.appliedSnapshots.last?.root else {
       return XCTFail("Expected split root")
     }
     XCTAssertEqual(branch.axis, .horizontal)
@@ -65,7 +79,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     surface.splitDown(from: surface.controller.focusedPaneId!)
 
-    guard case let .split(branch) = harness.appliedSnapshots.last?.root else {
+    guard case .split(let branch) = harness.appliedSnapshots.last?.root else {
       return XCTFail("Expected split root")
     }
     XCTAssertEqual(branch.axis, .vertical)
@@ -84,7 +98,8 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     let contentIDs = Set(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs) ?? [])
     XCTAssertTrue(contentIDs.isSuperset(of: originalTabIDs))
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2", "slot-3"])
+    XCTAssertEqual(
+      harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2", "slot-3"])
   }
 
   func testNestedDividerResizeClampsAndPreservesIbudoIDs() {
@@ -98,8 +113,8 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     guard
       let beforeResize = harness.appliedSnapshots.last,
-      case let .split(rootBeforeResize) = beforeResize.root,
-      case let .split(nestedBeforeResize) = rootBeforeResize.second,
+      case .split(let rootBeforeResize) = beforeResize.root,
+      case .split(let nestedBeforeResize) = rootBeforeResize.second,
       let splitID = UUID(uuidString: nestedBeforeResize.id)
     else {
       return XCTFail("Expected nested split before resize")
@@ -114,8 +129,8 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     guard
       let afterResize = harness.appliedSnapshots.last,
-      case let .split(rootAfterResize) = afterResize.root,
-      case let .split(nestedAfterResize) = rootAfterResize.second
+      case .split(let rootAfterResize) = afterResize.root,
+      case .split(let nestedAfterResize) = rootAfterResize.second
     else {
       return XCTFail("Expected nested split after resize")
     }
@@ -147,11 +162,13 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     surface.splitRight(from: surface.controller.focusedPaneId!)
     try await Task.sleep(for: .milliseconds(200))
 
-    XCTAssertEqual(recorder.events, [
-      "split_right:slot-1:slot-2:pane-2:split",
-      "reconcile:slot-2:2",
-      "validation_failed:slot-2:2:invalid_layout",
-    ])
+    XCTAssertEqual(
+      recorder.events,
+      [
+        "split_right:slot-1:slot-2:pane-2:split",
+        "reconcile:slot-2:2",
+        "validation_failed:slot-2:2:invalid_layout",
+      ])
   }
 
   func testRejectedSplitRollsBackSurfaceToAcceptedLayout() {
@@ -181,15 +198,19 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 
     surface.splitRight(from: surface.controller.focusedPaneId!)
 
-    XCTAssertEqual(surface.controller.allTabIds.compactMap(surface.placeholderItem(for:)).map(\.title), [
-      "Terminal",
-      "Terminal",
-    ])
+    XCTAssertEqual(
+      surface.controller.allTabIds.compactMap(surface.placeholderItem(for:)).map(\.title),
+      [
+        "Terminal",
+        "Terminal",
+      ])
     XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2"])
-    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.contentIDs), [
-      ["pane-1"],
-      ["pane-2"],
-    ])
+    XCTAssertEqual(
+      harness.appliedSnapshots.last?.slotRecords.map(\.contentIDs),
+      [
+        ["pane-1"],
+        ["pane-2"],
+      ])
   }
 
   func testRapidProgrammaticSplitsDoNotSuppressLaterGeometryReconcile() async throws {
@@ -238,7 +259,7 @@ private final class BonsplitSurfaceHarness {
           kind: .terminal,
           titleOverride: initialTitleOverride,
           fallbackTitle: "Terminal 1"
-        ),
+        )
       ],
       reservePane: reservePane,
       applySnapshot: { [weak self] snapshot, _ in

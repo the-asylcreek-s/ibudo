@@ -50,6 +50,6 @@ public struct PanePlaceholderContentView: View {
     }
     .padding(12)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(AppChromeStyle.regionSunkenFill)
+    .background(Color.clear)
   }
 }

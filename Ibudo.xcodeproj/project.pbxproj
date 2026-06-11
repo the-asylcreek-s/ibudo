@@ -1064,7 +1064,7 @@
 			mainGroup = 000000000000000000000004;
 			packageReferences = (
 				0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
-				000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */,
+				000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */,
 			);
 			productRefGroup = 000000000000000000000008;
 			projectDirPath = "";
@@ -1816,6 +1816,12 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCBuildConfiguration section */
+/* Begin XCLocalSwiftPackageReference section */
+		000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = vendor/bonsplit;
+		};
+/* End XCLocalSwiftPackageReference section */
 /* Begin XCRemoteSwiftPackageReference section */
 		0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -1823,14 +1829,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 7.10.0;
-			};
-		};
-		000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/almonk/bonsplit.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1842,7 +1840,7 @@
 		};
 		000000000000000000000300 /* Bonsplit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 000000000000000000000302 /* XCRemoteSwiftPackageReference "bonsplit" */;
+			package = 000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */;
 			productName = Bonsplit;
 		};
 /* End XCSwiftPackageProductDependency section */

@@ -94,7 +94,7 @@ final class WorkspaceTabLayoutSnapshotTests: XCTestCase {
           selectedContentID: "pane-1",
           createdAt: Date(timeIntervalSince1970: 1),
           updatedAt: Date(timeIntervalSince1970: 1)
-        ),
+        )
       ]
     )
 
@@ -120,7 +120,7 @@ final class WorkspaceTabLayoutSnapshotTests: XCTestCase {
           selectedContentID: "pane-1",
           createdAt: Date(timeIntervalSince1970: 1),
           updatedAt: Date(timeIntervalSince1970: 1)
-        ),
+        )
       ]
     )
 
@@ -168,7 +168,8 @@ final class WorkspaceTabLayoutSnapshotTests: XCTestCase {
       ]
     )
 
-    XCTAssertEqual(state.validationResult(contentIDs: ["pane-1", "pane-2"]), .invalid("non_finite_ratio"))
+    XCTAssertEqual(
+      state.validationResult(contentIDs: ["pane-1", "pane-2"]), .invalid("non_finite_ratio"))
   }
 
   func testValidationRejectsOutOfRangeRatios() {
@@ -221,7 +222,7 @@ final class WorkspaceTabLayoutSnapshotTests: XCTestCase {
           selectedContentID: nil,
           createdAt: Date(timeIntervalSince1970: 1),
           updatedAt: Date(timeIntervalSince1970: 1)
-        ),
+        )
       ]
     )
 

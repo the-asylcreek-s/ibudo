@@ -1,3 +1,4 @@
+import AppKit
 import Bonsplit
 import Foundation
 import IbudoCore
@@ -43,10 +44,11 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     layoutState: WorkspaceTabLayoutState,
     paneContents: [PaneContentRecord],
     reservePane: @escaping () -> ReservedPanePlaceholder,
-    applySnapshot: @escaping (
-      WorkspaceTabLayoutState,
-      PaneContentRecord?
-    ) -> ApplyBonsplitLayoutSnapshotResult,
+    applySnapshot:
+      @escaping (
+        WorkspaceTabLayoutState,
+        PaneContentRecord?
+      ) -> ApplyBonsplitLayoutSnapshotResult,
     layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
   ) {
     self.workspaceTabID = workspaceTabID
@@ -61,7 +63,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return
     }
 
-    let slotRecordsByID = Dictionary(uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
+    let slotRecordsByID = Dictionary(
+      uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
     knownSlotRecordsByID = slotRecordsByID
     let paneContentsByID = Dictionary(uniqueKeysWithValues: paneContents.map { ($0.id, $0) })
     let initialSlotID = layoutState.root.firstLeafSlotID
@@ -96,8 +99,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       slotRecordsByID: slotRecordsByID,
       paneContentsByID: paneContentsByID
     )
-    if
-      let selectedSlotID = layoutState.selectedSlotID,
+    if let selectedSlotID = layoutState.selectedSlotID,
       let selectedPaneID = paneIDMap.first(where: { $0.value == selectedSlotID })?.key
     {
       controller.focusPane(selectedPaneID)
@@ -221,7 +223,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       slotCount: snapshot.slotRecords.count
     )
     let result = applySnapshot(snapshot, paneContent)
-    if case let .rejected(reason) = result {
+    if case .rejected(let reason) = result {
       layoutLifecycleRecorder?.recordValidationFailed(
         tabID: workspaceTabID,
         selectedSlotID: snapshot.selectedSlotID,
@@ -230,7 +232,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       )
     }
     if case .applied = result {
-      knownSlotRecordsByID = Dictionary(uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
+      knownSlotRecordsByID = Dictionary(
+        uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
     }
     return result
   }
@@ -267,9 +270,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     paneContentsByID: [PaneContentID: PaneContentRecord]
   ) {
     switch node {
-    case let .leaf(slotID):
+    case .leaf(let slotID):
       paneIDMap[paneID] = slotID
-    case let .split(branch):
+    case .split(let branch):
       guard
         let secondPaneContent = Self.selectedPaneContent(
           for: branch.second.firstLeafSlotID,
@@ -385,7 +388,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     switch tree {
     case .pane:
       return nil
-    case let .split(split):
+    case .split(let split):
       if Set(leafSlotIDs(in: tree, paneIDsBySnapshotID: paneIDsBySnapshotID, paneIDMap: paneIDMap))
         == expectedSlotIDs
       {
@@ -412,9 +415,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     paneIDMap: [PaneID: PaneSlotID]
   ) -> [PaneSlotID] {
     switch tree {
-    case let .pane(pane):
+    case .pane(let pane):
       paneIDsBySnapshotID[pane.id].flatMap { paneIDMap[$0] }.map { [$0] } ?? []
-    case let .split(split):
+    case .split(let split):
       leafSlotIDs(
         in: split.first,
         paneIDsBySnapshotID: paneIDsBySnapshotID,
@@ -437,8 +440,38 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     autoCloseEmptyPanes: true,
     contentViewLifecycle: .keepAllAlive,
     newTabPosition: .current,
-    appearance: .default
+    appearance: BonsplitWorkspaceTabSurface.clearSharedBackdropAppearance
   )
+
+  private static let clearSharedBackdropAppearance = BonsplitConfiguration.Appearance(
+    tabBarHeight: 33,
+    tabTitleFontSize: 11,
+    animationDuration: 0.15,
+    enableAnimations: true,
+    chromeColors: .init(
+      backgroundHex: IbudoTheme.backgroundHex,
+      tabBarBackgroundHex: "#00000000",
+      splitButtonBackdropHex: "#00000000",
+      paneBackgroundHex: "#00000000",
+      borderHex: IbudoTheme.nsForeground.withAlphaComponent(0.10).hexString(includeAlpha: true)
+    ),
+    usesSharedBackdrop: true
+  )
+}
+
+extension NSColor {
+  fileprivate func hexString(includeAlpha: Bool) -> String {
+    let color = usingColorSpace(.sRGB) ?? self
+    let red = Int(round(color.redComponent * 255))
+    let green = Int(round(color.greenComponent * 255))
+    let blue = Int(round(color.blueComponent * 255))
+    let alpha = Int(round(color.alphaComponent * 255))
+
+    if includeAlpha {
+      return String(format: "#%02X%02X%02X%02X", red, green, blue, alpha)
+    }
+    return String(format: "#%02X%02X%02X", red, green, blue)
+  }
 }
 
 private enum BonsplitLayoutSnapshotConverter {
@@ -465,7 +498,8 @@ private enum BonsplitLayoutSnapshotConverter {
       let contentIDs = pane.tabIds.compactMap { snapshotTabID in
         tabIDsBySnapshotID[snapshotTabID].flatMap { tabIDMap[$0] }
       }
-      let selectedContentID = pane.selectedTabId
+      let selectedContentID =
+        pane.selectedTabId
         .flatMap { tabIDsBySnapshotID[$0] }
         .flatMap { tabIDMap[$0] }
         ?? contentIDs.first
@@ -514,7 +548,7 @@ private enum BonsplitLayoutSnapshotConverter {
     paneIDMap: [PaneID: PaneSlotID]
   ) -> SerializedSplitLayoutNode {
     switch tree {
-    case let .pane(pane):
+    case .pane(let pane):
       guard
         let bonsplitPaneID = paneIDsBySnapshotID[pane.id],
         let slotID = paneIDMap[bonsplitPaneID]
@@ -522,7 +556,7 @@ private enum BonsplitLayoutSnapshotConverter {
         return .leaf(slotID: PaneSlotID("unknown-\(pane.id)"))
       }
       return .leaf(slotID: slotID)
-    case let .split(split):
+    case .split(let split):
       return .split(
         SerializedSplitLayoutBranch(
           id: split.id,

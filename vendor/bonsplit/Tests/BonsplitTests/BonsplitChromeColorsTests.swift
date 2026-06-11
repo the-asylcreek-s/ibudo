@@ -1,0 +1,82 @@
+import AppKit
+@testable import Bonsplit
+import XCTest
+
+final class BonsplitChromeColorsTests: XCTestCase {
+    func testPaneBackgroundCanBeTransparentIndependently() {
+        let appearance = BonsplitConfiguration.Appearance(
+            chromeColors: .init(
+                backgroundHex: "#1122337F",
+                tabBarBackgroundHex: "#4455667F",
+                splitButtonBackdropHex: "#7788997F",
+                paneBackgroundHex: "#00000000",
+                borderHex: "#AABBCC55"
+            )
+        )
+
+        XCTAssertEqual(
+            TabBarColors.nsColorPaneBackground(for: appearance).hexString(includeAlpha: true),
+            "#00000000"
+        )
+        XCTAssertEqual(
+            TabBarColors.nsColorBarBackground(for: appearance).hexString(includeAlpha: true),
+            "#4455667F"
+        )
+        XCTAssertEqual(
+            TabBarColors.nsColorSplitButtonBackdrop(for: appearance).hexString(includeAlpha: true),
+            "#7788997F"
+        )
+    }
+
+    func testRoleColorsFallbackToSemanticBackground() {
+        let appearance = BonsplitConfiguration.Appearance(
+            chromeColors: .init(backgroundHex: "#1122337F")
+        )
+
+        XCTAssertEqual(
+            TabBarColors.nsColorPaneBackground(for: appearance).hexString(includeAlpha: true),
+            "#1122337F"
+        )
+        XCTAssertEqual(
+            TabBarColors.nsColorBarBackground(for: appearance).hexString(includeAlpha: true),
+            "#1122337F"
+        )
+        XCTAssertEqual(
+            TabBarColors.nsColorSplitButtonBackdrop(for: appearance).hexString(includeAlpha: true),
+            "#1122337F"
+        )
+    }
+
+    func testSplitButtonBackdropFallsBackToTabBarBackgroundBeforeSemanticBackground() {
+        let appearance = BonsplitConfiguration.Appearance(
+            chromeColors: .init(tabBarBackgroundHex: "#4455667F")
+        )
+
+        XCTAssertEqual(
+            TabBarColors.nsColorSplitButtonBackdrop(for: appearance).hexString(includeAlpha: true),
+            "#4455667F"
+        )
+    }
+
+    func testAppearanceStoresSharedBackdropFlag() {
+        let appearance = BonsplitConfiguration.Appearance(usesSharedBackdrop: true)
+
+        XCTAssertTrue(appearance.usesSharedBackdrop)
+    }
+}
+
+private extension NSColor {
+    func hexString(includeAlpha: Bool) -> String {
+        let color = usingColorSpace(.sRGB) ?? self
+        let red = Int(round(color.redComponent * 255))
+        let green = Int(round(color.greenComponent * 255))
+        let blue = Int(round(color.blueComponent * 255))
+        let alpha = Int(round(color.alphaComponent * 255))
+
+        if includeAlpha {
+            return String(format: "#%02X%02X%02X%02X", red, green, blue, alpha)
+        }
+
+        return String(format: "#%02X%02X%02X", red, green, blue)
+    }
+}
