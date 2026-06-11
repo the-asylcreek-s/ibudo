@@ -123,6 +123,47 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(store.selectedTab?.paneContents.count, 2)
   }
 
+  func testSplitFocusUpdatesStoreFocusStateAndActionContext() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard
+      let surface = projection.selectedBonsplitSurface(),
+      let paneID = surface.controller.focusedPaneId
+    else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+
+    surface.splitRight(from: paneID)
+    projection.refresh()
+
+    XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(projection.actionContext().focusedPane?.id, "pane-2")
+    XCTAssertEqual(projection.actionContext().lastTerminalLikePane?.id, "pane-2")
+  }
+
+  func testSplitFocusDoesNotRecordMissingPaneFailure() {
+    let recorder = RecordingPaneContentLifecycleRecorder()
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneLifecycleRecorder: recorder
+    )
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard
+      let surface = projection.selectedBonsplitSurface(),
+      let paneID = surface.controller.focusedPaneId
+    else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+
+    surface.splitRight(from: paneID)
+
+    XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(recorder.focusedPaneIDs.last, "pane-2")
+    XCTAssertTrue(recorder.failureReasons.isEmpty)
+  }
+
   func testCreatingBonsplitSurfaceDoesNotMutateStoredWorkspaceTab() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -221,5 +262,22 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
 
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.model.tabs.count, 2)
+  }
+}
+
+private final class RecordingPaneContentLifecycleRecorder: PaneContentLifecycleRecording {
+  private(set) var focusedPaneIDs: [PaneContentID] = []
+  private(set) var failureReasons: [String] = []
+
+  func recordMount(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {}
+
+  func recordFocus(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {
+    focusedPaneIDs.append(paneID)
+  }
+
+  func recordClose(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {}
+
+  func recordFailure(paneID: PaneContentID?, context: PaneContentLifecycleContext, at date: Date) {
+    failureReasons.append(context.diagnosticCode ?? "")
   }
 }

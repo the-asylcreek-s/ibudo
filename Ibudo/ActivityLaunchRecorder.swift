@@ -49,7 +49,7 @@ enum ActivityLaunchRecorder {
       actionID: failure.diagnostic.actionID,
       diagnosticCode: failure.diagnostic.diagnosticCode,
       recovery: failure.diagnostic.recovery,
-      context: eventContext(for: context),
+      context: eventContext(for: context, actionID: failure.diagnostic.actionID),
       traceID: traceContext?.traceID,
       spanID: traceContext?.spanID
     )
@@ -75,7 +75,7 @@ enum ActivityLaunchRecorder {
       actionID: actionID,
       diagnosticCode: diagnosticCode,
       recovery: .needsUserAction,
-      context: eventContext(for: context),
+      context: eventContext(for: context, actionID: actionID),
       traceID: traceContext?.traceID,
       spanID: traceContext?.spanID
     )
@@ -101,7 +101,7 @@ enum ActivityLaunchRecorder {
       actionID: actionID,
       diagnosticCode: "requires_confirmation",
       recovery: .needsUserAction,
-      context: eventContext(for: context),
+      context: eventContext(for: context, actionID: actionID),
       traceID: traceContext?.traceID,
       spanID: traceContext?.spanID
     )
@@ -283,18 +283,26 @@ enum ActivityLaunchRecorder {
     }
   }
 
-  private static func eventContext(for context: ActionContextSnapshot) -> ActivityEventContext {
+  private static func eventContext(
+    for context: ActionContextSnapshot,
+    actionID: ActionID? = nil
+  ) -> ActivityEventContext {
     let focusedPane = context.focusedPane
+    let workspaceTab = context.workspaceTab
+    let usesTabScope = actionID?.rawValue.hasPrefix("workspace_tab.") == true
 
     let scopeType =
-      focusedPane != nil
+      !usesTabScope && focusedPane != nil
       ? ActivityEventScopeType.pane
-      : (context.workspaceTab != nil ? .tab : .app)
-    let scopeID = focusedPane?.id.rawValue ?? context.workspaceTab?.id.rawValue
+      : (workspaceTab != nil ? .tab : .app)
+    let scopeID =
+      !usesTabScope
+      ? focusedPane?.id.rawValue ?? workspaceTab?.id.rawValue
+      : workspaceTab?.id.rawValue
 
     return ActivityEventContext(
       workspaceID: nil,
-      workspaceTabID: context.workspaceTab?.id,
+      workspaceTabID: workspaceTab?.id,
       paneID: focusedPane?.id,
       paneIndexAtCreation: focusedPane?.index,
       paneKind: focusedPane?.kind,

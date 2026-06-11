@@ -57,6 +57,15 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(branch.second.leafSlotID, "slot-2")
   }
 
+  func testSplitRightFocusesCreatedPaneContent() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    surface.splitRight(from: surface.controller.focusedPaneId!)
+
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
+  }
+
   func testSplitPreservesExistingSlotCreationTimestamp() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
@@ -153,6 +162,62 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(harness.appliedSnapshots.last?.selectedSlotID, "slot-1")
   }
 
+  func testBonsplitFocusCallbackFocusesSelectedPaneContent() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let firstPane = surface.controller.focusedPaneId!
+    surface.splitRight(from: firstPane)
+    surface.controller.focusPane(firstPane)
+    surface.splitTabBar(surface.controller, didFocusPane: firstPane)
+
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-1")
+  }
+
+  func testBonsplitPaneCloseClosesSelectedPaneContentThroughStorePath() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let firstPane = surface.controller.focusedPaneId!
+    surface.splitRight(from: firstPane)
+    let closingPane = surface.controller.focusedPaneId!
+
+    XCTAssertTrue(surface.controller.closePane(closingPane))
+
+    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+  }
+
+  func testBonsplitTabCloseClosesMappedPaneContentThroughStorePath() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    surface.splitRight(from: surface.controller.focusedPaneId!)
+    let closingTab = surface.controller.allTabIds.first {
+      surface.placeholderItem(for: $0)?.id == "pane-2"
+    }!
+
+    XCTAssertTrue(surface.controller.closeTab(closingTab))
+
+    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+  }
+
+  func testBonsplitTabCloseVetoesLastPaneWhenStoreRejectsClose() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    harness.closeResult = .lastPaneRejected
+
+    XCTAssertFalse(surface.controller.closeTab(surface.controller.allTabIds[0]))
+
+    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
+  }
+
   func testRecordsSplitAndValidationFailureCallbacks() async throws {
     let harness = BonsplitSurfaceHarness()
     let recorder = RecordingPaneLayoutLifecycleRecorder()
@@ -189,6 +254,30 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1"])
     XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs), ["pane-1"])
     XCTAssertEqual(harness.appliedSnapshots.last?.root.leafSlotID, "slot-1")
+  }
+
+  func testTabNotFoundSplitRollsBackSurfaceToAcceptedLayout() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    harness.applyResult = .tabNotFound("tab-missing")
+
+    surface.splitRight(from: surface.controller.focusedPaneId!)
+
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
+    XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(harness.focusedPaneContentIDs, [])
+  }
+
+  func testStaleFocusCallbackRecordsIgnoredFocusFailure() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    surface.splitTabBar(surface.controller, didFocusPane: PaneID())
+
+    XCTAssertEqual(harness.ignoredFocusCallbacks.map(\.diagnosticSlotID), [nil])
+    XCTAssertEqual(harness.focusedPaneContentIDs, [])
   }
 
   func testSnapshotConversionKeepsDuplicatePaneTitlesMappedToDistinctContent() {
@@ -234,7 +323,11 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
 private final class BonsplitSurfaceHarness {
   private var nextPaneIndex = 2
   private(set) var appliedSnapshots: [WorkspaceTabLayoutState] = []
+  private(set) var focusedPaneContentIDs: [PaneContentID] = []
+  private(set) var closedPaneContentIDs: [PaneContentID] = []
+  private(set) var ignoredFocusCallbacks: [(paneID: PaneContentID?, diagnosticSlotID: PaneSlotID?)] = []
   var applyResult: ApplyBonsplitLayoutSnapshotResult
+  var closeResult: PaneContentCloseResult?
   var reservedTitleOverride: String?
 
   init(applyResult: ApplyBonsplitLayoutSnapshotResult = .applied("tab-1")) {
@@ -265,6 +358,17 @@ private final class BonsplitSurfaceHarness {
       applySnapshot: { [weak self] snapshot, _ in
         self?.appliedSnapshots.append(snapshot)
         return self?.applyResult ?? .applied("tab-1")
+      },
+      focusPaneContent: { [weak self] paneID in
+        self?.focusedPaneContentIDs.append(paneID)
+        return .focused(paneID)
+      },
+      closePaneContent: { [weak self] paneID in
+        self?.closedPaneContentIDs.append(paneID)
+        return self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+      },
+      recordIgnoredFocusCallback: { [weak self] paneID, selectedSlotID in
+        self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))
       },
       layoutLifecycleRecorder: layoutLifecycleRecorder
     )

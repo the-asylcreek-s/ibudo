@@ -22,6 +22,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   private let reservePane: () -> ReservedPanePlaceholder
   private let applySnapshot:
     (WorkspaceTabLayoutState, PaneContentRecord?) -> ApplyBonsplitLayoutSnapshotResult
+  private let focusPaneContent: (PaneContentID) -> PaneFocusResult
+  private let closePaneContent: (PaneContentID) -> PaneContentCloseResult
+  private let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
   private weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   private var paneIDMap: [PaneID: PaneSlotID] = [:]
@@ -49,11 +52,17 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
         WorkspaceTabLayoutState,
         PaneContentRecord?
       ) -> ApplyBonsplitLayoutSnapshotResult,
+    focusPaneContent: @escaping (PaneContentID) -> PaneFocusResult = { .notFound($0) },
+    closePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = { .paneNotFound($0) },
+    recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
     layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
   ) {
     self.workspaceTabID = workspaceTabID
     self.reservePane = reservePane
     self.applySnapshot = applySnapshot
+    self.focusPaneContent = focusPaneContent
+    self.closePaneContent = closePaneContent
+    self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
     self.layoutLifecycleRecorder = layoutLifecycleRecorder
     self.controller = BonsplitController(configuration: Self.configuration)
     super.init()
@@ -155,7 +164,45 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     guard !isApplyingProgrammaticSplit else {
       return
     }
+    focusPaneContent(for: pane)
     reconcile()
+  }
+
+  public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {
+    guard !isApplyingProgrammaticSplit else {
+      return true
+    }
+    guard let paneContentID = selectedPaneContentID(for: pane) else {
+      return false
+    }
+
+    return closePaneContentThroughStore(paneContentID)
+  }
+
+  public func splitTabBar(
+    _ controller: BonsplitController,
+    shouldCloseTab tab: Bonsplit.Tab,
+    inPane pane: PaneID
+  ) -> Bool {
+    guard !isApplyingProgrammaticSplit else {
+      return true
+    }
+    guard let paneContentID = tabIDMap[tab.id] else {
+      return false
+    }
+
+    return closePaneContentThroughStore(paneContentID)
+  }
+
+  public func splitTabBar(_ controller: BonsplitController, didCloseTab tabId: TabID, fromPane pane: PaneID) {
+    tabIDMap[tabId] = nil
+    if controller.selectedTab(inPane: pane) == nil {
+      paneIDMap[pane] = nil
+    }
+  }
+
+  public func splitTabBar(_ controller: BonsplitController, didClosePane paneId: PaneID) {
+    paneIDMap[paneId] = nil
   }
 
   private func split(from paneID: PaneID, edge: PaneSplitEdge) {
@@ -196,7 +243,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       reservation: reservation
     )
     let result = reconcile(appendingPaneContent: reservation.paneContent)
-    if case .rejected = result {
+    if case .applied = result {
+      focusPaneContent(for: newPaneID)
+    } else {
       rollbackRejectedSplit(
         newPaneID: newPaneID,
         createdTabID: tab.id,
@@ -236,6 +285,43 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
         uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
     }
     return result
+  }
+
+  private func focusPaneContent(for bonsplitPaneID: PaneID) {
+    guard let paneContentID = selectedPaneContentID(for: bonsplitPaneID) else {
+      recordIgnoredFocusCallback(nil, paneIDMap[bonsplitPaneID])
+      return
+    }
+
+    _ = focusPaneContent(paneContentID)
+  }
+
+  private func closePaneContentThroughStore(_ paneContentID: PaneContentID) -> Bool {
+    switch closePaneContent(paneContentID) {
+    case .closed:
+      contentByID[paneContentID] = nil
+      tabIDMap = tabIDMap.filter { $0.value != paneContentID }
+      return true
+    case .lastPaneRejected, .paneNotFound, .tabNotFound:
+      return false
+    }
+  }
+
+  private func selectedPaneContentID(for bonsplitPaneID: PaneID) -> PaneContentID? {
+    if let selectedTabID = controller.selectedTab(inPane: bonsplitPaneID)?.id,
+      let paneContentID = tabIDMap[selectedTabID]
+    {
+      return paneContentID
+    }
+
+    guard
+      let slotID = paneIDMap[bonsplitPaneID],
+      let slotRecord = knownSlotRecordsByID[slotID]
+    else {
+      return nil
+    }
+
+    return slotRecord.selectedContentID ?? slotRecord.contentIDs.first
   }
 
   private func rollbackRejectedSplit(

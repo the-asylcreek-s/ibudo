@@ -138,6 +138,93 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     XCTAssertEqual(failureAttributes["pane_layout.validation_reason"] as? String, "invalid_layout")
   }
 
+  func testRuntimeStoreFocusOperationEmitsPaneLifecycleTraceSpan() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
+      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+
+    _ = runtime.workspaceTabStore.focusPaneContent("pane-2", in: "tab-1")
+
+    let focus = try Self.parseTraceObject(from: lines.lines, named: "pane.lifecycle.focus")
+    let attributes = try XCTUnwrap(focus["attributes"] as? [String: Any])
+    XCTAssertEqual(focus["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
+    XCTAssertEqual(attributes["pane.kind"] as? String, "terminal")
+    XCTAssertEqual(attributes["pane.previous_focused_id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane_layout.selected_slot_id"] as? String, "slot-2")
+  }
+
+  func testRuntimeStoreStaleFocusOperationEmitsPaneLifecycleFailureTraceSpan() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    _ = runtime.workspaceTabStore.focusPaneContent("pane-missing", in: "tab-1")
+
+    let failure = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "pane.lifecycle.surface_failed"
+    )
+    let attributes = try XCTUnwrap(failure["attributes"] as? [String: Any])
+    XCTAssertEqual(failure["status"] as? String, "failed")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-missing")
+    XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-missing")
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
+    XCTAssertEqual(attributes["pane.previous_focused_id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane_layout.selected_slot_id"] as? String, "slot-1")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "pane_focus_missing")
+    XCTAssertEqual(attributes["failure.message"] as? String, "pane_focus_missing")
+    XCTAssertEqual(attributes["failure.reason"] as? String, "pane_focus_missing")
+  }
+
+  func testRuntimeStoreCloseOperationEmitsPaneLifecycleTraceSpan() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let placeholder = runtime.workspaceTabStore.reservePlaceholderPaneIdentity()
+    _ = runtime.workspaceTabStore.applyBonsplitLayoutSnapshot(
+      Self.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+
+    _ = runtime.workspaceTabStore.closePaneContent("pane-2", in: "tab-1")
+
+    let close = try Self.parseTraceObject(from: lines.lines, named: "pane.lifecycle.close")
+    let attributes = try XCTUnwrap(close["attributes"] as? [String: Any])
+    XCTAssertEqual(close["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
+    XCTAssertEqual(attributes["pane.kind"] as? String, "terminal")
+    XCTAssertEqual(attributes["pane.previous_focused_id"] as? String, "pane-1")
+    XCTAssertEqual(attributes["pane_layout.selected_slot_id"] as? String, "slot-1")
+  }
+
   func testRuntimeRouteContextReflectsSelectedWorkspaceTab() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -616,6 +703,37 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     lineSink: @escaping @Sendable (String) -> Void = { _ in }
   ) -> RuntimeTraceRecorder {
     RuntimeTraceRecorder(lineSink: lineSink)
+  }
+
+  private static func twoPaneSnapshot(secondPaneID: PaneContentID) -> WorkspaceTabLayoutState {
+    WorkspaceTabLayoutState(
+      root: .split(
+        SerializedSplitLayoutBranch(
+          id: "split-1",
+          axis: .horizontal,
+          ratio: 0.5,
+          first: .leaf(slotID: "slot-1"),
+          second: .leaf(slotID: "slot-2")
+        )
+      ),
+      selectedSlotID: "slot-1",
+      slotRecords: [
+        PaneSlotRecord(
+          id: "slot-1",
+          contentIDs: ["pane-1"],
+          selectedContentID: "pane-1",
+          createdAt: Date(timeIntervalSince1970: 1),
+          updatedAt: Date(timeIntervalSince1970: 1)
+        ),
+        PaneSlotRecord(
+          id: "slot-2",
+          contentIDs: [secondPaneID],
+          selectedContentID: secondPaneID,
+          createdAt: Date(timeIntervalSince1970: 2),
+          updatedAt: Date(timeIntervalSince1970: 2)
+        ),
+      ]
+    )
   }
 
   private static func parseTraceObject(

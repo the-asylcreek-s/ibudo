@@ -331,6 +331,30 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeID, "workspace-tab")
   }
 
+  func testWorkspaceTabActionUsesWorkspaceTabScopeWhenPaneIsFocused() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "workspace-tab", index: 1, title: "Workspace"),
+      focusedPane: PaneActionContext(
+        id: "focused-pane",
+        index: 3,
+        kind: .terminal,
+        title: "Terminal"
+      )
+    )
+
+    let draft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "workspace_tab.close",
+      reason: "Workspace tab action blocked",
+      diagnosticCode: "last_workspace_tab",
+      context: context
+    )
+
+    XCTAssertEqual(draft.context.workspaceTabID, "workspace-tab")
+    XCTAssertEqual(draft.context.paneID, "focused-pane")
+    XCTAssertEqual(draft.context.scopeType, .tab)
+    XCTAssertEqual(draft.context.scopeID, "workspace-tab")
+  }
+
   func testRecordStartupAppendsConfigurationDiagnostics() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = ActivityEventStore(database: database)

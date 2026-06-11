@@ -32,10 +32,13 @@ extension WorkspaceTabStore {
   }
 
   func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    ActionContextSnapshot(
+    let tab = selectedTab
+    return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspaceTab: selectedWorkspaceTabContext(),
-      activePanelMode: selectedTab?.sidebarState.activeMode
+      focusedPane: focusedPaneContext(for: tab),
+      lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
+      activePanelMode: tab?.sidebarState.activeMode
     )
   }
 
@@ -47,6 +50,8 @@ extension WorkspaceTabStore {
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspaceTab: workspaceTabContext(for: tabID),
+      focusedPane: focusedPaneContext(for: tab),
+      lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
       activePanelMode: tab?.sidebarState.activeMode
     )
   }
@@ -64,6 +69,37 @@ extension WorkspaceTabStore {
       selectedTabID: selectedTabID
     )
   }
+}
+
+private func focusedPaneContext(for tab: WorkspaceTabRecord?) -> PaneActionContext? {
+  guard
+    let tab,
+    let paneID = tab.focusState.focusedPaneContentID,
+    let pane = tab.paneContents.first(where: { $0.id == paneID })
+  else {
+    return nil
+  }
+
+  return PaneActionContext(
+    id: pane.id,
+    index: pane.displayIndex,
+    kind: pane.kind,
+    title: pane.effectiveTitle
+  )
+}
+
+private func lastTerminalLikePaneContext(
+  for tab: WorkspaceTabRecord?
+) -> TerminalLikeActionContext? {
+  guard
+    let tab,
+    let paneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
+    let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind.isTerminalLike })
+  else {
+    return nil
+  }
+
+  return TerminalLikeActionContext(id: pane.id)
 }
 
 @MainActor
@@ -137,6 +173,19 @@ public final class WorkspaceTabActionContextProjection {
           snapshot,
           to: tab.id,
           appendingPaneContent: paneContent
+        )
+      },
+      focusPaneContent: { [workspaceTabStore] paneID in
+        workspaceTabStore.focusPaneContent(paneID, in: tab.id)
+      },
+      closePaneContent: { [workspaceTabStore] paneID in
+        workspaceTabStore.closePaneContent(paneID, in: tab.id)
+      },
+      recordIgnoredFocusCallback: { [workspaceTabStore] paneID, selectedSlotID in
+        workspaceTabStore.recordIgnoredPaneFocusCallback(
+          paneID: paneID,
+          in: tab.id,
+          selectedSlotID: selectedSlotID
         )
       },
       layoutLifecycleRecorder: paneLayoutLifecycleRecorder

@@ -6,6 +6,7 @@ public final class WorkspaceTabStore {
   public private(set) var tabs: [WorkspaceTabRecord]
   public private(set) var selectedTabID: WorkspaceTabID
   private weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
+  private weak var paneLifecycleRecorder: PaneContentLifecycleRecording?
   private var nextPaneSlotIndex: Int
   private var nextPaneContentIndex: Int
 
@@ -18,7 +19,8 @@ public final class WorkspaceTabStore {
   public init(
     idGenerator: WorkspaceTabIDGenerator = .uuid(),
     now: Date = Date(),
-    lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil
+    lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
+    paneLifecycleRecorder: PaneContentLifecycleRecording? = nil
   ) {
     var generator = idGenerator
     let tab = Self.makeTab(
@@ -32,6 +34,7 @@ public final class WorkspaceTabStore {
     self.nextPaneSlotIndex = 2
     self.nextPaneContentIndex = 2
     self.lifecycleRecorder = lifecycleRecorder
+    self.paneLifecycleRecorder = paneLifecycleRecorder
     self.tabs = [tab]
     self.selectedTabID = tab.id
   }
@@ -168,12 +171,279 @@ public final class WorkspaceTabStore {
       return .rejected("invalid_layout")
     }
 
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let visiblePaneContentIDs = Set(snapshot.slotRecords.flatMap(\.contentIDs))
     tabs[index].layoutState = snapshot
     if let paneContent, !tabs[index].paneContents.contains(where: { $0.id == paneContent.id }) {
       tabs[index].paneContents.append(paneContent)
     }
+    tabs[index].paneContents.removeAll { !visiblePaneContentIDs.contains($0.id) }
+    if let selectedPaneID = snapshot.selectedPaneContentID {
+      _ = PaneFocusReducer.focus(
+        selectedPaneID,
+        in: tabs[index].paneContents,
+        state: &tabs[index].focusState
+      )
+      _ = PaneFocusReducer.prune(
+        in: tabs[index].paneContents,
+        state: &tabs[index].focusState
+      )
+    } else {
+      _ = PaneFocusReducer.prune(
+        in: tabs[index].paneContents,
+        state: &tabs[index].focusState
+      )
+      syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+    }
     tabs[index].updatedAt = now
+    recordFocusTransition(
+      from: previousFocusedPaneID,
+      to: tabs[index].focusState.focusedPaneContentID,
+      in: tabs[index],
+      at: now
+    )
     return .applied(targetTabID)
+  }
+
+  @discardableResult
+  public func focusPaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneFocusResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      recordPaneFailure(
+        paneID: paneID,
+        tabID: tabID,
+        diagnosticCode: "pane_focus_invalid_tab",
+        at: now
+      )
+      return .tabNotFound(tabID)
+    }
+
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let result = PaneFocusReducer.focus(
+      paneID,
+      in: tabs[index].paneContents,
+      state: &tabs[index].focusState
+    )
+    if case .focused = result {
+      syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+      tabs[index].updatedAt = now
+      recordFocusTransition(from: previousFocusedPaneID, to: paneID, in: tabs[index], at: now)
+    } else if case .notFound = result {
+      recordPaneFailure(
+        paneID: paneID,
+        tab: tabs[index],
+        previousFocusedPaneID: previousFocusedPaneID,
+        diagnosticCode: "pane_focus_missing",
+        at: now
+      )
+    }
+    return result
+  }
+
+  public func recordIgnoredPaneFocusCallback(
+    paneID: PaneContentID?,
+    in tabID: WorkspaceTabID,
+    selectedSlotID: PaneSlotID? = nil,
+    now: Date = Date()
+  ) {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      recordPaneFailure(
+        paneID: paneID,
+        tabID: tabID,
+        selectedSlotID: selectedSlotID,
+        diagnosticCode: "pane_focus_stale_callback",
+        at: now
+      )
+      return
+    }
+
+    recordPaneFailure(
+      paneID: paneID,
+      tab: tabs[index],
+      selectedSlotID: selectedSlotID,
+      diagnosticCode: "pane_focus_stale_callback",
+      at: now
+    )
+  }
+
+  @discardableResult
+  public func reconcileFocus(
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneFocusResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let result = PaneFocusReducer.prune(
+      in: tabs[index].paneContents,
+      state: &tabs[index].focusState
+    )
+    if case .unchanged = result {
+      if syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now) {
+        tabs[index].updatedAt = now
+      }
+      return result
+    }
+    syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+    tabs[index].updatedAt = now
+    recordFocusTransition(
+      from: previousFocusedPaneID,
+      to: tabs[index].focusState.focusedPaneContentID,
+      in: tabs[index],
+      at: now
+    )
+    return result
+  }
+
+  @discardableResult
+  public func closePaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneContentCloseResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard tabs[index].paneContents.contains(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+    guard tabs[index].paneContents.count > 1 else {
+      return .lastPaneRejected
+    }
+
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let closingPaneKind = tabs[index].paneContents.first { $0.id == paneID }?.kind
+    let closingSlotID = tabs[index].layoutState.slotRecords
+      .first { $0.contentIDs.contains(paneID) }?
+      .id
+    let previousLayoutOrder = tabs[index].layoutState.root.leafSlotIDs
+    tabs[index].paneContents.removeAll { $0.id == paneID }
+    tabs[index].layoutState.removeContent(paneID, now: now)
+    restoreFocusAfterClose(
+      removedPaneID: paneID,
+      previousFocusedPaneID: previousFocusedPaneID,
+      closingSlotID: closingSlotID,
+      previousLayoutOrder: previousLayoutOrder,
+      tab: &tabs[index]
+    )
+    syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+    tabs[index].updatedAt = now
+    recordFocusTransition(
+      from: previousFocusedPaneID,
+      to: tabs[index].focusState.focusedPaneContentID,
+      in: tabs[index],
+      at: now
+    )
+    paneLifecycleRecorder?.recordClose(
+      paneID: paneID,
+      context: lifecycleContext(
+        for: paneID,
+        in: tabs[index],
+        paneKind: closingPaneKind,
+        previousFocusedPaneID: previousFocusedPaneID
+      ),
+      at: now
+    )
+    return .closed(
+      closedPaneContentID: paneID,
+      focusedPaneContentID: tabs[index].focusState.focusedPaneContentID
+    )
+  }
+
+  @discardableResult
+  public func replacePaneContent(
+    _ oldPaneID: PaneContentID,
+    with newPane: PaneContentRecord,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneContentReplaceResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard let paneIndex = tabs[index].paneContents.firstIndex(where: { $0.id == oldPaneID }) else {
+      return .paneNotFound(oldPaneID)
+    }
+    if oldPaneID != newPane.id, tabs[index].paneContents.contains(where: { $0.id == newPane.id }) {
+      return .duplicatePaneContentID(newPane.id)
+    }
+
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let oldPaneKind = tabs[index].paneContents[paneIndex].kind
+    let oldPaneWasFocused = previousFocusedPaneID == oldPaneID
+    tabs[index].paneContents[paneIndex] = newPane
+    tabs[index].layoutState.replaceContent(oldPaneID, with: newPane.id, now: now)
+
+    if oldPaneWasFocused {
+      _ = PaneFocusReducer.focus(
+        newPane.id,
+        in: tabs[index].paneContents,
+        state: &tabs[index].focusState
+      )
+    }
+    _ = PaneFocusReducer.prune(
+      in: tabs[index].paneContents,
+      state: &tabs[index].focusState
+    )
+    syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+    tabs[index].updatedAt = now
+    recordFocusTransition(
+      from: previousFocusedPaneID,
+      to: tabs[index].focusState.focusedPaneContentID,
+      in: tabs[index],
+      at: now
+    )
+    if oldPaneID != newPane.id {
+      paneLifecycleRecorder?.recordClose(
+        paneID: oldPaneID,
+        context: lifecycleContext(
+          for: oldPaneID,
+          in: tabs[index],
+          paneKind: oldPaneKind,
+          previousFocusedPaneID: previousFocusedPaneID
+        ),
+        at: now
+      )
+    }
+    return .replaced(oldPaneContentID: oldPaneID, newPaneContentID: newPane.id)
+  }
+
+  @discardableResult
+  public func movePaneContent(
+    _ paneID: PaneContentID,
+    to targetSlotID: PaneSlotID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneContentMoveResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard tabs[index].paneContents.contains(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+    guard tabs[index].layoutState.slotRecords.contains(where: { $0.id == targetSlotID }) else {
+      return .slotNotFound(targetSlotID)
+    }
+
+    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    tabs[index].layoutState.moveContent(paneID, to: targetSlotID, now: now)
+    _ = PaneFocusReducer.prune(
+      in: tabs[index].paneContents,
+      state: &tabs[index].focusState
+    )
+    syncLayoutSelectionToFocusedPane(in: &tabs[index], now: now)
+    tabs[index].updatedAt = now
+    recordFocusTransition(
+      from: previousFocusedPaneID,
+      to: tabs[index].focusState.focusedPaneContentID,
+      in: tabs[index],
+      at: now
+    )
+    return .moved(paneContentID: paneID, targetSlotID: targetSlotID)
   }
 
   private static func makeTab(
@@ -196,7 +466,11 @@ public final class WorkspaceTabStore {
       fallbackTitle: "Tab \(displayIndex)",
       layoutState: .initial(slotID: slotID, paneContentID: paneID, now: now),
       paneContents: [pane],
-      focusState: WorkspaceTabFocusState(),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: paneID,
+        lastFocusedTerminalLikePaneContentID: paneID,
+        focusHistory: [paneID]
+      ),
       createdAt: now,
       updatedAt: now
     )
@@ -218,6 +492,330 @@ public final class WorkspaceTabStore {
         tab.updatedAt = updatedAt
       }
       return tab
+    }
+  }
+
+  private func restoreFocusAfterClose(
+    removedPaneID: PaneContentID,
+    previousFocusedPaneID: PaneContentID?,
+    closingSlotID: PaneSlotID?,
+    previousLayoutOrder: [PaneSlotID],
+    tab: inout WorkspaceTabRecord
+  ) {
+    let validPaneIDs = Set(tab.paneContents.map(\.id))
+    tab.focusState.focusHistory = Self.boundedFocusHistory(
+      Self.deduplicatedFocusHistory(
+        tab.focusState.focusHistory.filter { $0 != removedPaneID && validPaneIDs.contains($0) }
+      )
+    )
+
+    let candidate = closeFocusCandidate(
+      previousFocusedPaneID: previousFocusedPaneID,
+      closingSlotID: closingSlotID,
+      previousLayoutOrder: previousLayoutOrder,
+      tab: tab,
+      validPaneIDs: validPaneIDs
+    )
+
+    if let candidate {
+      _ = PaneFocusReducer.focus(candidate, in: tab.paneContents, state: &tab.focusState)
+    } else {
+      tab.focusState.focusedPaneContentID = nil
+      tab.focusState.lastFocusedTerminalLikePaneContentID = nil
+    }
+
+    promoteTerminalLikeFocus(in: &tab)
+  }
+
+  private func closeFocusCandidate(
+    previousFocusedPaneID: PaneContentID?,
+    closingSlotID: PaneSlotID?,
+    previousLayoutOrder: [PaneSlotID],
+    tab: WorkspaceTabRecord,
+    validPaneIDs: Set<PaneContentID>
+  ) -> PaneContentID? {
+    if let previousFocusedPaneID, validPaneIDs.contains(previousFocusedPaneID) {
+      return previousFocusedPaneID
+    }
+    if let historyPaneID = tab.focusState.focusHistory.first {
+      return historyPaneID
+    }
+    if let sameSlotPaneID = sameSlotFocusCandidate(closingSlotID: closingSlotID, tab: tab) {
+      return sameSlotPaneID
+    }
+    return nearestLayoutFocusCandidate(
+      closingSlotID: closingSlotID,
+      previousLayoutOrder: previousLayoutOrder,
+      tab: tab
+    )
+  }
+
+  private func sameSlotFocusCandidate(
+    closingSlotID: PaneSlotID?,
+    tab: WorkspaceTabRecord
+  ) -> PaneContentID? {
+    guard let closingSlotID,
+          let slot = tab.layoutState.slotRecords.first(where: { $0.id == closingSlotID }) else {
+      return nil
+    }
+    return slot.selectedContentID ?? slot.contentIDs.first
+  }
+
+  private func nearestLayoutFocusCandidate(
+    closingSlotID: PaneSlotID?,
+    previousLayoutOrder: [PaneSlotID],
+    tab: WorkspaceTabRecord
+  ) -> PaneContentID? {
+    let currentSlotOrder = tab.layoutState.root.leafSlotIDs
+    let slotByID = Dictionary(uniqueKeysWithValues: tab.layoutState.slotRecords.map { ($0.id, $0) })
+    guard let closingSlotID,
+          let closingIndex = previousLayoutOrder.firstIndex(of: closingSlotID) else {
+      return currentSlotOrder.compactMap { slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first }.first
+    }
+
+    let maxOffset = max(closingIndex, previousLayoutOrder.count - closingIndex - 1)
+    guard maxOffset > 0 else {
+      return currentSlotOrder.compactMap { slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first }.first
+    }
+
+    for offset in 1 ... maxOffset {
+      if closingIndex - offset >= 0 {
+        let slotID = previousLayoutOrder[closingIndex - offset]
+        if currentSlotOrder.contains(slotID),
+           let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first {
+          return paneID
+        }
+      }
+      if closingIndex + offset < previousLayoutOrder.count {
+        let slotID = previousLayoutOrder[closingIndex + offset]
+        if currentSlotOrder.contains(slotID),
+           let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first {
+          return paneID
+        }
+      }
+    }
+
+    return nil
+  }
+
+  private func promoteTerminalLikeFocus(in tab: inout WorkspaceTabRecord) {
+    if let terminalLikePaneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
+       tab.paneContents.contains(where: { $0.id == terminalLikePaneID && $0.kind.isTerminalLike }) {
+      return
+    }
+
+    tab.focusState.lastFocusedTerminalLikePaneContentID = tab.focusState.focusHistory
+      .compactMap { paneID in tab.paneContents.first { $0.id == paneID && $0.kind.isTerminalLike }?.id }
+      .first
+  }
+
+  private func recordFocusTransition(
+    from oldPaneID: PaneContentID?,
+    to newPaneID: PaneContentID?,
+    in tab: WorkspaceTabRecord,
+    at date: Date
+  ) {
+    guard let newPaneID, oldPaneID != newPaneID else {
+      return
+    }
+    paneLifecycleRecorder?.recordFocus(
+      paneID: newPaneID,
+      context: lifecycleContext(for: newPaneID, in: tab, previousFocusedPaneID: oldPaneID),
+      at: date
+    )
+  }
+
+  private func recordPaneFailure(
+    paneID: PaneContentID?,
+    tab: WorkspaceTabRecord,
+    previousFocusedPaneID: PaneContentID? = nil,
+    selectedSlotID: PaneSlotID? = nil,
+    diagnosticCode: String,
+    at date: Date
+  ) {
+    paneLifecycleRecorder?.recordFailure(
+      paneID: paneID,
+      context: lifecycleContext(
+        for: paneID,
+        in: tab,
+        previousFocusedPaneID: previousFocusedPaneID,
+        selectedSlotID: selectedSlotID,
+        diagnosticCode: diagnosticCode
+      ),
+      at: date
+    )
+  }
+
+  private func recordPaneFailure(
+    paneID: PaneContentID?,
+    tabID: WorkspaceTabID,
+    selectedSlotID: PaneSlotID? = nil,
+    diagnosticCode: String,
+    at date: Date
+  ) {
+    paneLifecycleRecorder?.recordFailure(
+      paneID: paneID,
+      context: PaneContentLifecycleContext(
+        workspaceTabID: tabID,
+        selectedSlotID: selectedSlotID,
+        diagnosticCode: diagnosticCode
+      ),
+      at: date
+    )
+  }
+
+  private func lifecycleContext(
+    for paneID: PaneContentID?,
+    in tab: WorkspaceTabRecord,
+    paneKind: PaneKind? = nil,
+    previousFocusedPaneID: PaneContentID? = nil,
+    selectedSlotID: PaneSlotID? = nil,
+    diagnosticCode: String? = nil
+  ) -> PaneContentLifecycleContext {
+    PaneContentLifecycleContext(
+      workspaceTabID: tab.id,
+      paneKind: paneKind ?? paneID.flatMap { id in tab.paneContents.first { $0.id == id }?.kind },
+      previousFocusedPaneContentID: previousFocusedPaneID,
+      selectedSlotID: selectedSlotID ?? tab.layoutState.selectedSlotID,
+      diagnosticCode: diagnosticCode
+    )
+  }
+
+  @discardableResult
+  private func syncLayoutSelectionToFocusedPane(in tab: inout WorkspaceTabRecord, now: Date) -> Bool {
+    guard let focusedPaneID = tab.focusState.focusedPaneContentID else {
+      return false
+    }
+    return tab.layoutState.selectContent(focusedPaneID, now: now)
+  }
+
+  private static func deduplicatedFocusHistory(_ ids: [PaneContentID]) -> [PaneContentID] {
+    var seen: Set<PaneContentID> = []
+    return ids.filter { seen.insert($0).inserted }
+  }
+
+  private static func boundedFocusHistory(_ ids: [PaneContentID]) -> [PaneContentID] {
+    Array(ids.prefix(20))
+  }
+}
+
+private extension WorkspaceTabLayoutState {
+  var selectedPaneContentID: PaneContentID? {
+    guard let selectedSlotID,
+          let selectedSlot = slotRecords.first(where: { $0.id == selectedSlotID }),
+          let selectedContentID = selectedSlot.selectedContentID,
+          selectedSlot.contentIDs.contains(selectedContentID) else {
+      return nil
+    }
+    return selectedContentID
+  }
+
+  mutating func selectContent(_ paneID: PaneContentID, now: Date) -> Bool {
+    guard let slotIndex = slotRecords.firstIndex(where: { $0.contentIDs.contains(paneID) }) else {
+      return false
+    }
+    guard selectedSlotID != slotRecords[slotIndex].id || slotRecords[slotIndex].selectedContentID != paneID else {
+      return false
+    }
+
+    selectedSlotID = slotRecords[slotIndex].id
+    slotRecords[slotIndex].selectedContentID = paneID
+    slotRecords[slotIndex].updatedAt = now
+    return true
+  }
+
+  mutating func removeContent(_ paneID: PaneContentID, now: Date) {
+    var emptiedSlotIDs: [PaneSlotID] = []
+    slotRecords = slotRecords.compactMap { slot in
+      var slot = slot
+      slot.contentIDs.removeAll { $0 == paneID }
+      if slot.selectedContentID == paneID {
+        slot.selectedContentID = slot.contentIDs.first
+      }
+      slot.updatedAt = now
+      if slot.contentIDs.isEmpty {
+        emptiedSlotIDs.append(slot.id)
+        return nil
+      }
+      return slot
+    }
+    removeEmptySlots(Set(emptiedSlotIDs))
+  }
+
+  mutating func replaceContent(_ oldPaneID: PaneContentID, with newPaneID: PaneContentID, now: Date) {
+    slotRecords = slotRecords.map { slot in
+      var slot = slot
+      slot.contentIDs = slot.contentIDs.map { $0 == oldPaneID ? newPaneID : $0 }
+      if slot.selectedContentID == oldPaneID {
+        slot.selectedContentID = newPaneID
+      }
+      slot.updatedAt = now
+      return slot
+    }
+  }
+
+  mutating func moveContent(_ paneID: PaneContentID, to targetSlotID: PaneSlotID, now: Date) {
+    var emptiedSlotIDs: [PaneSlotID] = []
+    slotRecords = slotRecords.compactMap { slot in
+      var slot = slot
+      slot.contentIDs.removeAll { $0 == paneID }
+      if slot.selectedContentID == paneID {
+        slot.selectedContentID = slot.contentIDs.first
+      }
+      if slot.id == targetSlotID {
+        slot.contentIDs.append(paneID)
+        slot.selectedContentID = paneID
+      }
+      slot.updatedAt = now
+      if slot.contentIDs.isEmpty {
+        emptiedSlotIDs.append(slot.id)
+        return nil
+      }
+      return slot
+    }
+    selectedSlotID = targetSlotID
+    removeEmptySlots(Set(emptiedSlotIDs))
+  }
+
+  mutating func removeEmptySlots(_ slotIDs: Set<PaneSlotID>) {
+    guard !slotIDs.isEmpty else {
+      return
+    }
+    if let collapsed = root.removingLeaves(slotIDs) {
+      root = collapsed
+    }
+    if let selectedSlotID, slotIDs.contains(selectedSlotID) {
+      self.selectedSlotID = root.firstLeafSlotID
+    }
+  }
+}
+
+private extension SerializedSplitLayoutNode {
+  func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
+    switch self {
+    case let .leaf(slotID):
+      return slotIDs.contains(slotID) ? nil : self
+    case let .split(branch):
+      let first = branch.first.removingLeaves(slotIDs)
+      let second = branch.second.removingLeaves(slotIDs)
+      switch (first, second) {
+      case let (first?, second?):
+        return .split(
+          SerializedSplitLayoutBranch(
+            id: branch.id,
+            axis: branch.axis,
+            ratio: branch.ratio,
+            first: first,
+            second: second
+          )
+        )
+      case let (first?, nil):
+        return first
+      case let (nil, second?):
+        return second
+      case (nil, nil):
+        return nil
+      }
     }
   }
 }

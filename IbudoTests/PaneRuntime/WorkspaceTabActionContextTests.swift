@@ -30,7 +30,67 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
     XCTAssertEqual(context.workspaceTab?.title, "Tab 1")
     XCTAssertEqual(context.activePanelMode, .git)
-    XCTAssertNil(context.focusedPane)
+    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+  }
+
+  func testActionContextIncludesFocusedPaneAndLastTerminalLikePane() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.focusedPane?.index, 1)
+    XCTAssertEqual(context.focusedPane?.kind, .terminal)
+    XCTAssertEqual(context.focusedPane?.title, "Terminal 1")
+    XCTAssertNil(context.focusedPane?.localCWD)
+    XCTAssertNil(context.focusedPane?.remoteCWD)
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+    XCTAssertNil(context.lastTerminalLikePane?.localCWD)
+    XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
+  }
+
+  func testActionContextUsesSelectedTabFocusState() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.selectTab("tab-1")
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.workspaceTab?.id, "tab-1")
+    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+  }
+
+  func testActionContextForTabIDUsesRequestedTabFocusState() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+
+    let context = store.actionContext(tabID: "tab-1", focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.workspaceTab?.id, "tab-1")
+    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+  }
+
+  func testActionContextOmitsLastTerminalLikePaneWhenRecordedPaneIsNoLongerTerminalLike() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let browserPane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: .browser,
+      fallbackTitle: "Browser 1"
+    )
+
+    XCTAssertEqual(
+      store.replacePaneContent("pane-1", with: browserPane, in: "tab-1"),
+      .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-1")
+    )
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.focusedPane?.kind, .browser)
     XCTAssertNil(context.lastTerminalLikePane)
   }
 }

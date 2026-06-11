@@ -16,7 +16,7 @@ typealias ActionDispatchActivityAppender = (
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
 
 private final class WorkspaceTabTraceRecorder:
-  WorkspaceTabLifecycleRecording, PaneLayoutLifecycleRecording
+  WorkspaceTabLifecycleRecording, PaneLayoutLifecycleRecording, PaneContentLifecycleRecording
 {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
 
@@ -111,6 +111,44 @@ private final class WorkspaceTabTraceRecorder:
     )
   }
 
+  func recordMount(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {
+    startPaneLifecycleSpan(
+      name: "pane.lifecycle.mount",
+      paneID: paneID,
+      context: context,
+      startedAt: date
+    )
+  }
+
+  func recordFocus(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {
+    startPaneLifecycleSpan(
+      name: "pane.lifecycle.focus",
+      paneID: paneID,
+      context: context,
+      startedAt: date
+    )
+  }
+
+  func recordClose(paneID: PaneContentID, context: PaneContentLifecycleContext, at date: Date) {
+    startPaneLifecycleSpan(
+      name: "pane.lifecycle.close",
+      paneID: paneID,
+      context: context,
+      startedAt: date
+    )
+  }
+
+  func recordFailure(paneID: PaneContentID?, context: PaneContentLifecycleContext, at date: Date) {
+    startPaneLifecycleSpan(
+      name: "pane.lifecycle.surface_failed",
+      paneID: paneID,
+      context: context,
+      startedAt: date,
+      additional: failureAttributes(for: context.diagnosticCode),
+      status: .failed
+    )
+  }
+
   private func startSpan(for tabID: WorkspaceTabID, lifecycle: String) {
     let span = runtimeTraceRecorder.startSpan(
       name: "workspace_tab.lifecycle.\(lifecycle)",
@@ -164,6 +202,56 @@ private final class WorkspaceTabTraceRecorder:
       attributes: attributes
     )
     span.finish(status: status)
+  }
+
+  private func startPaneLifecycleSpan(
+    name: String,
+    paneID: PaneContentID?,
+    context: PaneContentLifecycleContext,
+    startedAt: Date,
+    additional: [String: RuntimeTraceAttributeValue] = [:],
+    status: RuntimeTraceStatus = .succeeded
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace_tab.id": .string(context.workspaceTabID.rawValue)
+    ]
+    if let paneID {
+      attributes["pane.id"] = .string(paneID.rawValue)
+      attributes["pane_content.id"] = .string(paneID.rawValue)
+    }
+    if let paneKind = context.paneKind {
+      attributes["pane.kind"] = .string(paneKind.rawValue)
+    }
+    if let previousFocusedPaneContentID = context.previousFocusedPaneContentID {
+      attributes["pane.previous_focused_id"] = .string(previousFocusedPaneContentID.rawValue)
+    }
+    if let selectedSlotID = context.selectedSlotID {
+      attributes["pane_layout.selected_slot_id"] = .string(selectedSlotID.rawValue)
+    }
+    if let diagnosticCode = context.diagnosticCode {
+      attributes["diagnostic.code"] = .string(diagnosticCode)
+    }
+    attributes.merge(additional, uniquingKeysWith: { _, new in new })
+
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .paneLifecycle,
+      attributes: attributes,
+      startedAt: startedAt
+    )
+    span.finish(status: status)
+  }
+
+  private func failureAttributes(
+    for diagnosticCode: String?
+  ) -> [String: RuntimeTraceAttributeValue] {
+    guard let diagnosticCode else {
+      return [:]
+    }
+    return [
+      "failure.message": .string(diagnosticCode),
+      "failure.reason": .string(diagnosticCode),
+    ]
   }
 }
 
@@ -416,7 +504,8 @@ enum RuntimeLaunchBootstrap {
       )
       let workspaceTabStore = WorkspaceTabStore(
         idGenerator: workspaceTabIDGenerator,
-        lifecycleRecorder: workspaceTabLifecycleRecorder
+        lifecycleRecorder: workspaceTabLifecycleRecorder,
+        paneLifecycleRecorder: workspaceTabLifecycleRecorder
       )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
