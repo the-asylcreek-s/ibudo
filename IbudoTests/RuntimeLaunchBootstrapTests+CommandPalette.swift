@@ -1,0 +1,272 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+extension RuntimeLaunchBootstrapTests {
+  func testOpenCommandPaletteActionOpensController() throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in }
+    )
+
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testOpenCommandPaletteActionDoesNotCloseAlreadyOpenPalette() throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in }
+    )
+
+    runtime.commandPaletteController.open(
+      context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: ActionContextSnapshot(focusedWindowID: "window-2")
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-2")
+  }
+
+  func testOpenCommandPaletteActionCanDispatchOffMainActor() async throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in }
+    )
+    let dispatcher = runtime.commandRoutingRuntime.dispatcher
+
+    let result = await Task.detached {
+      dispatcher.dispatch(
+        ActionRequest(id: "command_palette.open"),
+        context: ActionContextSnapshot(focusedWindowID: "window-1")
+      )
+    }.value
+
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+    )
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
+    XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
+    let database = try Self.migratedDatabase()
+    let shellActions = ShellActionHandlers(
+      openCommandPalette: { _ in
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+      },
+      copyActionContext: { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      }
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      shellActions: shellActions
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
+      "diagnostics.copy_action_context"
+    )
+    runtime.commandPaletteController.runSelected()
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
+    XCTAssertEqual(events[0].draft.diagnosticCode, "missing_action_context_copy")
+  }
+
+  func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        Thread.sleep(forTimeInterval: 0.4)
+        return [:]
+      }
+    )
+
+    let start = Date()
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy")
+
+    XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
+  }
+
+  func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        Thread.sleep(forTimeInterval: 0.05)
+        return ["diagnostics.copy_action_context": 80]
+      }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+
+    XCTAssertNotEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+
+    for _ in 0..<20 where runtime.commandPaletteController.results.sections.first?.title != "Recent"
+    {
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+
+    XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+    XCTAssertEqual(
+      runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
+      "diagnostics.copy_action_context"
+    )
+  }
+
+  func testInitialUsageScoreLoadCannotOverwriteRecordedUse() async throws {
+    let database = try Self.migratedDatabase()
+    let runtimeTraceRecorder = Self.testTraceRecorder()
+    let firstLoadCanFinish = DispatchSemaphore(value: 0)
+    let loadCounter = UsageScoreLoadCounter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      copyToPasteboard: { _ in },
+      usageScores: {
+        if loadCounter.next() == 1 {
+          _ = firstLoadCanFinish.wait(timeout: .now() + 2)
+          return [:]
+        }
+
+        return ["diagnostics.copy_action_context": 80]
+      }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy")
+    runtime.commandPaletteController.runSelected()
+
+    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(loadCounter.current, 1)
+    firstLoadCanFinish.signal()
+    try await Task.sleep(nanoseconds: 50_000_000)
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+
+    XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
+    XCTAssertEqual(
+      runtime.commandPaletteController.results.sections.first?.rows.first?.actionID,
+      "diagnostics.copy_action_context"
+    )
+  }
+
+  func testPaletteDispatchUnavailableActionCarriesTraceContextToActivityEvent() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let activityEventStore = ActivityEventStore(database: database)
+    let shellActions = ShellActionHandlers(
+      openCommandPalette: { _ in
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+      },
+      copyActionContext: { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      }
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      shellActions: shellActions
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.runSelected()
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    guard
+      let event = events.first(where: { $0.draft.eventType == "command.dispatch.unavailable" })?
+        .draft
+    else {
+      return XCTFail("Expected unavailable command dispatch activity event to be recorded")
+    }
+
+    XCTAssertEqual(event.actionID, "diagnostics.copy_action_context")
+    let eventTraceID = try XCTUnwrap(event.traceID)
+    let eventSpanID = try XCTUnwrap(event.spanID)
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let traceID = try XCTUnwrap(dispatchRecord["traceId"] as? String)
+    let spanID = try XCTUnwrap(dispatchRecord["spanId"] as? String)
+
+    XCTAssertEqual(eventTraceID, traceID)
+    XCTAssertEqual(eventSpanID, spanID)
+
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["action.id"] as? String, "diagnostics.copy_action_context")
+    XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
+    XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
+  }
+}

@@ -1,0 +1,458 @@
+import Bonsplit
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+
+private typealias PaneActionSurfaceLookup =
+  @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+
+private struct PaneActionRuntimeContext: @unchecked Sendable {
+  let store: WorkspaceTabStore
+  let runtimeTraceRecorder: RuntimeTraceRecorder?
+  let surfaceForTab: PaneActionSurfaceLookup
+}
+
+@MainActor
+extension PaneActionHandlers {
+  static func storeBacked(
+    store: WorkspaceTabStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> PaneActionHandlers {
+    let runtime = PaneActionRuntimeContext(
+      store: store,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      surfaceForTab: surfaceForTab
+    )
+
+    return PaneActionHandlers(
+      splitRightAvailability: focusedAvailability(runtime),
+      splitRight: splitRightHandler(runtime),
+      splitDownAvailability: focusedAvailability(runtime),
+      splitDown: splitDownHandler(runtime),
+      closeAvailability: closeAvailability(runtime),
+      close: closeHandler(runtime),
+      focusAvailability: focusedAvailability(runtime),
+      focus: focusHandler(runtime),
+      focusLeftAvailability: adjacentAvailability(runtime, direction: .left),
+      focusLeft: focusAdjacentHandler(runtime, direction: .left),
+      focusRightAvailability: adjacentAvailability(runtime, direction: .right),
+      focusRight: focusAdjacentHandler(runtime, direction: .right),
+      focusUpAvailability: adjacentAvailability(runtime, direction: .up),
+      focusUp: focusAdjacentHandler(runtime, direction: .up),
+      focusDownAvailability: adjacentAvailability(runtime, direction: .down),
+      focusDown: focusAdjacentHandler(runtime, direction: .down),
+      moveLeftAvailability: adjacentAvailability(runtime, direction: .left),
+      moveLeft: moveAdjacentHandler(runtime, direction: .left),
+      moveRightAvailability: adjacentAvailability(runtime, direction: .right),
+      moveRight: moveAdjacentHandler(runtime, direction: .right),
+      moveUpAvailability: adjacentAvailability(runtime, direction: .up),
+      moveUp: moveAdjacentHandler(runtime, direction: .up),
+      moveDownAvailability: adjacentAvailability(runtime, direction: .down),
+      moveDown: moveAdjacentHandler(runtime, direction: .down),
+      reorderInSlotAvailability: focusedAvailability(runtime),
+      reorderInSlot: reorderInSlotHandler(runtime),
+      moveToSlotAvailability: focusedAvailability(runtime),
+      moveToSlot: moveToSlotHandler(runtime),
+      splitWithPaneAvailability: focusedAvailability(runtime),
+      splitWithPane: splitWithPaneHandler(runtime),
+      renameAvailability: focusedAvailability(runtime),
+      rename: renameHandler(runtime),
+      clearTitleAvailability: focusedAvailability(runtime),
+      clearTitle: clearTitleHandler(runtime),
+      toggleMaximizeAvailability: maximizeAvailability(runtime),
+      toggleMaximize: toggleMaximizeHandler(runtime),
+      tabNextAvailability: tabNavigationAvailability(runtime, direction: 1),
+      tabNext: tabNavigationHandler(runtime, offset: 1, navigation: "next"),
+      tabPreviousAvailability: tabNavigationAvailability(runtime, direction: -1),
+      tabPrevious: tabNavigationHandler(runtime, offset: -1, navigation: "previous"),
+      tabFirstAvailability: tabEdgeAvailability(runtime),
+      tabFirst: tabFirstHandler(runtime),
+      tabLastAvailability: tabEdgeAvailability(runtime),
+      tabLast: tabLastHandler(runtime)
+    )
+  }
+
+  private static func focusedAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        focusedPaneAvailability(request: request, context: context, store: runtime.store)
+      }
+    }
+  }
+
+  private static func closeAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        closeAvailability(request: request, context: context, store: runtime.store)
+      }
+    }
+  }
+
+  private static func adjacentAvailability(
+    _ runtime: PaneActionRuntimeContext,
+    direction: NavigationDirection
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        adjacentPaneAvailability(
+          request: request,
+          direction: direction,
+          context: context,
+          store: runtime.store,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    }
+  }
+
+  private static func maximizeAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        maximizeAvailability(request: request, context: context, store: runtime.store)
+      }
+    }
+  }
+
+  private static func tabNavigationAvailability(
+    _ runtime: PaneActionRuntimeContext,
+    direction: Int
+  ) -> ActionAvailabilityEvaluator {
+    { _, context in
+      MainActor.assumeIsolated {
+        workspaceTabNextAvailability(
+          store: runtime.store,
+          context: context,
+          direction: direction
+        )
+      }
+    }
+  }
+
+  private static func tabEdgeAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { _, _ in
+      MainActor.assumeIsolated {
+        !runtime.store.tabs.isEmpty
+          ? .available
+          : .unavailable(
+            ActionUnavailable(
+              reason: "No workspace tab is available.",
+              diagnosticCode: "missing_workspace_tab"
+            ))
+      }
+    }
+  }
+
+  private static func splitRightHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.split_right",
+      additionalAttributes: { _ in ["pane.direction": .string("right")] },
+      operation: { _, target, runtime in
+        dispatchSplitRight(target: target, surfaceForTab: runtime.surfaceForTab)
+      }
+    )
+  }
+
+  private static func splitDownHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.split_down",
+      additionalAttributes: { _ in ["pane.direction": .string("down")] },
+      operation: { _, target, runtime in
+        dispatchSplitDown(target: target, surfaceForTab: runtime.surfaceForTab)
+      }
+    )
+  }
+
+  private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.close") { _, target, runtime in
+      dispatchClose(target: target, surfaceForTab: runtime.surfaceForTab)
+    }
+  }
+
+  private static func focusHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime in
+      dispatchFocus(target: target, surfaceForTab: runtime.surfaceForTab)
+    }
+  }
+
+  private static func focusAdjacentHandler(
+    _ runtime: PaneActionRuntimeContext,
+    direction: NavigationDirection
+  ) -> ActionHandler {
+    directionalPaneHandler(
+      runtime,
+      spanName: "pane.operation.focus",
+      direction: direction,
+      operation: { direction, target, runtime in
+        dispatchFocusAdjacent(
+          direction: direction,
+          target: target,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func moveAdjacentHandler(
+    _ runtime: PaneActionRuntimeContext,
+    direction: NavigationDirection
+  ) -> ActionHandler {
+    directionalPaneHandler(
+      runtime,
+      spanName: "pane.operation.move",
+      direction: direction,
+      operation: { direction, target, runtime in
+        dispatchMoveAdjacent(
+          direction: direction,
+          target: target,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func reorderInSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.reorder_in_slot",
+      additionalAttributes: { request in
+        payloadInt("target_index", in: request).map {
+          ["pane.target_index": .number(Double($0))]
+        } ?? [:]
+      },
+      operation: { request, target, runtime in
+        dispatchReorderInSlot(
+          request: request,
+          target: target,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func moveToSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.move_to_slot",
+      additionalAttributes: moveToSlotTraceAttributes,
+      operation: { request, target, runtime in
+        dispatchMoveToSlot(
+          request: request,
+          target: target,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func splitWithPaneHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.split_with_pane",
+      additionalAttributes: splitWithPaneTraceAttributes,
+      operation: { request, target, runtime in
+        dispatchSplitWithPane(
+          request: request,
+          target: target,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func renameHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.rename",
+      additionalAttributes: { request in
+        payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
+      },
+      operation: { request, target, runtime in
+        dispatchRename(
+          request: request,
+          target: target,
+          store: runtime.store,
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func clearTitleHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime in
+      dispatchClearTitle(
+        target: target,
+        store: runtime.store,
+        surfaceForTab: runtime.surfaceForTab
+      )
+    }
+  }
+
+  private static func toggleMaximizeHandler(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionHandler {
+    tracedPaneHandler(runtime, spanName: "pane.operation.toggle_maximize") { _, target, runtime in
+      dispatchToggleMaximize(
+        target: target,
+        store: runtime.store,
+        surfaceForTab: runtime.surfaceForTab
+      )
+    }
+  }
+
+  private static func directionalPaneHandler(
+    _ runtime: PaneActionRuntimeContext,
+    spanName: String,
+    direction: NavigationDirection,
+    operation:
+      @escaping @MainActor (
+        NavigationDirection, PaneActionTarget, PaneActionRuntimeContext
+      ) -> ActionDispatchResult
+  ) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: spanName,
+      additionalAttributes: { _ in ["pane.direction": .string(directionName(direction))] },
+      operation: { _, target, runtime in
+        operation(direction, target, runtime)
+      }
+    )
+  }
+
+  private static func tracedPaneHandler(
+    _ runtime: PaneActionRuntimeContext,
+    spanName: String,
+    additionalAttributes:
+      @escaping @Sendable (ActionRequest) -> [String:
+      RuntimeTraceAttributeValue] = { _ in [:] },
+    operation:
+      @escaping @MainActor (
+        ActionRequest, PaneActionTarget, PaneActionRuntimeContext
+      ) -> ActionDispatchResult
+  ) -> ActionHandler {
+    { request, context in
+      guard Thread.isMainThread else {
+        return paneOffMainThreadFailure(actionID: request.id)
+      }
+      return MainActor.assumeIsolated {
+        let target = PaneActionTarget.resolve(
+          request: request,
+          context: context,
+          store: runtime.store
+        )
+        return tracePaneOperation(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          spanName: spanName,
+          actionID: request.id,
+          context: context,
+          target: target,
+          store: runtime.store,
+          additionalAttributes: additionalAttributes(request)
+        ) {
+          operation(request, target, runtime)
+        }
+      }
+    }
+  }
+
+  private static func tabNavigationHandler(
+    _ runtime: PaneActionRuntimeContext,
+    offset: Int,
+    navigation: String
+  ) -> ActionHandler {
+    tracedWorkspaceTabHandler(runtime, navigation: navigation) { context, runtime in
+      selectAdjacentTab(store: runtime.store, context: context, offset: offset)
+    }
+  }
+
+  private static func tabFirstHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedWorkspaceTabHandler(runtime, navigation: "first") { _, runtime in
+      guard let firstTabID = runtime.store.tabs.first?.id else {
+        return paneUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        )
+      }
+      _ = runtime.store.selectTab(firstTabID)
+      return succeeded("workspace_tab.first")
+    }
+  }
+
+  private static func tabLastHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedWorkspaceTabHandler(runtime, navigation: "last") { _, runtime in
+      guard let lastTabID = runtime.store.tabs.last?.id else {
+        return paneUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        )
+      }
+      _ = runtime.store.selectTab(lastTabID)
+      return succeeded("workspace_tab.last")
+    }
+  }
+
+  private static func tracedWorkspaceTabHandler(
+    _ runtime: PaneActionRuntimeContext,
+    navigation: String,
+    operation:
+      @escaping @MainActor (
+        ActionContextSnapshot, PaneActionRuntimeContext
+      ) -> ActionDispatchResult
+  ) -> ActionHandler {
+    { request, context in
+      guard Thread.isMainThread else {
+        return paneOffMainThreadFailure(actionID: request.id)
+      }
+      return MainActor.assumeIsolated {
+        traceWorkspaceTabOperation(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          spanName: "workspace_tab.operation.navigate",
+          actionID: request.id,
+          context: context,
+          additionalAttributes: ["workspace_tab.navigation": .string(navigation)]
+        ) {
+          operation(context, runtime)
+        }
+      }
+    }
+  }
+
+  private nonisolated static func moveToSlotTraceAttributes(
+    _ request: ActionRequest
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var traceAttributes: [String: RuntimeTraceAttributeValue] = [:]
+    if let targetSlotID = payloadString("target_slot_id", in: request) {
+      traceAttributes["pane.target_slot_id"] = .string(targetSlotID)
+    }
+    if let targetIndex = payloadInt("target_index", in: request) {
+      traceAttributes["pane.target_index"] = .number(Double(targetIndex))
+    }
+    return traceAttributes
+  }
+
+  private nonisolated static func splitWithPaneTraceAttributes(
+    _ request: ActionRequest
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var traceAttributes: [String: RuntimeTraceAttributeValue] = [:]
+    if let targetSlotID = payloadString("target_slot_id", in: request) {
+      traceAttributes["pane.target_slot_id"] = .string(targetSlotID)
+    }
+    if let edge = payloadString("edge", in: request) {
+      traceAttributes["pane.edge"] = .string(edge)
+    }
+    return traceAttributes
+  }
+}

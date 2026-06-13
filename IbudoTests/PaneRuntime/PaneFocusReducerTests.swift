@@ -25,7 +25,8 @@ final class PaneFocusReducerTests: XCTestCase {
       focusHistory: ["pane-1"]
     )
     let panes = [
-      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1"),
+      PaneContentRecord(
+        id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1"),
       PaneContentRecord(id: "pane-2", displayIndex: 2, kind: .browser, fallbackTitle: "Browser 2"),
     ]
 
@@ -39,7 +40,7 @@ final class PaneFocusReducerTests: XCTestCase {
 
   func testFocusHistoryIsDeduplicatedAndBounded() {
     var focus = WorkspaceTabFocusState()
-    let panes = (1 ... 25).map {
+    let panes = (1...25).map {
       PaneContentRecord(
         id: PaneContentID("pane-\($0)"),
         displayIndex: $0,
@@ -65,7 +66,8 @@ final class PaneFocusReducerTests: XCTestCase {
       focusHistory: ["pane-3", "pane-2", "pane-1"]
     )
     let panes = [
-      PaneContentRecord(id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1"),
+      PaneContentRecord(
+        id: "pane-1", displayIndex: 1, kind: .terminal, fallbackTitle: "Terminal 1"),
       PaneContentRecord(id: "pane-4", displayIndex: 4, kind: .browser, fallbackTitle: "Browser 4"),
     ]
 
@@ -84,8 +86,10 @@ final class PaneFocusReducerTests: XCTestCase {
       focusHistory: ["pane-browser", "pane-closed"]
     )
     let panes = [
-      PaneContentRecord(id: "pane-browser", displayIndex: 1, kind: .browser, fallbackTitle: "Browser 1"),
-      PaneContentRecord(id: "pane-never-focused", displayIndex: 2, kind: .terminal, fallbackTitle: "Terminal 2"),
+      PaneContentRecord(
+        id: "pane-browser", displayIndex: 1, kind: .browser, fallbackTitle: "Browser 1"),
+      PaneContentRecord(
+        id: "pane-never-focused", displayIndex: 2, kind: .terminal, fallbackTitle: "Terminal 2"),
     ]
 
     let result = PaneFocusReducer.prune(in: panes, state: &focus)

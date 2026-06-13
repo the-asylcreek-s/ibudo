@@ -180,226 +180,13 @@ public enum BuiltInActions {
   private static func paneActionDescriptors(
     actions: PaneActionHandlers
   ) -> [ActionDescriptor] {
-    [
-      descriptor(
-        id: "pane.split_right",
-        title: "Split Right",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.splitRightAvailability,
-        handler: actions.splitRight
-      ),
-      descriptor(
-        id: "pane.split_down",
-        title: "Split Down",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.splitDownAvailability,
-        handler: actions.splitDown
-      ),
-      descriptor(
-        id: "terminal.clear",
-        title: "Clear Terminal",
-        category: .terminal,
-        context: .terminalPane,
-        availability: terminalClearAvailability
-      ),
-      descriptor(
-        id: "pane.close",
-        title: "Close Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.closeAvailability,
-        handler: actions.close
-      ),
-      descriptor(
-        id: "pane.focus",
-        title: "Focus Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: requiredPaneTargetPayloadSchema,
-        availability: actions.focusAvailability,
-        handler: actions.focus
-      ),
-      descriptor(
-        id: "pane.focus_left",
-        title: "Focus Left Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        availability: actions.focusLeftAvailability,
-        handler: actions.focusLeft
-      ),
-      descriptor(
-        id: "pane.focus_right",
-        title: "Focus Right Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        availability: actions.focusRightAvailability,
-        handler: actions.focusRight
-      ),
-      descriptor(
-        id: "pane.focus_up",
-        title: "Focus Up Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        availability: actions.focusUpAvailability,
-        handler: actions.focusUp
-      ),
-      descriptor(
-        id: "pane.focus_down",
-        title: "Focus Down Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        availability: actions.focusDownAvailability,
-        handler: actions.focusDown
-      ),
-      descriptor(
-        id: "pane.move_left",
-        title: "Move Pane Left",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.moveLeftAvailability,
-        handler: actions.moveLeft
-      ),
-      descriptor(
-        id: "pane.move_right",
-        title: "Move Pane Right",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.moveRightAvailability,
-        handler: actions.moveRight
-      ),
-      descriptor(
-        id: "pane.move_up",
-        title: "Move Pane Up",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.moveUpAvailability,
-        handler: actions.moveUp
-      ),
-      descriptor(
-        id: "pane.move_down",
-        title: "Move Pane Down",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.moveDownAvailability,
-        handler: actions.moveDown
-      ),
-      descriptor(
-        id: "pane.reorder_in_slot",
-        title: "Reorder Pane In Slot",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: paneReorderPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.reorderInSlotAvailability,
-        handler: actions.reorderInSlot
-      ),
-      descriptor(
-        id: "pane.move_to_slot",
-        title: "Move Pane To Slot",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: paneMoveToSlotPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.moveToSlotAvailability,
-        handler: actions.moveToSlot
-      ),
-      descriptor(
-        id: "pane.split_with_pane",
-        title: "Split with Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: paneSplitWithPanePayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.splitWithPaneAvailability,
-        handler: actions.splitWithPane
-      ),
-      descriptor(
-        id: "pane.rename",
-        title: "Rename Pane",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: paneRenamePayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.renameAvailability,
-        handler: actions.rename
-      ),
-      descriptor(
-        id: "pane.clear_title",
-        title: "Clear Pane Title",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.clearTitleAvailability,
-        handler: actions.clearTitle
-      ),
-      descriptor(
-        id: "pane.toggle_maximize",
-        title: "Toggle Maximize",
-        category: .pane,
-        context: .terminalPane,
-        payloadSchema: optionalPaneTargetPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.toggleMaximizeAvailability,
-        handler: actions.toggleMaximize
-      ),
-      descriptor(
-        id: "workspace_tab.next",
-        title: "Next Workspace Tab",
-        category: .workspaceTab,
-        context: .workspaceTab,
-        sideEffects: [.mutatesSession],
-        availability: actions.tabNextAvailability,
-        handler: actions.tabNext
-      ),
-      descriptor(
-        id: "workspace_tab.previous",
-        title: "Previous Workspace Tab",
-        category: .workspaceTab,
-        context: .workspaceTab,
-        sideEffects: [.mutatesSession],
-        availability: actions.tabPreviousAvailability,
-        handler: actions.tabPrevious
-      ),
-      descriptor(
-        id: "workspace_tab.first",
-        title: "First Workspace Tab",
-        category: .workspaceTab,
-        context: .workspaceTab,
-        sideEffects: [.mutatesSession],
-        availability: actions.tabFirstAvailability,
-        handler: actions.tabFirst
-      ),
-      descriptor(
-        id: "workspace_tab.last",
-        title: "Last Workspace Tab",
-        category: .workspaceTab,
-        context: .workspaceTab,
-        sideEffects: [.mutatesSession],
-        availability: actions.tabLastAvailability,
-        handler: actions.tabLast
-      ),
-    ]
+    paneLifecycleDescriptors(actions: actions)
+      + paneFocusDescriptors(actions: actions)
+      + paneMovementDescriptors(actions: actions)
+      + paneArrangementDescriptors(actions: actions)
+      + paneTitleDescriptors(actions: actions)
+      + paneStateDescriptors(actions: actions)
+      + workspaceTabNavigationDescriptors(actions: actions)
   }
 
   private static func workspaceTabDescriptors(
@@ -584,5 +371,274 @@ public enum BuiltInActions {
           ))
       }
     )
+  }
+}
+
+extension BuiltInActions {
+  fileprivate static func paneLifecycleDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.split_right",
+        title: "Split Right",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitRightAvailability,
+        handler: actions.splitRight
+      ),
+      descriptor(
+        id: "pane.split_down",
+        title: "Split Down",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitDownAvailability,
+        handler: actions.splitDown
+      ),
+      descriptor(
+        id: "terminal.clear",
+        title: "Clear Terminal",
+        category: .terminal,
+        context: .terminalPane,
+        availability: terminalClearAvailability
+      ),
+      descriptor(
+        id: "pane.close",
+        title: "Close Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.closeAvailability,
+        handler: actions.close
+      ),
+    ]
+  }
+
+  fileprivate static func paneFocusDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.focus",
+        title: "Focus Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: requiredPaneTargetPayloadSchema,
+        availability: actions.focusAvailability,
+        handler: actions.focus
+      ),
+      descriptor(
+        id: "pane.focus_left",
+        title: "Focus Left Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusLeftAvailability,
+        handler: actions.focusLeft
+      ),
+      descriptor(
+        id: "pane.focus_right",
+        title: "Focus Right Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusRightAvailability,
+        handler: actions.focusRight
+      ),
+      descriptor(
+        id: "pane.focus_up",
+        title: "Focus Up Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusUpAvailability,
+        handler: actions.focusUp
+      ),
+      descriptor(
+        id: "pane.focus_down",
+        title: "Focus Down Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusDownAvailability,
+        handler: actions.focusDown
+      ),
+    ]
+  }
+
+  fileprivate static func paneMovementDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.move_left",
+        title: "Move Pane Left",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveLeftAvailability,
+        handler: actions.moveLeft
+      ),
+      descriptor(
+        id: "pane.move_right",
+        title: "Move Pane Right",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveRightAvailability,
+        handler: actions.moveRight
+      ),
+      descriptor(
+        id: "pane.move_up",
+        title: "Move Pane Up",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveUpAvailability,
+        handler: actions.moveUp
+      ),
+      descriptor(
+        id: "pane.move_down",
+        title: "Move Pane Down",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveDownAvailability,
+        handler: actions.moveDown
+      ),
+    ]
+  }
+
+  fileprivate static func paneArrangementDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.reorder_in_slot",
+        title: "Reorder Pane In Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneReorderPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.reorderInSlotAvailability,
+        handler: actions.reorderInSlot
+      ),
+      descriptor(
+        id: "pane.move_to_slot",
+        title: "Move Pane To Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneMoveToSlotPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveToSlotAvailability,
+        handler: actions.moveToSlot
+      ),
+      descriptor(
+        id: "pane.split_with_pane",
+        title: "Split with Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneSplitWithPanePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitWithPaneAvailability,
+        handler: actions.splitWithPane
+      ),
+    ]
+  }
+
+  fileprivate static func paneTitleDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.rename",
+        title: "Rename Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneRenamePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.renameAvailability,
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "pane.clear_title",
+        title: "Clear Pane Title",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.clearTitleAvailability,
+        handler: actions.clearTitle
+      ),
+    ]
+  }
+
+  fileprivate static func paneStateDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.toggle_maximize",
+        title: "Toggle Maximize",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleMaximizeAvailability,
+        handler: actions.toggleMaximize
+      )
+    ]
+  }
+
+  fileprivate static func workspaceTabNavigationDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace_tab.next",
+        title: "Next Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabNextAvailability,
+        handler: actions.tabNext
+      ),
+      descriptor(
+        id: "workspace_tab.previous",
+        title: "Previous Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabPreviousAvailability,
+        handler: actions.tabPrevious
+      ),
+      descriptor(
+        id: "workspace_tab.first",
+        title: "First Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabFirstAvailability,
+        handler: actions.tabFirst
+      ),
+      descriptor(
+        id: "workspace_tab.last",
+        title: "Last Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabLastAvailability,
+        handler: actions.tabLast
+      ),
+    ]
   }
 }

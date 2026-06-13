@@ -1,0 +1,204 @@
+import AppKit
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoStorage
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+extension CommandRoutingLaunchBootstrapTests {
+  enum RuntimeTraceParseError: Error {
+    case missingTraceLine(name: String)
+  }
+
+  enum StubFailure: Error {
+    case generic
+  }
+
+  final class ActivityDraftCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var drafts: [ActivityEventDraft] = []
+
+    func append(_ draft: ActivityEventDraft) {
+      lock.lock()
+      defer { lock.unlock() }
+      drafts.append(draft)
+    }
+
+    func values() -> [ActivityEventDraft] {
+      lock.lock()
+      defer { lock.unlock() }
+      return drafts
+    }
+  }
+
+  final class SnapshotRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var captured: ActionContextSnapshot?
+
+    var value: ActionContextSnapshot? {
+      get {
+        lock.lock()
+        defer { lock.unlock() }
+        return captured
+      }
+      set {
+        lock.lock()
+        defer { lock.unlock() }
+        captured = newValue
+      }
+    }
+  }
+
+  final class DispatchCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int {
+      lock.lock()
+      defer { lock.unlock() }
+      return value
+    }
+
+    func increment() {
+      lock.lock()
+      defer { lock.unlock() }
+      value += 1
+    }
+  }
+
+  final class FakeCommandRoutingMonitor: CommandRoutingMonitoring {
+    private(set) var installCallCount = 0
+    private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
+    private let eventFilter: (NSEvent) -> Bool
+
+    init(
+      route: @escaping (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision,
+      eventFilter: @escaping (NSEvent) -> Bool = { _ in true }
+    ) {
+      self.route = route
+      self.eventFilter = eventFilter
+    }
+
+    func install() {
+      installCallCount += 1
+    }
+
+    func route(event: NSEvent, keyEvent: ShortcutKeyEvent) -> ShortcutRouteDecision {
+      guard eventFilter(event) else {
+        return .appKitPassthrough
+      }
+      return route(event, keyEvent)
+    }
+  }
+
+  final class InMemoryTraceLineSink: @unchecked Sendable {
+    private(set) var lines: [String] = []
+
+    func enqueue(_ line: String) {
+      lines.append(line)
+    }
+  }
+
+  func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
+    let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+    return ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: keymap,
+      paths: ConfigurationPaths(
+        configURL: root.appendingPathComponent("config.toml"),
+        keymapURL: root.appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .defaulted,
+      diagnostics: []
+    )
+  }
+
+  static func parseTraceObject(
+    from lines: [String],
+    named name: String
+  ) throws -> [String: Any] {
+    guard let line = lines.first(where: { $0.contains("\"name\":\"\(name)\"") }) else {
+      throw RuntimeTraceParseError.missingTraceLine(name: name)
+    }
+
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+  }
+
+  func defaultShellActionContext() -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      focusedWindowID: nil,
+      workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
+      activePanelMode: .files
+    )
+  }
+
+  func keyEvent(
+    characters: String,
+    modifierFlags: NSEvent.ModifierFlags,
+    keyCode: UInt16,
+    windowNumber: Int = 0,
+    timestamp: TimeInterval = 0
+  ) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: modifierFlags,
+      timestamp: timestamp,
+      windowNumber: windowNumber,
+      context: nil,
+      characters: characters,
+      charactersIgnoringModifiers: characters,
+      isARepeat: false,
+      keyCode: keyCode
+    )!
+  }
+
+  func actionDescriptor(
+    id: ActionID,
+    counter: DispatchCounter,
+    context: KeymapContext
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: id.rawValue,
+      category: .system,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      handler: { request, _ in
+        counter.increment()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+  }
+
+  func runtimeWithCountingAction(
+    actionID: ActionID,
+    shortcut: Shortcut,
+    context: KeymapContext,
+    counter: DispatchCounter
+  ) throws -> CommandRoutingRuntime {
+    let keymap = IbudoKeymap(
+      bindings: [
+        KeymapBinding(
+          context: context,
+          shortcut: shortcut,
+          value: .action(actionID, payload: [:])
+        )
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: context)
+    ])
+    let configuration = bootstrapResult(keymap: keymap)
+    return CommandRoutingLaunchBootstrap.runtime(configuration: configuration, registry: registry)
+  }
+}

@@ -1,0 +1,155 @@
+import AppKit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import SwiftUI
+
+enum IbudoCommandMenu: Equatable {
+  case view
+}
+
+enum IbudoCommandMenuDescriptor {
+  static let commandPaletteMenu = IbudoCommandMenu.view
+  static let commandPaletteViewPlacement = CommandGroupPlacement.toolbar
+}
+
+@MainActor
+func appActionTraceContext(
+  runtime: IbudoRuntime,
+  recorder: AppLifecycleRecording
+) -> ActionDispatchTraceContext {
+  ActionDispatchTraceContext(
+    runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+    recorder: recorder,
+    appendActivity: { result, request, context, traceContext in
+      ActivityLaunchRecorder.record(
+        result,
+        request: request,
+        context: context,
+        store: runtime.activityEventStore,
+        traceContext: traceContext,
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+        recorder: recorder
+      )
+    }
+  )
+}
+
+@MainActor
+func makeWorkspaceTabDispatchObserver(
+  runtimeProvider: @escaping () -> IbudoRuntime?,
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
+  windowAppearanceController: WindowAppearanceController,
+  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator,
+  lifecycleRecorder: AppLifecycleRecording
+) -> ActionPostDispatchObserver {
+  { request, result in
+    if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
+      projectionProvider()?.refreshViewMenuAvailability()
+    }
+
+    guard request.id.rawValue.hasPrefix("workspace_tab.") else {
+      return
+    }
+    projectionProvider()?.refresh()
+    if let model = projectionProvider()?.model {
+      syncNativeWorkspaceTabWindowTitles(
+        from: model,
+        windowAppearanceController: windowAppearanceController,
+        nativeWindowCoordinator: nativeWindowCoordinator
+      )
+      nativeWindowCoordinator.syncSelection(after: request, result: result, model: model)
+    }
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
+      createChildWindow: { parentWindow in
+        guard let runtime = runtimeProvider() else {
+          return nil
+        }
+        guard let tabID = projectionProvider()?.model.selectedTabID else {
+          return nil
+        }
+        return createNativeWorkspaceTabWindow(
+          NativeWorkspaceTabWindowRequest(
+            parentWindow: parentWindow,
+            runtime: runtime,
+            workspaceTabActionContextProjection: projectionProvider(),
+            windowAppearanceController: windowAppearanceController,
+            nativeWindowCoordinator: nativeWindowCoordinator,
+            workspaceTabID: tabID
+          )
+        )
+      },
+      onMissingActiveWindow: {
+        lifecycleRecorder.record(.warning("workspace_tab_create_missing_parent_window"))
+      }
+    )
+    bridge.createWindowIfNeeded(request, after: result)
+  }
+}
+
+@MainActor
+func installNativeTabSelectionDispatch(
+  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator,
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
+  runtime: IbudoRuntime,
+  lifecycleRecorder: AppLifecycleRecording,
+  postDispatchObserver: @escaping ActionPostDispatchObserver
+) {
+  nativeWindowCoordinator.onWindowSelectionObserved = { window in
+    guard let model = projectionProvider()?.model else { return }
+    var dispatchedRequest: ActionRequest?
+    let result = nativeWindowCoordinator.dispatchSelectionIfNeeded(
+      for: window,
+      currentSelectedTabID: model.selectedTabID
+    ) { request in
+      dispatchedRequest = request
+      return RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: projectionProvider()?.actionContext(
+          tabID: nativeWindowCoordinator.tabID(for: window) ?? model.selectedTabID,
+          focusedWindowID: String(window.windowNumber)
+        )
+          ?? runtime.currentActionContext(
+            focusedWindowID: String(window.windowNumber)
+          ),
+        runtime: runtime.commandRoutingRuntime,
+        source: "native_tab_selection",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      )
+    }
+    if let dispatchedRequest, let result {
+      postDispatchObserver(dispatchedRequest, result)
+    }
+  }
+}
+
+@MainActor
+func installNativeTabCreateDispatch(
+  dispatcher: NativeWorkspaceTabCreateDispatcher,
+  runtime: IbudoRuntime,
+  lifecycleRecorder: AppLifecycleRecording,
+  postDispatchObserver: @escaping ActionPostDispatchObserver
+) {
+  dispatcher.dispatch = {
+    let bridge = WorkspaceTabWindowActionBridge(
+      resolveActiveWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
+      createChildWindow: { _ in nil }
+    )
+    let context = AppShellRouteContextProvider.currentActionContext()
+    var dispatchedRequest: ActionRequest?
+    let result = bridge.dispatchNativeTabCreate { request in
+      dispatchedRequest = request
+      return RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "native_tab_button",
+        tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      )
+    }
+    if let dispatchedRequest {
+      postDispatchObserver(dispatchedRequest, result)
+    }
+  }
+}

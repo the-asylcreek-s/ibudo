@@ -1,0 +1,420 @@
+import AppKit
+import Foundation
+import IbudoCommands
+import IbudoCore
+import XCTest
+
+@testable import Ibudo
+@testable import IbudoAppShell
+
+extension CommandRoutingLaunchBootstrapTests {
+  func testViewMenuPaneCommandsAreOrdered() {
+    let menu = AppShellViewMenuDescriptor.paneOperations
+
+    XCTAssertEqual(
+      menu.map(\.actionID.rawValue),
+      [
+        "pane.focus_left",
+        "pane.focus_right",
+        "pane.focus_up",
+        "pane.focus_down",
+        "pane.move_left",
+        "pane.move_right",
+        "pane.move_up",
+        "pane.move_down",
+        "pane.split_right",
+        "pane.split_down",
+        "pane.toggle_maximize",
+        "pane.rename",
+        "pane.clear_title",
+        "pane.close",
+        "workspace_tab.previous",
+        "workspace_tab.next",
+        "workspace_tab.first",
+        "workspace_tab.last",
+      ]
+    )
+  }
+
+  func testViewMenuPaneCommandsAreGrouped() {
+    XCTAssertEqual(
+      AppShellViewMenuDescriptor.sections.map(\.title),
+      [
+        "Focus Pane",
+        "Move Pane",
+        "Split Pane",
+        "Maximize Pane",
+        "Rename Pane",
+        "Close Pane",
+        "Workspace Tab",
+      ]
+    )
+  }
+
+  func testViewMenuAvailabilityRefreshIncludesPaneAndWorkspaceTabActions() {
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.split_right"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.focus_left"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.next"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.close"))
+    XCTAssertFalse(IbudoApp.shouldRefreshViewMenuAvailability(after: "command_palette.open"))
+    XCTAssertFalse(
+      IbudoApp.shouldRefreshViewMenuAvailability(after: "diagnostics.copy_action_context"))
+  }
+
+  func testViewMenuPaneRequestIncludesFocusedPaneTarget() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+    let request = IbudoApp.viewMenuActionRequest(for: "pane.close", context: context)
+
+    XCTAssertEqual(request.id, "pane.close")
+    XCTAssertEqual(request.payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(request.payload["pane_id"], .string("pane-2"))
+  }
+
+  func testViewMenuWorkspaceTabRequestHasNoPanePayload() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+
+    let request = IbudoApp.viewMenuActionRequest(for: "workspace_tab.next", context: context)
+
+    XCTAssertEqual(request.id, "workspace_tab.next")
+    XCTAssertTrue(request.payload.isEmpty)
+  }
+
+  func testViewMenuPaneRenameRequestIncludesFocusedPaneTitleAndCanDispatch() throws {
+    let registry = try ActionRegistry.builtIns(
+      paneActions: PaneActionHandlers(handler: { request, _ in
+        .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    )
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+
+    let request = IbudoApp.viewMenuActionRequest(for: "pane.rename", context: context)
+    let dispatcher = ActionDispatcher(registry: registry)
+
+    XCTAssertEqual(request.payload["title"], .string("server"))
+    XCTAssertTrue(dispatcher.canDispatch(request, context: context))
+  }
+
+  func testViewMenuShortcutSuffixUsesEffectiveKeymap() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuShortcutSuffix(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      ),
+      "⌃⌥←"
+    )
+  }
+
+  func testDisplayLabelOrdersCommandAndOptionModifiers() {
+    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-option-left")), "⌥⌘←")
+  }
+
+  func testDisplayLabelUsesStableKnownModifierOrder() {
+    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-shift-left")), "⇧⌘←")
+    XCTAssertEqual(IbudoApp.displayLabel(for: Shortcut("cmd-p")), "⌘P")
+  }
+
+  func testMenuTitleForCommandPaletteStaysCleanWithDefaultShortcut() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuTitle(
+        "Command Palette",
+        for: "command_palette.open",
+        shortcutMap: runtime.shortcutMap
+      ),
+      "Command Palette"
+    )
+  }
+
+  func testNativeMenuShortcutDescriptorForCommandPUsesCommandModifier() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "command_palette.open",
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("p"), modifiers: .command)
+    )
+  }
+
+  func testNativeMenuShortcutDescriptorReflectsRemappedShortcut() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("cmd-shift-left"),
+            value: .action("pane.move_left", payload: [:])
+          )
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .leftArrow, modifiers: [.command, .shift])
+    )
+  }
+
+  func testNativeMenuShortcutDescriptorForControlOptionLeftUsesArrowKey() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .leftArrow, modifiers: [.control, .option])
+    )
+  }
+
+  func testDisabledShortcutProducesNoNativeMenuShortcutDescriptor() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("ctrl-option-left"),
+            value: .disabled
+          )
+        ])
+      )
+    )
+
+    XCTAssertNil(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      )
+    )
+  }
+
+  func testViewMenuCommandUsesNativeDescriptorDataFromEffectiveKeymap() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+    let splitRight = try XCTUnwrap(
+      AppShellViewMenuDescriptor.paneOperations.first {
+        $0.actionID.rawValue == "pane.split_right"
+      })
+
+    XCTAssertEqual(splitRight.title, "Split Right")
+    XCTAssertEqual(
+      IbudoApp.menuTitle(
+        splitRight.title, for: "pane.split_right", shortcutMap: runtime.shortcutMap),
+      "Split Right"
+    )
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.split_right",
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("d"), modifiers: .command)
+    )
+  }
+
+  func testViewMenuShortcutSuffixReflectsRemappedKeymap() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("cmd-shift-left"),
+            value: .action("pane.move_left", payload: [:])
+          )
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuShortcutSuffix(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      ),
+      "⇧⌘←"
+    )
+  }
+
+  func testRemappedPaneShortcutDispatchesThroughShortcutRouter() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("cmd-shift-left"),
+            value: .action("pane.move_left", payload: [:])
+          )
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      runtime.router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-left"), isTextInput: false),
+        context: ShortcutRouteContext(
+          activeContexts: [.terminalPane],
+          actionContext: ActionContextSnapshot()
+        )
+      ),
+      .dispatch(ActionRequest(id: "pane.move_left"), ActionContextSnapshot())
+    )
+  }
+
+  func testOldPaneShortcutPassesThroughAfterRemap() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("cmd-shift-left"),
+            value: .action("pane.move_left", payload: [:])
+          )
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      runtime.router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-option-left"), isTextInput: false),
+        context: ShortcutRouteContext(
+          activeContexts: [.terminalPane],
+          actionContext: ActionContextSnapshot()
+        )
+      ),
+      .appKitPassthrough
+    )
+  }
+
+  func testViewMenuShortcutSuffixIsNilWhenActionUnbound() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("ctrl-option-left"),
+            value: .disabled
+          )
+        ])
+      )
+    )
+
+    XCTAssertNil(
+      IbudoApp.menuShortcutSuffix(
+        for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      )
+    )
+  }
+
+  func testCommandPaletteShortcutSuffixUsesEffectiveKeymap() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuShortcutSuffix(
+        for: "command_palette.open",
+        shortcutMap: runtime.shortcutMap
+      ),
+      "⌘P"
+    )
+  }
+
+  func testKeyboardMenuShortcutEventReadsCurrentKeyDownEvent() {
+    let event = keyEvent(
+      characters: "p",
+      modifierFlags: [.command],
+      keyCode: 35,
+      windowNumber: 1,
+      timestamp: 12.5
+    )
+
+    let shortcutEvent = IbudoApp.keyboardMenuShortcutEvent(from: event)
+
+    XCTAssertNotNil(shortcutEvent)
+    XCTAssertIdentical(shortcutEvent?.event, event)
+    XCTAssertEqual(shortcutEvent?.keyEvent.shortcut, Shortcut("cmd-p"))
+    XCTAssertEqual(
+      shortcutEvent?.keyEvent, ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false))
+    XCTAssertEqual(shortcutEvent?.event.timestamp, 12.5)
+  }
+
+  func testMouseMenuActivationIsNotKeyboardShortcutEvent() {
+    let event = NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: .zero,
+      modifierFlags: [.command],
+      timestamp: 12.7,
+      windowNumber: 1,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: 0
+    )
+
+    XCTAssertNotNil(event)
+    XCTAssertNil(IbudoApp.keyboardMenuShortcutEvent(from: event))
+  }
+
+  func testKeyboardMenuShortcutOnlySuppressesMenuActionForDispatchDecision() {
+    XCTAssertTrue(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(
+        for: .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
+      )
+    )
+    XCTAssertFalse(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .handled(.commandPalette))
+    )
+    XCTAssertFalse(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .nativeInputPassthrough)
+    )
+    XCTAssertFalse(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .terminalPassthrough)
+    )
+    XCTAssertFalse(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .appKitPassthrough)
+    )
+  }
+
+  func testMovePaneCommandsHaveDefaultShortcuts() {
+    let defaults = Dictionary(
+      uniqueKeysWithValues: IbudoKeymap.defaults.bindings.compactMap { binding in
+        binding.value.actionID.map { ($0, binding.shortcut) }
+      })
+
+    XCTAssertEqual(defaults["pane.move_left"], Shortcut("ctrl-option-left"))
+    XCTAssertEqual(defaults["pane.move_right"], Shortcut("ctrl-option-right"))
+    XCTAssertEqual(defaults["pane.move_up"], Shortcut("ctrl-option-up"))
+    XCTAssertEqual(defaults["pane.move_down"], Shortcut("ctrl-option-down"))
+  }
+
+  func testViewMenuPaneCommandsDoNotOwnShortcutDefinitions() {
+    XCTAssertEqual(
+      AppShellViewMenuDescriptor.paneOperations.map(\.actionID.rawValue).contains("pane.move_left"),
+      true
+    )
+  }
+}

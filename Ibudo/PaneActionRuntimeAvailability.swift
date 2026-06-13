@@ -1,0 +1,312 @@
+import Bonsplit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+
+struct PaneActionTarget {
+  let tabID: WorkspaceTabID?
+  let paneID: PaneContentID?
+  let paneIDWasRequested: Bool
+
+  @MainActor
+  static func resolve(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> PaneActionTarget {
+    let requestedTabID = payloadString("workspace_tab_id", in: request).map(
+      WorkspaceTabID.init(rawValue:))
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    return PaneActionTarget(
+      tabID: requestedTabID ?? context.workspaceTab?.id ?? store.selectedTabID,
+      paneID: requestedPaneID ?? context.focusedPane?.id
+        ?? store.selectedTab?.focusState.focusedPaneContentID,
+      paneIDWasRequested: requestedPaneID != nil
+    )
+  }
+
+  private static func payloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+}
+
+@MainActor
+extension PaneActionHandlers {
+  static func closeAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request,
+      context: context,
+      store: store
+    ) {
+      return .unavailable(unavailable)
+    }
+    guard selectedTab.paneContents.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    }
+
+    guard
+      targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      ) != nil
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    return .available
+  }
+
+  static func focusedPaneAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    if let paneID = requestedPaneID {
+      if !selectedTab.paneContents.contains(where: { $0.id == paneID }) {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Pane was not found.",
+            diagnosticCode: "pane_not_found"
+          ))
+      }
+    } else if let paneID = context.focusedPane?.id,
+      !selectedTab.paneContents.contains(where: { $0.id == paneID })
+    {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane was not found.",
+          diagnosticCode: "pane_not_found"
+        ))
+    }
+    guard
+      targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      ) != nil
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    return .available
+  }
+
+  static func adjacentPaneAvailability(
+    request: ActionRequest,
+    direction: NavigationDirection,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionAvailability {
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard let tab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    let tabID = tab.id
+    guard let paneID = targetPaneID(request: request, context: context, store: store, tab: tab)
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      )
+    }
+    guard surface.hasAdjacentPane(direction: direction, from: paneID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No adjacent pane is available.",
+          diagnosticCode: "pane_adjacent_target_missing"
+        ))
+    }
+    return .available
+  }
+
+  static func maximizeAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard
+      let focusedPaneContentID = targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      )
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard selectedTab.layoutState.slotRecords.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane maximize is not available.",
+          diagnosticCode: "pane_maximize_unavailable"
+        ))
+    }
+    guard selectedTab.paneContents.contains(where: { $0.id == focusedPaneContentID }) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane was not found.",
+          diagnosticCode: "pane_not_found"
+        ))
+    }
+    return .available
+  }
+
+  static func workspaceTabNextAvailability(
+    store: WorkspaceTabStore,
+    context: ActionContextSnapshot,
+    direction: Int
+  ) -> ActionAvailability {
+    guard !store.tabs.isEmpty else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    let sourceTabID = context.workspaceTab?.id ?? store.selectedTabID
+    guard store.tabs.contains(where: { $0.id == sourceTabID }) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
+        ))
+    }
+
+    guard store.tabs.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: direction > 0 ? "No next workspace tab." : "No previous workspace tab.",
+          diagnosticCode: direction > 0 ? "no_next_workspace_tab" : "no_previous_workspace_tab"
+        ))
+    }
+    return .available
+  }
+
+  nonisolated static func payloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+
+  nonisolated static func payloadInt(_ key: String, in request: ActionRequest) -> Int? {
+    guard case .number(let value)? = request.payload[key] else {
+      return nil
+    }
+    return Int(value)
+  }
+
+  private static func targetTab(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> WorkspaceTabRecord? {
+    let requestedTabID = payloadString("workspace_tab_id", in: request).map(
+      WorkspaceTabID.init(rawValue:))
+    if let requestedTabID {
+      return store.tabs.first(where: { $0.id == requestedTabID })
+    }
+
+    if let contextTabID = context.workspaceTab?.id,
+      let targetTab = store.tabs.first(where: { $0.id == contextTabID })
+    {
+      return targetTab
+    }
+
+    return store.selectedTab
+  }
+
+  private static func targetPaneID(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    tab: WorkspaceTabRecord
+  ) -> PaneContentID? {
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    if let paneID = requestedPaneID,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    {
+      return paneID
+    }
+
+    if requestedPaneID != nil {
+      return nil
+    }
+
+    if let paneID = context.focusedPane?.id, tab.paneContents.contains(where: { $0.id == paneID }) {
+      return paneID
+    }
+
+    guard let focusedPaneContentID = tab.focusState.focusedPaneContentID,
+      tab.paneContents.contains(where: { $0.id == focusedPaneContentID })
+    else {
+      return nil
+    }
+
+    return focusedPaneContentID
+  }
+}

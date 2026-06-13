@@ -637,8 +637,12 @@ private final class RecordingPaneLayoutLifecycleRecorder: PaneLayoutLifecycleRec
     createdPaneContentID: PaneContentID,
     splitID: String?
   ) {
+    let splitLabel = splitID == nil ? "nil" : "split"
     events.append(
-      "split_right:\(sourceSlotID?.rawValue ?? "nil"):\(createdSlotID.rawValue):\(createdPaneContentID.rawValue):\(splitID == nil ? "nil" : "split")"
+      "split_right:\(sourceSlotID?.rawValue ?? "nil")"
+        + ":\(createdSlotID.rawValue)"
+        + ":\(createdPaneContentID.rawValue)"
+        + ":\(splitLabel)"
     )
   }
 
@@ -649,8 +653,12 @@ private final class RecordingPaneLayoutLifecycleRecorder: PaneLayoutLifecycleRec
     createdPaneContentID: PaneContentID,
     splitID: String?
   ) {
+    let splitLabel = splitID == nil ? "nil" : "split"
     events.append(
-      "split_down:\(sourceSlotID?.rawValue ?? "nil"):\(createdSlotID.rawValue):\(createdPaneContentID.rawValue):\(splitID == nil ? "nil" : "split")"
+      "split_down:\(sourceSlotID?.rawValue ?? "nil")"
+        + ":\(createdSlotID.rawValue)"
+        + ":\(createdPaneContentID.rawValue)"
+        + ":\(splitLabel)"
     )
   }
 
