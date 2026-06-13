@@ -495,6 +495,9 @@ private func paneKind(
   {
     return pane.kind
   }
+  if target?.paneIDWasRequested == true {
+    return nil
+  }
   return context.focusedPane?.kind
 }
 
@@ -2115,6 +2118,7 @@ extension PaneActionHandlers {
 private struct PaneActionTarget {
   let tabID: WorkspaceTabID?
   let paneID: PaneContentID?
+  let paneIDWasRequested: Bool
 
   @MainActor
   static func resolve(
@@ -2128,7 +2132,8 @@ private struct PaneActionTarget {
     return PaneActionTarget(
       tabID: requestedTabID ?? context.workspaceTab?.id ?? store.selectedTabID,
       paneID: requestedPaneID ?? context.focusedPane?.id
-        ?? store.selectedTab?.focusState.focusedPaneContentID
+        ?? store.selectedTab?.focusState.focusedPaneContentID,
+      paneIDWasRequested: requestedPaneID != nil
     )
   }
 

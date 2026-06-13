@@ -207,6 +207,37 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     XCTAssertEqual(attributes["pane.kind"] as? String, "browser")
   }
 
+  func testMissingRequestPaneTraceDoesNotUseFocusedPaneKind() throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.close",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("missing-pane"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Pane was not found.",
+          diagnosticCode: "pane_not_found"
+        )
+      )
+    )
+
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.failed")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["pane.id"] as? String, "missing-pane")
+    XCTAssertNil(attributes["pane.kind"])
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "pane_not_found")
+  }
+
   func testPaneRenameDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
 
