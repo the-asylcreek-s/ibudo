@@ -304,6 +304,27 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(missingActiveWindowCount, 1)
   }
 
+  func testWindowTitleContextUsesResolvedWindowMappingBeforeActiveWindowContext() {
+    let resolvedWindow = Self.window()
+    let resolvedContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1")
+    )
+    let activeContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-4", index: 4, title: "Tab 4")
+    )
+
+    let context = workspaceTabWindowTitleContext(
+      for: resolvedWindow,
+      windowActionContext: { window in
+        window === resolvedWindow ? resolvedContext : nil
+      },
+      currentActionContext: { activeContext }
+    )
+
+    XCTAssertEqual(context.workspaceTab?.id, "tab-1")
+    XCTAssertEqual(context.workspaceTab?.title, "Tab 1")
+  }
+
   private static func window() -> NSWindow {
     NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),

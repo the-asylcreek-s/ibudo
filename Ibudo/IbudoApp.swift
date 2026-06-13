@@ -388,6 +388,15 @@ private func workspaceTabWindowTitle(from context: ActionContextSnapshot, fallba
 }
 
 @MainActor
+func workspaceTabWindowTitleContext(
+  for window: NSWindow,
+  windowActionContext: (NSWindow) -> ActionContextSnapshot?,
+  currentActionContext: () -> ActionContextSnapshot
+) -> ActionContextSnapshot {
+  windowActionContext(window) ?? currentActionContext()
+}
+
+@MainActor
 private func syncNativeWorkspaceTabWindowTitles(
   from model: WorkspaceTabStripModel,
   windowAppearanceController: WindowAppearanceController,
@@ -746,7 +755,11 @@ struct IbudoApp: App {
           nativeWindowCoordinator.register(window, tabID: tabID)
         }
         window.title = workspaceTabWindowTitle(
-          from: currentActionContext(),
+          from: workspaceTabWindowTitleContext(
+            for: window,
+            windowActionContext: windowActionContext,
+            currentActionContext: currentActionContext
+          ),
           fallback: WindowAppearancePlan.default.title
         )
         windowAppearanceController.apply(to: window)
