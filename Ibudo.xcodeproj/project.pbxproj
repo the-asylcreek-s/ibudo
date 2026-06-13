@@ -15,6 +15,7 @@
 		000000000000000000000025 /* WindowAppearanceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000E /* WindowAppearanceController.swift */; };
 		0000000000000000000003B1 /* NativeTitlebarAccessoryTabChromeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003B0 /* NativeTitlebarAccessoryTabChromeCoordinator.swift */; };
 		0000000000000000000003C1 /* WindowGlassBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003C0 /* WindowGlassBackground.swift */; };
+		0000000000000000000003F7 /* NativeShortcutBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003F6 /* NativeShortcutBridge.swift */; };
 		000000000000000000000026 /* IbudoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F /* IbudoApp.swift */; };
 		000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* StorageLaunchBootstrap.swift */; };
 		000000000000000000000027 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* Assets.xcassets */; };
@@ -33,6 +34,7 @@
 		000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000013 /* WindowAppearancePlanTests.swift */; };
 		0000000000000000000003A1 /* WorkspaceTabWindowActionBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003A0 /* WorkspaceTabWindowActionBridgeTests.swift */; };
 		0000000000000000000003C3 /* WindowGlassBackgroundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003C2 /* WindowGlassBackgroundTests.swift */; };
+		0000000000000000000003F8 /* NativeShortcutBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003F9 /* NativeShortcutBridgeTests.swift */; };
 		000000000000000000000033 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
 		000000000000000000000034 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000018 /* XCTest.framework */; };
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
@@ -41,6 +43,7 @@
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
 		0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */; };
 		0000000000000000000003D1 /* PaneFocusReducerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003D0 /* PaneFocusReducerTests.swift */; };
+		0000000000000000000003DA /* PaneOperationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003D9 /* PaneOperationTests.swift */; };
 		000000000000000000000304 /* WorkspaceTabLayoutSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */; };
 		0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */; };
 		0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C2 /* ActivityEventContractTests.swift */; };
@@ -115,6 +118,8 @@
 		00000000000000000000015B /* ActionDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015A /* ActionDispatcher.swift */; };
 		00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015C /* BuiltInActionCatalogTests.swift */; };
 		00000000000000000000015F /* BuiltInActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000015E /* BuiltInActions.swift */; };
+		0000000000000000000003E2 /* PaneActionHandlers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003E1 /* PaneActionHandlers.swift */; };
+		0000000000000000000003E4 /* PaneActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003E3 /* PaneActionTests.swift */; };
 		000000000000000000000161 /* CommandBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000160 /* CommandBoundaryTests.swift */; };
 		000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000166 /* EffectiveShortcutMapTests.swift */; };
 		000000000000000000000169 /* ShortcutResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000168 /* ShortcutResolution.swift */; };
@@ -159,6 +164,7 @@
 		0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */; };
 		0000000000000000000001B9 /* RootSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B3 /* RootSearchEngine.swift */; };
 		0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B4 /* ActionRootSearchSource.swift */; };
+		0000000000000000000003E8 /* PaneRootSearchSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003E7 /* PaneRootSearchSource.swift */; };
 		0000000000000000000001BB /* BuiltInShellActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B5 /* BuiltInShellActions.swift */; };
 		0000000000000000000001BD /* ActionContextDeriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001BC /* ActionContextDeriver.swift */; };
 		000000000000000000000210 /* RuntimeTraceContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000204 /* RuntimeTraceContracts.swift */; };
@@ -184,6 +190,7 @@
 		0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D2 /* WorkspaceTabModels.swift */; };
 		0000000000000000000003D3 /* PaneFocusReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003D2 /* PaneFocusReducer.swift */; };
 		0000000000000000000003D5 /* PaneContentLifecycleModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003D4 /* PaneContentLifecycleModels.swift */; };
+		0000000000000000000003D8 /* PaneOperationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003D7 /* PaneOperationModels.swift */; };
 		0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D3 /* WorkspaceTabStore.swift */; };
 		0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002E9 /* WorkspaceTabTracing.swift */; };
 		000000000000000000000303 /* WorkspaceTabLayoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000305 /* WorkspaceTabLayoutModels.swift */; };
@@ -341,6 +348,7 @@
 		00000000000000000000000E /* WindowAppearanceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowAppearanceController.swift; sourceTree = "<group>"; };
 		0000000000000000000003B0 /* NativeTitlebarAccessoryTabChromeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/NativeTitlebarAccessoryTabChromeCoordinator.swift; sourceTree = "<group>"; };
 		0000000000000000000003C0 /* WindowGlassBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Windowing/WindowGlassBackground.swift; sourceTree = "<group>"; };
+		0000000000000000000003F6 /* NativeShortcutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShortcutBridge.swift; sourceTree = "<group>"; };
 		00000000000000000000000F /* IbudoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IbudoApp.swift; sourceTree = "<group>"; };
 		0000000000000000000001FB /* ActivityLaunchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLaunchRecorder.swift; sourceTree = "<group>"; };
 		000000000000000000000114 /* StorageLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrap.swift; sourceTree = "<group>"; };
@@ -350,6 +358,7 @@
 		000000000000000000000013 /* WindowAppearancePlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAppearancePlanTests.swift; sourceTree = "<group>"; };
 		0000000000000000000003A0 /* WorkspaceTabWindowActionBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabWindowActionBridgeTests.swift; sourceTree = "<group>"; };
 		0000000000000000000003C2 /* WindowGlassBackgroundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowGlassBackgroundTests.swift; sourceTree = "<group>"; };
+		0000000000000000000003F9 /* NativeShortcutBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShortcutBridgeTests.swift; sourceTree = "<group>"; };
 		000000000000000000000080 /* AppChromeDescriptors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppChromeDescriptors.swift; sourceTree = "<group>"; };
 		000000000000000000000081 /* AppChromeStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppChromeStyle.swift; sourceTree = "<group>"; };
 		000000000000000000000082 /* AppShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/AppShellView.swift; sourceTree = "<group>"; };
@@ -368,6 +377,7 @@
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabStoreTests.swift; sourceTree = "<group>"; };
 		0000000000000000000003D0 /* PaneFocusReducerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/PaneFocusReducerTests.swift; sourceTree = "<group>"; };
+		0000000000000000000003D9 /* PaneOperationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/PaneOperationTests.swift; sourceTree = "<group>"; };
 		000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabLayoutSnapshotTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabActionContextTests.swift; sourceTree = "<group>"; };
 		000000000000000000000163 /* KeymapContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/KeymapContractTests.swift; sourceTree = "<group>"; };
@@ -407,6 +417,7 @@
 		0000000000000000000002D2 /* WorkspaceTabModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabModels.swift; sourceTree = "<group>"; };
 		0000000000000000000003D2 /* PaneFocusReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/PaneFocusReducer.swift; sourceTree = "<group>"; };
 		0000000000000000000003D4 /* PaneContentLifecycleModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/PaneContentLifecycleModels.swift; sourceTree = "<group>"; };
+		0000000000000000000003D7 /* PaneOperationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/PaneOperationModels.swift; sourceTree = "<group>"; };
 		000000000000000000000305 /* WorkspaceTabLayoutModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabLayoutModels.swift; sourceTree = "<group>"; };
 		0000000000000000000002D3 /* WorkspaceTabStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabStore.swift; sourceTree = "<group>"; };
 		0000000000000000000002E9 /* WorkspaceTabTracing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabTracing.swift; sourceTree = "<group>"; };
@@ -452,8 +463,10 @@
 		000000000000000000000158 /* ActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/ActionDispatcherTests.swift; sourceTree = "<group>"; };
 		00000000000000000000015A /* ActionDispatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionDispatcher.swift; sourceTree = "<group>"; };
 		00000000000000000000015C /* BuiltInActionCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/BuiltInActionCatalogTests.swift; sourceTree = "<group>"; };
+		0000000000000000000003E3 /* PaneActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/PaneActionTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002F1 /* WorkspaceTabActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/WorkspaceTabActionTests.swift; sourceTree = "<group>"; };
 		00000000000000000000015E /* BuiltInActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInActions.swift; sourceTree = "<group>"; };
+		0000000000000000000003E1 /* PaneActionHandlers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneActionHandlers.swift; sourceTree = "<group>"; };
 		000000000000000000000160 /* CommandBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/CommandBoundaryTests.swift; sourceTree = "<group>"; };
 		000000000000000000000166 /* EffectiveShortcutMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands/EffectiveShortcutMapTests.swift; sourceTree = "<group>"; };
 		000000000000000000000168 /* ShortcutResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutResolution.swift; sourceTree = "<group>"; };
@@ -500,6 +513,7 @@
 		0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchFuzzyMatcher.swift; sourceTree = "<group>"; };
 		0000000000000000000001B3 /* RootSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchEngine.swift; sourceTree = "<group>"; };
 		0000000000000000000001B4 /* ActionRootSearchSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/ActionRootSearchSource.swift; sourceTree = "<group>"; };
+		0000000000000000000003E7 /* PaneRootSearchSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/PaneRootSearchSource.swift; sourceTree = "<group>"; };
 		0000000000000000000001B5 /* BuiltInShellActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInShellActions.swift; sourceTree = "<group>"; };
 		0000000000000000000001BC /* ActionContextDeriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionContextDeriver.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -621,6 +635,7 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000000F,
+				0000000000000000000003F6 /* NativeShortcutBridge.swift */,
 				0000000000000000000001FB /* ActivityLaunchRecorder.swift */,
 				000000000000000000000264 /* DiagnosticLifecycleRecorder.swift */,
 				000000000000000000000114 /* StorageLaunchBootstrap.swift */,
@@ -636,6 +651,7 @@
 		000000000000000000000006 = {
 			isa = PBXGroup;
 			children = (
+				0000000000000000000003F9 /* NativeShortcutBridgeTests.swift */,
 				000000000000000000000011,
 				000000000000000000000012,
 				000000000000000000000013,
@@ -649,6 +665,7 @@
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
 				000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */,
 				0000000000000000000003D0 /* PaneFocusReducerTests.swift */,
+				0000000000000000000003D9 /* PaneOperationTests.swift */,
 				0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */,
 				0000000000000000000002E4 /* WorkspaceTabActionContextTests.swift */,
 				000000000000000000000232 /* SensitiveDataRedactionTests.swift */,
@@ -673,6 +690,7 @@
 				000000000000000000000140 /* ActionRegistryTests.swift */,
 				000000000000000000000158 /* ActionDispatcherTests.swift */,
 				00000000000000000000015C /* BuiltInActionCatalogTests.swift */,
+				0000000000000000000003E3 /* PaneActionTests.swift */,
 				0000000000000000000002F1 /* WorkspaceTabActionTests.swift */,
 				000000000000000000000160 /* CommandBoundaryTests.swift */,
 				000000000000000000000166 /* EffectiveShortcutMapTests.swift */,
@@ -772,6 +790,7 @@
 				0000000000000000000002D2 /* WorkspaceTabModels.swift */,
 				0000000000000000000003D2 /* PaneFocusReducer.swift */,
 				0000000000000000000003D4 /* PaneContentLifecycleModels.swift */,
+				0000000000000000000003D7 /* PaneOperationModels.swift */,
 				000000000000000000000305 /* WorkspaceTabLayoutModels.swift */,
 				0000000000000000000002E9 /* WorkspaceTabTracing.swift */,
 				0000000000000000000002D3 /* WorkspaceTabStore.swift */,
@@ -848,6 +867,7 @@
 				0000000000000000000001BC /* ActionContextDeriver.swift */,
 				00000000000000000000015A /* ActionDispatcher.swift */,
 				00000000000000000000015E /* BuiltInActions.swift */,
+				0000000000000000000003E1 /* PaneActionHandlers.swift */,
 				0000000000000000000001B5 /* BuiltInShellActions.swift */,
 				000000000000000000000170 /* ModifierHintState.swift */,
 				00000000000000000000016A /* ShortcutContextGraph.swift */,
@@ -857,6 +877,7 @@
 				0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */,
 				0000000000000000000001B3 /* RootSearchEngine.swift */,
 				0000000000000000000001B4 /* ActionRootSearchSource.swift */,
+				0000000000000000000003E7 /* PaneRootSearchSource.swift */,
 			);
 			name = IbudoCommands;
 			sourceTree = SOURCE_ROOT;
@@ -1121,6 +1142,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000026 /* IbudoApp.swift in Sources */,
+				0000000000000000000003F7 /* NativeShortcutBridge.swift in Sources */,
 				0000000000000000000001FA /* ActivityLaunchRecorder.swift in Sources */,
 				000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */,
 				000000000000000000000139 /* ConfigurationLaunchBootstrap.swift in Sources */,
@@ -1136,6 +1158,7 @@
 			displayName = Sources;
 			buildActionMask = 2147483647;
 			files = (
+				0000000000000000000003F8 /* NativeShortcutBridgeTests.swift in Sources */,
 				000000000000000000000030 /* AppLifecycleLoggerTests.swift in Sources */,
 				000000000000000000000031 /* IbudoThemeTests.swift in Sources */,
 				000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */,
@@ -1149,6 +1172,7 @@
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
 				000000000000000000000304 /* WorkspaceTabLayoutSnapshotTests.swift in Sources */,
 				0000000000000000000003D1 /* PaneFocusReducerTests.swift in Sources */,
+				0000000000000000000003DA /* PaneOperationTests.swift in Sources */,
 				0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */,
 				0000000000000000000002E5 /* WorkspaceTabActionContextTests.swift in Sources */,
 				000000000000000000000162 /* KeymapContractTests.swift in Sources */,
@@ -1168,6 +1192,7 @@
 				000000000000000000000141 /* ActionRegistryTests.swift in Sources */,
 				000000000000000000000159 /* ActionDispatcherTests.swift in Sources */,
 				00000000000000000000015D /* BuiltInActionCatalogTests.swift in Sources */,
+				0000000000000000000003E4 /* PaneActionTests.swift in Sources */,
 				0000000000000000000002F0 /* WorkspaceTabActionTests.swift in Sources */,
 				000000000000000000000161 /* CommandBoundaryTests.swift in Sources */,
 				000000000000000000000167 /* EffectiveShortcutMapTests.swift in Sources */,
@@ -1310,6 +1335,7 @@
 				0000000000000000000001BD /* ActionContextDeriver.swift in Sources */,
 				00000000000000000000015B /* ActionDispatcher.swift in Sources */,
 				00000000000000000000015F /* BuiltInActions.swift in Sources */,
+				0000000000000000000003E2 /* PaneActionHandlers.swift in Sources */,
 				0000000000000000000001BB /* BuiltInShellActions.swift in Sources */,
 				000000000000000000000171 /* ModifierHintState.swift in Sources */,
 				00000000000000000000016B /* ShortcutContextGraph.swift in Sources */,
@@ -1319,6 +1345,7 @@
 				0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */,
 				0000000000000000000001B9 /* RootSearchEngine.swift in Sources */,
 				0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */,
+				0000000000000000000003E8 /* PaneRootSearchSource.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1330,6 +1357,7 @@
 				0000000000000000000002D4 /* WorkspaceTabModels.swift in Sources */,
 				0000000000000000000003D3 /* PaneFocusReducer.swift in Sources */,
 				0000000000000000000003D5 /* PaneContentLifecycleModels.swift in Sources */,
+				0000000000000000000003D8 /* PaneOperationModels.swift in Sources */,
 				000000000000000000000303 /* WorkspaceTabLayoutModels.swift in Sources */,
 				0000000000000000000002E8 /* WorkspaceTabTracing.swift in Sources */,
 				0000000000000000000002D5 /* WorkspaceTabStore.swift in Sources */,

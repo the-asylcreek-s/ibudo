@@ -191,6 +191,7 @@ final class WorkspaceTabNativeWindowCoordinator {
   private var tabIDsByWindow: [ObjectIdentifier: WorkspaceTabID] = [:]
   private var windowsByTabID: [WorkspaceTabID: WeakWindowReference] = [:]
   private var selectionObserversByWindow: [ObjectIdentifier: [NSObjectProtocol]] = [:]
+  private var programmaticSelectionsByWindow: [ObjectIdentifier: WorkspaceTabID] = [:]
 
   init(recorder: AppLifecycleRecording) {
     self.recorder = recorder
@@ -211,6 +212,7 @@ final class WorkspaceTabNativeWindowCoordinator {
   func unregister(_ window: NSWindow) {
     let windowID = ObjectIdentifier(window)
     guard let tabID = tabIDsByWindow.removeValue(forKey: windowID) else {
+      programmaticSelectionsByWindow.removeValue(forKey: windowID)
       removeSelectionObservers(for: windowID)
       return
     }
@@ -218,6 +220,7 @@ final class WorkspaceTabNativeWindowCoordinator {
     if windowsByTabID[tabID]?.window === window {
       windowsByTabID.removeValue(forKey: tabID)
     }
+    programmaticSelectionsByWindow.removeValue(forKey: windowID)
     removeSelectionObservers(for: windowID)
     recorder.record(.warning("native_tab_window_unregistered"))
   }
@@ -237,7 +240,23 @@ final class WorkspaceTabNativeWindowCoordinator {
     }
 
     recorder.record(.warning("native_tab_window_selection_requested"))
+    programmaticSelectionsByWindow[ObjectIdentifier(window)] = tabID
     window.makeKeyAndOrderFront(nil)
+  }
+
+  func syncSelection(
+    after request: ActionRequest,
+    result: ActionDispatchResult,
+    model: WorkspaceTabStripModel
+  ) {
+    guard case .succeeded = result else {
+      return
+    }
+    guard Self.shouldSyncNativeSelection(after: request.id) else {
+      return
+    }
+
+    selectNativeWindow(for: model.selectedTabID)
   }
 
   func selectionRequest(
@@ -250,6 +269,13 @@ final class WorkspaceTabNativeWindowCoordinator {
     }
 
     recorder.record(.warning("native_tab_selection_observed"))
+    let windowID = ObjectIdentifier(window)
+
+    if programmaticSelectionsByWindow[windowID] == tabID {
+      programmaticSelectionsByWindow.removeValue(forKey: windowID)
+      recorder.record(.warning("native_tab_selection_programmatic"))
+      return nil
+    }
 
     guard currentSelectedTabID != tabID else {
       recorder.record(.warning("native_tab_selection_already_current"))
@@ -289,6 +315,19 @@ final class WorkspaceTabNativeWindowCoordinator {
       guard let window = window(for: tab.id) else { continue }
       window.title = tab.title
       windowAppearanceController.apply(to: window)
+    }
+  }
+
+  private static func shouldSyncNativeSelection(after actionID: ActionID) -> Bool {
+    switch actionID {
+    case "workspace_tab.select",
+      "workspace_tab.next",
+      "workspace_tab.previous",
+      "workspace_tab.first",
+      "workspace_tab.last":
+      true
+    default:
+      false
     }
   }
 
@@ -334,13 +373,6 @@ final class WorkspaceTabNativeWindowCoordinator {
       NotificationCenter.default.removeObserver(observer)
     }
   }
-}
-
-private func workspaceTabID(from request: ActionRequest) -> WorkspaceTabID? {
-  guard case .string(let id)? = request.payload["workspace_tab_id"] else {
-    return nil
-  }
-  return WorkspaceTabID(id)
 }
 
 @MainActor
@@ -460,6 +492,10 @@ private func makeWorkspaceTabDispatchObserver(
   lifecycleRecorder: AppLifecycleRecording
 ) -> ActionPostDispatchObserver {
   { request, result in
+    if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
+      projectionProvider()?.refreshViewMenuAvailability()
+    }
+
     guard request.id.rawValue.hasPrefix("workspace_tab.") else {
       return
     }
@@ -470,12 +506,7 @@ private func makeWorkspaceTabDispatchObserver(
         windowAppearanceController: windowAppearanceController,
         nativeWindowCoordinator: nativeWindowCoordinator
       )
-    }
-    if request.id == "workspace_tab.select",
-      case .succeeded = result,
-      let tabID = workspaceTabID(from: request)
-    {
-      nativeWindowCoordinator.selectNativeWindow(for: tabID)
+      nativeWindowCoordinator.syncSelection(after: request, result: result, model: model)
     }
     let bridge = WorkspaceTabWindowActionBridge(
       resolveActiveWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
@@ -641,7 +672,21 @@ struct IbudoApp: App {
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
         workspaceTabStore: initializedRuntime.workspaceTabStore,
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
-          as? PaneLayoutLifecycleRecording
+          as? PaneLayoutLifecycleRecording,
+        bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
+        dispatchAction: { request in
+          let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: initializedRuntime.commandRoutingRuntime,
+            source: "pane_surface",
+            tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder)
+          )
+          observeWorkspaceTabDispatch(request, result)
+          workspaceTabActionContextProjection?.refresh()
+          return result
+        }
       )
       installNativeTabSelectionDispatch(
         nativeWindowCoordinator: nativeWindowCoordinator,
@@ -672,15 +717,20 @@ struct IbudoApp: App {
 
   var body: some Scene {
     WindowGroup {
+      let windowActionContext: (NSWindow) -> ActionContextSnapshot? = { window in
+        guard let tabID = nativeWindowCoordinator.tabID(for: window) else {
+          return nil
+        }
+        return workspaceTabActionContextProjection?.actionContext(
+          tabID: tabID,
+          focusedWindowID: String(window.windowNumber)
+        ) ?? runtime?.currentActionContext(focusedWindowID: String(window.windowNumber))
+      }
       let currentActionContext = {
         if let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow,
-          let tabID = nativeWindowCoordinator.tabID(for: activeWindow)
+          let context = windowActionContext(activeWindow)
         {
-          return workspaceTabActionContextProjection?.actionContext(
-            tabID: tabID,
-            focusedWindowID: String(activeWindow.windowNumber)
-          ) ?? runtime?.currentActionContext(focusedWindowID: String(activeWindow.windowNumber))
-            ?? ActionContextSnapshot()
+          return context
         }
         return workspaceTabActionContextProjection?.actionContext(
           focusedWindowID: "main-window"
@@ -706,6 +756,33 @@ struct IbudoApp: App {
           commandPaletteController?.isOpen == true
         }
         AppShellRouteContextProvider.currentActionContext = currentActionContext
+        AppShellRouteContextProvider.actionContextForWindow = windowActionContext
+        NativeShortcutBridge.install { event in
+          guard let runtime else {
+            return false
+          }
+          let routeContext = AppShellRouteContextProvider.routeContext(for: event)
+          return CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+            event: event,
+            runtime: runtime.commandRoutingRuntime,
+            routeContext: routeContext,
+            runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+            recorder: lifecycleRecorder,
+            recordActivity: { _ in },
+            appendActivity: { result, request, context, traceContext in
+              ActivityLaunchRecorder.record(
+                result,
+                request: request,
+                context: context,
+                store: runtime.activityEventStore,
+                traceContext: traceContext,
+                runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+                recorder: lifecycleRecorder
+              )
+            },
+            postDispatchObserver: runtime.postDispatchObserver
+          )
+        }
         CommandRoutingLaunchBootstrap.install(
           runtime: runtime?.commandRoutingRuntime,
           mainWindow: window,
@@ -725,7 +802,8 @@ struct IbudoApp: App {
               runtimeTraceRecorder: runtime.runtimeTraceRecorder,
               recorder: lifecycleRecorder
             )
-          }
+          },
+          postDispatchObserver: runtime?.postDispatchObserver
         )
       }
 
@@ -749,6 +827,8 @@ struct IbudoApp: App {
       CommandGroup(replacing: .newItem) {}
       CommandGroup(after: IbudoCommandMenuDescriptor.commandPaletteViewPlacement) {
         commandPaletteMenuButton
+        Divider()
+        viewMenuCommands
       }
       InspectorCommands()
     }
@@ -756,36 +836,477 @@ struct IbudoApp: App {
 }
 
 extension IbudoApp {
+  static func shouldRefreshViewMenuAvailability(after actionID: ActionID) -> Bool {
+    actionID.rawValue.hasPrefix("pane.") || actionID.rawValue.hasPrefix("workspace_tab.")
+  }
+
+  struct NativeMenuShortcutDescriptor: Equatable {
+    let key: Key
+    let modifiers: EventModifiers
+
+    enum Key: Equatable {
+      case character(Character)
+      case leftArrow
+      case rightArrow
+      case upArrow
+      case downArrow
+      case tab
+      case returnKey
+      case escape
+      case delete
+      case space
+
+      var keyEquivalent: KeyEquivalent {
+        switch self {
+        case .character(let key):
+          KeyEquivalent(key)
+        case .leftArrow:
+          .leftArrow
+        case .rightArrow:
+          .rightArrow
+        case .upArrow:
+          .upArrow
+        case .downArrow:
+          .downArrow
+        case .tab:
+          .tab
+        case .returnKey:
+          .return
+        case .escape:
+          .escape
+        case .delete:
+          .delete
+        case .space:
+          KeyEquivalent(" ")
+        }
+      }
+    }
+  }
+
+  struct KeyboardMenuShortcutEvent {
+    let event: NSEvent
+    let keyEvent: ShortcutKeyEvent
+  }
+
+  static func keyboardMenuShortcutEvent(from event: NSEvent?) -> KeyboardMenuShortcutEvent? {
+    guard let event, event.type == .keyDown else {
+      return nil
+    }
+
+    guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
+      return nil
+    }
+
+    return KeyboardMenuShortcutEvent(event: event, keyEvent: keyEvent)
+  }
+
+  static func nativeMenuShortcutDescriptor(
+    for actionID: ActionID,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> NativeMenuShortcutDescriptor? {
+    guard let shortcut = shortcutMap?.primaryShortcut(for: actionID)?.shortcut else {
+      return nil
+    }
+    return nativeMenuShortcutDescriptor(for: shortcut)
+  }
+
+  static func nativeMenuShortcutDescriptor(for shortcut: Shortcut)
+    -> NativeMenuShortcutDescriptor?
+  {
+    guard let components = Shortcut.components(from: shortcut.normalized) else {
+      return nil
+    }
+
+    var modifiers: EventModifiers = []
+    for modifier in components.modifiers {
+      switch modifier {
+      case ShortcutModifierName.command:
+        modifiers.insert(.command)
+      case ShortcutModifierName.control:
+        modifiers.insert(.control)
+      case ShortcutModifierName.option:
+        modifiers.insert(.option)
+      case ShortcutModifierName.shift:
+        modifiers.insert(.shift)
+      default:
+        return nil
+      }
+    }
+
+    guard let key = nativeMenuShortcutKey(for: components.key) else {
+      return nil
+    }
+    return NativeMenuShortcutDescriptor(key: key, modifiers: modifiers)
+  }
+
+  @ViewBuilder
+  static func applyNativeMenuShortcut<V: View>(
+    _ view: V,
+    descriptor: NativeMenuShortcutDescriptor?
+  ) -> some View {
+    if let descriptor {
+      view.keyboardShortcut(descriptor.key.keyEquivalent, modifiers: descriptor.modifiers)
+    } else {
+      view
+    }
+  }
+
+  @ViewBuilder
   fileprivate var commandPaletteMenuButton: some View {
-    Button("Command Palette") {
-      guard let runtime else {
+    let title = Self.menuTitle(
+      "Command Palette",
+      for: "command_palette.open",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let descriptor = Self.nativeMenuShortcutDescriptor(
+      for: "command_palette.open",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+
+    let button = Button(title) {
+      dispatchCommandPaletteMenuAction()
+    }
+
+    Self.applyNativeMenuShortcut(button, descriptor: descriptor)
+  }
+
+  fileprivate var viewMenuCommands: some View {
+    viewMenuCommands(
+      availabilityRevision: workspaceTabActionContextProjection?.viewMenuAvailabilityRevision ?? 0
+    )
+  }
+
+  @ViewBuilder
+  fileprivate func viewMenuCommands(availabilityRevision: Int) -> some View {
+    ForEach(Array(AppShellViewMenuDescriptor.sections.enumerated()), id: \.element.title) {
+      index, section in
+      if index > 0 {
+        Divider()
+      }
+      ForEach(section.items, id: \.actionID) { item in
+        viewMenuCommandButton(item, availabilityRevision: availabilityRevision)
+      }
+    }
+  }
+
+  @ViewBuilder
+  fileprivate func viewMenuCommandButton(
+    _ item: AppShellViewMenuDescriptor.Item,
+    availabilityRevision: Int
+  ) -> some View {
+    let descriptor = Self.nativeMenuShortcutDescriptor(
+      for: item.actionID,
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let button = Button(
+      viewMenuTitle(for: item),
+      action: {
+        dispatchViewMenuAction(item.actionID)
+      })
+    let buttonWithShortcut = Self.applyNativeMenuShortcut(button, descriptor: descriptor)
+
+    buttonWithShortcut.disabled(
+      !isViewMenuActionAvailable(
+        item.actionID,
+        availabilityRevision: availabilityRevision
+      )
+    )
+  }
+
+  fileprivate func dispatchCommandPaletteMenuAction() {
+    if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
+      return
+    }
+    if dispatchKeyboardMenuShortcutIfPresent() {
+      return
+    }
+
+    guard let runtime else {
+      return
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    let request = ActionRequest(id: "command_palette.open")
+    _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+        recorder: lifecycleRecorder,
+        appendActivity: { result, request, context, traceContext in
+          ActivityLaunchRecorder.record(
+            result,
+            request: request,
+            context: context,
+            store: runtime.activityEventStore,
+            traceContext: traceContext,
+            runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+            recorder: lifecycleRecorder
+          )
+        }
+      )
+    )
+  }
+
+  fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {
+    guard let runtime else {
+      return false
+    }
+    guard let shortcutEvent = Self.keyboardMenuShortcutEvent(from: NSApp.currentEvent) else {
+      return false
+    }
+
+    let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: shortcutEvent.event,
+      keyEvent: shortcutEvent.keyEvent,
+      runtime: runtime.commandRoutingRuntime,
+      routeContext: AppShellRouteContextProvider.routeContext(for: shortcutEvent.event),
+      runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+      recorder: lifecycleRecorder,
+      recordActivity: { _ in },
+      appendActivity: { result, request, context, traceContext in
+        ActivityLaunchRecorder.record(
+          result,
+          request: request,
+          context: context,
+          store: runtime.activityEventStore,
+          traceContext: traceContext,
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          recorder: lifecycleRecorder
+        )
+      },
+      postDispatchObserver: runtime.postDispatchObserver
+    )
+
+    return Self.keyboardMenuShortcutSuppressesMenuAction(for: decision)
+  }
+
+  static func keyboardMenuShortcutSuppressesMenuAction(
+    for decision: ShortcutRouteDecision
+  ) -> Bool {
+    if case .dispatch = decision {
+      return true
+    }
+    return false
+  }
+
+  fileprivate func viewMenuTitle(for item: AppShellViewMenuDescriptor.Item) -> String {
+    let shortcutMap = runtime?.commandRoutingRuntime.shortcutMap
+    return Self.menuTitle(item.title, for: item.actionID, shortcutMap: shortcutMap)
+  }
+
+  fileprivate func dispatchViewMenuAction(_ actionID: ActionID) {
+    if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
+      return
+    }
+    if dispatchKeyboardMenuShortcutIfPresent() {
+      return
+    }
+    guard let runtime else {
+      return
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    let request: ActionRequest
+    if actionID == "pane.rename" {
+      guard let renameRequest = paneRenameRequest(context: context) else {
         return
       }
-
-      let context = AppShellRouteContextProvider.currentActionContext()
-      let request = ActionRequest(id: "command_palette.open")
-      _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-        request,
-        context: context,
-        runtime: runtime.commandRoutingRuntime,
-        source: "menu",
-        tracing: ActionDispatchTraceContext(
-          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-          recorder: lifecycleRecorder,
-          appendActivity: { result, request, context, traceContext in
-            ActivityLaunchRecorder.record(
-              result,
-              request: request,
-              context: context,
-              store: runtime.activityEventStore,
-              traceContext: traceContext,
-              runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-              recorder: lifecycleRecorder
-            )
-          }
-        )
-      )
+      request = renameRequest
+    } else {
+      request = Self.viewMenuActionRequest(for: actionID, context: context)
     }
-    .keyboardShortcut("p", modifiers: [.command])
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+    )
+    runtime.postDispatchObserver?(request, result)
+  }
+
+  private static func nativeMenuShortcutKey(for key: String) -> NativeMenuShortcutDescriptor.Key? {
+    switch ShortcutKeyName.canonicalKey(for: key) {
+    case ShortcutKeyName.leftArrow:
+      return .leftArrow
+    case ShortcutKeyName.rightArrow:
+      return .rightArrow
+    case ShortcutKeyName.upArrow:
+      return .upArrow
+    case ShortcutKeyName.downArrow:
+      return .downArrow
+    case ShortcutKeyName.tab:
+      return .tab
+    case ShortcutKeyName.returnKey:
+      return .returnKey
+    case ShortcutKeyName.escape:
+      return .escape
+    case ShortcutKeyName.backspace, ShortcutKeyName.delete:
+      return .delete
+    case ShortcutKeyName.space:
+      return .space
+    case let character where character.count == 1:
+      guard let first = character.first else {
+        return nil
+      }
+      return NativeMenuShortcutDescriptor.Key.character(first)
+    default:
+      return nil
+    }
+  }
+
+  fileprivate func isViewMenuActionAvailable(
+    _ actionID: ActionID,
+    availabilityRevision: Int
+  ) -> Bool {
+    _ = availabilityRevision
+    guard let runtime else {
+      return false
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    let request = Self.viewMenuActionRequest(for: actionID, context: context)
+    return runtime.actionDispatcher.canDispatch(request, context: context)
+  }
+
+  static func viewMenuActionRequest(
+    for actionID: ActionID,
+    context: ActionContextSnapshot
+  ) -> ActionRequest {
+    guard actionID.rawValue.hasPrefix("pane.") else {
+      return ActionRequest(id: actionID)
+    }
+
+    var payload: [String: ActionPayload] = [:]
+    if let tabID = context.workspaceTab?.id {
+      payload["workspace_tab_id"] = .string(tabID.rawValue)
+    }
+    if let paneID = context.focusedPane?.id {
+      payload["pane_id"] = .string(paneID.rawValue)
+    }
+    if actionID == "pane.rename" {
+      payload["title"] = .string(context.focusedPane?.title ?? "")
+    }
+    return ActionRequest(id: actionID, payload: payload)
+  }
+
+  fileprivate func paneRenameRequest(context: ActionContextSnapshot) -> ActionRequest? {
+    guard let pane = context.focusedPane else {
+      return nil
+    }
+    let alert = NSAlert()
+    alert.messageText = "Rename Pane"
+    alert.informativeText = "Enter a pane title."
+    alert.addButton(withTitle: "Rename")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSTextField(string: pane.title)
+    field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+    alert.accessoryView = field
+    guard alert.runModal() == .alertFirstButtonReturn else {
+      return nil
+    }
+    let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !title.isEmpty else {
+      return nil
+    }
+    var payload: [String: ActionPayload] = [
+      "pane_id": .string(pane.id.rawValue),
+      "title": .string(title),
+    ]
+    if let tabID = context.workspaceTab?.id {
+      payload["workspace_tab_id"] = .string(tabID.rawValue)
+    }
+    return ActionRequest(id: "pane.rename", payload: payload)
+  }
+
+  static func menuShortcutSuffix(
+    for actionID: ActionID,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> String? {
+    guard let shortcutMap else {
+      return nil
+    }
+    guard let shortcut = shortcutMap.primaryShortcut(for: actionID)?.shortcut else {
+      return nil
+    }
+    return displayLabel(for: shortcut)
+  }
+
+  static func menuTitle(
+    _ title: String,
+    for actionID: ActionID,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> String {
+    title
+  }
+
+  static func displayLabel(for shortcut: Shortcut) -> String {
+    guard let components = Shortcut.components(from: shortcut.normalized) else {
+      return shortcut.normalized
+    }
+
+    let rankedModifiers = components.modifiers.enumerated().map {
+      (index, modifier) -> (
+        index: Int,
+        modifier: String,
+        rank: Int
+      ) in
+      (index: index, modifier: modifier, rank: Self.modifierDisplayRank(modifier))
+    }.sorted {
+      if $0.rank != $1.rank {
+        return $0.rank < $1.rank
+      }
+      return $0.index < $1.index
+    }
+
+    let modifiers = rankedModifiers.map(\.modifier).map { modifier in
+      switch modifier {
+      case ShortcutModifierName.command:
+        "⌘"
+      case ShortcutModifierName.control:
+        "⌃"
+      case ShortcutModifierName.option:
+        "⌥"
+      case ShortcutModifierName.shift:
+        "⇧"
+      default:
+        modifier
+      }
+    }.joined()
+
+    let key: String
+    switch components.key {
+    case ShortcutKeyName.leftArrow:
+      key = "←"
+    case ShortcutKeyName.rightArrow:
+      key = "→"
+    case ShortcutKeyName.upArrow:
+      key = "↑"
+    case ShortcutKeyName.downArrow:
+      key = "↓"
+    case ShortcutKeyName.returnKey:
+      key = "↩"
+    case ShortcutKeyName.tab:
+      key = "⇥"
+    default:
+      key = components.key.uppercased()
+    }
+
+    return modifiers + key
+  }
+
+  private static func modifierDisplayRank(_ modifier: String) -> Int {
+    switch modifier {
+    case ShortcutModifierName.control:
+      0
+    case ShortcutModifierName.option:
+      1
+    case ShortcutModifierName.shift:
+      2
+    case ShortcutModifierName.command:
+      3
+    default:
+      4
+    }
   }
 }

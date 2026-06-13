@@ -91,6 +91,62 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(recorder.events, [.warning("native_tab_selection_missing_window")])
   }
 
+  func testNativeWindowCoordinatorSyncsSelectionAfterWorkspaceTabNavigation() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let firstWindow = Self.window()
+    let secondWindow = Self.window()
+    let model = WorkspaceTabStripModel(
+      tabs: [
+        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "One", isSelected: false),
+        WorkspaceTabStripItem(id: "tab-2", index: 2, title: "Two", isSelected: true),
+      ],
+      selectedTabID: "tab-2"
+    )
+
+    coordinator.register(firstWindow, tabID: "tab-1")
+    coordinator.register(secondWindow, tabID: "tab-2")
+    coordinator.syncSelection(
+      after: ActionRequest(id: "workspace_tab.last"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.last")),
+      model: model
+    )
+
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_window_selection_requested"),
+      ])
+  }
+
+  func testNativeWindowCoordinatorSuppressesProgrammaticSelectionObservation() {
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let window = Self.window()
+
+    coordinator.register(window, tabID: "tab-1")
+    coordinator.selectNativeWindow(for: "tab-1")
+    let result = coordinator.dispatchSelectionIfNeeded(
+      for: window,
+      currentSelectedTabID: "tab-2"
+    ) { _ in
+      XCTFail("Programmatic native selection should not re-dispatch selection")
+      return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select"))
+    }
+
+    XCTAssertNil(result)
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning("native_tab_window_registered"),
+        .warning("native_tab_window_selection_requested"),
+        .warning("native_tab_selection_observed"),
+        .warning("native_tab_selection_programmatic"),
+      ])
+  }
+
   func testNativeWindowCoordinatorUnregistersWindowAndRemovesSelectionObservers() {
     let recorder = InMemoryLifecycleRecorder()
     let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)

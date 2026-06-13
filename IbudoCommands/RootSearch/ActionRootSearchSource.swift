@@ -4,10 +4,17 @@ import IbudoCore
 public struct ActionRootSearchSource: Sendable {
   private let descriptors: [ActionDescriptor]
   private let shortcutLabels: [ActionID: String]
+  private let availability:
+    (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)?
 
-  public init(registry: ActionRegistry, shortcutLabels: [ActionID: String]) {
+  public init(
+    registry: ActionRegistry,
+    shortcutLabels: [ActionID: String],
+    availability: (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)? = nil
+  ) {
     descriptors = registry.allDescriptors()
     self.shortcutLabels = shortcutLabels
+    self.availability = availability
   }
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
@@ -21,7 +28,15 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
-      guard descriptor.availability(context.capturedActionContext) == .available else {
+      let request = ActionRequest(id: descriptor.id)
+      let rowAvailability =
+        availability?(request, context.capturedActionContext)
+        ?? descriptor.availability(
+          request,
+          context.capturedActionContext
+        )
+      guard rowAvailability == .available
+      else {
         return nil
       }
 

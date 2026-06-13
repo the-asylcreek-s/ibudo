@@ -5,17 +5,17 @@ import XCTest
 final class ActionRootSearchSourceTests: XCTestCase {
   func testAvailableActionsBecomeCommandRows() throws {
     let registry = try ActionRegistry(descriptors: [
-      descriptor(
+      Self.descriptor(
         id: "diagnostics.copy_action_context",
         title: "Copy Action Context",
-        availability: { _ in .available })
+        availability: { _, _ in .available })
     ])
     let source = ActionRootSearchSource(
       registry: registry,
       shortcutLabels: ["diagnostics.copy_action_context": "cmd-shift-c"]
     )
 
-    let rows = source.rows(context: .empty)
+    let rows = source.rows(context: RootSearchContext.empty)
 
     XCTAssertEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
     XCTAssertEqual(rows.first?.kind, .action)
@@ -27,32 +27,66 @@ final class ActionRootSearchSourceTests: XCTestCase {
 
   func testUnavailableAndHiddenActionsAreExcluded() throws {
     let registry = try ActionRegistry(descriptors: [
-      descriptor(
+      Self.descriptor(
         id: "pane.close",
         title: "Close Pane",
-        availability: { _ in
+        availability: { _, _ in
           .unavailable(ActionUnavailable(reason: "No pane.", diagnosticCode: "missing_pane"))
         }
       ),
-      descriptor(
+      Self.descriptor(
         id: "internal.hidden",
         title: "Hidden",
-        availability: { _ in
+        availability: { _, _ in
           .hidden(ActionUnavailable(reason: "Hidden.", diagnosticCode: "hidden"))
         }
       ),
     ])
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
-    XCTAssertTrue(source.rows(context: .empty).isEmpty)
+    XCTAssertTrue(source.rows(context: RootSearchContext.empty).isEmpty)
+  }
+
+  func testActionRowsUseSharedAvailability() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "pane.close",
+        title: "Close Pane"
+      )
+    ])
+    let source = ActionRootSearchSource(
+      registry: registry,
+      shortcutLabels: [:],
+      availability: { request, _ in
+        request.id == "pane.close"
+          ? .unavailable(ActionUnavailable(reason: "No pane.", diagnosticCode: "missing_pane"))
+          : .available
+      }
+    )
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    XCTAssertTrue(rows.isEmpty)
+  }
+
+  func testAvailablePaneDragDropActionsWithRequiredPayloadAreStillExcluded() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: availablePaneHandlers())
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(context: RootSearchContext.empty)
+    let actionIDs = Set(rows.compactMap(\.actionID).map(\.rawValue))
+
+    XCTAssertFalse(actionIDs.contains("pane.reorder_in_slot"))
+    XCTAssertFalse(actionIDs.contains("pane.move_to_slot"))
+    XCTAssertFalse(actionIDs.contains("pane.split_with_pane"))
   }
 
   func testOpenPaletteActionIsExcludedWhenPaletteIsOpen() throws {
     let registry = try ActionRegistry(descriptors: [
-      descriptor(
+      Self.descriptor(
         id: "command_palette.open",
         title: "Open Command Palette",
-        availability: { _ in .available })
+        availability: { _, _ in .available })
     ])
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -68,16 +102,16 @@ final class ActionRootSearchSourceTests: XCTestCase {
 
   func testActionsOutsideActiveContextsAreExcluded() throws {
     let registry = try ActionRegistry(descriptors: [
-      descriptor(
+      Self.descriptor(
         id: "terminal.clear",
         title: "Clear Terminal",
         context: .terminalPane,
-        availability: { _ in .available }),
-      descriptor(
+        availability: { _, _ in .available }),
+      Self.descriptor(
         id: "diagnostics.copy_action_context",
         title: "Copy Action Context",
         context: .workspace,
-        availability: { _ in .available }),
+        availability: { _, _ in .available }),
     ])
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -95,7 +129,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
     let registry = try ActionRegistry.builtIns()
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
-    let workspaceTabRows = source.rows(context: .empty).filter {
+    let workspaceTabRows = source.rows(context: RootSearchContext.empty).filter {
       $0.actionID?.rawValue.hasPrefix("workspace_tab.") == true
     }
 
@@ -105,11 +139,11 @@ final class ActionRootSearchSourceTests: XCTestCase {
     XCTAssertEqual(firstRow.subtitle, "Tab")
   }
 
-  private func descriptor(
+  private static func descriptor(
     id: ActionID,
     title: String,
     context: ActionContext = .workspace,
-    availability: @escaping ActionAvailabilityEvaluator
+    availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available }
   ) -> ActionDescriptor {
     ActionDescriptor(
       id: id,
@@ -124,4 +158,60 @@ final class ActionRootSearchSourceTests: XCTestCase {
       handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }
+}
+
+private func availablePaneHandlers() -> PaneActionHandlers {
+  PaneActionHandlers(
+    splitRightAvailability: { _, _ in .available },
+    splitRight: actionRootSearchPaneUnavailableHandler,
+    splitDownAvailability: { _, _ in .available },
+    splitDown: actionRootSearchPaneUnavailableHandler,
+    closeAvailability: { _, _ in .available },
+    close: actionRootSearchPaneUnavailableHandler,
+    focusAvailability: { _, _ in .available },
+    focus: actionRootSearchPaneUnavailableHandler,
+    focusLeftAvailability: { _, _ in .available },
+    focusLeft: actionRootSearchPaneUnavailableHandler,
+    focusRightAvailability: { _, _ in .available },
+    focusRight: actionRootSearchPaneUnavailableHandler,
+    focusUpAvailability: { _, _ in .available },
+    focusUp: actionRootSearchPaneUnavailableHandler,
+    focusDownAvailability: { _, _ in .available },
+    focusDown: actionRootSearchPaneUnavailableHandler,
+    moveLeftAvailability: { _, _ in .available },
+    moveLeft: actionRootSearchPaneUnavailableHandler,
+    moveRightAvailability: { _, _ in .available },
+    moveRight: actionRootSearchPaneUnavailableHandler,
+    moveUpAvailability: { _, _ in .available },
+    moveUp: actionRootSearchPaneUnavailableHandler,
+    moveDownAvailability: { _, _ in .available },
+    moveDown: actionRootSearchPaneUnavailableHandler,
+    reorderInSlotAvailability: { _, _ in .available },
+    reorderInSlot: actionRootSearchPaneUnavailableHandler,
+    moveToSlotAvailability: { _, _ in .available },
+    moveToSlot: actionRootSearchPaneUnavailableHandler,
+    splitWithPaneAvailability: { _, _ in .available },
+    splitWithPane: actionRootSearchPaneUnavailableHandler,
+    renameAvailability: { _, _ in .available },
+    rename: actionRootSearchPaneUnavailableHandler,
+    clearTitleAvailability: { _, _ in .available },
+    clearTitle: actionRootSearchPaneUnavailableHandler,
+    toggleMaximizeAvailability: { _, _ in .available },
+    toggleMaximize: actionRootSearchPaneUnavailableHandler,
+    tabNextAvailability: { _, _ in .available },
+    tabNext: actionRootSearchPaneUnavailableHandler,
+    tabPreviousAvailability: { _, _ in .available },
+    tabPrevious: actionRootSearchPaneUnavailableHandler,
+    tabFirstAvailability: { _, _ in .available },
+    tabFirst: actionRootSearchPaneUnavailableHandler,
+    tabLastAvailability: { _, _ in .available },
+    tabLast: actionRootSearchPaneUnavailableHandler
+  )
+}
+
+private let actionRootSearchPaneUnavailableHandler: ActionHandler = { _, _ in
+  .unavailable(
+    ActionUnavailable(
+      reason: "Pane action not configured for this test.", diagnosticCode: "pane_action_missing")
+  )
 }

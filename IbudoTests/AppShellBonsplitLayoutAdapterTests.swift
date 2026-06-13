@@ -1,5 +1,6 @@
 import Bonsplit
 import CoreGraphics
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import XCTest
@@ -27,6 +28,92 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(appearance.chromeColors.tabBarBackgroundHex, "#00000000")
     XCTAssertEqual(appearance.chromeColors.splitButtonBackdropHex, "#00000000")
     XCTAssertEqual(appearance.chromeColors.paneBackgroundHex, "#00000000")
+  }
+
+  func testBonsplitConfigurationHidesBundledSplitButtonsButAllowsProgrammaticSplits() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let appearance = surface.controller.configuration.appearance
+
+    XCTAssertFalse(appearance.showSplitButtons)
+    XCTAssertFalse(appearance.showContextMenus)
+    XCTAssertTrue(surface.controller.configuration.allowSplits)
+    XCTAssertFalse(surface.controller.configuration.allowTabReordering)
+    XCTAssertFalse(surface.controller.configuration.allowCrossPaneTabMove)
+  }
+
+  func testVisibleSplitRightControlDispatchesSplitRightActionWithWorkspaceTabAndPaneIDs() {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+
+    _ = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_right")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+  }
+
+  func testVisibleSplitDownControlDispatchesSplitDownActionWithWorkspaceTabAndPaneIDs() {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+
+    _ = surface.requestSplitDownFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_down")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+  }
+
+  func testRejectedVisibleSplitRightRequestDoesNotMutateMappings() {
+    let recorder = ActionDispatchRecorder(
+      result: .unavailable(
+        ActionUnavailable(reason: "rejected", diagnosticCode: "pane_action_rejected"))
+    )
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let before = surface.mappedTabCount
+
+    let result = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(
+      result,
+      ActionDispatchResult.unavailable(
+        ActionUnavailable(reason: "rejected", diagnosticCode: "pane_action_rejected")
+      )
+    )
+    XCTAssertEqual(surface.mappedTabCount, before)
+  }
+
+  func testBonsplitChromeRequestsDispatchActionsAndSuppressDefaultMutation() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    let selectAllowsDefault = surface.controller.onTabSelectRequest?(tabID, paneID)
+    let closeAllowsDefault = surface.controller.onTabCloseRequest?(tabID, paneID)
+    let focusAllowsDefault = surface.controller.onPaneFocusRequest?(paneID)
+    let zoomAllowsDefault = surface.controller.onPaneZoomRequest?(paneID)
+
+    XCTAssertEqual(
+      recorder.requests.map(\.id),
+      [
+        ActionID("pane.focus"),
+        ActionID("pane.close"),
+        ActionID("pane.focus"),
+        ActionID("pane.toggle_maximize"),
+      ]
+    )
+    XCTAssertEqual(
+      recorder.requests.map { $0.payload["workspace_tab_id"] },
+      Array(repeating: .string("tab-1"), count: 4))
+    XCTAssertEqual(
+      recorder.requests.map { $0.payload["pane_id"] }, Array(repeating: .string("pane-1"), count: 4)
+    )
+    XCTAssertEqual(selectAllowsDefault, false)
+    XCTAssertEqual(closeAllowsDefault, false)
+    XCTAssertEqual(focusAllowsDefault, false)
+    XCTAssertEqual(zoomAllowsDefault, false)
   }
 
   func testNoPlaceholderExistsForUnmappedWelcomeTabs() {
@@ -317,6 +404,92 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(recorder.events.count, eventCountAfterProgrammaticSplits + 1)
     XCTAssertEqual(recorder.events.last, "reconcile:slot-3:3")
   }
+
+  func testSplitRightOperationCreatesAndFocusesNewPane() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    XCTAssertEqual(surface.mappedTabCount, 2)
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
+  }
+
+  func testCloseRemovesMappingsAndControllerTabForNonLastPaneAndRejectsLastPane() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    let closeResult = surface.performClose(paneContentID: "pane-2")
+    XCTAssertEqual(closeResult, .succeeded)
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(surface.controller.allTabIds.count, 1)
+
+    harness.closeResult = .lastPaneRejected
+    let lastCloseResult = surface.performClose(paneContentID: "pane-1")
+    XCTAssertEqual(lastCloseResult, .unavailable("last_pane_rejected"))
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(surface.controller.allTabIds.count, 1)
+  }
+
+  func testMoveToSlotPreservesPaneContentID() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let result = surface.performMoveToSlot(
+      paneContentID: "pane-1",
+      targetSlotID: "slot-2",
+      targetIndex: nil
+    )
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(
+      Set(
+        surface.controller.allTabIds.compactMap { surface.placeholderItem(for: $0)?.id }.map(
+          \.rawValue)),
+      Set(["pane-1", "pane-2"]))
+    XCTAssertEqual(surface.ibudoPaneCount, 2)
+    XCTAssertEqual(surface.mappedTabCount, 2)
+  }
+
+  func testRejectedSplitWithPaneLeavesMappedTabCountUnchanged() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let beforeTabCount = surface.mappedTabCount
+
+    harness.applyResult = .rejected("invalid_layout")
+    let result = surface.performSplitWithPane(
+      paneContentID: "pane-2",
+      targetSlotID: "slot-1",
+      edge: .right
+    )
+
+    XCTAssertEqual(result, .rejected("pane_operation_rejected"))
+    XCTAssertEqual(surface.mappedTabCount, beforeTabCount)
+    XCTAssertEqual(surface.controller.allPaneIds.count, 2)
+    XCTAssertEqual(surface.controller.allTabIds.count, 2)
+  }
+
+  func testToggleMaximizeReturnsUnavailableForSinglePaneAndSucceedsAfterSplit() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let singleResult = surface.performToggleMaximize(paneContentID: "pane-1")
+    XCTAssertEqual(singleResult, .unavailable("single_pane_zoom_unavailable"))
+
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    let splitResult = surface.performToggleMaximize(paneContentID: "pane-1")
+    XCTAssertEqual(splitResult, .succeeded)
+    XCTAssertTrue(surface.controller.isSplitZoomed)
+  }
 }
 
 @MainActor
@@ -325,13 +498,22 @@ private final class BonsplitSurfaceHarness {
   private(set) var appliedSnapshots: [WorkspaceTabLayoutState] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var closedPaneContentIDs: [PaneContentID] = []
-  private(set) var ignoredFocusCallbacks: [(paneID: PaneContentID?, diagnosticSlotID: PaneSlotID?)] = []
+  private(set) var ignoredFocusCallbacks:
+    [(paneID: PaneContentID?, diagnosticSlotID: PaneSlotID?)] = []
   var applyResult: ApplyBonsplitLayoutSnapshotResult
   var closeResult: PaneContentCloseResult?
   var reservedTitleOverride: String?
+  private let dispatchAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult
 
-  init(applyResult: ApplyBonsplitLayoutSnapshotResult = .applied("tab-1")) {
+  init(
+    applyResult: ApplyBonsplitLayoutSnapshotResult = .applied("tab-1"),
+    dispatchAction: @escaping @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(reason: "dispatch_unavailable", diagnosticCode: "dispatch_unavailable"))
+    }
+  ) {
     self.applyResult = applyResult
+    self.dispatchAction = dispatchAction
   }
 
   func makeSurface(
@@ -370,6 +552,7 @@ private final class BonsplitSurfaceHarness {
       recordIgnoredFocusCallback: { [weak self] paneID, selectedSlotID in
         self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))
       },
+      dispatchAction: dispatchAction,
       layoutLifecycleRecorder: layoutLifecycleRecorder
     )
   }
@@ -386,6 +569,22 @@ private final class BonsplitSurfaceHarness {
         fallbackTitle: "Terminal \(nextPaneIndex)"
       )
     )
+  }
+}
+
+@MainActor
+private final class ActionDispatchRecorder: @unchecked Sendable {
+  private(set) var requests: [ActionRequest] = []
+  let result: ActionDispatchResult
+
+  init(result: ActionDispatchResult = .succeeded(ActionDispatchReceipt(actionID: "pane.action"))) {
+    self.result = result
+  }
+
+  @MainActor
+  func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
+    requests.append(request)
+    return result
   }
 }
 

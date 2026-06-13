@@ -137,6 +137,56 @@ final class EffectiveShortcutMapTests: XCTestCase {
     XCTAssertEqual(result.map.allBindings(), [])
   }
 
+  func testFindsResolvedShortcutForActionID() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertEqual(
+      result.map.primaryShortcut(for: "pane.move_left")?.shortcut,
+      Shortcut("ctrl-option-left")
+    )
+  }
+
+  func testDisabledBindingRemovesActionShortcutLookup() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("ctrl-option-left"),
+          value: .disabled
+        )
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertNil(result.map.primaryShortcut(for: "pane.move_left"))
+  }
+
+  func testActionShortcutLookupUsesLatestRemap() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("ctrl-option-left"),
+          value: .disabled
+        ),
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("cmd-shift-left"),
+          value: .action("pane.move_left", payload: [:])
+        ),
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertEqual(
+      result.map.primaryShortcut(for: "pane.move_left")?.shortcut,
+      Shortcut("cmd-shift-left")
+    )
+  }
+
   private static func descriptor(
     id: ActionID,
     payloadSchema: ActionPayloadSchema = .empty
@@ -150,7 +200,7 @@ final class EffectiveShortcutMapTests: XCTestCase {
       sideEffects: [],
       requiresConfirmation: false,
       recordsActivity: false,
-      availability: { _ in .available },
+      availability: { _, _ in .available },
       handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }

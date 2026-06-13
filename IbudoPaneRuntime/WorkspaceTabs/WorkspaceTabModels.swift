@@ -11,6 +11,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
   public var composerState: ComposerTabState
   public var sidebarState: RightSidebarTabState
   public var focusState: WorkspaceTabFocusState
+  public var maximizedPaneContentID: PaneContentID?
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -28,6 +29,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     composerState: ComposerTabState = ComposerTabState(),
     sidebarState: RightSidebarTabState = RightSidebarTabState(),
     focusState: WorkspaceTabFocusState,
+    maximizedPaneContentID: PaneContentID? = nil,
     createdAt: Date,
     updatedAt: Date
   ) {
@@ -40,6 +42,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     self.composerState = composerState
     self.sidebarState = sidebarState
     self.focusState = focusState
+    self.maximizedPaneContentID = maximizedPaneContentID
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }

@@ -6,6 +6,53 @@ import IbudoPaneRuntime
 import Observation
 
 @MainActor
+public final class BonsplitWorkspaceTabSurfaceRegistry {
+  public init() {}
+
+  private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
+  private var dispatchActionCallback: (@MainActor (ActionRequest) -> ActionDispatchResult)?
+  private var refreshViewMenuAvailabilityCallback: (() -> Void)?
+
+  func surface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
+    surfaces[tabID]
+  }
+
+  func bindRefreshViewMenuAvailabilityCallback(
+    _ callback: @escaping () -> Void
+  ) {
+    refreshViewMenuAvailabilityCallback = callback
+  }
+
+  func bindDispatchAction(
+    _ callback: @escaping @MainActor (ActionRequest) -> ActionDispatchResult
+  ) {
+    dispatchActionCallback = callback
+  }
+
+  func refreshViewMenuAvailability() {
+    refreshViewMenuAvailabilityCallback?()
+  }
+
+  func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
+    dispatchActionCallback?(request)
+      ?? .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+  }
+
+  func register(_ surface: BonsplitWorkspaceTabSurface, for tabID: WorkspaceTabID) {
+    surfaces[tabID] = surface
+  }
+
+  func unregisterMissing(activeTabIDs: Set<WorkspaceTabID>) {
+    surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
+  }
+}
+
+@MainActor
 extension WorkspaceTabStore {
   func workspaceTabContext(for id: WorkspaceTabID) -> WorkspaceTabContext? {
     guard let tab = tabs.first(where: { $0.id == id }) else {
@@ -106,17 +153,30 @@ private func lastTerminalLikePaneContext(
 @Observable
 public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
+  public private(set) var viewMenuAvailabilityRevision = 0
   private let workspaceTabStore: WorkspaceTabStore
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
-  private var bonsplitSurfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
+  private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
-    paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
+    paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
+    bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry =
+      BonsplitWorkspaceTabSurfaceRegistry(),
+    dispatchAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
+    }
   ) {
     self.workspaceTabStore = workspaceTabStore
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
+    self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.model = workspaceTabStore.workspaceTabStripModel()
+    self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
+    self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
+      self?.refreshViewMenuAvailability()
+    }
   }
 
   public func dispatchWorkspaceTabAction(
@@ -130,9 +190,14 @@ public final class WorkspaceTabActionContextProjection {
 
     if request.id.rawValue.hasPrefix("workspace_tab.") {
       refresh()
+      refreshViewMenuAvailability()
     }
 
     return result
+  }
+
+  public func refreshViewMenuAvailability() {
+    viewMenuAvailabilityRevision &+= 1
   }
 
   public func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
@@ -151,7 +216,7 @@ public final class WorkspaceTabActionContextProjection {
   }
 
   public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
-    if let surface = bonsplitSurfaces[tabID] {
+    if let surface = bonsplitSurfaceRegistry.surface(for: tabID) {
       return surface
     }
     guard
@@ -168,18 +233,33 @@ public final class WorkspaceTabActionContextProjection {
       reservePane: { [workspaceTabStore] in
         workspaceTabStore.reservePlaceholderPaneIdentity(for: tab.id)
       },
-      applySnapshot: { [workspaceTabStore] snapshot, paneContent in
-        workspaceTabStore.applyBonsplitLayoutSnapshot(
+      applySnapshot: { [workspaceTabStore, weak bonsplitSurfaceRegistry] snapshot, paneContent in
+        let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
           snapshot,
           to: tab.id,
           appendingPaneContent: paneContent
         )
+        if case .applied = result {
+          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+        }
+        return result
       },
-      focusPaneContent: { [workspaceTabStore] paneID in
-        workspaceTabStore.focusPaneContent(paneID, in: tab.id)
+      focusPaneContent: { [workspaceTabStore, weak bonsplitSurfaceRegistry] paneID in
+        let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
+        if case .focused = result {
+          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+        }
+        if case .unchanged = result {
+          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+        }
+        return result
       },
-      closePaneContent: { [workspaceTabStore] paneID in
-        workspaceTabStore.closePaneContent(paneID, in: tab.id)
+      closePaneContent: { [workspaceTabStore, weak bonsplitSurfaceRegistry] paneID in
+        let result = workspaceTabStore.closePaneContent(paneID, in: tab.id)
+        if case .closed = result {
+          bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+        }
+        return result
       },
       recordIgnoredFocusCallback: { [workspaceTabStore] paneID, selectedSlotID in
         workspaceTabStore.recordIgnoredPaneFocusCallback(
@@ -188,15 +268,24 @@ public final class WorkspaceTabActionContextProjection {
           selectedSlotID: selectedSlotID
         )
       },
+      dispatchAction: { [weak bonsplitSurfaceRegistry] request in
+        bonsplitSurfaceRegistry?.dispatch(request)
+          ?? .unavailable(
+            ActionUnavailable(
+              reason: "Action dispatch unavailable",
+              diagnosticCode: "dispatch_unavailable"
+            )
+          )
+      },
       layoutLifecycleRecorder: paneLayoutLifecycleRecorder
     )
-    bonsplitSurfaces[tabID] = surface
+    bonsplitSurfaceRegistry.register(surface, for: tabID)
     return surface
   }
 
   public func refresh() {
     model = workspaceTabStore.workspaceTabStripModel()
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
-    bonsplitSurfaces = bonsplitSurfaces.filter { activeTabIDs.contains($0.key) }
+    bonsplitSurfaceRegistry.unregisterMissing(activeTabIDs: activeTabIDs)
   }
 }

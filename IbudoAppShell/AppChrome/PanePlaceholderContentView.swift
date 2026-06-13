@@ -1,20 +1,18 @@
 import Bonsplit
+import IbudoCore
 import SwiftUI
 
 public struct PanePlaceholderContentView: View {
   let pane: PanePlaceholderItem
-  let bonsplitPaneID: PaneID
-  let splitRight: (PaneID) -> Void
-  let splitDown: (PaneID) -> Void
+  let splitRight: (PaneContentID) -> Void
+  let splitDown: (PaneContentID) -> Void
 
   public init(
     pane: PanePlaceholderItem,
-    bonsplitPaneID: PaneID,
-    splitRight: @escaping (PaneID) -> Void,
-    splitDown: @escaping (PaneID) -> Void
+    splitRight: @escaping (PaneContentID) -> Void,
+    splitDown: @escaping (PaneContentID) -> Void
   ) {
     self.pane = pane
-    self.bonsplitPaneID = bonsplitPaneID
     self.splitRight = splitRight
     self.splitDown = splitDown
   }
@@ -40,8 +38,8 @@ public struct PanePlaceholderContentView: View {
         .foregroundStyle(AppChromeStyle.secondaryText)
 
       HStack(spacing: 8) {
-        Button("Split Right") { splitRight(bonsplitPaneID) }
-        Button("Split Down") { splitDown(bonsplitPaneID) }
+        Button("Split Right") { splitRight(pane.id) }
+        Button("Split Down") { splitDown(pane.id) }
       }
       .buttonStyle(.bordered)
       .controlSize(.small)

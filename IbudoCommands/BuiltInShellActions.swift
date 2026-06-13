@@ -8,9 +8,9 @@ public struct ShellActionHandlers: Sendable {
   public let copyActionContext: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
-    openCommandPaletteAvailability: @escaping ActionAvailabilityEvaluator = { _ in .available },
+    openCommandPaletteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     openCommandPalette: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult,
-    copyActionContextAvailability: @escaping ActionAvailabilityEvaluator = { _ in .available },
+    copyActionContextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     copyActionContext: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult
   ) {
     self.openCommandPaletteAvailability = openCommandPaletteAvailability
@@ -20,7 +20,7 @@ public struct ShellActionHandlers: Sendable {
   }
 
   public static let unavailable = ShellActionHandlers(
-    openCommandPaletteAvailability: { _ in
+    openCommandPaletteAvailability: { _, _ in
       .unavailable(
         ActionUnavailable(
           reason: "Command palette UI is not available yet.",
@@ -34,7 +34,7 @@ public struct ShellActionHandlers: Sendable {
           diagnosticCode: "missing_command_palette_ui"
         ))
     },
-    copyActionContextAvailability: { _ in
+    copyActionContextAvailability: { _, _ in
       .unavailable(
         ActionUnavailable(
           reason: "Action context copying is not available yet.",

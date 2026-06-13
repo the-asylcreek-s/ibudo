@@ -7,6 +7,9 @@ public enum AppShellRouteContextProvider {
   @MainActor public static var currentActionContext: () -> ActionContextSnapshot = {
     ActionContextSnapshot()
   }
+  @MainActor public static var actionContextForWindow: (NSWindow) -> ActionContextSnapshot? = { _ in
+    nil
+  }
 
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
@@ -18,7 +21,7 @@ public enum AppShellRouteContextProvider {
     for event: NSEvent,
     currentActionContext: () -> ActionContextSnapshot
   ) -> ShortcutRouteContext {
-    var actionContext = currentActionContext()
+    var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
     actionContext.focusedWindowID = event.window.map { String($0.windowNumber) }
 
     return ShortcutRouteContext(

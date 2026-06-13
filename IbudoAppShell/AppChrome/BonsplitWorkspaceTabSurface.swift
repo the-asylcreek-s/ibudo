@@ -1,6 +1,7 @@
 import AppKit
 import Bonsplit
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import Observation
@@ -11,6 +12,12 @@ public struct PanePlaceholderItem: Equatable, Sendable {
   public let displayIndex: Int
   public let title: String
   public let kind: PaneKind
+}
+
+public enum PaneSurfaceOperationResult: Equatable, Sendable {
+  case succeeded
+  case unavailable(String)
+  case rejected(String)
 }
 
 @MainActor
@@ -25,6 +32,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   private let focusPaneContent: (PaneContentID) -> PaneFocusResult
   private let closePaneContent: (PaneContentID) -> PaneContentCloseResult
   private let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
+  private let dispatchAction: @MainActor (ActionRequest) -> ActionDispatchResult
   private weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   private var paneIDMap: [PaneID: PaneSlotID] = [:]
@@ -32,6 +40,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   private var contentByID: [PaneContentID: PaneContentRecord] = [:]
   private var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   private var isApplyingProgrammaticSplit = false
+  private var suppressCloseSync: Set<PaneContentID> = []
   private var suppressProgrammaticSplitGeometryUntil: Date?
 
   public var ibudoPaneCount: Int {
@@ -55,6 +64,11 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     focusPaneContent: @escaping (PaneContentID) -> PaneFocusResult = { .notFound($0) },
     closePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = { .paneNotFound($0) },
     recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
+    dispatchAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
+    },
     layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
   ) {
     self.workspaceTabID = workspaceTabID
@@ -63,6 +77,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     self.focusPaneContent = focusPaneContent
     self.closePaneContent = closePaneContent
     self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
+    self.dispatchAction = dispatchAction
     self.layoutLifecycleRecorder = layoutLifecycleRecorder
     self.controller = BonsplitController(configuration: Self.configuration)
     super.init()
@@ -93,7 +108,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       icon: "terminal",
       inPane: controller.focusedPaneId
     )
-    defaultTabIDs.forEach { _ = controller.closeTab($0) }
+    for defaultTabID in defaultTabIDs {
+      _ = controller.closeTab(defaultTabID)
+    }
 
     guard let focusedPaneID = controller.focusedPaneId, let tabID else {
       return
@@ -114,6 +131,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       controller.focusPane(selectedPaneID)
     }
     controller.delegate = self
+    installActionMediatedBonsplitRequests()
   }
 
   public func placeholderItem(for tabID: TabID) -> PanePlaceholderItem? {
@@ -132,16 +150,395 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     )
   }
 
+  public func requestSplitRightFromVisibleControl(paneContentID: PaneContentID)
+    -> ActionDispatchResult
+  {
+    dispatch(action: "pane.split_right", paneContentID: paneContentID)
+  }
+
+  public func requestSplitDownFromVisibleControl(paneContentID: PaneContentID)
+    -> ActionDispatchResult
+  {
+    dispatch(action: "pane.split_down", paneContentID: paneContentID)
+  }
+
+  public func requestFocusFromBonsplitTabClick(paneContentID: PaneContentID) -> ActionDispatchResult
+  {
+    dispatch(action: "pane.focus", paneContentID: paneContentID)
+  }
+
+  public func requestCloseFromBonsplitTabChrome(paneContentID: PaneContentID)
+    -> ActionDispatchResult
+  {
+    dispatch(action: "pane.close", paneContentID: paneContentID)
+  }
+
+  public func requestToggleMaximizeFromBonsplitChrome(paneContentID: PaneContentID)
+    -> ActionDispatchResult
+  {
+    dispatch(action: "pane.toggle_maximize", paneContentID: paneContentID)
+  }
+
+  private func installActionMediatedBonsplitRequests() {
+    controller.onTabSelectRequest = { [weak self] tabID, _ in
+      guard let self, let paneContentID = self.tabIDMap[tabID] else {
+        return false
+      }
+      _ = self.requestFocusFromBonsplitTabClick(paneContentID: paneContentID)
+      return false
+    }
+    controller.onTabCloseRequest = { [weak self] tabID, _ in
+      guard let self, let paneContentID = self.tabIDMap[tabID] else {
+        return false
+      }
+      _ = self.requestCloseFromBonsplitTabChrome(paneContentID: paneContentID)
+      return false
+    }
+    controller.onPaneFocusRequest = { [weak self] paneID in
+      guard let self, let paneContentID = self.selectedPaneContentID(for: paneID) else {
+        return false
+      }
+      _ = self.requestFocusFromBonsplitTabClick(paneContentID: paneContentID)
+      return false
+    }
+    controller.onPaneZoomRequest = { [weak self] paneID in
+      guard let self, let paneContentID = self.selectedPaneContentID(for: paneID) else {
+        return false
+      }
+      _ = self.requestToggleMaximizeFromBonsplitChrome(paneContentID: paneContentID)
+      return false
+    }
+  }
+
+  public func updatePaneContentTitle(
+    paneContentID: PaneContentID,
+    titleOverride: String?
+  ) {
+    guard contentByID[paneContentID] != nil else {
+      return
+    }
+    contentByID[paneContentID]?.titleOverride = titleOverride
+  }
+
   public func splitRight(from paneID: PaneID) {
-    split(from: paneID, edge: .right)
+    _ = split(from: paneID, edge: .right)
   }
 
   public func splitDown(from paneID: PaneID) {
-    split(from: paneID, edge: .down)
+    _ = split(from: paneID, edge: .down)
   }
 
-  public func reconcile() {
-    _ = reconcile(appendingPaneContent: nil)
+  public func performSplitRight(targetPaneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    guard let paneID = paneID(for: targetPaneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+    return split(from: paneID, edge: .right)
+  }
+
+  public func performSplitDown(targetPaneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    guard let paneID = paneID(for: targetPaneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+    return split(from: paneID, edge: .down)
+  }
+
+  public func performClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    guard let tabID = tabID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+    guard let result = closeResult(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+    switch result {
+    case .closed(let closedPaneContentID, _):
+      suppressCloseSync.insert(closedPaneContentID)
+      defer {
+        suppressCloseSync.remove(closedPaneContentID)
+      }
+      if !controller.closeTab(tabID) {
+        return .rejected("pane_operation_rejected")
+      }
+      return .succeeded
+    case .lastPaneRejected:
+      return .unavailable("last_pane_rejected")
+    case .paneNotFound:
+      return .unavailable("pane_not_found")
+    case .tabNotFound:
+      return .unavailable("workspace_tab_not_found")
+    }
+  }
+
+  public func performFocus(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    guard let tabID = tabID(for: paneContentID), let paneID = paneID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+
+    let selectedTabID = controller.selectedTab(inPane: paneID)?.id
+    if selectedTabID != tabID {
+      controller.selectTab(tabID)
+    }
+    controller.focusPane(paneID)
+    switch focusPaneContent(paneContentID) {
+    case .focused, .unchanged:
+      switch reconcile() {
+      case .rejected:
+        return .rejected("pane_operation_rejected")
+      case .applied:
+        return .succeeded
+      case .tabNotFound:
+        return .unavailable("workspace_tab_not_found")
+      }
+    case .notFound:
+      return .unavailable("pane_not_found")
+    case .tabNotFound:
+      return .unavailable("workspace_tab_not_found")
+    default:
+      return .succeeded
+    }
+  }
+
+  public func performFocusAdjacent(
+    direction: NavigationDirection,
+    from paneContentID: PaneContentID
+  ) -> PaneSurfaceOperationResult {
+    guard let sourcePaneID = paneID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+    guard let targetPaneID = controller.adjacentPane(to: sourcePaneID, direction: direction) else {
+      return .unavailable("pane_adjacent_target_missing")
+    }
+
+    let focusedPaneContentID = selectedPaneContentID(for: targetPaneID)
+    guard let targetContentID = focusedPaneContentID else {
+      return .unavailable("pane_not_found")
+    }
+    controller.focusPane(targetPaneID)
+    switch focusPaneContent(targetContentID) {
+    case .focused, .unchanged:
+      switch reconcile() {
+      case .rejected:
+        return .rejected("pane_operation_rejected")
+      case .applied:
+        return .succeeded
+      case .tabNotFound:
+        return .unavailable("workspace_tab_not_found")
+      }
+    default:
+      return .unavailable("pane_not_found")
+    }
+  }
+
+  public func hasAdjacentPane(direction: NavigationDirection, from paneContentID: PaneContentID)
+    -> Bool
+  {
+    guard let sourcePaneID = paneID(for: paneContentID) else {
+      return false
+    }
+    return controller.adjacentPane(to: sourcePaneID, direction: direction) != nil
+  }
+
+  private func dispatch(action: ActionID, paneContentID: PaneContentID) -> ActionDispatchResult {
+    dispatchAction(
+      ActionRequest(
+        id: action,
+        payload: [
+          "workspace_tab_id": .string(workspaceTabID.rawValue),
+          "pane_id": .string(paneContentID.rawValue),
+        ]
+      )
+    )
+  }
+
+  public func performMove(direction: NavigationDirection, paneContentID: PaneContentID)
+    -> PaneSurfaceOperationResult
+  {
+    guard let sourcePaneID = paneID(for: paneContentID),
+      let sourceTabID = tabID(for: paneContentID)
+    else {
+      return .unavailable("pane_not_found")
+    }
+    guard let targetPaneID = controller.adjacentPane(to: sourcePaneID, direction: direction) else {
+      return .unavailable("pane_adjacent_target_missing")
+    }
+
+    let movedFromIndex = sourceIndex(for: sourceTabID, in: sourcePaneID)
+    guard movedFromIndex != nil else {
+      return .unavailable("pane_not_found")
+    }
+
+    if !controller.moveTab(sourceTabID, toPane: targetPaneID) {
+      return .rejected("pane_operation_rejected")
+    }
+
+    switch reconcile() {
+    case .rejected:
+      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: movedFromIndex)
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: movedFromIndex)
+      return .unavailable("workspace_tab_not_found")
+    }
+
+    controller.focusPane(targetPaneID)
+    let targetPaneContentID = selectedPaneContentID(for: targetPaneID)
+    if let targetPaneContentID {
+      _ = focusPaneContent(targetPaneContentID)
+    }
+    return .succeeded
+  }
+
+  public func performMoveToSlot(
+    paneContentID: PaneContentID,
+    targetSlotID: PaneSlotID,
+    targetIndex: Int?
+  ) -> PaneSurfaceOperationResult {
+    guard let sourceTabID = tabID(for: paneContentID), let sourcePaneID = paneID(for: paneContentID)
+    else {
+      return .unavailable("pane_not_found")
+    }
+    guard let targetPaneID = paneIDMap.first(where: { $0.value == targetSlotID })?.key else {
+      return .unavailable("pane_not_found")
+    }
+
+    if sourcePaneID == targetPaneID {
+      return performReorderInSlot(paneContentID: paneContentID, targetIndex: targetIndex ?? 0)
+    }
+
+    let sourceIndex = sourceIndex(for: sourceTabID, in: sourcePaneID)
+    guard let sourceIndex else {
+      return .unavailable("pane_not_found")
+    }
+
+    if !controller.moveTab(sourceTabID, toPane: targetPaneID, atIndex: targetIndex) {
+      return .rejected("pane_operation_rejected")
+    }
+
+    switch reconcile() {
+    case .rejected:
+      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: sourceIndex)
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: sourceIndex)
+      return .unavailable("workspace_tab_not_found")
+    }
+
+    let targetContentID = selectedPaneContentID(for: targetPaneID)
+    if let targetContentID {
+      _ = focusPaneContent(targetContentID)
+      controller.focusPane(targetPaneID)
+    }
+    return .succeeded
+  }
+
+  public func performReorderInSlot(
+    paneContentID: PaneContentID,
+    targetIndex: Int
+  ) -> PaneSurfaceOperationResult {
+    guard let tabID = tabID(for: paneContentID), let paneID = paneID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+
+    guard let sourceIndex = sourceIndex(for: tabID, in: paneID) else {
+      return .unavailable("pane_not_found")
+    }
+    let destinationIndex = max(0, min(targetIndex, controller.tabs(inPane: paneID).count))
+    if sourceIndex == destinationIndex || sourceIndex + 1 == destinationIndex {
+      return .succeeded
+    }
+
+    if !controller.reorderTab(tabID, toIndex: destinationIndex) {
+      return .rejected("pane_operation_rejected")
+    }
+
+    switch reconcile() {
+    case .rejected:
+      _ = controller.reorderTab(tabID, toIndex: sourceIndex)
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      _ = controller.reorderTab(tabID, toIndex: sourceIndex)
+      return .unavailable("workspace_tab_not_found")
+    }
+
+    return .succeeded
+  }
+
+  public func performSplitWithPane(
+    paneContentID: PaneContentID,
+    targetSlotID: PaneSlotID,
+    edge: PaneSplitDropEdge
+  ) -> PaneSurfaceOperationResult {
+    guard let sourceTabID = tabID(for: paneContentID), paneID(for: paneContentID) != nil else {
+      return .unavailable("pane_not_found")
+    }
+    guard let targetPaneID = paneIDMap.first(where: { $0.value == targetSlotID })?.key else {
+      return .unavailable("pane_not_found")
+    }
+
+    let reservation = reservePane()
+    let newSlotID = reservation.slotID
+    let targetOrientation: SplitOrientation = edge.splitEdge == .right ? .horizontal : .vertical
+    isApplyingProgrammaticSplit = true
+    defer { isApplyingProgrammaticSplit = false }
+
+    guard
+      let createdPaneID = controller.splitPane(
+        targetPaneID,
+        orientation: targetOrientation,
+        movingTab: sourceTabID,
+        insertFirst: edge.insertsFirst
+      )
+    else {
+      return .rejected("pane_operation_rejected")
+    }
+
+    paneIDMap[createdPaneID] = newSlotID
+
+    switch reconcile() {
+    case .rejected:
+      paneIDMap[createdPaneID] = nil
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      paneIDMap[createdPaneID] = nil
+      return .unavailable("workspace_tab_not_found")
+    }
+
+    return .succeeded
+  }
+
+  public func performToggleMaximize(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    if controller.allPaneIds.count <= 1 {
+      return .unavailable("single_pane_zoom_unavailable")
+    }
+    guard let paneID = paneID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+
+    if !controller.togglePaneZoom(inPane: paneID) {
+      return .rejected("pane_operation_rejected")
+    }
+    switch reconcile() {
+    case .rejected:
+      _ = controller.clearPaneZoom()
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      _ = controller.clearPaneZoom()
+      return .unavailable("workspace_tab_not_found")
+    }
+    return .succeeded
+  }
+
+  public func reconcile() -> ApplyBonsplitLayoutSnapshotResult {
+    reconcile(appendingPaneContent: nil)
   }
 
   public func splitTabBar(
@@ -157,7 +554,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       }
       suppressProgrammaticSplitGeometryUntil = nil
     }
-    reconcile()
+    _ = reconcile()
   }
 
   public func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) {
@@ -165,7 +562,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return
     }
     focusPaneContent(for: pane)
-    reconcile()
+    _ = reconcile()
   }
 
   public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {
@@ -194,7 +591,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     return closePaneContentThroughStore(paneContentID)
   }
 
-  public func splitTabBar(_ controller: BonsplitController, didCloseTab tabId: TabID, fromPane pane: PaneID) {
+  public func splitTabBar(
+    _ controller: BonsplitController, didCloseTab tabId: TabID, fromPane pane: PaneID
+  ) {
     tabIDMap[tabId] = nil
     if controller.selectedTab(inPane: pane) == nil {
       paneIDMap[pane] = nil
@@ -205,7 +604,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     paneIDMap[paneId] = nil
   }
 
-  private func split(from paneID: PaneID, edge: PaneSplitEdge) {
+  private func split(from paneID: PaneID, edge: PaneSplitEdge) -> PaneSurfaceOperationResult {
     let reservation = reservePane()
     let tab = Tab(
       title: reservation.paneContent.effectiveTitle,
@@ -229,7 +628,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     else {
       tabIDMap[tab.id] = nil
       contentByID[reservation.paneContent.id] = nil
-      return
+      return .rejected("pane_operation_rejected")
     }
 
     suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
@@ -243,15 +642,26 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       reservation: reservation
     )
     let result = reconcile(appendingPaneContent: reservation.paneContent)
-    if case .applied = result {
+    switch result {
+    case .applied:
       focusPaneContent(for: newPaneID)
-    } else {
+      return .succeeded
+    case .rejected:
       rollbackRejectedSplit(
         newPaneID: newPaneID,
         createdTabID: tab.id,
         createdPaneContentID: reservation.paneContent.id,
         sourcePaneID: paneID
       )
+      return .rejected("pane_operation_rejected")
+    case .tabNotFound:
+      rollbackRejectedSplit(
+        newPaneID: newPaneID,
+        createdTabID: tab.id,
+        createdPaneContentID: reservation.paneContent.id,
+        sourcePaneID: paneID
+      )
+      return .unavailable("workspace_tab_not_found")
     }
   }
 
@@ -297,6 +707,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   private func closePaneContentThroughStore(_ paneContentID: PaneContentID) -> Bool {
+    if suppressCloseSync.remove(paneContentID) != nil {
+      return true
+    }
     switch closePaneContent(paneContentID) {
     case .closed:
       contentByID[paneContentID] = nil
@@ -322,6 +735,39 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     return slotRecord.selectedContentID ?? slotRecord.contentIDs.first
+  }
+
+  private func tabID(for paneContentID: PaneContentID) -> TabID? {
+    tabIDMap.first { _, value in value == paneContentID }?.key
+  }
+
+  private func paneID(for paneContentID: PaneContentID) -> PaneID? {
+    guard let tabID = tabID(for: paneContentID) else {
+      return nil
+    }
+
+    return paneID(for: tabID)
+  }
+
+  private func paneID(for tabID: TabID) -> PaneID? {
+    controller.allPaneIds.first(where: { paneID in
+      sourceIndex(for: tabID, in: paneID) != nil
+    })
+  }
+
+  private func sourceIndex(for tabID: TabID, in paneID: PaneID) -> Int? {
+    controller.tabs(inPane: paneID).firstIndex { $0.id == tabID }
+  }
+
+  private func sourcePaneID(for targetSlotID: PaneSlotID) -> PaneID? {
+    paneIDMap.first(where: { $0.value == targetSlotID })?.key
+  }
+
+  private func closeResult(for paneContentID: PaneContentID) -> PaneContentCloseResult? {
+    guard paneID(for: paneContentID) != nil else {
+      return nil
+    }
+    return closePaneContent(paneContentID)
   }
 
   private func rollbackRejectedSplit(
@@ -529,20 +975,25 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     appearance: BonsplitWorkspaceTabSurface.clearSharedBackdropAppearance
   )
 
-  private static let clearSharedBackdropAppearance = BonsplitConfiguration.Appearance(
-    tabBarHeight: 33,
-    tabTitleFontSize: 11,
-    animationDuration: 0.15,
-    enableAnimations: true,
-    chromeColors: .init(
-      backgroundHex: IbudoTheme.backgroundHex,
-      tabBarBackgroundHex: "#00000000",
-      splitButtonBackdropHex: "#00000000",
-      paneBackgroundHex: "#00000000",
-      borderHex: IbudoTheme.nsForeground.withAlphaComponent(0.10).hexString(includeAlpha: true)
-    ),
-    usesSharedBackdrop: true
-  )
+  private static let clearSharedBackdropAppearance: BonsplitConfiguration.Appearance = {
+    var appearance = BonsplitConfiguration.Appearance(
+      tabBarHeight: 33,
+      tabTitleFontSize: 11,
+      animationDuration: 0.15,
+      enableAnimations: true,
+      chromeColors: .init(
+        backgroundHex: IbudoTheme.backgroundHex,
+        tabBarBackgroundHex: "#00000000",
+        splitButtonBackdropHex: "#00000000",
+        paneBackgroundHex: "#00000000",
+        borderHex: IbudoTheme.nsForeground.withAlphaComponent(0.10).hexString(includeAlpha: true)
+      ),
+      usesSharedBackdrop: true
+    )
+    appearance.showSplitButtons = false
+    appearance.showContextMenus = false
+    return appearance
+  }()
 }
 
 extension NSColor {

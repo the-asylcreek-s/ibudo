@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import XCTest
@@ -240,6 +241,90 @@ final class RootSearchEngineTests: XCTestCase {
     XCTAssertEqual(result.sections.first?.rows.map(\.id), ["action:stage_changes"])
   }
 
+  func testPaneRowsIncludePaneIndexAndTitle() {
+    let source = PaneRootSearchSource()
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+          focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+        ),
+        activeContexts: [.terminalPane],
+        paletteOpen: true,
+        panes: [
+          PaneSearchContext(
+            id: "pane-1",
+            index: 1,
+            kind: .terminal,
+            title: "Terminal 1",
+            workspaceTabID: "tab-1"
+          ),
+          PaneSearchContext(
+            id: "pane-2",
+            index: 2,
+            kind: .terminal,
+            title: "server",
+            workspaceTabID: "tab-1"
+          ),
+        ]
+      )
+    )
+
+    XCTAssertEqual(rows.map(\.title), ["Pane 1: Terminal 1", "Pane 2: server"])
+    XCTAssertEqual(rows.first?.primaryAction.actionID, "pane.focus")
+    XCTAssertFalse(rows.flatMap(\.secondaryActions).contains { $0.actionID == "pane.rename" })
+  }
+
+  func testPaneRowsUseSharedAvailabilityForSecondaryActions() {
+    let capture = ActionRequestCapture()
+
+    let source = PaneRootSearchSource(
+      availability: { request, _ in
+        capture.append(request)
+        return request.id == "pane.close"
+          ? ActionAvailability.unavailable(
+            ActionUnavailable(reason: "Cannot close.", diagnosticCode: "close_unavailable")
+          )
+          : .available
+      }
+    )
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+          focusedPane: PaneActionContext(
+            id: "pane-1", index: 1, kind: .terminal, title: "Terminal 1")
+        ),
+        activeContexts: [.terminalPane],
+        paletteOpen: true,
+        panes: [
+          PaneSearchContext(
+            id: "pane-1",
+            index: 1,
+            kind: .terminal,
+            title: "Terminal 1",
+            workspaceTabID: "tab-1"
+          )
+        ]
+      )
+    )
+
+    let close = rows.first?.secondaryActions.first { $0.actionID == "pane.close" }
+    let splitRight = rows.first?.secondaryActions.first { $0.actionID == "pane.split_right" }
+    let focus = rows.first?.primaryAction
+
+    let expectedPayload: [String: ActionPayload] = [
+      "workspace_tab_id": .string("tab-1"),
+      "pane_id": .string("pane-1"),
+    ]
+    XCTAssertEqual(capture.request(for: "pane.close")?.payload, expectedPayload)
+    XCTAssertEqual(capture.request(for: "pane.split_right")?.payload, expectedPayload)
+    XCTAssertEqual(focus?.payload, expectedPayload)
+    XCTAssertEqual(close?.enabled, false)
+    XCTAssertEqual(splitRight?.enabled, true)
+  }
+
   private static func row(
     id: String,
     title: String,
@@ -254,5 +339,22 @@ final class RootSearchEngineTests: XCTestCase {
       context: context,
       secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]
     )
+  }
+
+  private final class ActionRequestCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [ActionRequest] = []
+
+    func append(_ request: ActionRequest) {
+      lock.lock()
+      requests.append(request)
+      lock.unlock()
+    }
+
+    func request(for actionID: ActionID) -> ActionRequest? {
+      lock.lock()
+      defer { lock.unlock() }
+      return requests.first { $0.id == actionID }
+    }
   }
 }

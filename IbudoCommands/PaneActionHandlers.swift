@@ -1,0 +1,245 @@
+import IbudoCore
+
+public let paneOperationUnavailable = ActionUnavailable(
+  reason: "Pane operation runtime is not available yet.",
+  diagnosticCode: "missing_pane_operation_runtime"
+)
+public let paneOperationUnavailableEvaluator: ActionAvailabilityEvaluator = { _, _ in
+  .unavailable(paneOperationUnavailable)
+}
+public let paneOperationUnavailableHandler: ActionHandler = { _, _ in
+  .unavailable(paneOperationUnavailable)
+}
+
+public struct PaneActionHandlers: Sendable {
+  public let splitRightAvailability: ActionAvailabilityEvaluator
+  public let splitRight: ActionHandler
+  public let splitDownAvailability: ActionAvailabilityEvaluator
+  public let splitDown: ActionHandler
+  public let closeAvailability: ActionAvailabilityEvaluator
+  public let close: ActionHandler
+  public let focusAvailability: ActionAvailabilityEvaluator
+  public let focus: ActionHandler
+  public let focusLeftAvailability: ActionAvailabilityEvaluator
+  public let focusLeft: ActionHandler
+  public let focusRightAvailability: ActionAvailabilityEvaluator
+  public let focusRight: ActionHandler
+  public let focusUpAvailability: ActionAvailabilityEvaluator
+  public let focusUp: ActionHandler
+  public let focusDownAvailability: ActionAvailabilityEvaluator
+  public let focusDown: ActionHandler
+  public let moveLeftAvailability: ActionAvailabilityEvaluator
+  public let moveLeft: ActionHandler
+  public let moveRightAvailability: ActionAvailabilityEvaluator
+  public let moveRight: ActionHandler
+  public let moveUpAvailability: ActionAvailabilityEvaluator
+  public let moveUp: ActionHandler
+  public let moveDownAvailability: ActionAvailabilityEvaluator
+  public let moveDown: ActionHandler
+  public let reorderInSlotAvailability: ActionAvailabilityEvaluator
+  public let reorderInSlot: ActionHandler
+  public let moveToSlotAvailability: ActionAvailabilityEvaluator
+  public let moveToSlot: ActionHandler
+  public let splitWithPaneAvailability: ActionAvailabilityEvaluator
+  public let splitWithPane: ActionHandler
+  public let renameAvailability: ActionAvailabilityEvaluator
+  public let rename: ActionHandler
+  public let clearTitleAvailability: ActionAvailabilityEvaluator
+  public let clearTitle: ActionHandler
+  public let toggleMaximizeAvailability: ActionAvailabilityEvaluator
+  public let toggleMaximize: ActionHandler
+  public let tabNextAvailability: ActionAvailabilityEvaluator
+  public let tabNext: ActionHandler
+  public let tabPreviousAvailability: ActionAvailabilityEvaluator
+  public let tabPrevious: ActionHandler
+  public let tabFirstAvailability: ActionAvailabilityEvaluator
+  public let tabFirst: ActionHandler
+  public let tabLastAvailability: ActionAvailabilityEvaluator
+  public let tabLast: ActionHandler
+
+  public init(
+    splitRightAvailability: @escaping ActionAvailabilityEvaluator,
+    splitRight: @escaping ActionHandler,
+    splitDownAvailability: @escaping ActionAvailabilityEvaluator,
+    splitDown: @escaping ActionHandler,
+    closeAvailability: @escaping ActionAvailabilityEvaluator,
+    close: @escaping ActionHandler,
+    focusAvailability: @escaping ActionAvailabilityEvaluator,
+    focus: @escaping ActionHandler,
+    focusLeftAvailability: @escaping ActionAvailabilityEvaluator,
+    focusLeft: @escaping ActionHandler,
+    focusRightAvailability: @escaping ActionAvailabilityEvaluator,
+    focusRight: @escaping ActionHandler,
+    focusUpAvailability: @escaping ActionAvailabilityEvaluator,
+    focusUp: @escaping ActionHandler,
+    focusDownAvailability: @escaping ActionAvailabilityEvaluator,
+    focusDown: @escaping ActionHandler,
+    moveLeftAvailability: @escaping ActionAvailabilityEvaluator,
+    moveLeft: @escaping ActionHandler,
+    moveRightAvailability: @escaping ActionAvailabilityEvaluator,
+    moveRight: @escaping ActionHandler,
+    moveUpAvailability: @escaping ActionAvailabilityEvaluator,
+    moveUp: @escaping ActionHandler,
+    moveDownAvailability: @escaping ActionAvailabilityEvaluator,
+    moveDown: @escaping ActionHandler,
+    reorderInSlotAvailability: @escaping ActionAvailabilityEvaluator,
+    reorderInSlot: @escaping ActionHandler,
+    moveToSlotAvailability: @escaping ActionAvailabilityEvaluator,
+    moveToSlot: @escaping ActionHandler,
+    splitWithPaneAvailability: @escaping ActionAvailabilityEvaluator,
+    splitWithPane: @escaping ActionHandler,
+    renameAvailability: @escaping ActionAvailabilityEvaluator,
+    rename: @escaping ActionHandler,
+    clearTitleAvailability: @escaping ActionAvailabilityEvaluator,
+    clearTitle: @escaping ActionHandler,
+    toggleMaximizeAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleMaximize: @escaping ActionHandler,
+    tabNextAvailability: @escaping ActionAvailabilityEvaluator,
+    tabNext: @escaping ActionHandler,
+    tabPreviousAvailability: @escaping ActionAvailabilityEvaluator,
+    tabPrevious: @escaping ActionHandler,
+    tabFirstAvailability: @escaping ActionAvailabilityEvaluator,
+    tabFirst: @escaping ActionHandler,
+    tabLastAvailability: @escaping ActionAvailabilityEvaluator,
+    tabLast: @escaping ActionHandler
+  ) {
+    self.splitRightAvailability = splitRightAvailability
+    self.splitRight = splitRight
+    self.splitDownAvailability = splitDownAvailability
+    self.splitDown = splitDown
+    self.closeAvailability = closeAvailability
+    self.close = close
+    self.focusAvailability = focusAvailability
+    self.focus = focus
+    self.focusLeftAvailability = focusLeftAvailability
+    self.focusLeft = focusLeft
+    self.focusRightAvailability = focusRightAvailability
+    self.focusRight = focusRight
+    self.focusUpAvailability = focusUpAvailability
+    self.focusUp = focusUp
+    self.focusDownAvailability = focusDownAvailability
+    self.focusDown = focusDown
+    self.moveLeftAvailability = moveLeftAvailability
+    self.moveLeft = moveLeft
+    self.moveRightAvailability = moveRightAvailability
+    self.moveRight = moveRight
+    self.moveUpAvailability = moveUpAvailability
+    self.moveUp = moveUp
+    self.moveDownAvailability = moveDownAvailability
+    self.moveDown = moveDown
+    self.reorderInSlotAvailability = reorderInSlotAvailability
+    self.reorderInSlot = reorderInSlot
+    self.moveToSlotAvailability = moveToSlotAvailability
+    self.moveToSlot = moveToSlot
+    self.splitWithPaneAvailability = splitWithPaneAvailability
+    self.splitWithPane = splitWithPane
+    self.renameAvailability = renameAvailability
+    self.rename = rename
+    self.clearTitleAvailability = clearTitleAvailability
+    self.clearTitle = clearTitle
+    self.toggleMaximizeAvailability = toggleMaximizeAvailability
+    self.toggleMaximize = toggleMaximize
+    self.tabNextAvailability = tabNextAvailability
+    self.tabNext = tabNext
+    self.tabPreviousAvailability = tabPreviousAvailability
+    self.tabPrevious = tabPrevious
+    self.tabFirstAvailability = tabFirstAvailability
+    self.tabFirst = tabFirst
+    self.tabLastAvailability = tabLastAvailability
+    self.tabLast = tabLast
+  }
+
+  public init(handler: @escaping ActionHandler) {
+    self.init(
+      splitRightAvailability: { _, _ in .available },
+      splitRight: handler,
+      splitDownAvailability: { _, _ in .available },
+      splitDown: handler,
+      closeAvailability: { _, _ in .available },
+      close: handler,
+      focusAvailability: { _, _ in .available },
+      focus: handler,
+      focusLeftAvailability: { _, _ in .available },
+      focusLeft: handler,
+      focusRightAvailability: { _, _ in .available },
+      focusRight: handler,
+      focusUpAvailability: { _, _ in .available },
+      focusUp: handler,
+      focusDownAvailability: { _, _ in .available },
+      focusDown: handler,
+      moveLeftAvailability: { _, _ in .available },
+      moveLeft: handler,
+      moveRightAvailability: { _, _ in .available },
+      moveRight: handler,
+      moveUpAvailability: { _, _ in .available },
+      moveUp: handler,
+      moveDownAvailability: { _, _ in .available },
+      moveDown: handler,
+      reorderInSlotAvailability: { _, _ in .available },
+      reorderInSlot: handler,
+      moveToSlotAvailability: { _, _ in .available },
+      moveToSlot: handler,
+      splitWithPaneAvailability: { _, _ in .available },
+      splitWithPane: handler,
+      renameAvailability: { _, _ in .available },
+      rename: handler,
+      clearTitleAvailability: { _, _ in .available },
+      clearTitle: handler,
+      toggleMaximizeAvailability: { _, _ in .available },
+      toggleMaximize: handler,
+      tabNextAvailability: { _, _ in .available },
+      tabNext: handler,
+      tabPreviousAvailability: { _, _ in .available },
+      tabPrevious: handler,
+      tabFirstAvailability: { _, _ in .available },
+      tabFirst: handler,
+      tabLastAvailability: { _, _ in .available },
+      tabLast: handler)
+  }
+
+  public static let unavailable = PaneActionHandlers(
+    splitRightAvailability: paneOperationUnavailableEvaluator,
+    splitRight: paneOperationUnavailableHandler,
+    splitDownAvailability: paneOperationUnavailableEvaluator,
+    splitDown: paneOperationUnavailableHandler,
+    closeAvailability: paneOperationUnavailableEvaluator,
+    close: paneOperationUnavailableHandler,
+    focusAvailability: paneOperationUnavailableEvaluator,
+    focus: paneOperationUnavailableHandler,
+    focusLeftAvailability: paneOperationUnavailableEvaluator,
+    focusLeft: paneOperationUnavailableHandler,
+    focusRightAvailability: paneOperationUnavailableEvaluator,
+    focusRight: paneOperationUnavailableHandler,
+    focusUpAvailability: paneOperationUnavailableEvaluator,
+    focusUp: paneOperationUnavailableHandler,
+    focusDownAvailability: paneOperationUnavailableEvaluator,
+    focusDown: paneOperationUnavailableHandler,
+    moveLeftAvailability: paneOperationUnavailableEvaluator,
+    moveLeft: paneOperationUnavailableHandler,
+    moveRightAvailability: paneOperationUnavailableEvaluator,
+    moveRight: paneOperationUnavailableHandler,
+    moveUpAvailability: paneOperationUnavailableEvaluator,
+    moveUp: paneOperationUnavailableHandler,
+    moveDownAvailability: paneOperationUnavailableEvaluator,
+    moveDown: paneOperationUnavailableHandler,
+    reorderInSlotAvailability: paneOperationUnavailableEvaluator,
+    reorderInSlot: paneOperationUnavailableHandler,
+    moveToSlotAvailability: paneOperationUnavailableEvaluator,
+    moveToSlot: paneOperationUnavailableHandler,
+    splitWithPaneAvailability: paneOperationUnavailableEvaluator,
+    splitWithPane: paneOperationUnavailableHandler,
+    renameAvailability: paneOperationUnavailableEvaluator,
+    rename: paneOperationUnavailableHandler,
+    clearTitleAvailability: paneOperationUnavailableEvaluator,
+    clearTitle: paneOperationUnavailableHandler,
+    toggleMaximizeAvailability: paneOperationUnavailableEvaluator,
+    toggleMaximize: paneOperationUnavailableHandler,
+    tabNextAvailability: paneOperationUnavailableEvaluator,
+    tabNext: paneOperationUnavailableHandler,
+    tabPreviousAvailability: paneOperationUnavailableEvaluator,
+    tabPrevious: paneOperationUnavailableHandler,
+    tabFirstAvailability: paneOperationUnavailableEvaluator,
+    tabFirst: paneOperationUnavailableHandler,
+    tabLastAvailability: paneOperationUnavailableEvaluator,
+    tabLast: paneOperationUnavailableHandler)
+}

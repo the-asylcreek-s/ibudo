@@ -18,6 +18,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         Self.defaultRouteActionContext
       }
       AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+      AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
     }
   }
 
@@ -27,6 +28,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
         Self.defaultRouteActionContext
       }
       AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+      AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
     }
     super.tearDown()
   }
@@ -348,13 +350,15 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
   func testInstalledRouteContextUsesWorkspaceTabRuntime() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
+    let previousActionContext = AppShellRouteContextProvider.currentActionContext
+    let previousWindowActionContext = AppShellRouteContextProvider.actionContextForWindow
     AppShellRouteContextProvider.currentActionContext = {
       store.actionContext(focusedWindowID: "window-1")
     }
+    AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
     defer {
-      AppShellRouteContextProvider.currentActionContext = {
-        ActionContextSnapshot()
-      }
+      AppShellRouteContextProvider.currentActionContext = previousActionContext
+      AppShellRouteContextProvider.actionContextForWindow = previousWindowActionContext
     }
 
     let context = AppShellRouteContextProvider.currentActionContext()
@@ -392,6 +396,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: ActionDispatcher(registry: registry),
+      keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator(),
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics
     )
@@ -418,7 +423,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       sideEffects: [],
       requiresConfirmation: false,
       recordsActivity: false,
-      availability: { _ in .available },
+      availability: { _, _ in .available },
       handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }
@@ -427,13 +432,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     characters: String,
     modifierFlags: NSEvent.ModifierFlags,
     keyCode: UInt16,
-    windowNumber: Int = 0
+    windowNumber: Int = 0,
+    timestamp: TimeInterval = 0
   ) -> NSEvent {
     NSEvent.keyEvent(
       with: .keyDown,
       location: .zero,
       modifierFlags: modifierFlags,
-      timestamp: 0,
+      timestamp: timestamp,
       windowNumber: windowNumber,
       context: nil,
       characters: characters,

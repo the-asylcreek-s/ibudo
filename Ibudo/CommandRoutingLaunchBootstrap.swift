@@ -29,14 +29,112 @@ typealias CommandRoutingMonitorFactory =
 typealias CommandRoutingRouteContextProvider = @MainActor (NSEvent) -> ShortcutRouteContext
 typealias CommandRoutingWindowNumberProvider = () -> Int?
 
+struct ShortcutKeyboardEventIdentity: Equatable {
+  let shortcut: Shortcut
+  let windowNumber: Int
+  let timestamp: TimeInterval
+
+  init(event: NSEvent, shortcut: Shortcut) {
+    self.shortcut = shortcut
+    self.windowNumber = event.windowNumber
+    self.timestamp = event.timestamp
+  }
+}
+
+private struct KeyboardMenuFallbackIdentity: Hashable {
+  let keyCode: UInt16
+  let charactersIgnoringModifiers: String
+  let modifierFlags: UInt
+  let timestamp: TimeInterval
+
+  init?(event: NSEvent) {
+    guard event.type == .keyDown else { return nil }
+    keyCode = event.keyCode
+    charactersIgnoringModifiers = (event.charactersIgnoringModifiers ?? "").lowercased()
+    modifierFlags =
+      event.modifierFlags
+      .intersection(.deviceIndependentFlagsMask)
+      .subtracting([.capsLock, .function, .numericPad])
+      .rawValue
+    timestamp = event.timestamp
+  }
+}
+
+@MainActor
+private final class KeyboardMenuFallbackSuppressor {
+  private let limit: Int
+  private var handled = Set<KeyboardMenuFallbackIdentity>()
+  private var orderedHandled = [KeyboardMenuFallbackIdentity]()
+
+  init(limit: Int = 32) {
+    self.limit = limit
+  }
+
+  func recordHandled(_ event: NSEvent) {
+    guard let identity = KeyboardMenuFallbackIdentity(event: event) else { return }
+    if !handled.insert(identity).inserted {
+      return
+    }
+
+    orderedHandled.append(identity)
+    if orderedHandled.count > limit {
+      let removeCount = orderedHandled.count - limit
+      let obsolete = orderedHandled.prefix(removeCount)
+      for identity in obsolete {
+        handled.remove(identity)
+      }
+      orderedHandled.removeFirst(removeCount)
+    }
+  }
+
+  func consumeIfHandled(_ event: NSEvent) -> Bool {
+    guard let identity = KeyboardMenuFallbackIdentity(event: event) else { return false }
+    return handled.remove(identity) != nil
+  }
+
+  func reset() {
+    handled.removeAll()
+    orderedHandled.removeAll()
+  }
+}
+
+final class ShortcutKeyboardDispatchDeduplicator: @unchecked Sendable {
+  private let limit: Int
+  private var identities: [ShortcutKeyboardEventIdentity] = []
+  private let lock = NSLock()
+
+  init(limit: Int = 32) {
+    self.limit = limit
+  }
+
+  func claim(event: NSEvent, keyEvent: ShortcutKeyEvent) -> Bool {
+    let identity = ShortcutKeyboardEventIdentity(event: event, shortcut: keyEvent.shortcut)
+    lock.lock()
+    defer { lock.unlock() }
+
+    if identities.contains(identity) {
+      return false
+    }
+
+    identities.append(identity)
+    if identities.count > limit {
+      identities.removeFirst(identities.count - limit)
+    }
+
+    return true
+  }
+}
+
 struct CommandRoutingRuntime {
   let shortcutMap: EffectiveShortcutMap
   let router: ShortcutRouter
   let dispatcher: ActionDispatcher
+  let keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator
   let diagnostics: [ShortcutResolutionDiagnostic]
   let conflictDiagnostics: [ShortcutConflictDiagnostic]
 }
 
+@MainActor
 enum CommandRoutingLaunchBootstrap {
   static func runtime(configuration: ConfigurationBootstrapResult?) throws -> CommandRoutingRuntime
   {
@@ -65,6 +163,7 @@ enum CommandRoutingLaunchBootstrap {
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: dispatcher ?? ActionDispatcher(registry: registry),
+      keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator(),
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics
     )
@@ -102,7 +201,8 @@ enum CommandRoutingLaunchBootstrap {
     },
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
-    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil }
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
   ) {
     guard let runtime else {
       return
@@ -119,36 +219,17 @@ enum CommandRoutingLaunchBootstrap {
     let monitor = makeMonitor(
       { event, keyEvent in
         let routeContextSnapshot = routeContext(event)
-        let decision = runtime.router.route(
-          keyEvent,
-          context: routeContextSnapshot
+        return dispatchShortcutEvent(
+          event: event,
+          keyEvent: keyEvent,
+          runtime: runtime,
+          routeContext: routeContextSnapshot,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          recorder: recorder,
+          recordActivity: recordActivity,
+          appendActivity: appendActivity,
+          postDispatchObserver: postDispatchObserver
         )
-
-        if case .dispatch(let request, let context) = decision {
-          _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: runtime,
-            source: "shortcut",
-            tracing: ActionDispatchTraceContext(
-              runtimeTraceRecorder: runtimeTraceRecorder,
-              recorder: recorder,
-              appendActivity: { result, request, context, traceContext in
-                recordDispatchResult(
-                  result,
-                  request: request,
-                  context: context,
-                  traceContext: traceContext,
-                  recorder: recorder,
-                  recordActivity: recordActivity
-                )
-                return appendActivity(result, request, context, traceContext)
-              }
-            )
-          )
-        }
-
-        return decision
       },
       eventFilter
     )
@@ -173,6 +254,146 @@ enum CommandRoutingLaunchBootstrap {
   static func failureDetail(_ error: Error) -> String {
     LaunchFailureDetail.format(error)
   }
+
+  @MainActor
+  static func dispatchNativeKeyEquivalent(
+    event: NSEvent,
+    keyEvent: ShortcutKeyEvent,
+    runtime: CommandRoutingRuntime,
+    routeContext: ShortcutRouteContext,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
+  ) -> Bool {
+    var actionContext = routeContext.actionContext
+    if actionContext.focusedWindowID == nil {
+      let eventWindowNumber = event.windowNumber
+      if eventWindowNumber != 0 {
+        actionContext.focusedWindowID = String(eventWindowNumber)
+      }
+    }
+
+    let routeContext = ShortcutRouteContext(
+      activeContexts: routeContext.activeContexts,
+      shortcutRecorderActive: routeContext.shortcutRecorderActive,
+      modalState: routeContext.modalState,
+      commandPaletteOpen: routeContext.commandPaletteOpen,
+      composerFocused: routeContext.composerFocused,
+      nativeTextInputFocused: routeContext.nativeTextInputFocused,
+      firstResponderHasMarkedText: routeContext.firstResponderHasMarkedText,
+      terminalFocused: routeContext.terminalFocused,
+      actionContext: actionContext
+    )
+
+    let decision = dispatchShortcutEvent(
+      event: event,
+      keyEvent: keyEvent,
+      runtime: runtime,
+      routeContext: routeContext,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      recorder: recorder,
+      recordActivity: recordActivity,
+      appendActivity: appendActivity,
+      postDispatchObserver: postDispatchObserver
+    )
+
+    if case .dispatch = decision {
+      return true
+    }
+    return false
+  }
+
+  @MainActor
+  static func dispatchNativeKeyEquivalent(
+    event: NSEvent,
+    runtime: CommandRoutingRuntime,
+    routeContext: ShortcutRouteContext,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
+  ) -> Bool {
+    guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
+      return false
+    }
+
+    return dispatchNativeKeyEquivalent(
+      event: event,
+      keyEvent: keyEvent,
+      runtime: runtime,
+      routeContext: routeContext,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      recorder: recorder,
+      recordActivity: recordActivity,
+      appendActivity: appendActivity,
+      postDispatchObserver: postDispatchObserver
+    )
+  }
+
+  @MainActor
+  static func consumeKeyboardMenuFallbackIfHandled(_ event: NSEvent?) -> Bool {
+    guard let event else { return false }
+    return keyboardMenuFallbackSuppressor.consumeIfHandled(event)
+  }
+
+  @discardableResult
+  static func dispatchShortcutEvent(
+    event: NSEvent,
+    keyEvent: ShortcutKeyEvent,
+    runtime: CommandRoutingRuntime,
+    routeContext: ShortcutRouteContext,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
+  ) -> ShortcutRouteDecision {
+    let decision = runtime.router.route(keyEvent, context: routeContext)
+    guard case .dispatch(let request, let context) = decision else {
+      return decision
+    }
+
+    guard runtime.keyboardDispatchDeduplicator.claim(event: event, keyEvent: keyEvent) else {
+      return decision
+    }
+
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime,
+      source: "shortcut",
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder,
+        appendActivity: { result, request, context, traceContext in
+          recordDispatchResult(
+            result,
+            request: request,
+            context: context,
+            traceContext: traceContext,
+            recorder: recorder,
+            recordActivity: recordActivity
+          )
+          return appendActivity(result, request, context, traceContext)
+        }
+      )
+    )
+    postDispatchObserver?(request, result)
+
+    keyboardMenuFallbackSuppressor.recordHandled(event)
+    return decision
+  }
+
+  @MainActor
+  static func resetForTesting() {
+    CommandRoutingMonitorStore.shared.monitor = nil
+    keyboardMenuFallbackSuppressor.reset()
+  }
+
+  private static let keyboardMenuFallbackSuppressor = KeyboardMenuFallbackSuppressor()
 
   static func recordDispatchResult(
     _ result: ActionDispatchResult,

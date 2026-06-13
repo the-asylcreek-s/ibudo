@@ -5,22 +5,48 @@ public struct RootSearchContext: Equatable, Sendable {
   public let capturedActionContext: ActionContextSnapshot
   public let activeContexts: [ActionContext]
   public let paletteOpen: Bool
+  public let panes: [PaneSearchContext]
 
   public init(
     capturedActionContext: ActionContextSnapshot,
     activeContexts: [ActionContext],
-    paletteOpen: Bool
+    paletteOpen: Bool,
+    panes: [PaneSearchContext] = []
   ) {
     self.capturedActionContext = capturedActionContext
     self.activeContexts = activeContexts
     self.paletteOpen = paletteOpen
+    self.panes = panes
   }
 
   public static let empty = RootSearchContext(
     capturedActionContext: ActionContextSnapshot(),
     activeContexts: [],
-    paletteOpen: false
+    paletteOpen: false,
+    panes: []
   )
+}
+
+public struct PaneSearchContext: Equatable, Sendable {
+  public let id: PaneContentID
+  public let index: Int
+  public let kind: PaneKind
+  public let title: String
+  public let workspaceTabID: WorkspaceTabID
+
+  public init(
+    id: PaneContentID,
+    index: Int,
+    kind: PaneKind,
+    title: String,
+    workspaceTabID: WorkspaceTabID
+  ) {
+    self.id = id
+    self.index = index
+    self.kind = kind
+    self.title = title
+    self.workspaceTabID = workspaceTabID
+  }
 }
 
 public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {
@@ -71,11 +97,18 @@ public enum RootSearchResultKind: Equatable, Sendable {
 public struct RootSearchAction: Equatable, Sendable {
   public let title: String
   public let actionID: ActionID?
+  public let payload: [String: ActionPayload]?
   public let enabled: Bool
 
-  public init(title: String, actionID: ActionID?, enabled: Bool) {
+  public init(
+    title: String,
+    actionID: ActionID?,
+    payload: [String: ActionPayload]? = nil,
+    enabled: Bool
+  ) {
     self.title = title
     self.actionID = actionID
+    self.payload = payload
     self.enabled = enabled
   }
 }

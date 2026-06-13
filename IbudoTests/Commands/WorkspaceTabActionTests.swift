@@ -124,6 +124,8 @@ final class WorkspaceTabActionTests: XCTestCase {
       XCTAssertEqual(descriptor.payloadSchema.fields[key]?.isRequired, true)
     }
     XCTAssertEqual(descriptor.sideEffects.contains(.mutatesSession), mutatesSession)
-    XCTAssertEqual(descriptor.availability(ActionContextSnapshot()), .available)
+    XCTAssertEqual(
+      descriptor.availability(ActionRequest(id: descriptor.id), ActionContextSnapshot()), .available
+    )
   }
 }

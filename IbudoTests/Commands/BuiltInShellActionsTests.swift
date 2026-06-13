@@ -54,7 +54,7 @@ final class BuiltInShellActionsTests: XCTestCase {
       try ActionRegistry.builtIns().descriptor(for: "diagnostics.copy_action_context"))
 
     XCTAssertEqual(
-      descriptor.availability(ActionContextSnapshot()),
+      descriptor.availability(ActionRequest(id: descriptor.id), ActionContextSnapshot()),
       .unavailable(
         ActionUnavailable(
           reason: "Action context copying is not available yet.",

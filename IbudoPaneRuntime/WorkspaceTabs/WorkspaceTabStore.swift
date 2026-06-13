@@ -126,6 +126,75 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
   }
 
+  @discardableResult
+  public func renamePaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    title: String,
+    now: Date = Date()
+  ) -> PaneTitleMutationResult {
+    guard let tabIndex = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedTitle.isEmpty else {
+      return .invalidTitle
+    }
+
+    tabs[tabIndex].paneContents[paneIndex].titleOverride = trimmedTitle
+    tabs[tabIndex].updatedAt = now
+    return .renamed(paneID)
+  }
+
+  @discardableResult
+  public func clearPaneContentTitle(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneTitleMutationResult {
+    guard let tabIndex = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+
+    tabs[tabIndex].paneContents[paneIndex].titleOverride = nil
+    tabs[tabIndex].updatedAt = now
+    return .cleared(paneID)
+  }
+
+  @discardableResult
+  public func toggleMaximizedPane(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneMaximizeResult {
+    guard let tabIndex = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard tabs[tabIndex].paneContents.contains(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+    guard tabs[tabIndex].layoutState.slotRecords.count > 1 else {
+      return .unavailableSinglePane
+    }
+
+    if tabs[tabIndex].maximizedPaneContentID == paneID {
+      tabs[tabIndex].maximizedPaneContentID = nil
+      tabs[tabIndex].updatedAt = now
+      return .restored
+    }
+
+    tabs[tabIndex].maximizedPaneContentID = paneID
+    tabs[tabIndex].updatedAt = now
+    return .maximized(paneID)
+  }
+
   public func reservePlaceholderPaneIdentity(
     for tabID: WorkspaceTabID? = nil
   ) -> ReservedPanePlaceholder {
@@ -165,7 +234,7 @@ public final class WorkspaceTabStore {
 
     let validationResult = snapshot.validationResult(contentIDs: contentIDs)
     guard validationResult == .valid else {
-      if case let .invalid(reason) = validationResult {
+      if case .invalid(let reason) = validationResult {
         return .rejected(reason)
       }
       return .rejected("invalid_layout")
@@ -178,6 +247,7 @@ public final class WorkspaceTabStore {
       tabs[index].paneContents.append(paneContent)
     }
     tabs[index].paneContents.removeAll { !visiblePaneContentIDs.contains($0.id) }
+    invalidateMissingMaximizedPane(in: &tabs[index], validPaneContentIDs: visiblePaneContentIDs)
     if let selectedPaneID = snapshot.selectedPaneContentID {
       _ = PaneFocusReducer.focus(
         selectedPaneID,
@@ -323,6 +393,9 @@ public final class WorkspaceTabStore {
       .id
     let previousLayoutOrder = tabs[index].layoutState.root.leafSlotIDs
     tabs[index].paneContents.removeAll { $0.id == paneID }
+    if tabs[index].maximizedPaneContentID == paneID {
+      tabs[index].maximizedPaneContentID = nil
+    }
     tabs[index].layoutState.removeContent(paneID, now: now)
     restoreFocusAfterClose(
       removedPaneID: paneID,
@@ -555,7 +628,8 @@ public final class WorkspaceTabStore {
     tab: WorkspaceTabRecord
   ) -> PaneContentID? {
     guard let closingSlotID,
-          let slot = tab.layoutState.slotRecords.first(where: { $0.id == closingSlotID }) else {
+      let slot = tab.layoutState.slotRecords.first(where: { $0.id == closingSlotID })
+    else {
       return nil
     }
     return slot.selectedContentID ?? slot.contentIDs.first
@@ -569,27 +643,34 @@ public final class WorkspaceTabStore {
     let currentSlotOrder = tab.layoutState.root.leafSlotIDs
     let slotByID = Dictionary(uniqueKeysWithValues: tab.layoutState.slotRecords.map { ($0.id, $0) })
     guard let closingSlotID,
-          let closingIndex = previousLayoutOrder.firstIndex(of: closingSlotID) else {
-      return currentSlotOrder.compactMap { slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first }.first
+      let closingIndex = previousLayoutOrder.firstIndex(of: closingSlotID)
+    else {
+      return currentSlotOrder.compactMap {
+        slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first
+      }.first
     }
 
     let maxOffset = max(closingIndex, previousLayoutOrder.count - closingIndex - 1)
     guard maxOffset > 0 else {
-      return currentSlotOrder.compactMap { slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first }.first
+      return currentSlotOrder.compactMap {
+        slotByID[$0]?.selectedContentID ?? slotByID[$0]?.contentIDs.first
+      }.first
     }
 
-    for offset in 1 ... maxOffset {
+    for offset in 1...maxOffset {
       if closingIndex - offset >= 0 {
         let slotID = previousLayoutOrder[closingIndex - offset]
         if currentSlotOrder.contains(slotID),
-           let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first {
+          let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first
+        {
           return paneID
         }
       }
       if closingIndex + offset < previousLayoutOrder.count {
         let slotID = previousLayoutOrder[closingIndex + offset]
         if currentSlotOrder.contains(slotID),
-           let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first {
+          let paneID = slotByID[slotID]?.selectedContentID ?? slotByID[slotID]?.contentIDs.first
+        {
           return paneID
         }
       }
@@ -600,13 +681,28 @@ public final class WorkspaceTabStore {
 
   private func promoteTerminalLikeFocus(in tab: inout WorkspaceTabRecord) {
     if let terminalLikePaneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
-       tab.paneContents.contains(where: { $0.id == terminalLikePaneID && $0.kind.isTerminalLike }) {
+      tab.paneContents.contains(where: { $0.id == terminalLikePaneID && $0.kind.isTerminalLike })
+    {
       return
     }
 
-    tab.focusState.lastFocusedTerminalLikePaneContentID = tab.focusState.focusHistory
-      .compactMap { paneID in tab.paneContents.first { $0.id == paneID && $0.kind.isTerminalLike }?.id }
+    tab.focusState.lastFocusedTerminalLikePaneContentID =
+      tab.focusState.focusHistory
+      .compactMap { paneID in
+        tab.paneContents.first { $0.id == paneID && $0.kind.isTerminalLike }?.id
+      }
       .first
+  }
+
+  private func invalidateMissingMaximizedPane(
+    in tab: inout WorkspaceTabRecord, validPaneContentIDs: Set<PaneContentID>
+  ) {
+    guard let maximizedPaneID = tab.maximizedPaneContentID,
+      !validPaneContentIDs.contains(maximizedPaneID)
+    else {
+      return
+    }
+    tab.maximizedPaneContentID = nil
   }
 
   private func recordFocusTransition(
@@ -682,7 +778,8 @@ public final class WorkspaceTabStore {
   }
 
   @discardableResult
-  private func syncLayoutSelectionToFocusedPane(in tab: inout WorkspaceTabRecord, now: Date) -> Bool {
+  private func syncLayoutSelectionToFocusedPane(in tab: inout WorkspaceTabRecord, now: Date) -> Bool
+  {
     guard let focusedPaneID = tab.focusState.focusedPaneContentID else {
       return false
     }
@@ -699,22 +796,26 @@ public final class WorkspaceTabStore {
   }
 }
 
-private extension WorkspaceTabLayoutState {
-  var selectedPaneContentID: PaneContentID? {
+extension WorkspaceTabLayoutState {
+  fileprivate var selectedPaneContentID: PaneContentID? {
     guard let selectedSlotID,
-          let selectedSlot = slotRecords.first(where: { $0.id == selectedSlotID }),
-          let selectedContentID = selectedSlot.selectedContentID,
-          selectedSlot.contentIDs.contains(selectedContentID) else {
+      let selectedSlot = slotRecords.first(where: { $0.id == selectedSlotID }),
+      let selectedContentID = selectedSlot.selectedContentID,
+      selectedSlot.contentIDs.contains(selectedContentID)
+    else {
       return nil
     }
     return selectedContentID
   }
 
-  mutating func selectContent(_ paneID: PaneContentID, now: Date) -> Bool {
+  fileprivate mutating func selectContent(_ paneID: PaneContentID, now: Date) -> Bool {
     guard let slotIndex = slotRecords.firstIndex(where: { $0.contentIDs.contains(paneID) }) else {
       return false
     }
-    guard selectedSlotID != slotRecords[slotIndex].id || slotRecords[slotIndex].selectedContentID != paneID else {
+    guard
+      selectedSlotID != slotRecords[slotIndex].id
+        || slotRecords[slotIndex].selectedContentID != paneID
+    else {
       return false
     }
 
@@ -724,7 +825,7 @@ private extension WorkspaceTabLayoutState {
     return true
   }
 
-  mutating func removeContent(_ paneID: PaneContentID, now: Date) {
+  fileprivate mutating func removeContent(_ paneID: PaneContentID, now: Date) {
     var emptiedSlotIDs: [PaneSlotID] = []
     slotRecords = slotRecords.compactMap { slot in
       var slot = slot
@@ -742,7 +843,9 @@ private extension WorkspaceTabLayoutState {
     removeEmptySlots(Set(emptiedSlotIDs))
   }
 
-  mutating func replaceContent(_ oldPaneID: PaneContentID, with newPaneID: PaneContentID, now: Date) {
+  fileprivate mutating func replaceContent(
+    _ oldPaneID: PaneContentID, with newPaneID: PaneContentID, now: Date
+  ) {
     slotRecords = slotRecords.map { slot in
       var slot = slot
       slot.contentIDs = slot.contentIDs.map { $0 == oldPaneID ? newPaneID : $0 }
@@ -754,7 +857,9 @@ private extension WorkspaceTabLayoutState {
     }
   }
 
-  mutating func moveContent(_ paneID: PaneContentID, to targetSlotID: PaneSlotID, now: Date) {
+  fileprivate mutating func moveContent(
+    _ paneID: PaneContentID, to targetSlotID: PaneSlotID, now: Date
+  ) {
     var emptiedSlotIDs: [PaneSlotID] = []
     slotRecords = slotRecords.compactMap { slot in
       var slot = slot
@@ -777,7 +882,7 @@ private extension WorkspaceTabLayoutState {
     removeEmptySlots(Set(emptiedSlotIDs))
   }
 
-  mutating func removeEmptySlots(_ slotIDs: Set<PaneSlotID>) {
+  fileprivate mutating func removeEmptySlots(_ slotIDs: Set<PaneSlotID>) {
     guard !slotIDs.isEmpty else {
       return
     }
@@ -790,16 +895,16 @@ private extension WorkspaceTabLayoutState {
   }
 }
 
-private extension SerializedSplitLayoutNode {
-  func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
+extension SerializedSplitLayoutNode {
+  fileprivate func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
     switch self {
-    case let .leaf(slotID):
+    case .leaf(let slotID):
       return slotIDs.contains(slotID) ? nil : self
-    case let .split(branch):
+    case .split(let branch):
       let first = branch.first.removingLeaves(slotIDs)
       let second = branch.second.removingLeaves(slotIDs)
       switch (first, second) {
-      case let (first?, second?):
+      case (let first?, let second?):
         return .split(
           SerializedSplitLayoutBranch(
             id: branch.id,
@@ -809,9 +914,9 @@ private extension SerializedSplitLayoutNode {
             second: second
           )
         )
-      case let (first?, nil):
+      case (let first?, nil):
         return first
-      case let (nil, second?):
+      case (nil, let second?):
         return second
       case (nil, nil):
         return nil

@@ -91,3 +91,68 @@ struct CenterShellView: View {
     .background(AppChromeStyle.regionSunkenFill)
   }
 }
+
+public struct AppShellViewMenuDescriptor: Equatable, Sendable {
+  public struct Item: Equatable, Hashable, Sendable {
+    public let title: String
+    public let actionID: ActionID
+  }
+
+  public struct Section: Equatable, Hashable, Sendable {
+    public let title: String
+    public let items: [Item]
+  }
+
+  public static let sections: [Section] = [
+    Section(
+      title: "Focus Pane",
+      items: [
+        Item(title: "Focus Left", actionID: "pane.focus_left"),
+        Item(title: "Focus Right", actionID: "pane.focus_right"),
+        Item(title: "Focus Up", actionID: "pane.focus_up"),
+        Item(title: "Focus Down", actionID: "pane.focus_down"),
+      ]),
+    Section(
+      title: "Move Pane",
+      items: [
+        Item(title: "Move Left", actionID: "pane.move_left"),
+        Item(title: "Move Right", actionID: "pane.move_right"),
+        Item(title: "Move Up", actionID: "pane.move_up"),
+        Item(title: "Move Down", actionID: "pane.move_down"),
+      ]),
+    Section(
+      title: "Split Pane",
+      items: [
+        Item(title: "Split Right", actionID: "pane.split_right"),
+        Item(title: "Split Down", actionID: "pane.split_down"),
+      ]),
+    Section(
+      title: "Maximize Pane",
+      items: [
+        Item(title: "Toggle Maximize", actionID: "pane.toggle_maximize")
+      ]),
+    Section(
+      title: "Rename Pane",
+      items: [
+        Item(title: "Rename Pane...", actionID: "pane.rename"),
+        Item(title: "Clear Pane Title", actionID: "pane.clear_title"),
+      ]),
+    Section(
+      title: "Close Pane",
+      items: [
+        Item(title: "Close Pane", actionID: "pane.close")
+      ]),
+    Section(
+      title: "Workspace Tab",
+      items: [
+        Item(title: "Previous Tab", actionID: "workspace_tab.previous"),
+        Item(title: "Next Tab", actionID: "workspace_tab.next"),
+        Item(title: "First Tab", actionID: "workspace_tab.first"),
+        Item(title: "Last Tab", actionID: "workspace_tab.last"),
+      ]),
+  ]
+
+  public static var paneOperations: [Item] {
+    sections.flatMap(\.items)
+  }
+}

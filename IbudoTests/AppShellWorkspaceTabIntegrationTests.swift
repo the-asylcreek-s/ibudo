@@ -105,6 +105,116 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     XCTAssertEqual(projection.model.tabs.map(\.id), ["tab-1"])
   }
 
+  func testWorkspaceTabProjectionRefreshesViewMenuAvailabilityAfterWorkspaceTabDispatch() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore
+    )
+    let initialRevision = projection.viewMenuAvailabilityRevision
+
+    _ = projection.dispatchWorkspaceTabAction(
+      ActionRequest(id: "workspace_tab.create"),
+      focusedWindowID: "window-1"
+    ) { request, context in
+      runtime.actionDispatcher.dispatch(request, context: context)
+    }
+
+    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
+    XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
+  }
+
+  func testWorkspaceTabProjectionRefreshesViewMenuAvailabilityAfterPaneLayoutMutation() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    guard
+      let surface = projection.selectedBonsplitSurface(),
+      let paneID = surface.controller.focusedPaneId
+    else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+
+    let initialRevision = projection.viewMenuAvailabilityRevision
+
+    surface.splitRight(from: paneID)
+
+    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+    XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
+  }
+
+  func testRecreatedProjectionRefreshesViewMenuAvailabilityFromCachedSurface() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let registry = BonsplitWorkspaceTabSurfaceRegistry()
+    var firstProjection: WorkspaceTabActionContextProjection? = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      bonsplitSurfaceRegistry: registry
+    )
+
+    guard
+      let surface = firstProjection?.selectedBonsplitSurface(),
+      let paneID = surface.controller.focusedPaneId
+    else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+
+    let secondProjection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      bonsplitSurfaceRegistry: registry
+    )
+    XCTAssertTrue(secondProjection.selectedBonsplitSurface() === surface)
+    firstProjection = nil
+    let initialRevision = secondProjection.viewMenuAvailabilityRevision
+
+    surface.splitRight(from: paneID)
+
+    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.count, 2)
+    XCTAssertGreaterThan(secondProjection.viewMenuAvailabilityRevision, initialRevision)
+  }
+
+  func testRecreatedProjectionDispatchesCachedSurfaceActionsThroughCurrentProjection() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let registry = BonsplitWorkspaceTabSurfaceRegistry()
+    var firstRequests: [ActionRequest] = []
+    var secondRequests: [ActionRequest] = []
+    var firstProjection: WorkspaceTabActionContextProjection? = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      bonsplitSurfaceRegistry: registry,
+      dispatchAction: { request in
+        firstRequests.append(request)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+
+    guard let surface = firstProjection?.selectedBonsplitSurface() else {
+      return XCTFail("Expected selected workspace tab Bonsplit surface")
+    }
+
+    let secondProjection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      bonsplitSurfaceRegistry: registry,
+      dispatchAction: { request in
+        secondRequests.append(request)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+    XCTAssertTrue(secondProjection.selectedBonsplitSurface() === surface)
+    firstProjection = nil
+
+    let result = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
+    XCTAssertTrue(firstRequests.isEmpty)
+    XCTAssertEqual(secondRequests.map(\.id), ["pane.split_right"])
+    XCTAssertEqual(secondRequests.first?.payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(secondRequests.first?.payload["pane_id"], .string("pane-1"))
+  }
+
   func testWorkspaceTabProjectionCreatesBonsplitSurfaceBackedBySelectedTabLayout() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)

@@ -96,6 +96,93 @@ final class ActionDispatcherTests: XCTestCase {
     XCTAssertEqual(failure.diagnostic.message, failure.message)
   }
 
+  func testAvailabilityValidatesPayloadBeforeEvaluatingDescriptor() throws {
+    let executed = ExecutionProbe()
+    let descriptor = Self.descriptor(
+      id: "pane.close",
+      payloadSchema: ActionPayloadSchema(fields: [
+        "pane_id": ActionPayloadField(.string)
+      ]),
+      availability: { _, _ in
+        executed.markExecuted()
+        return .available
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
+
+    let availability = dispatcher.availability(
+      ActionRequest(id: "pane.close", payload: ["pane_id": .number(1)]),
+      context: ActionContextSnapshot()
+    )
+
+    XCTAssertFalse(executed.didExecute)
+    XCTAssertEqual(
+      availability,
+      .unavailable(
+        ActionUnavailable(
+          reason:
+            "Invalid payload for action: pane.close; expected string for payload key: pane_id",
+          diagnosticCode: "invalid_payload"
+        ))
+    )
+  }
+
+  func testAvailabilityPassesCanonicalRequestToDescriptor() throws {
+    let captured = RequestCapture()
+    let descriptor = Self.descriptor(
+      id: "pane.split_right",
+      payloadSchema: ActionPayloadSchema(fields: [
+        "pane_id": ActionPayloadField(.string)
+      ]),
+      availability: { request, _ in
+        captured.capture(request)
+        return .available
+      }
+    )
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(
+        descriptors: [descriptor],
+        deprecatedAliases: ["pane.split_vertical": "pane.split_right"]
+      ))
+
+    let availability = dispatcher.availability(
+      ActionRequest(id: "pane.split_vertical", payload: ["pane_id": .string("pane-1")]),
+      context: ActionContextSnapshot()
+    )
+
+    XCTAssertEqual(availability, .available)
+    XCTAssertEqual(captured.request?.id, "pane.split_right")
+    XCTAssertEqual(captured.request?.payload["pane_id"], .string("pane-1"))
+  }
+
+  func testCanDispatchUsesRequestAwareAvailability() throws {
+    let descriptor = Self.descriptor(
+      id: "pane.close",
+      payloadSchema: ActionPayloadSchema(fields: [
+        "pane_id": ActionPayloadField(.string)
+      ]),
+      availability: { request, _ in
+        request.payload["pane_id"] == .string("pane-1")
+          ? .available
+          : .unavailable(ActionUnavailable(reason: "Wrong pane.", diagnosticCode: "wrong_pane"))
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
+
+    XCTAssertTrue(
+      dispatcher.canDispatch(
+        ActionRequest(id: "pane.close", payload: ["pane_id": .string("pane-1")]),
+        context: ActionContextSnapshot()
+      )
+    )
+    XCTAssertFalse(
+      dispatcher.canDispatch(
+        ActionRequest(id: "pane.close", payload: ["pane_id": .string("pane-2")]),
+        context: ActionContextSnapshot()
+      )
+    )
+  }
+
   func testUnavailableActionDoesNotExecuteHandler() throws {
     let executed = ExecutionProbe()
     let unavailable = ActionUnavailable(
@@ -104,7 +191,7 @@ final class ActionDispatcherTests: XCTestCase {
     )
     let descriptor = Self.descriptor(
       id: "pane.close",
-      availability: { _ in .unavailable(unavailable) },
+      availability: { _, _ in .unavailable(unavailable) },
       handler: { _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
@@ -127,7 +214,7 @@ final class ActionDispatcherTests: XCTestCase {
     )
     let descriptor = Self.descriptor(
       id: "pane.reveal",
-      availability: { _ in .hidden(unavailable) },
+      availability: { _, _ in .hidden(unavailable) },
       handler: { _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.reveal"))
@@ -248,7 +335,7 @@ final class ActionDispatcherTests: XCTestCase {
     sideEffects: ActionSideEffects = [],
     requiresConfirmation: Bool = false,
     confirmationPrompt: ActionConfirmationPrompt? = nil,
-    availability: @escaping ActionAvailabilityEvaluator = { _ in .available },
+    availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     handler: @escaping ActionHandler = { request, _ in
       .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
@@ -274,5 +361,13 @@ final class ExecutionProbe: @unchecked Sendable {
 
   func markExecuted() {
     didExecute = true
+  }
+}
+
+final class RequestCapture: @unchecked Sendable {
+  private(set) var request: ActionRequest?
+
+  func capture(_ request: ActionRequest) {
+    self.request = request
   }
 }

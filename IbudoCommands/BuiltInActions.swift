@@ -3,18 +3,31 @@ import IbudoCore
 
 extension ActionRegistry {
   public static func builtIns() throws -> ActionRegistry {
-    try builtIns(shellActions: .unavailable, workspaceTabActions: .unavailable)
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceTabActions: .unavailable,
+      paneActions: .unavailable
+    )
   }
 
   public static func builtIns(
     shellActions: ShellActionHandlers,
-    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable
+    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
+    paneActions: PaneActionHandlers = .unavailable
   ) throws -> ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
         shellActions: shellActions,
-        workspaceTabActions: workspaceTabActions
+        workspaceTabActions: workspaceTabActions,
+        paneActions: paneActions
       ))
+  }
+
+  public static func builtIns(
+    paneActions: PaneActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable, workspaceTabActions: .unavailable, paneActions: paneActions)
   }
 
   public static func builtIns(
@@ -61,16 +74,19 @@ public struct WorkspaceTabActionHandlers: Sendable {
 public enum BuiltInActions {
   public static let descriptors: [ActionDescriptor] = descriptors(
     shellActions: .unavailable,
-    workspaceTabActions: .unavailable
+    workspaceTabActions: .unavailable,
+    paneActions: .unavailable
   )
 
   public static func descriptors(
     shellActions: ShellActionHandlers,
-    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable
+    workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
+    paneActions: PaneActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
-      workspaceTabActions: workspaceTabActions
+      workspaceTabActions: workspaceTabActions,
+      paneActions: paneActions
     )
     descriptors.append(
       descriptor(
@@ -87,14 +103,15 @@ public enum BuiltInActions {
 
   private static func defaultDescriptors(
     shellActions: ShellActionHandlers,
-    workspaceTabActions: WorkspaceTabActionHandlers
+    workspaceTabActions: WorkspaceTabActionHandlers,
+    paneActions: PaneActionHandlers
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
       handler: { _, context in shellActions.openCommandPalette(context) }
     )
       + workspaceTabDescriptors(actions: workspaceTabActions)
-      + paneAndTerminalDescriptors()
+      + paneActionDescriptors(actions: paneActions)
       + gitDescriptors()
   }
 
@@ -124,29 +141,65 @@ public enum BuiltInActions {
     ]
   }
 
-  private static func paneAndTerminalDescriptors() -> [ActionDescriptor] {
+  private static let optionalPaneTargetPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let requiredPaneTargetPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+  ])
+
+  private static let paneRenamePayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+    "title": ActionPayloadField(.string),
+  ])
+
+  private static let paneReorderPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_index": ActionPayloadField(.number),
+  ])
+
+  private static let paneMoveToSlotPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_slot_id": ActionPayloadField(.string),
+    "target_index": ActionPayloadField(.number, required: false),
+  ])
+
+  private static let paneSplitWithPanePayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_slot_id": ActionPayloadField(.string),
+    "edge": ActionPayloadField(.string),
+  ])
+
+  private static func paneActionDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
     [
       descriptor(
         id: "pane.split_right",
         title: "Split Right",
         category: .pane,
         context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: unavailable(
-          reason: "Pane runtime is not available yet.",
-          diagnosticCode: "missing_pane_runtime"
-        )
+        availability: actions.splitRightAvailability,
+        handler: actions.splitRight
       ),
       descriptor(
         id: "pane.split_down",
         title: "Split Down",
         category: .pane,
         context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: unavailable(
-          reason: "Pane runtime is not available yet.",
-          diagnosticCode: "missing_pane_runtime"
-        )
+        availability: actions.splitDownAvailability,
+        handler: actions.splitDown
       ),
       descriptor(
         id: "terminal.clear",
@@ -160,11 +213,191 @@ public enum BuiltInActions {
         title: "Close Pane",
         category: .pane,
         context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: unavailable(
-          reason: "Pane runtime is not available yet.",
-          diagnosticCode: "missing_pane_runtime"
-        )
+        availability: actions.closeAvailability,
+        handler: actions.close
+      ),
+      descriptor(
+        id: "pane.focus",
+        title: "Focus Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: requiredPaneTargetPayloadSchema,
+        availability: actions.focusAvailability,
+        handler: actions.focus
+      ),
+      descriptor(
+        id: "pane.focus_left",
+        title: "Focus Left Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusLeftAvailability,
+        handler: actions.focusLeft
+      ),
+      descriptor(
+        id: "pane.focus_right",
+        title: "Focus Right Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusRightAvailability,
+        handler: actions.focusRight
+      ),
+      descriptor(
+        id: "pane.focus_up",
+        title: "Focus Up Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusUpAvailability,
+        handler: actions.focusUp
+      ),
+      descriptor(
+        id: "pane.focus_down",
+        title: "Focus Down Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusDownAvailability,
+        handler: actions.focusDown
+      ),
+      descriptor(
+        id: "pane.move_left",
+        title: "Move Pane Left",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveLeftAvailability,
+        handler: actions.moveLeft
+      ),
+      descriptor(
+        id: "pane.move_right",
+        title: "Move Pane Right",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveRightAvailability,
+        handler: actions.moveRight
+      ),
+      descriptor(
+        id: "pane.move_up",
+        title: "Move Pane Up",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveUpAvailability,
+        handler: actions.moveUp
+      ),
+      descriptor(
+        id: "pane.move_down",
+        title: "Move Pane Down",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveDownAvailability,
+        handler: actions.moveDown
+      ),
+      descriptor(
+        id: "pane.reorder_in_slot",
+        title: "Reorder Pane In Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneReorderPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.reorderInSlotAvailability,
+        handler: actions.reorderInSlot
+      ),
+      descriptor(
+        id: "pane.move_to_slot",
+        title: "Move Pane To Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneMoveToSlotPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveToSlotAvailability,
+        handler: actions.moveToSlot
+      ),
+      descriptor(
+        id: "pane.split_with_pane",
+        title: "Split with Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneSplitWithPanePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitWithPaneAvailability,
+        handler: actions.splitWithPane
+      ),
+      descriptor(
+        id: "pane.rename",
+        title: "Rename Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneRenamePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.renameAvailability,
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "pane.clear_title",
+        title: "Clear Pane Title",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.clearTitleAvailability,
+        handler: actions.clearTitle
+      ),
+      descriptor(
+        id: "pane.toggle_maximize",
+        title: "Toggle Maximize",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleMaximizeAvailability,
+        handler: actions.toggleMaximize
+      ),
+      descriptor(
+        id: "workspace_tab.next",
+        title: "Next Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabNextAvailability,
+        handler: actions.tabNext
+      ),
+      descriptor(
+        id: "workspace_tab.previous",
+        title: "Previous Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabPreviousAvailability,
+        handler: actions.tabPrevious
+      ),
+      descriptor(
+        id: "workspace_tab.first",
+        title: "First Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabFirstAvailability,
+        handler: actions.tabFirst
+      ),
+      descriptor(
+        id: "workspace_tab.last",
+        title: "Last Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabLastAvailability,
+        handler: actions.tabLast
       ),
     ]
   }
@@ -179,7 +412,7 @@ public enum BuiltInActions {
         category: .workspaceTab,
         context: .workspace,
         sideEffects: [.mutatesSession],
-        availability: { _ in .available },
+        availability: { _, _ in .available },
         handler: actions.create
       ),
       descriptor(
@@ -188,7 +421,7 @@ public enum BuiltInActions {
         category: .workspaceTab,
         context: .workspaceTab,
         payloadSchema: workspaceTabIDPayloadSchema,
-        availability: { _ in .available },
+        availability: { _, _ in .available },
         handler: actions.select
       ),
       descriptor(
@@ -201,7 +434,7 @@ public enum BuiltInActions {
           "workspace_tab_id": ActionPayloadField(.string),
         ]),
         sideEffects: [.mutatesSession],
-        availability: { _ in .available },
+        availability: { _, _ in .available },
         handler: actions.rename
       ),
       descriptor(
@@ -211,7 +444,7 @@ public enum BuiltInActions {
         context: .workspaceTab,
         payloadSchema: workspaceTabIDPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: { _ in .available },
+        availability: { _, _ in .available },
         handler: actions.close
       ),
     ]
@@ -221,7 +454,7 @@ public enum BuiltInActions {
     "workspace_tab_id": ActionPayloadField(.string)
   ])
 
-  private static let terminalClearAvailability: ActionAvailabilityEvaluator = { context in
+  private static let terminalClearAvailability: ActionAvailabilityEvaluator = { _, context in
     guard context.focusedPane?.kind.isTerminalLike == true else {
       return .unavailable(
         ActionUnavailable(
@@ -266,7 +499,7 @@ public enum BuiltInActions {
     ]
   }
 
-  private static let gitCommitAvailability: ActionAvailabilityEvaluator = { context in
+  private static let gitCommitAvailability: ActionAvailabilityEvaluator = { _, context in
     guard let repo = context.repo else {
       return .unavailable(
         ActionUnavailable(
@@ -288,7 +521,7 @@ public enum BuiltInActions {
       ))
   }
 
-  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { context in
+  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, context in
     guard let repo = context.repo else {
       return .unavailable(
         ActionUnavailable(
@@ -314,7 +547,7 @@ public enum BuiltInActions {
     reason: String,
     diagnosticCode: String
   ) -> ActionAvailabilityEvaluator {
-    { _ in
+    { _, _ in
       .unavailable(ActionUnavailable(reason: reason, diagnosticCode: diagnosticCode))
     }
   }

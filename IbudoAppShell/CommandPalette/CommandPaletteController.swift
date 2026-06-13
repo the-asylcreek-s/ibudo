@@ -95,7 +95,10 @@ public final class CommandPaletteController {
     let preservedQuery = query
     let preservedSelectedIndex = selectedIndex
     let preservedResults = results
-    let request = ActionRequest(id: actionID)
+    let request = ActionRequest(
+      id: actionID,
+      payload: selectedRow?.primaryAction.payload ?? [:]
+    )
     close()
 
     switch dispatch(request, context) {

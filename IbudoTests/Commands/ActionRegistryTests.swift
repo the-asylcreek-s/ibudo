@@ -177,7 +177,7 @@ final class ActionRegistryTests: XCTestCase {
       sideEffects: [],
       requiresConfirmation: false,
       recordsActivity: false,
-      availability: { _ in .available },
+      availability: { _, _ in .available },
       handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }

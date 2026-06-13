@@ -16,7 +16,7 @@ public indirect enum SerializedSplitLayoutNode: Codable, Equatable, Sendable {
   case split(SerializedSplitLayoutBranch)
 
   public var leafSlotID: PaneSlotID? {
-    if case let .leaf(slotID) = self {
+    if case .leaf(let slotID) = self {
       return slotID
     }
     return nil
@@ -24,18 +24,18 @@ public indirect enum SerializedSplitLayoutNode: Codable, Equatable, Sendable {
 
   public var firstLeafSlotID: PaneSlotID {
     switch self {
-    case let .leaf(slotID):
+    case .leaf(let slotID):
       slotID
-    case let .split(branch):
+    case .split(let branch):
       branch.first.firstLeafSlotID
     }
   }
 
   public var leafSlotIDs: [PaneSlotID] {
     switch self {
-    case let .leaf(slotID):
+    case .leaf(let slotID):
       [slotID]
-    case let .split(branch):
+    case .split(let branch):
       branch.first.leafSlotIDs + branch.second.leafSlotIDs
     }
   }
@@ -71,10 +71,10 @@ public indirect enum SerializedSplitLayoutNode: Codable, Equatable, Sendable {
     var container = encoder.container(keyedBy: CodingKeys.self)
 
     switch self {
-    case let .leaf(slotID):
+    case .leaf(let slotID):
       try container.encode(NodeKind.leaf, forKey: .kind)
       try container.encode(slotID.rawValue, forKey: .slotID)
-    case let .split(branch):
+    case .split(let branch):
       try container.encode(NodeKind.split, forKey: .kind)
       try container.encode(branch, forKey: .branch)
     }
@@ -136,10 +136,12 @@ public struct PaneSlotRecord: Codable, Equatable, Sendable, Identifiable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
 
     id = PaneSlotID(try container.decode(String.self, forKey: .id))
-    contentIDs = try container
+    contentIDs =
+      try container
       .decode([String].self, forKey: .contentIDs)
       .map { PaneContentID($0) }
-    selectedContentID = try container
+    selectedContentID =
+      try container
       .decodeIfPresent(String.self, forKey: .selectedContentID)
       .map { PaneContentID($0) }
     createdAt = try container.decode(Date.self, forKey: .createdAt)
@@ -154,6 +156,29 @@ public struct PaneSlotRecord: Codable, Equatable, Sendable, Identifiable {
     try container.encodeIfPresent(selectedContentID?.rawValue, forKey: .selectedContentID)
     try container.encode(createdAt, forKey: .createdAt)
     try container.encode(updatedAt, forKey: .updatedAt)
+  }
+
+  @discardableResult
+  public mutating func reorderContent(
+    _ paneID: PaneContentID,
+    toIndex targetIndex: Int,
+    now: Date = Date()
+  ) -> PaneSlotReorderResult {
+    guard let sourceIndex = contentIDs.firstIndex(of: paneID) else {
+      return .paneNotFound(paneID)
+    }
+
+    let clampedIndex = max(0, min(targetIndex, contentIDs.count))
+    if clampedIndex == sourceIndex || clampedIndex == sourceIndex + 1 {
+      return .noOp(paneContentID: paneID)
+    }
+
+    let removedPaneID = contentIDs.remove(at: sourceIndex)
+    let adjustedIndex = clampedIndex > sourceIndex ? clampedIndex - 1 : clampedIndex
+    contentIDs.insert(removedPaneID, at: adjustedIndex)
+    selectedContentID = paneID
+    updatedAt = now
+    return .reordered(paneContentID: paneID, targetIndex: adjustedIndex)
   }
 }
 
@@ -266,7 +291,8 @@ public struct WorkspaceTabLayoutState: Codable, Equatable, Sendable {
 
     version = try container.decode(Int.self, forKey: .version)
     root = try container.decode(SerializedSplitLayoutNode.self, forKey: .root)
-    selectedSlotID = try container
+    selectedSlotID =
+      try container
       .decodeIfPresent(String.self, forKey: .selectedSlotID)
       .map { PaneSlotID($0) }
     slotRecords = try container.decode([PaneSlotRecord].self, forKey: .slotRecords)
@@ -301,7 +327,7 @@ public struct WorkspaceTabLayoutState: Codable, Equatable, Sendable {
           selectedContentID: paneContentID,
           createdAt: now,
           updatedAt: now
-        ),
+        )
       ]
     )
   }
@@ -356,7 +382,8 @@ public struct WorkspaceTabLayoutState: Codable, Equatable, Sendable {
 
     for slotRecord in slotRecords {
       if let selectedContentID = slotRecord.selectedContentID,
-         !slotRecord.contentIDs.contains(selectedContentID) {
+        !slotRecord.contentIDs.contains(selectedContentID)
+      {
         return .invalid("selected_content_missing")
       }
     }
@@ -369,22 +396,23 @@ public struct WorkspaceTabLayoutState: Codable, Equatable, Sendable {
   }
 }
 
-private extension SerializedSplitLayoutNode {
-  var hasFiniteRatios: Bool {
+extension SerializedSplitLayoutNode {
+  fileprivate var hasFiniteRatios: Bool {
     switch self {
     case .leaf:
       true
-    case let .split(branch):
+    case .split(let branch):
       branch.ratio.isFinite && branch.first.hasFiniteRatios && branch.second.hasFiniteRatios
     }
   }
 
-  var hasUsableRatios: Bool {
+  fileprivate var hasUsableRatios: Bool {
     switch self {
     case .leaf:
       true
-    case let .split(branch):
-      branch.ratio > 0 && branch.ratio < 1 && branch.first.hasUsableRatios && branch.second.hasUsableRatios
+    case .split(let branch):
+      branch.ratio > 0 && branch.ratio < 1 && branch.first.hasUsableRatios
+        && branch.second.hasUsableRatios
     }
   }
 }

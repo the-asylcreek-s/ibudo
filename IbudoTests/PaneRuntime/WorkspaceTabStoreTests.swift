@@ -154,7 +154,8 @@ final class WorkspaceTabStoreTests: XCTestCase {
     )
     XCTAssertEqual(recorder.contexts.map(\.workspaceTabID), ["tab-1", "tab-1", "tab-1"])
     XCTAssertEqual(recorder.contexts.map(\.paneKind), [.terminal, .terminal, .terminal])
-    XCTAssertEqual(recorder.contexts.map(\.previousFocusedPaneContentID), ["pane-1", "pane-2", "pane-2"])
+    XCTAssertEqual(
+      recorder.contexts.map(\.previousFocusedPaneContentID), ["pane-1", "pane-2", "pane-2"])
     XCTAssertEqual(recorder.contexts.map(\.selectedSlotID), ["slot-2", "slot-1", "slot-1"])
   }
 
@@ -277,9 +278,13 @@ final class WorkspaceTabStoreTests: XCTestCase {
 
     XCTAssertEqual(result, .applied("tab-1"))
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, placeholder.paneContent.id)
-    XCTAssertEqual(store.selectedTab?.focusState.focusHistory, [placeholder.paneContent.id, "pane-1"])
-    XCTAssertEqual(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, placeholder.paneContent.id)
-    assertSelectedLayoutFocus(store.selectedTab, paneID: placeholder.paneContent.id, slotID: placeholder.slotID)
+    XCTAssertEqual(
+      store.selectedTab?.focusState.focusHistory, [placeholder.paneContent.id, "pane-1"])
+    XCTAssertEqual(
+      store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, placeholder.paneContent.id
+    )
+    assertSelectedLayoutFocus(
+      store.selectedTab, paneID: placeholder.paneContent.id, slotID: placeholder.slotID)
   }
 
   func testApplyBonsplitLayoutSnapshotPrunesContentAbsentFromAcceptedSnapshot() {
@@ -493,6 +498,22 @@ final class WorkspaceTabStoreTests: XCTestCase {
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-3")
   }
 
+  func testCloseMaximizedPaneClearsMaximizedState() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+
+    XCTAssertEqual(store.toggleMaximizedPane("pane-1", in: "tab-1"), .maximized("pane-1"))
+    XCTAssertEqual(store.selectedTab?.maximizedPaneContentID, "pane-1")
+
+    _ = store.closePaneContent("pane-1", in: "tab-1", now: Date(timeIntervalSince1970: 5))
+
+    XCTAssertNil(store.selectedTab?.maximizedPaneContentID)
+  }
+
   func testCloseFocusedPaneSelectsSlotAndContentForRestoredHistoryFocus() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let firstSlotSurvivor = store.reservePlaceholderPaneIdentity()
@@ -527,9 +548,12 @@ final class WorkspaceTabStoreTests: XCTestCase {
 
     let result = store.closePaneContent("pane-1", in: "tab-1")
 
-    XCTAssertEqual(result, .closed(closedPaneContentID: "pane-1", focusedPaneContentID: historyPane.paneContent.id))
+    XCTAssertEqual(
+      result,
+      .closed(closedPaneContentID: "pane-1", focusedPaneContentID: historyPane.paneContent.id))
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, historyPane.paneContent.id)
-    assertSelectedLayoutFocus(store.selectedTab, paneID: historyPane.paneContent.id, slotID: historyPane.slotID)
+    assertSelectedLayoutFocus(
+      store.selectedTab, paneID: historyPane.paneContent.id, slotID: historyPane.slotID)
   }
 
   func testCloseFocusedTerminalClearsTerminalLikeContextWhenHistoryFallbackIsBrowser() {
@@ -630,11 +654,14 @@ final class WorkspaceTabStoreTests: XCTestCase {
       now: Date(timeIntervalSince1970: 6)
     )
 
-    XCTAssertEqual(result, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-replacement"))
+    XCTAssertEqual(
+      result, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-replacement"))
     XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-replacement"])
     XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.first?.id, "slot-1")
-    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.first?.contentIDs, ["pane-replacement"])
-    XCTAssertEqual(store.selectedTab?.layoutState.slotRecords.first?.selectedContentID, "pane-replacement")
+    XCTAssertEqual(
+      store.selectedTab?.layoutState.slotRecords.first?.contentIDs, ["pane-replacement"])
+    XCTAssertEqual(
+      store.selectedTab?.layoutState.slotRecords.first?.selectedContentID, "pane-replacement")
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-replacement")
     XCTAssertNil(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
   }
@@ -677,7 +704,8 @@ final class WorkspaceTabStoreTests: XCTestCase {
     )
 
     XCTAssertEqual(duplicateResult, .duplicatePaneContentID("pane-2"))
-    XCTAssertEqual(replaceResult, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-replacement"))
+    XCTAssertEqual(
+      replaceResult, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-replacement"))
     XCTAssertEqual(
       recorder.events,
       [
@@ -741,7 +769,8 @@ final class WorkspaceTabStoreTests: XCTestCase {
 
     let result = store.movePaneContent(placeholder.paneContent.id, to: "slot-1", in: "tab-1")
 
-    XCTAssertEqual(result, .moved(paneContentID: placeholder.paneContent.id, targetSlotID: "slot-1"))
+    XCTAssertEqual(
+      result, .moved(paneContentID: placeholder.paneContent.id, targetSlotID: "slot-1"))
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-1")
     assertSelectedLayoutFocus(store.selectedTab, paneID: "pane-1", slotID: "slot-1")
   }
@@ -753,10 +782,13 @@ final class WorkspaceTabStoreTests: XCTestCase {
       paneLifecycleRecorder: recorder
     )
 
-    let result = store.focusPaneContent("pane-missing", in: "tab-1", now: Date(timeIntervalSince1970: 8))
+    let result = store.focusPaneContent(
+      "pane-missing", in: "tab-1", now: Date(timeIntervalSince1970: 8))
 
     XCTAssertEqual(result, .notFound("pane-missing"))
-    XCTAssertEqual(recorder.events, [.failed("pane-missing", "pane_focus_missing", Date(timeIntervalSince1970: 8))])
+    XCTAssertEqual(
+      recorder.events,
+      [.failed("pane-missing", "pane_focus_missing", Date(timeIntervalSince1970: 8))])
     XCTAssertEqual(recorder.contexts.last?.workspaceTabID, "tab-1")
     XCTAssertEqual(recorder.contexts.last?.previousFocusedPaneContentID, "pane-1")
     XCTAssertEqual(recorder.contexts.last?.selectedSlotID, "slot-1")
@@ -777,7 +809,8 @@ final class WorkspaceTabStoreTests: XCTestCase {
       now: Date(timeIntervalSince1970: 9)
     )
 
-    XCTAssertEqual(recorder.events, [.failed(nil, "pane_focus_stale_callback", Date(timeIntervalSince1970: 9))])
+    XCTAssertEqual(
+      recorder.events, [.failed(nil, "pane_focus_stale_callback", Date(timeIntervalSince1970: 9))])
     XCTAssertEqual(recorder.contexts.last?.workspaceTabID, "tab-1")
     XCTAssertEqual(recorder.contexts.last?.selectedSlotID, "slot-stale")
     XCTAssertEqual(recorder.contexts.last?.diagnosticCode, "pane_focus_stale_callback")
@@ -818,6 +851,30 @@ final class WorkspaceTabStoreTests: XCTestCase {
     XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-1")
     assertSelectedLayoutFocus(store.selectedTab, paneID: "pane-1", slotID: "slot-1")
     XCTAssertEqual(store.selectedTab?.updatedAt, Date(timeIntervalSince1970: 2))
+  }
+
+  func testSnapshotPruneMaximizedPaneClearsMaximizedState() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      twoPaneSnapshot(selectedSlotID: placeholder.slotID, secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+
+    XCTAssertEqual(store.toggleMaximizedPane("pane-2", in: "tab-1"), .maximized("pane-2"))
+    XCTAssertEqual(store.selectedTab?.maximizedPaneContentID, "pane-2")
+
+    let result = store.applyBonsplitLayoutSnapshot(
+      .initial(
+        slotID: "slot-1",
+        paneContentID: "pane-1",
+        now: Date(timeIntervalSince1970: 3)
+      )
+    )
+
+    XCTAssertEqual(result, .applied("tab-1"))
+    XCTAssertNil(store.selectedTab?.maximizedPaneContentID)
+    XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1"])
   }
 }
 
@@ -900,7 +957,7 @@ private func oneSlotStackSnapshot(secondPaneID: PaneContentID) -> WorkspaceTabLa
         selectedContentID: "pane-1",
         createdAt: Date(timeIntervalSince1970: 1),
         updatedAt: Date(timeIntervalSince1970: 2)
-      ),
+      )
     ]
   )
 }

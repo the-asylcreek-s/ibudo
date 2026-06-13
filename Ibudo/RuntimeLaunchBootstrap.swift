@@ -1,4 +1,5 @@
 import AppKit
+import Bonsplit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
@@ -272,6 +273,236 @@ struct ActionDispatchTraceContext {
 }
 
 @MainActor
+private func tracePaneOperation(
+  runtimeTraceRecorder: RuntimeTraceRecorder?,
+  spanName: String,
+  failureSpanName: String = "pane.operation.failed",
+  actionID: ActionID,
+  context: ActionContextSnapshot,
+  target: PaneActionTarget? = nil,
+  store: WorkspaceTabStore? = nil,
+  additionalAttributes: [String: RuntimeTraceAttributeValue] = [:],
+  operation: () -> ActionDispatchResult
+) -> ActionDispatchResult {
+  let result = operation()
+  guard let runtimeTraceRecorder else {
+    return result
+  }
+
+  let attributes = operationTraceAttributes(
+    actionID: actionID,
+    context: context,
+    target: target,
+    store: store,
+    additionalAttributes: additionalAttributes
+  )
+
+  switch result {
+  case .succeeded:
+    let span = runtimeTraceRecorder.startSpan(
+      name: spanName,
+      category: .action,
+      attributes: attributes
+    )
+    span.finish(status: .succeeded)
+  case .failed(let failure):
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string(failure.diagnostic.diagnosticCode)],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  case .unavailable(let unavailable):
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string(unavailable.diagnosticCode)],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  case .requiresConfirmation:
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string("requires_confirmation")],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  }
+
+  return result
+}
+
+@MainActor
+private func traceWorkspaceTabOperation(
+  runtimeTraceRecorder: RuntimeTraceRecorder?,
+  spanName: String,
+  failureSpanName: String = "workspace_tab.operation.failed",
+  actionID: ActionID,
+  context: ActionContextSnapshot,
+  additionalAttributes: [String: RuntimeTraceAttributeValue] = [:],
+  operation: () -> ActionDispatchResult
+) -> ActionDispatchResult {
+  let result = operation()
+  guard let runtimeTraceRecorder else {
+    return result
+  }
+
+  var attributes: [String: RuntimeTraceAttributeValue] = [
+    "action.id": .string(actionID.rawValue)
+  ]
+  if let workspaceTabID = context.workspaceTab?.id {
+    attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
+  }
+  attributes.merge(additionalAttributes, uniquingKeysWith: { _, new in new })
+
+  switch result {
+  case .succeeded:
+    let span = runtimeTraceRecorder.startSpan(
+      name: spanName,
+      category: .action,
+      attributes: attributes
+    )
+    span.finish(status: .succeeded)
+  case .failed(let failure):
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string(failure.diagnostic.diagnosticCode)],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  case .unavailable(let unavailable):
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string(unavailable.diagnosticCode)],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  case .requiresConfirmation:
+    let span = runtimeTraceRecorder.startSpan(
+      name: failureSpanName,
+      category: .action,
+      attributes: attributes.merging(
+        ["diagnostic.code": .string("requires_confirmation")],
+        uniquingKeysWith: { _, new in new }
+      )
+    )
+    span.finish(status: .failed)
+  }
+
+  return result
+}
+
+@MainActor
+private func traceUnavailableOperation(
+  runtimeTraceRecorder: RuntimeTraceRecorder?,
+  request: ActionRequest,
+  context: ActionContextSnapshot,
+  unavailable: ActionUnavailable,
+  store: WorkspaceTabStore
+) {
+  guard let runtimeTraceRecorder else {
+    return
+  }
+
+  if request.id.rawValue.hasPrefix("pane.") {
+    let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+    let span = runtimeTraceRecorder.startSpan(
+      name: "pane.operation.failed",
+      category: .action,
+      attributes: operationTraceAttributes(
+        actionID: request.id,
+        context: context,
+        target: target,
+        store: store,
+        additionalAttributes: ["diagnostic.code": .string(unavailable.diagnosticCode)]
+      )
+    )
+    span.finish(status: .failed)
+    return
+  }
+
+  if request.id.rawValue.hasPrefix("workspace_tab.") {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "action.id": .string(request.id.rawValue),
+      "diagnostic.code": .string(unavailable.diagnosticCode),
+    ]
+    if let workspaceTabID = context.workspaceTab?.id {
+      attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
+    }
+    let span = runtimeTraceRecorder.startSpan(
+      name: "workspace_tab.operation.failed",
+      category: .action,
+      attributes: attributes
+    )
+    span.finish(status: .failed)
+  }
+}
+
+@MainActor
+private func operationTraceAttributes(
+  actionID: ActionID,
+  context: ActionContextSnapshot,
+  target: PaneActionTarget?,
+  store: WorkspaceTabStore?,
+  additionalAttributes: [String: RuntimeTraceAttributeValue]
+) -> [String: RuntimeTraceAttributeValue] {
+  var attributes: [String: RuntimeTraceAttributeValue] = [
+    "action.id": .string(actionID.rawValue)
+  ]
+
+  if let workspaceTabID = target?.tabID ?? context.workspaceTab?.id {
+    attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
+  }
+
+  if let paneID = target?.paneID ?? context.focusedPane?.id {
+    attributes["pane.id"] = .string(paneID.rawValue)
+    attributes["pane_content.id"] = .string(paneID.rawValue)
+  }
+
+  if let paneKind = paneKind(for: target, context: context, store: store) {
+    attributes["pane.kind"] = .string(paneKind.rawValue)
+  }
+
+  attributes.merge(additionalAttributes, uniquingKeysWith: { _, new in new })
+  return attributes
+}
+
+@MainActor
+private func paneKind(
+  for target: PaneActionTarget?,
+  context: ActionContextSnapshot,
+  store: WorkspaceTabStore?
+) -> PaneKind? {
+  if let paneKind = context.focusedPane?.kind {
+    return paneKind
+  }
+  guard
+    let target,
+    let tabID = target.tabID,
+    let paneID = target.paneID,
+    let tab = store?.tabs.first(where: { $0.id == tabID }),
+    let pane = tab.paneContents.first(where: { $0.id == paneID })
+  else {
+    return nil
+  }
+  return pane.kind
+}
+
+@MainActor
 extension WorkspaceTabActionHandlers {
   static func storeBacked(_ store: WorkspaceTabStore) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
@@ -421,6 +652,1499 @@ extension WorkspaceTabActionHandlers {
 }
 
 @MainActor
+extension PaneActionHandlers {
+  static func storeBacked(
+    store: WorkspaceTabStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> PaneActionHandlers {
+    return PaneActionHandlers(
+      splitRightAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      splitRight: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.split_right",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("right")]
+          ) {
+            dispatchSplitRight(
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      splitDownAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      splitDown: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.split_down",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("down")]
+          ) {
+            dispatchSplitDown(
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      closeAvailability: { request, context in
+        MainActor.assumeIsolated {
+          closeAvailability(request: request, context: context, store: store)
+        }
+      },
+      close: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.close",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store
+          ) {
+            dispatchClose(
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      focusAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      focus: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.focus",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store
+          ) {
+            dispatchFocus(
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      focusLeftAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .left,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      focusLeft: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.focus",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("left")]
+          ) {
+            dispatchFocusAdjacent(
+              direction: .left,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      focusRightAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .right,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      focusRight: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.focus",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("right")]
+          ) {
+            dispatchFocusAdjacent(
+              direction: .right,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      focusUpAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .up,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      focusUp: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.focus",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("up")]
+          ) {
+            dispatchFocusAdjacent(
+              direction: .up,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      focusDownAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .down,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      focusDown: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.focus",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("down")]
+          ) {
+            dispatchFocusAdjacent(
+              direction: .down,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      moveLeftAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .left,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      moveLeft: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.move",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("left")]
+          ) {
+            dispatchMoveAdjacent(
+              direction: .left,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      moveRightAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .right,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      moveRight: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.move",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("right")]
+          ) {
+            dispatchMoveAdjacent(
+              direction: .right,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      moveUpAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .up,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      moveUp: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.move",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("up")]
+          ) {
+            dispatchMoveAdjacent(
+              direction: .up,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      moveDownAvailability: { request, context in
+        MainActor.assumeIsolated {
+          adjacentPaneAvailability(
+            request: request,
+            direction: .down,
+            context: context,
+            store: store,
+            surfaceForTab: surfaceForTab
+          )
+        }
+      },
+      moveDown: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.move",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: ["pane.direction": .string("down")]
+          ) {
+            dispatchMoveAdjacent(
+              direction: .down,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      reorderInSlotAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      reorderInSlot: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          let targetIndex = payloadInt("target_index", in: request)
+          let traceAttributes: [String: RuntimeTraceAttributeValue] =
+            targetIndex.map { ["pane.target_index": .number(Double($0))] } ?? [:]
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.reorder_in_slot",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: traceAttributes
+          ) {
+            dispatchReorderInSlot(
+              request: request,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      moveToSlotAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      moveToSlot: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          let targetSlotID = payloadString("target_slot_id", in: request)
+          let targetIndex = payloadInt("target_index", in: request)
+          var traceAttributes: [String: RuntimeTraceAttributeValue] = [:]
+          if let targetSlotID {
+            traceAttributes["pane.target_slot_id"] = .string(targetSlotID)
+          }
+          if let targetIndex {
+            traceAttributes["pane.target_index"] = .number(Double(targetIndex))
+          }
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.move_to_slot",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: traceAttributes
+          ) {
+            dispatchMoveToSlot(
+              request: request,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      splitWithPaneAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      splitWithPane: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          let targetSlotID = payloadString("target_slot_id", in: request)
+          let edge = payloadString("edge", in: request)
+          var traceAttributes: [String: RuntimeTraceAttributeValue] = [:]
+          if let targetSlotID {
+            traceAttributes["pane.target_slot_id"] = .string(targetSlotID)
+          }
+          if let edge {
+            traceAttributes["pane.edge"] = .string(edge)
+          }
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.split_with_pane",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: traceAttributes
+          ) {
+            dispatchSplitWithPane(
+              request: request,
+              target: target,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      renameAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      rename: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          let title = payloadString("title", in: request)
+          let traceAttributes: [String: RuntimeTraceAttributeValue] =
+            title.map { ["pane.title": .string($0)] } ?? [:]
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.rename",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store,
+            additionalAttributes: traceAttributes
+          ) {
+            dispatchRename(
+              request: request,
+              target: target,
+              store: store,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      clearTitleAvailability: { request, context in
+        MainActor.assumeIsolated {
+          focusedPaneAvailability(request: request, context: context, store: store)
+        }
+      },
+      clearTitle: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.clear_title",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store
+          ) {
+            dispatchClearTitle(
+              target: target,
+              store: store,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      toggleMaximizeAvailability: { request, context in
+        MainActor.assumeIsolated {
+          maximizeAvailability(request: request, context: context, store: store)
+        }
+      },
+      toggleMaximize: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return tracePaneOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "pane.operation.toggle_maximize",
+            actionID: request.id,
+            context: context,
+            target: target,
+            store: store
+          ) {
+            dispatchToggleMaximize(
+              target: target,
+              store: store,
+              surfaceForTab: surfaceForTab
+            )
+          }
+        }
+      },
+      tabNextAvailability: { _, context in
+        MainActor.assumeIsolated {
+          workspaceTabNextAvailability(store: store, context: context, direction: 1)
+        }
+      },
+      tabNext: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          traceWorkspaceTabOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "workspace_tab.operation.navigate",
+            actionID: request.id,
+            context: context,
+            additionalAttributes: ["workspace_tab.navigation": .string("next")]
+          ) {
+            selectAdjacentTab(store: store, context: context, offset: 1)
+          }
+        }
+      },
+      tabPreviousAvailability: { _, context in
+        MainActor.assumeIsolated {
+          workspaceTabNextAvailability(store: store, context: context, direction: -1)
+        }
+      },
+      tabPrevious: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          traceWorkspaceTabOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "workspace_tab.operation.navigate",
+            actionID: request.id,
+            context: context,
+            additionalAttributes: ["workspace_tab.navigation": .string("previous")]
+          ) {
+            selectAdjacentTab(store: store, context: context, offset: -1)
+          }
+        }
+      },
+      tabFirstAvailability: { _, _ in
+        MainActor.assumeIsolated {
+          !store.tabs.isEmpty
+            ? .available
+            : .unavailable(
+              ActionUnavailable(
+                reason: "No workspace tab is available.",
+                diagnosticCode: "missing_workspace_tab"
+              ))
+        }
+      },
+      tabFirst: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          guard let firstTabID = store.tabs.first?.id else {
+            return paneUnavailable(
+              reason: "No workspace tab is available.",
+              diagnosticCode: "missing_workspace_tab"
+            )
+          }
+          _ = store.selectTab(firstTabID)
+          return traceWorkspaceTabOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "workspace_tab.operation.navigate",
+            actionID: request.id,
+            context: context,
+            additionalAttributes: ["workspace_tab.navigation": .string("first")]
+          ) {
+            succeeded("workspace_tab.first")
+          }
+        }
+      },
+      tabLastAvailability: { _, _ in
+        MainActor.assumeIsolated {
+          !store.tabs.isEmpty
+            ? .available
+            : .unavailable(
+              ActionUnavailable(
+                reason: "No workspace tab is available.",
+                diagnosticCode: "missing_workspace_tab"
+              ))
+        }
+      },
+      tabLast: { request, context in
+        guard Thread.isMainThread else {
+          return paneOffMainThreadFailure(actionID: request.id)
+        }
+        return MainActor.assumeIsolated {
+          guard let lastTabID = store.tabs.last?.id else {
+            return paneUnavailable(
+              reason: "No workspace tab is available.",
+              diagnosticCode: "missing_workspace_tab"
+            )
+          }
+          _ = store.selectTab(lastTabID)
+          return traceWorkspaceTabOperation(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            spanName: "workspace_tab.operation.navigate",
+            actionID: request.id,
+            context: context,
+            additionalAttributes: ["workspace_tab.navigation": .string("last")]
+          ) {
+            succeeded("workspace_tab.last")
+          }
+        }
+      }
+    )
+  }
+
+  private static func dispatchSplitRight(
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performSplitRight(targetPaneContentID: paneID) {
+    case .succeeded:
+      return succeeded("pane.split_right")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Split pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchSplitDown(
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performSplitDown(targetPaneContentID: paneID) {
+    case .succeeded:
+      return succeeded("pane.split_down")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Split pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchClose(
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performClose(paneContentID: paneID) {
+    case .succeeded:
+      return succeeded("pane.close")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Close pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      switch code {
+      case "last_pane_rejected":
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Cannot close the last pane.",
+            diagnosticCode: code
+          ))
+      default:
+        return paneUnavailable(reason: "Close pane is unavailable.", diagnosticCode: code)
+      }
+    }
+  }
+
+  private static func dispatchFocus(
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performFocus(paneContentID: paneID) {
+    case .succeeded:
+      return succeeded("pane.focus")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Focus pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Focus pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchFocusAdjacent(
+    direction: NavigationDirection,
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performFocusAdjacent(direction: direction, from: paneID) {
+    case .succeeded:
+      return succeeded(adjacentActionID(for: "pane.focus", direction: direction))
+    case .rejected(let code):
+      return paneUnavailable(reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "No adjacent pane is available.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchMoveAdjacent(
+    direction: NavigationDirection,
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performMove(direction: direction, paneContentID: paneID) {
+    case .succeeded:
+      return succeeded(adjacentActionID(for: "pane.move", direction: direction))
+    case .rejected(let code):
+      return paneUnavailable(reason: "Move adjacent pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "No adjacent pane is available.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchReorderInSlot(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+    guard let targetIndex = payloadInt("target_index", in: request) else {
+      return paneUnavailable(
+        reason: "Missing pane reorder target index.", diagnosticCode: "missing_pane_target_index")
+    }
+
+    switch surface.performReorderInSlot(paneContentID: paneID, targetIndex: targetIndex) {
+    case .succeeded:
+      return succeeded("pane.reorder_in_slot")
+    case .rejected(let code):
+      return paneUnavailable(reason: "Reorder pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Reorder pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchMoveToSlot(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+    guard
+      let targetSlotID = payloadString("target_slot_id", in: request).map(
+        PaneSlotID.init(rawValue:))
+    else {
+      return paneUnavailable(
+        reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
+    }
+    let targetIndex = payloadInt("target_index", in: request)
+
+    switch surface.performMoveToSlot(
+      paneContentID: paneID,
+      targetSlotID: targetSlotID,
+      targetIndex: targetIndex
+    ) {
+    case .succeeded:
+      return succeeded("pane.move_to_slot")
+    case .rejected(let code):
+      return paneUnavailable(reason: "Move pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Move pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchSplitWithPane(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+    guard
+      let targetSlotID = payloadString("target_slot_id", in: request).map(
+        PaneSlotID.init(rawValue:))
+    else {
+      return paneUnavailable(
+        reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
+    }
+    guard let edge = payloadString("edge", in: request).flatMap(PaneSplitDropEdge.init(rawValue:))
+    else {
+      return paneUnavailable(
+        reason: "Missing pane split edge.", diagnosticCode: "invalid_pane_split_edge")
+    }
+
+    switch surface.performSplitWithPane(
+      paneContentID: paneID,
+      targetSlotID: targetSlotID,
+      edge: edge
+    ) {
+    case .succeeded:
+      return succeeded("pane.split_with_pane")
+    case .rejected(let code):
+      return paneUnavailable(reason: "Split pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  private static func dispatchRename(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard
+      let title = payloadString("title", in: request)?.trimmingCharacters(
+        in: .whitespacesAndNewlines)
+    else {
+      return paneUnavailable(reason: "Missing pane title.", diagnosticCode: "missing_pane_title")
+    }
+    guard !title.isEmpty else {
+      return paneUnavailable(
+        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
+    }
+
+    switch store.renamePaneContent(paneID, in: tabID, title: title) {
+    case .renamed, .cleared:
+      surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: title)
+      return succeeded("pane.rename")
+    case .invalidTitle:
+      return paneUnavailable(
+        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
+    case .tabNotFound:
+      return paneUnavailable(
+        reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found")
+    case .paneNotFound:
+      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+    }
+  }
+
+  private static func dispatchClearTitle(
+    target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+
+    switch store.clearPaneContentTitle(paneID, in: tabID) {
+    case .cleared, .renamed:
+      surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: nil)
+      return succeeded("pane.clear_title")
+    case .invalidTitle:
+      return paneUnavailable(
+        reason: "Pane title cannot be empty.", diagnosticCode: "invalid_pane_title")
+    case .tabNotFound:
+      return paneUnavailable(
+        reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found")
+    case .paneNotFound:
+      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+    }
+  }
+
+  private static func dispatchToggleMaximize(
+    target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performToggleMaximize(paneContentID: paneID) {
+    case .succeeded:
+      switch store.toggleMaximizedPane(paneID, in: tabID) {
+      case .maximized, .restored:
+        return succeeded("pane.toggle_maximize")
+      case .unavailableSinglePane:
+        _ = surface.performToggleMaximize(paneContentID: paneID)
+        return paneUnavailable(
+          reason: "Pane maximize is not available.", diagnosticCode: "pane_maximize_unavailable")
+      case .tabNotFound:
+        _ = surface.performToggleMaximize(paneContentID: paneID)
+        return paneUnavailable(
+          reason: "Workspace tab was not found.", diagnosticCode: "workspace_tab_not_found")
+      case .paneNotFound:
+        _ = surface.performToggleMaximize(paneContentID: paneID)
+        return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+      }
+    case .rejected(let code):
+      return paneUnavailable(reason: "Pane maximize was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Pane maximize is not available.", diagnosticCode: code)
+    }
+  }
+
+  private static func selectAdjacentTab(
+    store: WorkspaceTabStore,
+    context: ActionContextSnapshot,
+    offset: Int
+  ) -> ActionDispatchResult {
+    guard !store.tabs.isEmpty else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+
+    let sourceTabID = context.workspaceTab?.id ?? store.selectedTabID
+    guard let selectedIndex = store.tabs.firstIndex(where: { $0.id == sourceTabID }) else {
+      return paneUnavailable(
+        reason: "Workspace tab was not found.",
+        diagnosticCode: "workspace_tab_not_found"
+      )
+    }
+
+    guard store.tabs.count > 1 else {
+      return paneUnavailable(
+        reason: offset > 0 ? "No next workspace tab." : "No previous workspace tab.",
+        diagnosticCode: offset > 0 ? "no_next_workspace_tab" : "no_previous_workspace_tab"
+      )
+    }
+
+    let targetIndex = (selectedIndex + offset + store.tabs.count) % store.tabs.count
+    _ = store.selectTab(store.tabs[targetIndex].id)
+    return succeeded(offset > 0 ? "workspace_tab.next" : "workspace_tab.previous")
+  }
+
+  private static func closeAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request,
+      context: context,
+      store: store
+    ) {
+      return .unavailable(unavailable)
+    }
+    guard selectedTab.paneContents.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    }
+
+    guard
+      targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      ) != nil
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    return .available
+  }
+
+  private static func focusedPaneAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    if let paneID = requestedPaneID {
+      if !selectedTab.paneContents.contains(where: { $0.id == paneID }) {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Pane was not found.",
+            diagnosticCode: "pane_not_found"
+          ))
+      }
+    } else if let paneID = context.focusedPane?.id,
+      !selectedTab.paneContents.contains(where: { $0.id == paneID })
+    {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane was not found.",
+          diagnosticCode: "pane_not_found"
+        ))
+    }
+    guard
+      targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      ) != nil
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    return .available
+  }
+
+  private static func adjacentPaneAvailability(
+    request: ActionRequest,
+    direction: NavigationDirection,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionAvailability {
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard let tab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    let tabID = tab.id
+    guard let paneID = targetPaneID(request: request, context: context, store: store, tab: tab)
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      )
+    }
+    guard surface.hasAdjacentPane(direction: direction, from: paneID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No adjacent pane is available.",
+          diagnosticCode: "pane_adjacent_target_missing"
+        ))
+    }
+    return .available
+  }
+
+  private static func maximizeAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> ActionAvailability {
+    guard let selectedTab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard
+      let focusedPaneContentID = targetPaneID(
+        request: request,
+        context: context,
+        store: store,
+        tab: selectedTab
+      )
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard selectedTab.paneContents.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane maximize is not available.",
+          diagnosticCode: "pane_maximize_unavailable"
+        ))
+    }
+    guard selectedTab.paneContents.contains(where: { $0.id == focusedPaneContentID }) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane was not found.",
+          diagnosticCode: "pane_not_found"
+        ))
+    }
+    return .available
+  }
+
+  private static func targetTab(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> WorkspaceTabRecord? {
+    let requestedTabID = payloadString("workspace_tab_id", in: request).map(
+      WorkspaceTabID.init(rawValue:))
+    if let requestedTabID {
+      return store.tabs.first(where: { $0.id == requestedTabID })
+    }
+
+    if let contextTabID = context.workspaceTab?.id,
+      let targetTab = store.tabs.first(where: { $0.id == contextTabID })
+    {
+      return targetTab
+    }
+
+    return store.selectedTab
+  }
+
+  private static func targetPaneID(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    tab: WorkspaceTabRecord
+  ) -> PaneContentID? {
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    if let paneID = requestedPaneID,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    {
+      return paneID
+    }
+
+    if requestedPaneID != nil {
+      return nil
+    }
+
+    if let paneID = context.focusedPane?.id, tab.paneContents.contains(where: { $0.id == paneID }) {
+      return paneID
+    }
+
+    guard let focusedPaneContentID = tab.focusState.focusedPaneContentID,
+      tab.paneContents.contains(where: { $0.id == focusedPaneContentID })
+    else {
+      return nil
+    }
+
+    return focusedPaneContentID
+  }
+
+  private static func workspaceTabNextAvailability(
+    store: WorkspaceTabStore,
+    context: ActionContextSnapshot,
+    direction: Int
+  ) -> ActionAvailability {
+    guard !store.tabs.isEmpty else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+      )
+    }
+    let sourceTabID = context.workspaceTab?.id ?? store.selectedTabID
+    guard store.tabs.contains(where: { $0.id == sourceTabID }) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
+        ))
+    }
+
+    guard store.tabs.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: direction > 0 ? "No next workspace tab." : "No previous workspace tab.",
+          diagnosticCode: direction > 0 ? "no_next_workspace_tab" : "no_previous_workspace_tab"
+        ))
+    }
+    return .available
+  }
+
+  private nonisolated static func paneUnavailable(reason: String, diagnosticCode: String)
+    -> ActionDispatchResult
+  {
+    .unavailable(ActionUnavailable(reason: reason, diagnosticCode: diagnosticCode))
+  }
+
+  private nonisolated static func paneOffMainThreadFailure(actionID: ActionID)
+    -> ActionDispatchResult
+  {
+    missingPayloadFailure(
+      actionID: actionID,
+      message: "Pane actions must run on the main thread.",
+      diagnosticCode: "pane_runtime_off_main_thread"
+    )
+  }
+
+  private nonisolated static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
+    .succeeded(ActionDispatchReceipt(actionID: actionID))
+  }
+
+  private nonisolated static func missingPayloadFailure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .system,
+          severity: .error,
+          recovery: .needsUserAction,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      ))
+  }
+
+  private static func payloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+
+  private nonisolated static func payloadInt(_ key: String, in request: ActionRequest) -> Int? {
+    guard case .number(let value)? = request.payload[key] else {
+      return nil
+    }
+    return Int(value)
+  }
+
+  private nonisolated static func adjacentActionID(
+    for prefix: String, direction: NavigationDirection
+  ) -> ActionID {
+    switch direction {
+    case .left:
+      return ActionID("\(prefix)_left")
+    case .right:
+      return ActionID("\(prefix)_right")
+    case .up:
+      return ActionID("\(prefix)_up")
+    case .down:
+      return ActionID("\(prefix)_down")
+    }
+  }
+}
+
+private struct PaneActionTarget {
+  let tabID: WorkspaceTabID?
+  let paneID: PaneContentID?
+
+  @MainActor
+  static func resolve(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore
+  ) -> PaneActionTarget {
+    let requestedTabID = payloadString("workspace_tab_id", in: request).map(
+      WorkspaceTabID.init(rawValue:))
+    let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
+    return PaneActionTarget(
+      tabID: requestedTabID ?? context.workspaceTab?.id ?? store.selectedTabID,
+      paneID: requestedPaneID ?? context.focusedPane?.id
+        ?? store.selectedTab?.focusState.focusedPaneContentID
+    )
+  }
+
+  private static func payloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+}
+
+@MainActor
 final class IbudoRuntime {
   let configuration: ConfigurationBootstrapResult?
   let database: AppDatabase
@@ -429,9 +2153,11 @@ final class IbudoRuntime {
   let commandRoutingRuntime: CommandRoutingRuntime
   let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
   let workspaceTabStore: WorkspaceTabStore
+  let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
+  let postDispatchObserver: ActionPostDispatchObserver?
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -441,9 +2167,11 @@ final class IbudoRuntime {
     commandRoutingRuntime: CommandRoutingRuntime,
     workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
     workspaceTabStore: WorkspaceTabStore,
+    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     actionDispatcher: ActionDispatcher,
     commandUsageStore: CommandUsageStore,
-    commandPaletteController: CommandPaletteController
+    commandPaletteController: CommandPaletteController,
+    postDispatchObserver: ActionPostDispatchObserver?
   ) {
     self.configuration = configuration
     self.database = database
@@ -452,9 +2180,11 @@ final class IbudoRuntime {
     self.commandRoutingRuntime = commandRoutingRuntime
     self.workspaceTabLifecycleRecorder = workspaceTabLifecycleRecorder
     self.workspaceTabStore = workspaceTabStore
+    self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.actionDispatcher = actionDispatcher
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
+    self.postDispatchObserver = postDispatchObserver
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
@@ -507,11 +2237,33 @@ enum RuntimeLaunchBootstrap {
         lifecycleRecorder: workspaceTabLifecycleRecorder,
         paneLifecycleRecorder: workspaceTabLifecycleRecorder
       )
+      let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
-        workspaceTabActions: .storeBacked(workspaceTabStore)
+        workspaceTabActions: .storeBacked(workspaceTabStore),
+        paneActions: .storeBacked(
+          store: workspaceTabStore,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
+        )
       )
-      let actionDispatcher = ActionDispatcher(registry: registry)
+      let actionDispatcher = ActionDispatcher(
+        registry: registry,
+        availabilityRejectionObserver: { request, context, unavailable in
+          guard Thread.isMainThread else {
+            return
+          }
+          MainActor.assumeIsolated {
+            traceUnavailableOperation(
+              runtimeTraceRecorder: runtimeTraceRecorder,
+              request: request,
+              context: context,
+              unavailable: unavailable,
+              store: workspaceTabStore
+            )
+          }
+        }
+      )
       let commandRoutingRuntime = try runtimeTraceRecorder.withSpan(
         name: "startup.command_routing",
         category: .startup,
@@ -527,6 +2279,7 @@ enum RuntimeLaunchBootstrap {
       }
       let controller = commandPaletteController(
         registry: registry,
+        workspaceTabStore: workspaceTabStore,
         controllerBox: controllerBox,
         usageScoreCache: usageScoreCache,
         recorder: recorder,
@@ -551,9 +2304,11 @@ enum RuntimeLaunchBootstrap {
         commandRoutingRuntime: commandRoutingRuntime,
         workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
         workspaceTabStore: workspaceTabStore,
+        bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         actionDispatcher: actionDispatcher,
         commandUsageStore: usageStore,
-        commandPaletteController: controller
+        commandPaletteController: controller,
+        postDispatchObserver: postDispatchObserver
       )
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()
@@ -620,14 +2375,25 @@ enum RuntimeLaunchBootstrap {
 
   private static func commandPaletteController(
     registry: ActionRegistry,
+    workspaceTabStore: WorkspaceTabStore,
     controllerBox: CommandPaletteControllerBox,
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
     traceDependencies: CommandPaletteTraceDependencies
   ) -> CommandPaletteController {
+    let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability = {
+      request,
+      context in
+      traceDependencies.commandRoutingRuntime.dispatcher.availability(request, context: context)
+    }
+
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabels: shortcutLabels(from: traceDependencies.commandRoutingRuntime.shortcutMap)
+      shortcutLabels: shortcutLabels(from: traceDependencies.commandRoutingRuntime.shortcutMap),
+      availability: availability
+    )
+    let paneSource = PaneRootSearchSource(
+      availability: availability
     )
     let engine = RootSearchEngine()
     return CommandPaletteController(
@@ -643,11 +2409,20 @@ enum RuntimeLaunchBootstrap {
         let context = RootSearchContext(
           capturedActionContext: capturedContext,
           activeContexts: ActionContextDeriver.activeContexts(for: capturedContext),
-          paletteOpen: controllerBox.controller?.isOpen == true
+          paletteOpen: controllerBox.controller?.isOpen == true,
+          panes: workspaceTabStore.selectedTab?.paneContents.map { pane in
+            PaneSearchContext(
+              id: pane.id,
+              index: pane.displayIndex,
+              kind: pane.kind,
+              title: pane.effectiveTitle,
+              workspaceTabID: workspaceTabStore.selectedTabID
+            )
+          } ?? []
         )
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
-        let rows = source.rows(context: context)
+        let rows = source.rows(context: context) + paneSource.rows(context: context)
         let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
           .sections
         let rowCount = sections.reduce(0) { count, section in

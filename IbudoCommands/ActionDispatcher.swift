@@ -8,9 +8,17 @@ public enum ActionDispatchConfirmation: Equatable, Sendable {
 
 public struct ActionDispatcher: Sendable {
   public let registry: ActionRegistry
+  public let availabilityRejectionObserver:
+    (@Sendable (ActionRequest, ActionContextSnapshot, ActionUnavailable) -> Void)?
 
-  public init(registry: ActionRegistry) {
+  public init(
+    registry: ActionRegistry,
+    availabilityRejectionObserver: (
+      @Sendable (ActionRequest, ActionContextSnapshot, ActionUnavailable) -> Void
+    )? = nil
+  ) {
     self.registry = registry
+    self.availabilityRejectionObserver = availabilityRejectionObserver
   }
 
   public func dispatch(
@@ -36,10 +44,11 @@ public struct ActionDispatcher: Sendable {
       return .failed(Self.invalidPayloadFailure(failure))
     }
 
-    switch descriptor.availability(context) {
+    switch descriptor.availability(canonicalRequest, context) {
     case .available:
       break
     case .unavailable(let unavailable), .hidden(let unavailable):
+      availabilityRejectionObserver?(canonicalRequest, context, unavailable)
       return .unavailable(unavailable)
     }
 
@@ -49,6 +58,27 @@ public struct ActionDispatcher: Sendable {
     }
 
     return descriptor.handler(canonicalRequest, context)
+  }
+
+  public func availability(_ request: ActionRequest, context: ActionContextSnapshot)
+    -> ActionAvailability
+  {
+    switch registry.validate(request) {
+    case .invalid(let failure):
+      return .unavailable(Self.invalidPayloadUnavailable(failure))
+    case .valid(let success):
+      let canonicalRequest = ActionRequest(id: success.canonicalID, payload: request.payload)
+      return success.descriptor.availability(canonicalRequest, context)
+    }
+  }
+
+  public func canDispatch(_ request: ActionRequest, context: ActionContextSnapshot) -> Bool {
+    switch availability(request, context: context) {
+    case .available:
+      return true
+    case .unavailable, .hidden:
+      return false
+    }
   }
 
   private static func confirmationPrompt(for descriptor: ActionDescriptor)
@@ -76,6 +106,15 @@ public struct ActionDispatcher: Sendable {
       message: message,
       diagnosticCode: "invalid_payload",
       recovery: .needsUserAction
+    )
+  }
+
+  private static func invalidPayloadUnavailable(_ failure: ActionRequestValidationFailure)
+    -> ActionUnavailable
+  {
+    ActionUnavailable(
+      reason: invalidPayloadMessage(failure),
+      diagnosticCode: "invalid_payload"
     )
   }
 

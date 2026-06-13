@@ -134,7 +134,7 @@ public enum ActionDispatchResult: Equatable, Sendable {
 }
 
 public typealias ActionAvailabilityEvaluator =
-  @Sendable (ActionContextSnapshot) -> ActionAvailability
+  @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
 public typealias ActionHandler =
   @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 

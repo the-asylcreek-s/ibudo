@@ -15,11 +15,44 @@ extension IbudoKeymap {
       context: .terminalPane, shortcut: Shortcut("cmd-shift-d"),
       value: .action("pane.split_down", payload: [:])),
     KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-option-left"),
+      value: .action("pane.focus_left", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-option-right"),
+      value: .action("pane.focus_right", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-option-up"),
+      value: .action("pane.focus_up", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-option-down"),
+      value: .action("pane.focus_down", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("ctrl-option-left"),
+      value: .action("pane.move_left", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("ctrl-option-right"),
+      value: .action("pane.move_right", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("ctrl-option-up"),
+      value: .action("pane.move_up", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("ctrl-option-down"),
+      value: .action("pane.move_down", payload: [:])),
+    KeymapBinding(
+      context: .terminalPane, shortcut: Shortcut("cmd-option-return"),
+      value: .action("pane.toggle_maximize", payload: [:])),
+    KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-k"),
       value: .action("terminal.clear", payload: [:])),
     KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-w"),
       value: .action("pane.close", payload: [:])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-tab"),
+      value: .action("workspace_tab.next", payload: [:])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-shift-tab"),
+      value: .action("workspace_tab.previous", payload: [:])),
     KeymapBinding(
       context: .gitPanel, shortcut: Shortcut("cmd-return"),
       value: .action("git.commit", payload: [:])),
