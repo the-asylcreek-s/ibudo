@@ -173,6 +173,40 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     XCTAssertEqual(attributes["pane_content.id"] as? String, "pane-1")
   }
 
+  func testPaneOperationTraceUsesTargetPaneKindWhenTargetDiffersFromFocus() throws {
+    let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
+    let browserPane = PaneContentRecord(
+      id: "pane-2",
+      displayIndex: 2,
+      kind: .browser,
+      fallbackTitle: "Browser 2"
+    )
+    XCTAssertEqual(
+      runtime.workspaceTabStore.replacePaneContent("pane-2", with: browserPane, in: "tab-1"),
+      .replaced(oldPaneContentID: "pane-2", newPaneContentID: "pane-2")
+    )
+    _ = runtime.workspaceTabStore.focusPaneContent("pane-1", in: "tab-1")
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.rename",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-2"),
+          "title": .string("browser"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+
+    let record = try Self.parseTraceObject(from: lines.lines, named: "pane.operation.rename")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["pane.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["pane.kind"] as? String, "browser")
+  }
+
   func testPaneRenameDispatchEmitsOperationSpan() throws {
     let (runtime, _, lines) = try Self.runtimeWithSplitSurfaceWithLines()
 
@@ -428,6 +462,36 @@ final class RuntimeLaunchBootstrapTests: XCTestCase {
     )
 
     XCTAssertEqual(runtime.actionDispatcher.availability(request, context: context), .available)
+  }
+
+  func testPaneToggleMaximizeAvailabilityRequiresMultipleLayoutSlots() throws {
+    let (runtime, _) = try Self.runtimeWithSplitSurface()
+    let moveResult = runtime.workspaceTabStore.movePaneContent("pane-2", to: "slot-1", in: "tab-1")
+    XCTAssertEqual(moveResult, .moved(paneContentID: "pane-2", targetSlotID: "slot-1"))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.count, 2)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.layoutState.slotRecords.count, 1)
+
+    let request = ActionRequest(
+      id: "pane.toggle_maximize",
+      payload: [
+        "workspace_tab_id": .string("tab-1"),
+        "pane_id": .string("pane-1"),
+      ]
+    )
+    let context = runtime.workspaceTabStore.actionContext(
+      tabID: "tab-1",
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(request, context: context),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Pane maximize is not available.",
+          diagnosticCode: "pane_maximize_unavailable"
+        )
+      )
+    )
   }
 
   func testPaneCloseAvailabilityUsesRequestTargetWhenStoreSelectionDiffers() throws {

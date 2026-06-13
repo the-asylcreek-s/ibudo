@@ -487,19 +487,15 @@ private func paneKind(
   context: ActionContextSnapshot,
   store: WorkspaceTabStore?
 ) -> PaneKind? {
-  if let paneKind = context.focusedPane?.kind {
-    return paneKind
-  }
-  guard
-    let target,
+  if let target,
     let tabID = target.tabID,
     let paneID = target.paneID,
     let tab = store?.tabs.first(where: { $0.id == tabID }),
     let pane = tab.paneContents.first(where: { $0.id == paneID })
-  else {
-    return nil
+  {
+    return pane.kind
   }
-  return pane.kind
+  return context.focusedPane?.kind
 }
 
 @MainActor
@@ -1950,7 +1946,7 @@ extension PaneActionHandlers {
           diagnosticCode: "missing_focused_pane"
         ))
     }
-    guard selectedTab.paneContents.count > 1 else {
+    guard selectedTab.layoutState.slotRecords.count > 1 else {
       return .unavailable(
         ActionUnavailable(
           reason: "Pane maximize is not available.",

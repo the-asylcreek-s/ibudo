@@ -125,10 +125,14 @@ public struct ConfigurationTemplateWriter {
   }
 
   static func keymapTemplate(for keymap: IbudoKeymap) -> String {
-    let contexts = KeymapContext.allCases.compactMap {
-      context -> (KeymapContext, [KeymapBinding])? in
-      let bindings = keymap.bindings.filter { $0.context == context }
-      return bindings.isEmpty ? nil : (context, bindings)
+    var contexts: [(KeymapContext, [KeymapBinding])] = []
+
+    for binding in keymap.bindings {
+      if let index = contexts.firstIndex(where: { $0.0 == binding.context }) {
+        contexts[index].1.append(binding)
+      } else {
+        contexts.append((binding.context, [binding]))
+      }
     }
 
     let groups = contexts.map { context, bindings in

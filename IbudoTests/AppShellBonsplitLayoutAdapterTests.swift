@@ -475,6 +475,45 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.mappedTabCount, beforeTabCount)
     XCTAssertEqual(surface.controller.allPaneIds.count, 2)
     XCTAssertEqual(surface.controller.allTabIds.count, 2)
+
+    harness.applyResult = .applied("tab-1")
+    XCTAssertEqual(surface.reconcile(), .applied("tab-1"))
+    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1", "slot-2"])
+    XCTAssertEqual(
+      Set(harness.appliedSnapshots.last?.slotRecords.flatMap(\.contentIDs) ?? []),
+      Set([PaneContentID("pane-1"), PaneContentID("pane-2")])
+    )
+  }
+
+  func testRejectedSplitWithPaneRestoresStackedSourceSlot() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = surface.performMoveToSlot(
+      paneContentID: "pane-2",
+      targetSlotID: "slot-1",
+      targetIndex: nil
+    )
+    XCTAssertEqual(surface.controller.allPaneIds.count, 1)
+    XCTAssertEqual(surface.controller.allTabIds.count, 2)
+
+    harness.applyResult = .rejected("invalid_layout")
+    let result = surface.performSplitWithPane(
+      paneContentID: "pane-2",
+      targetSlotID: "slot-1",
+      edge: .right
+    )
+
+    XCTAssertEqual(result, .rejected("pane_operation_rejected"))
+
+    harness.applyResult = .applied("tab-1")
+    XCTAssertEqual(surface.reconcile(), .applied("tab-1"))
+    XCTAssertEqual(harness.appliedSnapshots.last?.slotRecords.map(\.id), ["slot-1"])
+    XCTAssertEqual(
+      Set(harness.appliedSnapshots.last?.slotRecords.first?.contentIDs ?? []),
+      Set([PaneContentID("pane-1"), PaneContentID("pane-2")])
+    )
+    XCTAssertEqual(surface.controller.allTabIds.count, 2)
   }
 
   func testToggleMaximizeReturnsUnavailableForSinglePaneAndSucceedsAfterSplit() {

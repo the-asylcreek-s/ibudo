@@ -480,6 +480,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return .unavailable("pane_not_found")
     }
 
+    let acceptedLayoutState = currentLayoutSnapshot()
     let reservation = reservePane()
     let newSlotID = reservation.slotID
     let targetOrientation: SplitOrientation = edge.splitEdge == .right ? .horizontal : .vertical
@@ -501,12 +502,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     switch reconcile() {
     case .rejected:
-      paneIDMap[createdPaneID] = nil
+      restoreController(to: acceptedLayoutState)
       return .rejected("pane_operation_rejected")
     case .applied:
       break
     case .tabNotFound:
-      paneIDMap[createdPaneID] = nil
+      restoreController(to: acceptedLayoutState)
       return .unavailable("workspace_tab_not_found")
     }
 
@@ -668,14 +669,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   private func reconcile(
     appendingPaneContent paneContent: PaneContentRecord?
   ) -> ApplyBonsplitLayoutSnapshotResult {
-    let snapshot = BonsplitLayoutSnapshotConverter.snapshot(
-      tree: controller.treeSnapshot(),
-      geometry: controller.layoutSnapshot(),
-      controller: controller,
-      paneIDMap: paneIDMap,
-      tabIDMap: tabIDMap,
-      existingSlotRecordsByID: knownSlotRecordsByID
-    )
+    let snapshot = currentLayoutSnapshot()
     layoutLifecycleRecorder?.recordReconcile(
       tabID: workspaceTabID,
       selectedSlotID: snapshot.selectedSlotID,
@@ -695,6 +689,17 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
         uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
     }
     return result
+  }
+
+  private func currentLayoutSnapshot() -> WorkspaceTabLayoutState {
+    BonsplitLayoutSnapshotConverter.snapshot(
+      tree: controller.treeSnapshot(),
+      geometry: controller.layoutSnapshot(),
+      controller: controller,
+      paneIDMap: paneIDMap,
+      tabIDMap: tabIDMap,
+      existingSlotRecordsByID: knownSlotRecordsByID
+    )
   }
 
   private func focusPaneContent(for bonsplitPaneID: PaneID) {
@@ -784,6 +789,58 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
   }
 
+  private func restoreController(to layoutState: WorkspaceTabLayoutState) {
+    let slotRecordsByID = Dictionary(
+      uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
+    let initialSlotID = layoutState.root.firstLeafSlotID
+    guard
+      let rootPaneID = controller.allPaneIds.first,
+      let initialPaneContent = Self.selectedPaneContent(
+        for: initialSlotID,
+        slotRecordsByID: slotRecordsByID,
+        paneContentsByID: contentByID
+      )
+    else {
+      return
+    }
+
+    for paneID in controller.allPaneIds.dropFirst() {
+      _ = controller.closePane(paneID)
+    }
+    for tabID in controller.allTabIds {
+      _ = controller.closeTab(tabID)
+    }
+
+    paneIDMap.removeAll()
+    tabIDMap.removeAll()
+
+    guard
+      let tabID = controller.createTab(
+        title: initialPaneContent.effectiveTitle,
+        icon: "terminal",
+        inPane: rootPaneID
+      )
+    else {
+      return
+    }
+
+    paneIDMap[rootPaneID] = initialSlotID
+    tabIDMap[tabID] = initialPaneContent.id
+    restore(
+      node: layoutState.root,
+      into: rootPaneID,
+      slotRecordsByID: slotRecordsByID,
+      paneContentsByID: contentByID
+    )
+    knownSlotRecordsByID = slotRecordsByID
+    if let selectedSlotID = layoutState.selectedSlotID,
+      let selectedPaneID = paneIDMap.first(where: { $0.value == selectedSlotID })?.key
+    {
+      controller.focusPane(selectedPaneID)
+    }
+    suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
+  }
+
   private func settleCreatedSplitDivider(sourceSlotID: PaneSlotID?, createdSlotID: PaneSlotID) {
     guard
       let sourceSlotID,
@@ -804,6 +861,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     switch node {
     case .leaf(let slotID):
       paneIDMap[paneID] = slotID
+      restoreTabs(
+        for: slotID,
+        into: paneID,
+        slotRecordsByID: slotRecordsByID,
+        paneContentsByID: paneContentsByID
+      )
     case .split(let branch):
       guard
         let secondPaneContent = Self.selectedPaneContent(
@@ -850,6 +913,47 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       ) {
         controller.setDividerPosition(CGFloat(branch.ratio), forSplit: splitID)
       }
+    }
+  }
+
+  private func restoreTabs(
+    for slotID: PaneSlotID,
+    into paneID: PaneID,
+    slotRecordsByID: [PaneSlotID: PaneSlotRecord],
+    paneContentsByID: [PaneContentID: PaneContentRecord]
+  ) {
+    guard let slotRecord = slotRecordsByID[slotID] else {
+      return
+    }
+
+    for contentID in slotRecord.contentIDs {
+      guard tabID(for: contentID) == nil, let content = paneContentsByID[contentID] else {
+        continue
+      }
+      guard
+        let tabID = controller.createTab(
+          title: content.effectiveTitle,
+          icon: "terminal",
+          inPane: paneID
+        )
+      else {
+        continue
+      }
+      tabIDMap[tabID] = content.id
+      contentByID[content.id] = content
+    }
+
+    for (index, contentID) in slotRecord.contentIDs.enumerated() {
+      guard let tabID = tabID(for: contentID) else {
+        continue
+      }
+      _ = controller.reorderTab(tabID, toIndex: index)
+    }
+
+    if let selectedContentID = slotRecord.selectedContentID ?? slotRecord.contentIDs.first,
+      let selectedTabID = tabID(for: selectedContentID)
+    {
+      controller.selectTab(selectedTabID)
     }
   }
 
