@@ -189,7 +189,7 @@ private struct CommandPaletteRows: View {
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
           ForEach(model.indexedSections, id: \.title) { section in
             Text(section.title)
               .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
@@ -208,7 +208,7 @@ private struct CommandPaletteRows: View {
                 )
               }
               .buttonStyle(.plain)
-              .id(indexedRow.row.id)
+              .id(indexedRow.id)
             }
           }
         }

@@ -2,6 +2,8 @@ import Foundation
 import IbudoCore
 
 public struct RootSearchEngine: Sendable {
+  private static let recentSectionLimit = 3
+
   public init() {}
 
   public func search(
@@ -52,7 +54,10 @@ public struct RootSearchEngine: Sendable {
     }
 
     var sections: [RootSearchSection] = []
-    let recentRowsArray = topMatches(rows: rows, limit: remaining) { row in
+    let recentRowsArray = topMatches(
+      rows: rows,
+      limit: min(remaining, Self.recentSectionLimit)
+    ) { row in
       guard let actionID = row.actionID, let score = usage[actionID] else {
         return nil
       }

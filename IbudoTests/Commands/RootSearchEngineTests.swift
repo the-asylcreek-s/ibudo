@@ -159,6 +159,42 @@ final class RootSearchEngineTests: XCTestCase {
     XCTAssertLessThanOrEqual(result.sections.flatMap(\.rows).count, 3)
   }
 
+  func testEmptyQueryCapsRecentSectionAtThreeRows() {
+    let rows = (0..<6).map { index in
+      Self.row(
+        id: "action:recent.\(index)",
+        title: "Recent \(index)",
+        category: index.isMultiple(of: 2) ? "Navigation" : "System",
+        actionID: ActionID("recent.\(index)")
+      )
+    }
+
+    let result = RootSearchEngine().search(
+      RootSearchQuery(""),
+      rows: rows,
+      usage: [
+        "recent.0": 6,
+        "recent.1": 5,
+        "recent.2": 4,
+        "recent.3": 3,
+        "recent.4": 2,
+        "recent.5": 1,
+      ],
+      context: .empty,
+      limit: 10
+    )
+
+    XCTAssertEqual(result.sections.first?.title, "Recent")
+    XCTAssertEqual(
+      result.sections.first?.rows.map(\.id),
+      [
+        "action:recent.0",
+        "action:recent.1",
+        "action:recent.2",
+      ])
+    XCTAssertEqual(result.sections.dropFirst().flatMap(\.rows).count, 3)
+  }
+
   func testRowsCarryPrimaryAndSecondaryActionMetadata() {
     let value = Self.row(
       id: "action:diagnostics.copy_action_context",
