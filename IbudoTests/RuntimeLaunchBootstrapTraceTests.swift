@@ -10,6 +10,82 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
+  func testAppDispatchTraceContextRecordsLifecycleWarningAndActivityEvent() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let recorder = InMemoryLifecycleRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      shellActions: Self.unavailableCopyActionShellActions(),
+      recorder: recorder
+    )
+
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      ActionRequest(id: "diagnostics.copy_action_context"),
+      context: ActionContextSnapshot(),
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
+    )
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action context copying is not available yet.",
+          diagnosticCode: "missing_action_context_copy"
+        ))
+    )
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.dispatch.unavailable "
+            + "action_id=diagnostics.copy_action_context "
+            + "diagnostic_code=missing_action_context_copy"
+        )
+      ]
+    )
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
+  }
+
+  func testPaletteDispatchRecordsLifecycleWarningAndActivityEvent() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let recorder = InMemoryLifecycleRecorder()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      shellActions: Self.unavailableCopyActionShellActions(),
+      recorder: recorder
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.runSelected()
+
+    let events = try runtime.activityEventStore.recent(limit: 10)
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .warning(
+          "command_routing.dispatch.unavailable "
+            + "action_id=diagnostics.copy_action_context "
+            + "diagnostic_code=missing_action_context_copy"
+        )
+      ]
+    )
+    XCTAssertEqual(events.count, 1)
+    XCTAssertEqual(events[0].draft.eventType, "command.dispatch.unavailable")
+    XCTAssertEqual(events[0].draft.actionID, "diagnostics.copy_action_context")
+  }
+
   func testDispatchWithTraceMenuSourceCapturesTraceContextOnFailure() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let database = try StorageTestFixture.migratedDatabase()
@@ -147,18 +223,22 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
   private static func commandRoutingWithUnavailableCopyAction() throws -> CommandRoutingRuntime {
     try CommandRoutingLaunchBootstrap.runtime(
       configuration: nil,
-      shellActions: ShellActionHandlers(
-        openCommandPalette: { _ in
-          .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
-        },
-        copyActionContext: { _ in
-          .unavailable(
-            ActionUnavailable(
-              reason: "Action context copying is not available yet.",
-              diagnosticCode: "missing_action_context_copy"
-            ))
-        }
-      )
+      shellActions: unavailableCopyActionShellActions()
+    )
+  }
+
+  private static func unavailableCopyActionShellActions() -> ShellActionHandlers {
+    ShellActionHandlers(
+      openCommandPalette: { _ in
+        .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
+      },
+      copyActionContext: { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      }
     )
   }
 

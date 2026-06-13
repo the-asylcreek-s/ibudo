@@ -313,14 +313,16 @@ enum RuntimeLaunchBootstrap {
           runtimeTraceRecorder: traceDependencies.runtimeTraceRecorder,
           recorder: recorder,
           appendActivity: { result, request, context, traceContext in
-            ActivityLaunchRecorder.record(
+            recordUserDispatchOutcome(
               result,
               request: request,
               context: context,
-              store: traceDependencies.activityEventStore,
               traceContext: traceContext,
-              runtimeTraceRecorder: traceDependencies.runtimeTraceRecorder,
-              recorder: recorder
+              sinks: UserDispatchOutcomeSinks(
+                activityEventStore: traceDependencies.activityEventStore,
+                runtimeTraceRecorder: traceDependencies.runtimeTraceRecorder,
+                lifecycleRecorder: recorder
+              )
             )
           }
         )

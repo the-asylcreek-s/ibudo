@@ -2,6 +2,8 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
+import IbudoStorage
 import SwiftUI
 
 enum IbudoCommandMenu: Equatable {
@@ -13,6 +15,12 @@ enum IbudoCommandMenuDescriptor {
   static let commandPaletteViewPlacement = CommandGroupPlacement.toolbar
 }
 
+struct UserDispatchOutcomeSinks {
+  let activityEventStore: ActivityEventStore
+  let runtimeTraceRecorder: RuntimeTraceRecorder
+  let lifecycleRecorder: AppLifecycleRecording
+}
+
 @MainActor
 func appActionTraceContext(
   runtime: IbudoRuntime,
@@ -22,16 +30,43 @@ func appActionTraceContext(
     runtimeTraceRecorder: runtime.runtimeTraceRecorder,
     recorder: recorder,
     appendActivity: { result, request, context, traceContext in
-      ActivityLaunchRecorder.record(
+      recordUserDispatchOutcome(
         result,
         request: request,
         context: context,
-        store: runtime.activityEventStore,
         traceContext: traceContext,
-        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-        recorder: recorder
+        sinks: UserDispatchOutcomeSinks(
+          activityEventStore: runtime.activityEventStore,
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          lifecycleRecorder: recorder
+        )
       )
     }
+  )
+}
+
+@MainActor
+@discardableResult
+func recordUserDispatchOutcome(
+  _ result: ActionDispatchResult,
+  request: ActionRequest,
+  context: ActionContextSnapshot,
+  traceContext: RuntimeTraceContext?,
+  sinks: UserDispatchOutcomeSinks
+) -> Error? {
+  CommandRoutingLaunchBootstrap.recordDispatchLifecycleWarning(
+    result,
+    request: request,
+    recorder: sinks.lifecycleRecorder
+  )
+  return ActivityLaunchRecorder.record(
+    result,
+    request: request,
+    context: context,
+    store: sinks.activityEventStore,
+    traceContext: traceContext,
+    runtimeTraceRecorder: sinks.runtimeTraceRecorder,
+    recorder: sinks.lifecycleRecorder
   )
 }
 

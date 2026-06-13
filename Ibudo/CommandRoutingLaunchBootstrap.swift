@@ -408,10 +408,7 @@ enum CommandRoutingLaunchBootstrap {
     case .succeeded:
       return
     case .unavailable(let unavailable):
-      let message =
-        "command_routing.dispatch.unavailable " + "action_id=\(request.id.rawValue) "
-        + "diagnostic_code=\(unavailable.diagnosticCode)"
-      recorder.record(.warning(message))
+      recordDispatchLifecycleWarning(result, request: request, recorder: recorder)
       draft = ActivityLaunchRecorder.draft(
         forUnavailableActionID: request.id,
         reason: unavailable.reason,
@@ -420,9 +417,7 @@ enum CommandRoutingLaunchBootstrap {
         traceContext: traceContext
       )
     case .requiresConfirmation(let prompt):
-      let message =
-        "command_routing.dispatch.requires_confirmation " + "action_id=\(request.id.rawValue)"
-      recorder.record(.warning(message))
+      recordDispatchLifecycleWarning(result, request: request, recorder: recorder)
       draft = ActivityLaunchRecorder.draft(
         forConfirmationRequiredActionID: request.id,
         prompt: prompt,
@@ -430,16 +425,38 @@ enum CommandRoutingLaunchBootstrap {
         traceContext: traceContext
       )
     case .failed(let failure):
-      let message =
-        "command_routing.dispatch.failed " + "action_id=\(failure.diagnostic.actionID.rawValue) "
-        + "diagnostic_code=\(failure.diagnostic.diagnosticCode)"
-      recorder.record(.warning(message))
+      recordDispatchLifecycleWarning(result, request: request, recorder: recorder)
       draft = ActivityLaunchRecorder.draft(
         for: failure, context: context, traceContext: traceContext)
     }
 
     if let draft {
       recordActivity(draft)
+    }
+  }
+
+  static func recordDispatchLifecycleWarning(
+    _ result: ActionDispatchResult,
+    request: ActionRequest,
+    recorder: AppLifecycleRecording
+  ) {
+    switch result {
+    case .succeeded:
+      return
+    case .unavailable(let unavailable):
+      let message =
+        "command_routing.dispatch.unavailable " + "action_id=\(request.id.rawValue) "
+        + "diagnostic_code=\(unavailable.diagnosticCode)"
+      recorder.record(.warning(message))
+    case .requiresConfirmation:
+      let message =
+        "command_routing.dispatch.requires_confirmation " + "action_id=\(request.id.rawValue)"
+      recorder.record(.warning(message))
+    case .failed(let failure):
+      let message =
+        "command_routing.dispatch.failed " + "action_id=\(failure.diagnostic.actionID.rawValue) "
+        + "diagnostic_code=\(failure.diagnostic.diagnosticCode)"
+      recorder.record(.warning(message))
     }
   }
 
