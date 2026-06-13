@@ -144,7 +144,6 @@ enum RuntimeLaunchBootstrap {
       }
       let controller = commandPaletteController(
         registry: registry,
-        workspaceTabStore: workspaceTabStore,
         controllerBox: controllerBox,
         usageScoreCache: usageScoreCache,
         recorder: recorder,
@@ -240,7 +239,6 @@ enum RuntimeLaunchBootstrap {
 
   private static func commandPaletteController(
     registry: ActionRegistry,
-    workspaceTabStore: WorkspaceTabStore,
     controllerBox: CommandPaletteControllerBox,
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
@@ -254,9 +252,6 @@ enum RuntimeLaunchBootstrap {
     let source = ActionRootSearchSource(
       registry: registry,
       shortcutLabels: shortcutLabels(from: traceDependencies.commandRoutingRuntime.shortcutMap),
-      availability: availability
-    )
-    let paneSource = PaneRootSearchSource(
       availability: availability
     )
     let engine = RootSearchEngine()
@@ -273,20 +268,11 @@ enum RuntimeLaunchBootstrap {
         let context = RootSearchContext(
           capturedActionContext: capturedContext,
           activeContexts: ActionContextDeriver.activeContexts(for: capturedContext),
-          paletteOpen: controllerBox.controller?.isOpen == true,
-          panes: workspaceTabStore.selectedTab?.paneContents.map { pane in
-            PaneSearchContext(
-              id: pane.id,
-              index: pane.displayIndex,
-              kind: pane.kind,
-              title: pane.effectiveTitle,
-              workspaceTabID: workspaceTabStore.selectedTabID
-            )
-          } ?? []
+          paletteOpen: controllerBox.controller?.isOpen == true
         )
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
-        let rows = source.rows(context: context) + paneSource.rows(context: context)
+        let rows = source.rows(context: context)
         let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
           .sections
         let rowCount = sections.reduce(0) { count, section in

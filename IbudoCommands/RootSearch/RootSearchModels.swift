@@ -5,48 +5,22 @@ public struct RootSearchContext: Equatable, Sendable {
   public let capturedActionContext: ActionContextSnapshot
   public let activeContexts: [ActionContext]
   public let paletteOpen: Bool
-  public let panes: [PaneSearchContext]
 
   public init(
     capturedActionContext: ActionContextSnapshot,
     activeContexts: [ActionContext],
-    paletteOpen: Bool,
-    panes: [PaneSearchContext] = []
+    paletteOpen: Bool
   ) {
     self.capturedActionContext = capturedActionContext
     self.activeContexts = activeContexts
     self.paletteOpen = paletteOpen
-    self.panes = panes
   }
 
   public static let empty = RootSearchContext(
     capturedActionContext: ActionContextSnapshot(),
     activeContexts: [],
-    paletteOpen: false,
-    panes: []
+    paletteOpen: false
   )
-}
-
-public struct PaneSearchContext: Equatable, Sendable {
-  public let id: PaneContentID
-  public let index: Int
-  public let kind: PaneKind
-  public let title: String
-  public let workspaceTabID: WorkspaceTabID
-
-  public init(
-    id: PaneContentID,
-    index: Int,
-    kind: PaneKind,
-    title: String,
-    workspaceTabID: WorkspaceTabID
-  ) {
-    self.id = id
-    self.index = index
-    self.kind = kind
-    self.title = title
-    self.workspaceTabID = workspaceTabID
-  }
 }
 
 public struct RootSearchQuery: Equatable, Sendable, ExpressibleByStringLiteral {

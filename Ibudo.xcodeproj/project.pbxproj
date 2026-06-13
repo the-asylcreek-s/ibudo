@@ -199,7 +199,6 @@
 		0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */; };
 		0000000000000000000001B9 /* RootSearchEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B3 /* RootSearchEngine.swift */; };
 		0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B4 /* ActionRootSearchSource.swift */; };
-		0000000000000000000003E8 /* PaneRootSearchSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000003E7 /* PaneRootSearchSource.swift */; };
 		0000000000000000000001BB /* BuiltInShellActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001B5 /* BuiltInShellActions.swift */; };
 		0000000000000000000001BD /* ActionContextDeriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001BC /* ActionContextDeriver.swift */; };
 		000000000000000000000210 /* RuntimeTraceContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000204 /* RuntimeTraceContracts.swift */; };
@@ -583,7 +582,6 @@
 		0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchFuzzyMatcher.swift; sourceTree = "<group>"; };
 		0000000000000000000001B3 /* RootSearchEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/RootSearchEngine.swift; sourceTree = "<group>"; };
 		0000000000000000000001B4 /* ActionRootSearchSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/ActionRootSearchSource.swift; sourceTree = "<group>"; };
-		0000000000000000000003E7 /* PaneRootSearchSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootSearch/PaneRootSearchSource.swift; sourceTree = "<group>"; };
 		0000000000000000000001B5 /* BuiltInShellActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInShellActions.swift; sourceTree = "<group>"; };
 		0000000000000000000001BC /* ActionContextDeriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionContextDeriver.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -982,7 +980,6 @@
 				0000000000000000000001B2 /* RootSearchFuzzyMatcher.swift */,
 				0000000000000000000001B3 /* RootSearchEngine.swift */,
 				0000000000000000000001B4 /* ActionRootSearchSource.swift */,
-				0000000000000000000003E7 /* PaneRootSearchSource.swift */,
 			);
 			name = IbudoCommands;
 			sourceTree = SOURCE_ROOT;
@@ -1485,7 +1482,6 @@
 				0000000000000000000001B8 /* RootSearchFuzzyMatcher.swift in Sources */,
 				0000000000000000000001B9 /* RootSearchEngine.swift in Sources */,
 				0000000000000000000001BA /* ActionRootSearchSource.swift in Sources */,
-				0000000000000000000003E8 /* PaneRootSearchSource.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
