@@ -107,18 +107,18 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
     Section(
       title: "Focus Pane",
       items: [
-        Item(title: "Focus Left", actionID: "pane.focus_left"),
-        Item(title: "Focus Right", actionID: "pane.focus_right"),
-        Item(title: "Focus Up", actionID: "pane.focus_up"),
-        Item(title: "Focus Down", actionID: "pane.focus_down"),
+        Item(title: "Focus Left Split", actionID: "pane.focus_left"),
+        Item(title: "Focus Right Split", actionID: "pane.focus_right"),
+        Item(title: "Focus Up Split", actionID: "pane.focus_up"),
+        Item(title: "Focus Down Split", actionID: "pane.focus_down"),
       ]),
     Section(
       title: "Move Pane",
       items: [
-        Item(title: "Move Left", actionID: "pane.move_left"),
-        Item(title: "Move Right", actionID: "pane.move_right"),
-        Item(title: "Move Up", actionID: "pane.move_up"),
-        Item(title: "Move Down", actionID: "pane.move_down"),
+        Item(title: "Move to Left Split", actionID: "pane.move_left"),
+        Item(title: "Move to Right Split", actionID: "pane.move_right"),
+        Item(title: "Move to Up Split", actionID: "pane.move_up"),
+        Item(title: "Move to Down Split", actionID: "pane.move_down"),
       ]),
     Section(
       title: "Split Pane",
@@ -145,8 +145,6 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
     Section(
       title: "Workspace Tab",
       items: [
-        Item(title: "Previous Tab", actionID: "workspace_tab.previous"),
-        Item(title: "Next Tab", actionID: "workspace_tab.next"),
         Item(title: "First Tab", actionID: "workspace_tab.first"),
         Item(title: "Last Tab", actionID: "workspace_tab.last"),
       ]),

@@ -28,8 +28,6 @@ extension CommandRoutingLaunchBootstrapTests {
         "pane.rename",
         "pane.clear_title",
         "pane.close",
-        "workspace_tab.previous",
-        "workspace_tab.next",
         "workspace_tab.first",
         "workspace_tab.last",
       ]
