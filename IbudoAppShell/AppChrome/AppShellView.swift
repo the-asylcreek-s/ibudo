@@ -7,7 +7,7 @@ struct AppShellView: View {
   private let composerState = ComposerEmptyState.noTerminalTarget
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
-  @State private var inspectorPresented = true
+  @State private var inspectorPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   private let commandPaletteController: CommandPaletteController?
 
