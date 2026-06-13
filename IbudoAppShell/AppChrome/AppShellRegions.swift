@@ -135,9 +135,14 @@ extension View {
 
 struct PaneCanvasView: View {
   let surface: BonsplitWorkspaceTabSurface?
+  let reservesComposerSpace: Bool
 
-  init(surface: BonsplitWorkspaceTabSurface? = nil) {
+  init(
+    surface: BonsplitWorkspaceTabSurface? = nil,
+    reservesComposerSpace: Bool = true
+  ) {
     self.surface = surface
+    self.reservesComposerSpace = reservesComposerSpace
   }
 
   var body: some View {
@@ -163,7 +168,10 @@ struct PaneCanvasView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(.bottom, AppChromeStyle.composerHeight)
+    .padding(
+      .bottom,
+      reservesComposerSpace ? AppChromeStyle.composerHeight : 0
+    )
     .background(AppChromeStyle.regionSunkenFill)
   }
 }

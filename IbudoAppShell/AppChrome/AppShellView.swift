@@ -8,6 +8,7 @@ struct AppShellView: View {
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   @State private var inspectorPresented = false
+  @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   private let commandPaletteController: CommandPaletteController?
 
@@ -41,6 +42,7 @@ struct AppShellView: View {
     VStack(spacing: 0) {
       CenterShellView(
         composerState: composerState,
+        isComposerPresented: composerPresented,
         currentBonsplitSurface: currentBonsplitSurface
       )
 
@@ -77,15 +79,21 @@ struct AppShellView: View {
 
 struct CenterShellView: View {
   let composerState: ComposerEmptyState
+  let isComposerPresented: Bool
   let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      PaneCanvasView(surface: currentBonsplitSurface())
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      PaneCanvasView(
+        surface: currentBonsplitSurface(),
+        reservesComposerSpace: isComposerPresented
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      ComposerDrawerView(state: composerState)
-        .frame(height: AppChromeStyle.composerHeight)
+      if isComposerPresented {
+        ComposerDrawerView(state: composerState)
+          .frame(height: AppChromeStyle.composerHeight)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
