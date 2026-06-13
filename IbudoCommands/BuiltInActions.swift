@@ -434,7 +434,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_left",
-        title: "Focus Left Pane",
+        title: "Focus Left Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -443,7 +443,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_right",
-        title: "Focus Right Pane",
+        title: "Focus Right Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -452,7 +452,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_up",
-        title: "Focus Up Pane",
+        title: "Focus Up Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -461,7 +461,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.focus_down",
-        title: "Focus Down Pane",
+        title: "Focus Down Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -477,7 +477,7 @@ extension BuiltInActions {
     [
       descriptor(
         id: "pane.move_left",
-        title: "Move Pane Left",
+        title: "Move Pane to Left Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -487,7 +487,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_right",
-        title: "Move Pane Right",
+        title: "Move Pane to Right Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -497,7 +497,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_up",
-        title: "Move Pane Up",
+        title: "Move Pane to Up Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,
@@ -507,7 +507,7 @@ extension BuiltInActions {
       ),
       descriptor(
         id: "pane.move_down",
-        title: "Move Pane Down",
+        title: "Move Pane to Down Split",
         category: .pane,
         context: .terminalPane,
         payloadSchema: optionalPaneTargetPayloadSchema,

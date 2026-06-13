@@ -131,18 +131,23 @@ public struct CommandPaletteOverlay: View {
 
   public var body: some View {
     if controller.isOpen {
-      ZStack(alignment: .top) {
-        Color.clear
-          .ignoresSafeArea()
-          .contentShape(Rectangle())
-          .onTapGesture {
-            controller.close()
-          }
+      GeometryReader { geometry in
+        ZStack {
+          Color.clear
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture {
+              controller.close()
+            }
 
-        GlassEffectContainer {
-          CommandPalettePanel(controller: controller)
-            .frame(width: 650)
-            .padding(.top, 34)
+          GlassEffectContainer {
+            CommandPalettePanel(controller: controller)
+              .frame(width: 650)
+          }
+          .position(
+            x: geometry.size.width / 2,
+            y: geometry.size.height * 0.38
+          )
         }
       }
     }
@@ -177,7 +182,10 @@ private struct CommandPalettePanel: View {
       CommandPaletteBottomBar(model: controller.renderModel)
         .frame(height: 42)
     }
-    .background(AppChromeStyle.chromeFill)
+    .background {
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .fill(AppChromeStyle.chromeFill)
+    }
     .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
   }
 }
