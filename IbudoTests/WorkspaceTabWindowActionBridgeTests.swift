@@ -36,9 +36,9 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_selection_observed"),
-        .warning("native_tab_selection_dispatched"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_selection_observed"),
+        .info("native_tab_selection_dispatched"),
       ])
   }
 
@@ -60,9 +60,9 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_selection_observed"),
-        .warning("native_tab_selection_already_current"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_selection_observed"),
+        .info("native_tab_selection_already_current"),
       ])
   }
 
@@ -115,9 +115,9 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_window_selection_requested"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_selection_requested"),
       ])
   }
 
@@ -140,10 +140,10 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_window_selection_requested"),
-        .warning("native_tab_selection_observed"),
-        .warning("native_tab_selection_programmatic"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_selection_requested"),
+        .info("native_tab_selection_observed"),
+        .info("native_tab_selection_programmatic"),
       ])
   }
 
@@ -170,8 +170,8 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_window_unregistered"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_unregistered"),
         .warning("native_tab_selection_missing_mapping"),
       ])
   }
@@ -189,8 +189,8 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(
       recorder.events,
       [
-        .warning("native_tab_window_registered"),
-        .warning("native_tab_window_unregistered"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_unregistered"),
       ])
   }
 

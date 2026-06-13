@@ -10,6 +10,7 @@ public enum LifecycleEvent: Equatable, Sendable {
   case storageBootstrapOpened(String)
   case storageBootstrapRecovered(String)
   case storageBootstrapFailed(String)
+  case info(String)
   case warning(String)
 
   public var message: String {
@@ -30,6 +31,8 @@ public enum LifecycleEvent: Equatable, Sendable {
       "storage.bootstrap.recovered.\(message)"
     case .storageBootstrapFailed(let message):
       "storage.bootstrap.failed.\(message)"
+    case .info(let message):
+      "info.\(message)"
     case .warning(let message):
       "warning.\(message)"
     }

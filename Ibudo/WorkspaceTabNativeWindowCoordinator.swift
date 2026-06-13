@@ -43,7 +43,7 @@ final class WorkspaceTabNativeWindowCoordinator {
     }
     tabIDsByWindow[windowID] = tabID
     windowsByTabID[tabID] = WeakWindowReference(window)
-    recorder.record(.warning("native_tab_window_registered"))
+    recorder.record(.info("native_tab_window_registered"))
     installSelectionObservers(for: window, windowID: windowID)
   }
 
@@ -60,7 +60,7 @@ final class WorkspaceTabNativeWindowCoordinator {
     }
     programmaticSelectionsByWindow.removeValue(forKey: windowID)
     removeSelectionObservers(for: windowID)
-    recorder.record(.warning("native_tab_window_unregistered"))
+    recorder.record(.info("native_tab_window_unregistered"))
   }
 
   func tabID(for window: NSWindow) -> WorkspaceTabID? {
@@ -77,7 +77,7 @@ final class WorkspaceTabNativeWindowCoordinator {
       return
     }
 
-    recorder.record(.warning("native_tab_window_selection_requested"))
+    recorder.record(.info("native_tab_window_selection_requested"))
     programmaticSelectionsByWindow[ObjectIdentifier(window)] = tabID
     window.makeKeyAndOrderFront(nil)
   }
@@ -106,17 +106,17 @@ final class WorkspaceTabNativeWindowCoordinator {
       return nil
     }
 
-    recorder.record(.warning("native_tab_selection_observed"))
+    recorder.record(.info("native_tab_selection_observed"))
     let windowID = ObjectIdentifier(window)
 
     if programmaticSelectionsByWindow[windowID] == tabID {
       programmaticSelectionsByWindow.removeValue(forKey: windowID)
-      recorder.record(.warning("native_tab_selection_programmatic"))
+      recorder.record(.info("native_tab_selection_programmatic"))
       return nil
     }
 
     guard currentSelectedTabID != tabID else {
-      recorder.record(.warning("native_tab_selection_already_current"))
+      recorder.record(.info("native_tab_selection_already_current"))
       return nil
     }
 
@@ -141,7 +141,7 @@ final class WorkspaceTabNativeWindowCoordinator {
     }
 
     let result = dispatch(request)
-    recorder.record(.warning("native_tab_selection_dispatched"))
+    recorder.record(.info("native_tab_selection_dispatched"))
     return result
   }
 

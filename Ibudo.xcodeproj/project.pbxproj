@@ -1641,10 +1641,8 @@
 				CODE_SIGNING_REQUIRED = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_TESTABILITY = YES;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Ibudo;
-				INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.developer-tools;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Ibudo/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.ibudo.app";
 				PRODUCT_NAME = Ibudo;
@@ -1664,10 +1662,8 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				DEVELOPMENT_TEAM = "";
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Ibudo;
-				INFOPLIST_KEY_LSApplicationCategoryType = public.app-category.developer-tools;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Ibudo/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.ibudo.app";
 				PRODUCT_NAME = Ibudo;

@@ -35,6 +35,8 @@ final class DiagnosticLifecycleRecorder: AppLifecycleRecording, @unchecked Senda
       "lifecycle.window.main.did_close"
     case .appWillTerminate:
       "lifecycle.app.will_terminate"
+    case .info:
+      "lifecycle.info"
     case .warning:
       "lifecycle.warning"
     }

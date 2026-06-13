@@ -324,6 +324,41 @@ final class WindowAppearancePlanTests: XCTestCase {
         .warning("window_appearance_tab_chrome_fallback"),
       ])
   }
+
+  func testWindowResolutionDefersCallbackPastCurrentViewUpdate() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let view = WindowResolvingView(frame: .zero)
+    let resolvedExpectation = expectation(description: "window resolves")
+    var resolvedWindows: [NSWindow] = []
+    view.onResolve = {
+      resolvedWindows.append($0)
+      resolvedExpectation.fulfill()
+    }
+    window.contentView?.addSubview(view)
+
+    view.resolveWindow()
+
+    XCTAssertTrue(resolvedWindows.isEmpty)
+    wait(for: [resolvedExpectation], timeout: 1)
+    let resolvedWindow = try XCTUnwrap(resolvedWindows.first)
+    XCTAssertTrue(resolvedWindow === window)
+  }
+
+  func testAppBundleExportsBonsplitTabDragTypes() throws {
+    let declarations = try XCTUnwrap(
+      Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations")
+        as? [[String: Any]]
+    )
+    let identifiers = Set(declarations.compactMap { $0["UTTypeIdentifier"] as? String })
+
+    XCTAssertTrue(identifiers.contains("com.splittabbar.tabitem"))
+    XCTAssertTrue(identifiers.contains("com.splittabbar.tabtransfer"))
+  }
 }
 
 @MainActor

@@ -18,6 +18,7 @@ struct WindowAccessor: NSViewRepresentable {
 
 final class WindowResolvingView: NSView {
   var onResolve: ((NSWindow) -> Void)?
+  private var pendingWindowIdentifier: ObjectIdentifier?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -26,6 +27,14 @@ final class WindowResolvingView: NSView {
 
   func resolveWindow() {
     guard let window else { return }
-    onResolve?(window)
+    let windowIdentifier = ObjectIdentifier(window)
+    guard pendingWindowIdentifier != windowIdentifier else { return }
+    pendingWindowIdentifier = windowIdentifier
+    DispatchQueue.main.async { [weak self, weak window] in
+      guard let self else { return }
+      self.pendingWindowIdentifier = nil
+      guard let window, self.window === window else { return }
+      self.onResolve?(window)
+    }
   }
 }
