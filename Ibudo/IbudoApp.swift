@@ -88,7 +88,36 @@ struct IbudoApp: App {
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
-        paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(),
+        paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
+          onObservedFocus: { paneContentID in
+            guard
+              let tabID = initializedRuntime.workspaceTabStore.tabs.first(where: { tab in
+                tab.paneContents.contains { $0.id == paneContentID }
+              })?.id
+            else {
+              return
+            }
+            let request = ActionRequest(
+              id: "pane.focus",
+              payload: [
+                "workspace_tab_id": .string(tabID.rawValue),
+                "pane_id": .string(paneContentID.rawValue),
+              ]
+            )
+            let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
+            let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+              request,
+              context: context,
+              runtime: initializedRuntime.commandRoutingRuntime,
+              source: "terminal_focus",
+              confirmation: .none,
+              tracing: appActionTraceContext(
+                runtime: initializedRuntime, recorder: lifecycleRecorder)
+            )
+            observeWorkspaceTabDispatch(request, result)
+            workspaceTabActionContextProjection?.refresh()
+          }
+        ),
         terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
         confirmAction: { prompt, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)

@@ -191,7 +191,7 @@ private final class PaneContentRendererHarness {
           fallbackTitle: fallbackTitle
         )
       ],
-      reservePane: {
+      reservePane: { _ in
         ReservedPanePlaceholder(
           slotID: "slot-2",
           paneContent: PaneContentRecord(

@@ -8,6 +8,8 @@ public final class TerminalRuntimeRegistry {
   private var entries: [PaneContentID: Entry] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
   private var focusedPaneContentID: PaneContentID?
+  private var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
+  private var isApplyingProgrammaticFocus = false
 
   public init(
     adapter: TerminalRuntimeAdapter,
@@ -25,6 +27,7 @@ public final class TerminalRuntimeRegistry {
         failureCode: failureCode
       )
     }
+    bindAdapterObservedFocusHandler()
   }
 
   public func bindProcessExitHandler(
@@ -45,6 +48,12 @@ public final class TerminalRuntimeRegistry {
       return
     }
     lifecycleAdapter.lifecycleHandler = handler
+  }
+
+  public func bindObservedFocusHandler(
+    _ handler: (@MainActor (PaneContentID) -> Void)?
+  ) {
+    observedFocusHandler = handler
   }
 
   public func prepareLocalTerminal(_ request: LocalTerminalLaunchRequest) -> TerminalPrepareResult {
@@ -145,6 +154,8 @@ public final class TerminalRuntimeRegistry {
     }
 
     blurFocusedPaneContent(replacingWith: paneContentID)
+    isApplyingProgrammaticFocus = true
+    defer { isApplyingProgrammaticFocus = false }
     adapter.focus(paneContentID)
     focusedPaneContentID = paneContentID
     record("terminal.lifecycle.focus", paneContentID: paneContentID)
@@ -357,6 +368,40 @@ public final class TerminalRuntimeRegistry {
 
   private func isLive(_ paneContentID: PaneContentID) -> Bool {
     entries[paneContentID]?.isLive == true
+  }
+
+  private func bindAdapterObservedFocusHandler() {
+    guard let adapter = adapter as? TerminalObservedFocusReportingAdapter else {
+      return
+    }
+
+    adapter.observedFocusHandler = { [weak self] paneContentID, focused in
+      self?.adapterObservedFocusChanged(paneContentID, focused: focused)
+    }
+  }
+
+  private func adapterObservedFocusChanged(_ paneContentID: PaneContentID, focused: Bool) {
+    guard !isApplyingProgrammaticFocus else {
+      return
+    }
+
+    guard focused else {
+      if focusedPaneContentID == paneContentID {
+        focusedPaneContentID = nil
+      }
+      return
+    }
+
+    guard isLive(paneContentID) else {
+      return
+    }
+
+    guard focusedPaneContentID != paneContentID else {
+      return
+    }
+
+    focusedPaneContentID = paneContentID
+    observedFocusHandler?(paneContentID)
   }
 
   private func blurFocusedPaneContent(replacingWith paneContentID: PaneContentID) {

@@ -29,7 +29,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   public let controller: BonsplitController
   @ObservationIgnored public var paneContentRenderer: PaneContentRenderer
 
-  let reservePane: () -> ReservedPanePlaceholder
+  let reservePane: (PaneContentID?) -> ReservedPanePlaceholder
   let applySnapshot:
     (WorkspaceTabLayoutState, PaneContentRecord?)
       -> ApplyBonsplitLayoutSnapshotResult
@@ -61,7 +61,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     workspaceTabID: WorkspaceTabID,
     layoutState: WorkspaceTabLayoutState,
     paneContents: [PaneContentRecord],
-    reservePane: @escaping () -> ReservedPanePlaceholder,
+    reservePane: @escaping (PaneContentID?) -> ReservedPanePlaceholder,
     applySnapshot:
       @escaping (
         WorkspaceTabLayoutState,

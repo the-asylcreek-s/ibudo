@@ -123,13 +123,15 @@ enum GhosttyLaunchEnvironment {
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
-  TerminalCloseCancellationAdapter
+  TerminalCloseCancellationAdapter,
+  TerminalObservedFocusReportingAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
     (
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
+  public var observedFocusHandler: TerminalObservedFocusHandler?
   private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
   private let surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy
 
@@ -245,6 +247,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     } else {
       _ = handle.view.resignFirstResponder()
     }
+  }
+
+  func terminalObservedFocusChanged(_ paneContentID: PaneContentID, focused: Bool) {
+    observedFocusHandler?(paneContentID, focused)
   }
 
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
@@ -758,6 +764,22 @@ private final class IbudoGhosttyTerminalView: TerminalView {
     super.viewDidChangeBackingProperties()
     adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let result = super.becomeFirstResponder()
+    if result {
+      adapter?.terminalObservedFocusChanged(paneContentID, focused: true)
+    }
+    return result
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let result = super.resignFirstResponder()
+    if result {
+      adapter?.terminalObservedFocusChanged(paneContentID, focused: false)
+    }
+    return result
   }
 
   private func performSurfaceCreationOperation(_ operation: () -> Void) {

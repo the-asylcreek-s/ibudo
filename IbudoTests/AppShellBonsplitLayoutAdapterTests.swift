@@ -581,7 +581,7 @@ private final class BonsplitSurfaceHarness {
           fallbackTitle: "Terminal 1"
         )
       ],
-      reservePane: reservePane,
+      reservePane: { [self] _ in reservePane() },
       applySnapshot: { [weak self] snapshot, _ in
         self?.appliedSnapshots.append(snapshot)
         return self?.applyResult ?? .applied("tab-1")

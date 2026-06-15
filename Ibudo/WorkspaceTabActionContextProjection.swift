@@ -253,8 +253,11 @@ public final class WorkspaceTabActionContextProjection {
       workspaceTabID: tab.id,
       layoutState: tab.layoutState,
       paneContents: tab.paneContents,
-      reservePane: { [workspaceTabStore] in
-        workspaceTabStore.reservePlaceholderPaneIdentity(for: tab.id)
+      reservePane: { [workspaceTabStore] sourcePaneContentID in
+        workspaceTabStore.reservePlaceholderPaneIdentity(
+          for: tab.id,
+          inheritingFrom: sourcePaneContentID
+        )
       },
       applySnapshot: {
         [workspaceTabStore, terminalRuntimeBootstrap, weak bonsplitSurfaceRegistry]

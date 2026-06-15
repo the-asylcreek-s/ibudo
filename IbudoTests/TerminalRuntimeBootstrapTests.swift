@@ -102,6 +102,28 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1", "pane-2"])
   }
 
+  func testObservedTerminalFocusDispatchesPaneFocusAction() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
+        onObservedFocus: { paneContentID in
+          Self.dispatchPaneFocus(paneContentID, in: runtime)
+        }
+      ),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+
+    adapter.emitFocusChange("pane-1", focused: true)
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+  }
+
   func testTerminalHostContainerRoutesBlurWhenFocusLeavesHost() {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -444,6 +466,28 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
   }
 
+  private static func dispatchPaneFocus(_ paneContentID: PaneContentID, in runtime: IbudoRuntime) {
+    guard
+      let tabID = runtime.workspaceTabStore.tabs.first(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      })?.id
+    else {
+      XCTFail("Expected pane content to belong to a workspace tab.")
+      return
+    }
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(tabID.rawValue),
+          "pane_id": .string(paneContentID.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+  }
+
   private static func temporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-terminal-bootstrap-\(UUID().uuidString)")
@@ -481,13 +525,16 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
 }
 
 @MainActor
-private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalObservedFocusReportingAdapter
+{
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
   private(set) var resizeRequests: [BootstrapResizeRequest] = []
   var prepareResult: TerminalAdapterPrepareResult?
+  var observedFocusHandler: TerminalObservedFocusHandler?
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
@@ -527,6 +574,10 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
 
   func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
     nil
+  }
+
+  func emitFocusChange(_ paneContentID: PaneContentID, focused: Bool) {
+    observedFocusHandler?(paneContentID, focused)
   }
 }
 

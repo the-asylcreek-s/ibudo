@@ -15,14 +15,14 @@ extension BonsplitWorkspaceTabSurface {
     guard let paneID = paneID(for: targetPaneContentID) else {
       return .unavailable("pane_not_found")
     }
-    return split(from: paneID, edge: .right)
+    return split(from: paneID, sourcePaneContentID: targetPaneContentID, edge: .right)
   }
 
   public func performSplitDown(targetPaneContentID: PaneContentID) -> PaneSurfaceOperationResult {
     guard let paneID = paneID(for: targetPaneContentID) else {
       return .unavailable("pane_not_found")
     }
-    return split(from: paneID, edge: .down)
+    return split(from: paneID, sourcePaneContentID: targetPaneContentID, edge: .down)
   }
 
   public func performClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
@@ -278,7 +278,7 @@ extension BonsplitWorkspaceTabSurface {
     }
 
     let acceptedLayoutState = currentLayoutSnapshot()
-    let reservation = reservePane()
+    let reservation = reservePane(nil)
     let newSlotID = reservation.slotID
     let targetOrientation: SplitOrientation = edge.splitEdge == .right ? .horizontal : .vertical
     isApplyingProgrammaticSplit = true

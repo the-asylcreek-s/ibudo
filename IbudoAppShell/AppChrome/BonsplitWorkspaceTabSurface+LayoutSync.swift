@@ -8,8 +8,12 @@ extension BonsplitWorkspaceTabSurface {
     reconcile(appendingPaneContent: nil)
   }
 
-  func split(from paneID: PaneID, edge: PaneSplitEdge) -> PaneSurfaceOperationResult {
-    let reservation = reservePane()
+  func split(
+    from paneID: PaneID,
+    sourcePaneContentID: PaneContentID? = nil,
+    edge: PaneSplitEdge
+  ) -> PaneSurfaceOperationResult {
+    let reservation = reservePane(sourcePaneContentID ?? selectedPaneContentID(for: paneID))
     let tab = Tab(
       title: reservation.paneContent.effectiveTitle,
       icon: "terminal"

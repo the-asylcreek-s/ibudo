@@ -184,6 +184,7 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
 }
 
 public typealias TerminalRuntimeTraceRecorder = @MainActor (TerminalRuntimeTraceEvent) -> Void
+public typealias TerminalObservedFocusHandler = @MainActor (PaneContentID, Bool) -> Void
 
 public protocol TerminalRuntimeAdapter: AnyObject {
   @MainActor func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult
@@ -197,6 +198,11 @@ public protocol TerminalRuntimeAdapter: AnyObject {
   ) -> TerminalClosePolicyResult
   @MainActor func destroy(_ paneContentID: PaneContentID)
   @MainActor func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot?
+}
+
+@MainActor
+public protocol TerminalObservedFocusReportingAdapter: AnyObject {
+  var observedFocusHandler: TerminalObservedFocusHandler? { get set }
 }
 
 @MainActor

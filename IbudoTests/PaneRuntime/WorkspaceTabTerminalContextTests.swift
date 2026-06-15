@@ -29,6 +29,42 @@ final class WorkspaceTabTerminalContextTests: XCTestCase {
     XCTAssertNil(reserved.paneContent.terminalContext?.reportedCWD)
   }
 
+  func testSplitTerminalCanInheritExplicitSourcePaneCWDWhenFocusStateIsStale() {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/Users/example"
+    )
+    let sourcePane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/repo/source"),
+      fallbackTitle: "Terminal 1"
+    )
+    XCTAssertEqual(
+      store.replacePaneContent("pane-1", with: sourcePane, in: "tab-1"),
+      .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-1")
+    )
+    let staleFocusedPane = store.reservePlaceholderPaneIdentity()
+    var staleFocusedPaneContent = staleFocusedPane.paneContent
+    staleFocusedPaneContent.terminalContext = TerminalPaneContext(requestedCWD: "/repo/stale")
+    _ = store.applyBonsplitLayoutSnapshot(
+      Self.twoPaneSnapshot(
+        selectedSlotID: staleFocusedPane.slotID,
+        secondPaneID: staleFocusedPaneContent.id
+      ),
+      appendingPaneContent: staleFocusedPaneContent
+    )
+    _ = store.focusPaneContent(staleFocusedPaneContent.id, in: "tab-1")
+
+    let reserved = store.reservePlaceholderPaneIdentity(
+      for: "tab-1",
+      inheritingFrom: "pane-1"
+    )
+
+    XCTAssertEqual(reserved.paneContent.terminalContext?.requestedCWD, "/repo/source")
+  }
+
   func testNewWorkspaceTabInheritsSelectedTabLastFocusedTerminalEffectiveCWD() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -170,5 +206,39 @@ final class WorkspaceTabTerminalContextTests: XCTestCase {
 
     XCTAssertEqual(result, .duplicatePaneContentID("pane-2"))
     XCTAssertEqual(store.tabs.flatMap { tab in tab.paneContents.map(\.id) }, ["pane-1", "pane-2"])
+  }
+
+  private static func twoPaneSnapshot(
+    selectedSlotID: PaneSlotID,
+    secondPaneID: PaneContentID
+  ) -> WorkspaceTabLayoutState {
+    WorkspaceTabLayoutState(
+      root: .split(
+        SerializedSplitLayoutBranch(
+          id: "split-1",
+          axis: .horizontal,
+          ratio: 0.5,
+          first: .leaf(slotID: "slot-1"),
+          second: .leaf(slotID: "slot-2")
+        )
+      ),
+      selectedSlotID: selectedSlotID,
+      slotRecords: [
+        PaneSlotRecord(
+          id: "slot-1",
+          contentIDs: ["pane-1"],
+          selectedContentID: "pane-1",
+          createdAt: Date(timeIntervalSince1970: 1),
+          updatedAt: Date(timeIntervalSince1970: 1)
+        ),
+        PaneSlotRecord(
+          id: "slot-2",
+          contentIDs: [secondPaneID],
+          selectedContentID: secondPaneID,
+          createdAt: Date(timeIntervalSince1970: 2),
+          updatedAt: Date(timeIntervalSince1970: 2)
+        ),
+      ]
+    )
   }
 }

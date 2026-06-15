@@ -125,8 +125,13 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
-  func paneContentRenderer() -> PaneContentRenderer {
-    PaneContentRenderer(
+  func paneContentRenderer(
+    onObservedFocus: (@MainActor (PaneContentID) -> Void)? = nil
+  ) -> PaneContentRenderer {
+    if let onObservedFocus {
+      registry.bindObservedFocusHandler(onObservedFocus)
+    }
+    return PaneContentRenderer(
       render: { [registry, hostRepairCoordinator] request in
         AnyView(
           TerminalHostView(

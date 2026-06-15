@@ -48,7 +48,7 @@ public final class WorkspaceTabStore {
     let paneSlotIndex = nextPaneSlotIndex
     let paneContentID = nextFreshPaneContentID()
     nextPaneSlotIndex += 1
-    let terminalCWD = selectedTab.map(terminalCWD) ?? defaultTerminalCWD
+    let terminalCWD = selectedTab.map { self.terminalCWD(in: $0) } ?? defaultTerminalCWD
     let tab = Self.makeTab(
       id: idGenerator.nextID(),
       displayIndex: displayIndex,
@@ -202,14 +202,18 @@ public final class WorkspaceTabStore {
   }
 
   public func reservePlaceholderPaneIdentity(
-    for tabID: WorkspaceTabID? = nil
+    for tabID: WorkspaceTabID? = nil,
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil
   ) -> ReservedPanePlaceholder {
     let targetTabID = tabID ?? selectedTabID
     let paneDisplayIndex = nextPaneDisplayIndex(for: targetTabID)
     let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
     let paneContentID = nextFreshPaneContentID()
     nextPaneSlotIndex += 1
-    let inheritedCWD = tabs.first { $0.id == targetTabID }.map(terminalCWD) ?? defaultTerminalCWD
+    let inheritedCWD =
+      tabs.first { $0.id == targetTabID }
+      .map { terminalCWD(in: $0, inheritingFrom: sourcePaneContentID) }
+        ?? defaultTerminalCWD
 
     return ReservedPanePlaceholder(
       slotID: slotID,
@@ -640,7 +644,18 @@ public final class WorkspaceTabStore {
     return (tab.paneContents.map(\.displayIndex).max() ?? 0) + 1
   }
 
-  private func terminalCWD(in tab: WorkspaceTabRecord) -> String {
+  private func terminalCWD(
+    in tab: WorkspaceTabRecord,
+    inheritingFrom sourcePaneContentID: PaneContentID? = nil
+  ) -> String {
+    if let sourcePaneContentID,
+      let context = tab.paneContents.first(where: {
+        $0.id == sourcePaneContentID && $0.kind.isTerminalLike
+      })?.terminalContext
+    {
+      return context.effectiveCWD
+    }
+
     if let paneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
       let context = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .terminal })?
         .terminalContext
