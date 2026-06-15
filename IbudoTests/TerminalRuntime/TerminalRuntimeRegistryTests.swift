@@ -648,6 +648,35 @@ final class TerminalRuntimeRegistryTests: XCTestCase {
     XCTAssertEqual(registry.debugSnapshot(for: request.paneContentID)?.state, .failed)
   }
 
+  func testGhosttyAdapterDoesNotUseProcessGlobalEnvironmentMutation() throws {
+    let root = repositoryRoot()
+    let adapterPath = root.appendingPathComponent(
+      "IbudoTerminalRuntime/Adapters/GhosttyTerminalRuntimeAdapter.swift"
+    )
+    let contents = try String(contentsOf: adapterPath, encoding: .utf8)
+
+    let bannedPatterns = [
+      #"\bTerminalLaunchEnvironmentScope\b"#,
+      #"\bsetenv\s*\("#,
+      #"\bunsetenv\s*\("#,
+      #"\bputenv\s*\("#,
+    ]
+
+    XCTAssertEqual(
+      bannedPatterns.filter { pattern in
+        contents.range(of: pattern, options: .regularExpression) != nil
+      },
+      []
+    )
+  }
+
+  private func repositoryRoot() -> URL {
+    URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+  }
+
   private func launchRequest(
     paneContentID: PaneContentID = PaneContentID("pane-terminal")
   ) -> LocalTerminalLaunchRequest {

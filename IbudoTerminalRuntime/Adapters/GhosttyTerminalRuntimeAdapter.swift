@@ -1,8 +1,48 @@
 import AppKit
 import CoreGraphics
-import Darwin
 import GhosttyTerminal
 import IbudoCore
+
+enum GhosttyLaunchEnvironment {
+  static func sanitized(_ environment: [String: String]) -> [String: String] {
+    environment.reduce(into: [String: String]()) { result, pair in
+      guard canRenderKey(pair.key), canRenderValue(pair.value) else {
+        return
+      }
+      result[pair.key] = pair.value
+    }
+  }
+
+  static func terminalConfiguration(for environment: [String: String]) -> TerminalConfiguration {
+    let pairs = sanitized(environment).sorted { lhs, rhs in
+      lhs.key < rhs.key
+    }
+
+    return TerminalConfiguration { builder in
+      for pair in pairs {
+        builder.withCustom("env", "\(pair.key)=\(pair.value)")
+      }
+    }
+  }
+
+  static func renderedConfiguration(for environment: [String: String]) -> String {
+    terminalConfiguration(for: environment).rendered
+  }
+
+  private static func canRenderKey(_ key: String) -> Bool {
+    !key.isEmpty && !key.contains("=") && !containsConfigTerminator(key)
+  }
+
+  private static func canRenderValue(_ value: String) -> Bool {
+    !containsConfigTerminator(value)
+  }
+
+  private static func containsConfigTerminator(_ value: String) -> Bool {
+    value.unicodeScalars.contains { scalar in
+      scalar.value == 0 || scalar.value == 10 || scalar.value == 13
+    }
+  }
+}
 
 @MainActor
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
@@ -36,21 +76,24 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .prepared(request.paneContentID, state: handle.state)
     }
 
-    let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
-      base: request.environment
+    let launchEnvironment = GhosttyLaunchEnvironment.sanitized(
+      Self.environmentWithGhosttyShellIntegration(base: request.environment)
     )
     let options = TerminalSurfaceOptions(
       backend: .exec,
       workingDirectory: request.requestedCWD,
       context: .split
     )
-    let viewState = TerminalViewState()
+    let viewState = TerminalViewState(
+      terminalConfiguration: GhosttyLaunchEnvironment.terminalConfiguration(
+        for: launchEnvironment
+      )
+    )
     viewState.configuration = options
 
     let terminalView = IbudoGhosttyTerminalView(
       frame: .zero,
       paneContentID: request.paneContentID,
-      launchEnvironment: launchEnvironment,
       adapter: self
     )
     terminalView.setAccessibilityIdentifier(
@@ -429,17 +472,14 @@ private final class GhosttyTerminalHandle {
 @MainActor
 private final class IbudoGhosttyTerminalView: TerminalView {
   private let paneContentID: PaneContentID
-  private let launchEnvironment: [String: String]
   private weak var adapter: GhosttyTerminalRuntimeAdapter?
 
   init(
     frame: NSRect,
     paneContentID: PaneContentID,
-    launchEnvironment: [String: String],
     adapter: GhosttyTerminalRuntimeAdapter
   ) {
     self.paneContentID = paneContentID
-    self.launchEnvironment = launchEnvironment
     self.adapter = adapter
     super.init(frame: frame)
   }
@@ -456,34 +496,22 @@ private final class IbudoGhosttyTerminalView: TerminalView {
   }
 
   override func setFrameSize(_ newSize: NSSize) {
-    performWithLaunchEnvironment {
-      super.setFrameSize(newSize)
-    }
+    super.setFrameSize(newSize)
     retrySurfaceCreationIfReady()
   }
 
   override func layout() {
-    performWithLaunchEnvironment {
-      super.layout()
-    }
+    super.layout()
     retrySurfaceCreationIfReady()
   }
 
   override func viewDidChangeBackingProperties() {
-    performWithLaunchEnvironment {
-      super.viewDidChangeBackingProperties()
-    }
+    super.viewDidChangeBackingProperties()
     retrySurfaceCreationIfReady()
   }
 
-  private func performWithLaunchEnvironment(_ operation: () -> Void) {
-    TerminalLaunchEnvironmentScope.perform(launchEnvironment) {
-      operation()
-    }
-  }
-
   private func performSurfaceCreationOperation(_ operation: () -> Void) {
-    performWithLaunchEnvironment(operation)
+    operation()
     adapter?.surfaceCreationAttemptFinished(for: paneContentID)
   }
 
@@ -494,31 +522,6 @@ private final class IbudoGhosttyTerminalView: TerminalView {
 
     performSurfaceCreationOperation {
       super.viewDidMoveToWindow()
-    }
-  }
-}
-
-private enum TerminalLaunchEnvironmentScope {
-  static func perform(_ environment: [String: String], operation: () -> Void) {
-    let validEnvironment = environment.filter { key, _ in
-      !key.isEmpty && !key.contains("=")
-    }
-    let previousValues = validEnvironment.reduce(into: [String: String?]()) { result, pair in
-      result[pair.key] = getenv(pair.key).map { String(cString: $0) }
-    }
-
-    for pair in validEnvironment {
-      setenv(pair.key, pair.value, 1)
-    }
-
-    operation()
-
-    for pair in previousValues {
-      if let previousValue = pair.value {
-        setenv(pair.key, previousValue, 1)
-      } else {
-        unsetenv(pair.key)
-      }
     }
   }
 }

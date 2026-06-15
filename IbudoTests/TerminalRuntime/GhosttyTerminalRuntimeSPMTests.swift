@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyTerminal
 import IbudoCore
 import XCTest
 
@@ -35,6 +36,115 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
       adapter.debugSnapshot(for: paneID)?.environmentKeys,
       ["CUSTOM_FLAG", "IBUDO_PANE_ID", "SHELL"]
     )
+  }
+
+  func testGhosttyLaunchEnvironmentRendersDeterministicGhosttyEnvConfig() {
+    let rendered = GhosttyLaunchEnvironment.renderedConfiguration(
+      for: [
+        "IBUDO_PANE_ID": "pane-1",
+        "CUSTOM_FLAG": "1",
+      ]
+    )
+
+    XCTAssertEqual(
+      rendered,
+      "env = CUSTOM_FLAG=1\nenv = IBUDO_PANE_ID=pane-1"
+    )
+  }
+
+  func testGhosttyLaunchEnvironmentDropsEntriesThatCannotBeRenderedAsGhosttyEnvConfig() {
+    let nul = String(UnicodeScalar(0)!)
+
+    let environment = [
+      "GOOD": "ok",
+      "EQUALS_IN_VALUE": "a=b",
+      "": "empty-key",
+      "BAD=KEY": "bad-key",
+      "NUL\(nul)KEY": "bad-key",
+      "EMPTY_VALUE": "",
+      "NUL_VALUE": "a\(nul)b",
+      "NEWLINE_VALUE": "a\nb",
+      "RETURN_VALUE": "a\rb",
+    ]
+
+    XCTAssertEqual(
+      GhosttyLaunchEnvironment.sanitized(environment),
+      [
+        "EMPTY_VALUE": "",
+        "GOOD": "ok",
+        "EQUALS_IN_VALUE": "a=b",
+      ]
+    )
+    XCTAssertEqual(
+      GhosttyLaunchEnvironment.renderedConfiguration(for: environment),
+      "env = EMPTY_VALUE=\nenv = EQUALS_IN_VALUE=a=b\nenv = GOOD=ok"
+    )
+  }
+
+  func testGhosttySPMAdapterStoresSanitizedLaunchEnvironmentInSnapshot() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-ghostty")
+    let nul = String(UnicodeScalar(0)!)
+    let environment = [
+      "GOOD": "ok",
+      "EQUALS_IN_VALUE": "a=b",
+      "": "empty-key",
+      "BAD=KEY": "bad-key",
+      "NUL\(nul)KEY": "bad-key",
+      "EMPTY_VALUE": "",
+      "NUL_VALUE": "a\(nul)b",
+      "NEWLINE_VALUE": "a\nb",
+      "RETURN_VALUE": "a\rb",
+      "SHELL": "/bin/bash",
+    ]
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd",
+        environment: environment
+      )
+    )
+
+    XCTAssertEqual(
+      adapter.debugSnapshot(for: paneID)?.environmentKeys,
+      [
+        "EMPTY_VALUE",
+        "EQUALS_IN_VALUE",
+        "GOOD",
+        "SHELL",
+      ]
+    )
+  }
+
+  func testGhosttySPMAdapterStoresLaunchEnvironmentInRenderedGhosttyConfig() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-ghostty")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd",
+        environment: [
+          "CUSTOM_FLAG": "1",
+          "EMPTY_VALUE": "",
+          "SHELL": "/bin/bash",
+        ]
+      )
+    )
+
+    let terminalView = adapter.hostView(for: paneID) as? TerminalView
+    let renderedConfig = terminalView?.controller?.renderedConfig
+
+    XCTAssertNotNil(terminalView)
+    XCTAssertTrue(renderedConfig?.contains("env = CUSTOM_FLAG=1") == true)
+    XCTAssertTrue(renderedConfig?.contains("env = EMPTY_VALUE=") == true)
+    XCTAssertTrue(renderedConfig?.contains("env = SHELL=/bin/bash") == true)
+    XCTAssertFalse(renderedConfig?.contains("TerminalLaunchEnvironmentScope") == true)
   }
 
   func testGhosttyShellIntegrationEnvironmentRedirectsZshStartup() {
