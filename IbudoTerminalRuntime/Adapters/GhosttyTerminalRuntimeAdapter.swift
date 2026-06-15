@@ -1,7 +1,82 @@
 import AppKit
+import Foundation
 import CoreGraphics
 import GhosttyTerminal
 import IbudoCore
+
+internal struct GhosttyPendingSurfaceResize: Equatable {
+  var size: CGSize
+  var scale: CGFloat
+}
+
+internal enum GhosttySurfaceReadiness: Equatable {
+  case waitingForWindow
+  case waitingForSize
+  case ready
+}
+
+internal enum GhosttySurfaceReadinessDecision: Equatable {
+  case waitForWindow
+  case waitForSize
+  case scheduleSurfaceRetry
+  case scheduleDeferredResize
+  case fail(TerminalRuntimeFailureCode)
+}
+
+internal struct GhosttySurfaceReadinessPolicy {
+  var maxSurfaceCreationAttempts: Int
+  var retryDelay: DispatchTimeInterval
+  var deferredResizeDelay: DispatchTimeInterval
+
+  static let production = GhosttySurfaceReadinessPolicy(
+    maxSurfaceCreationAttempts: 3,
+    retryDelay: .milliseconds(50),
+    deferredResizeDelay: .milliseconds(100)
+  )
+}
+
+internal struct GhosttySurfaceReadinessState: Equatable {
+  private let maxSurfaceCreationAttempts: Int
+  private(set) var surfaceCreationAttemptCount = 0
+  private(set) var pendingResize: GhosttyPendingSurfaceResize?
+
+  init(maxSurfaceCreationAttempts: Int) {
+    self.maxSurfaceCreationAttempts = max(1, maxSurfaceCreationAttempts)
+  }
+
+  mutating func recordResize(size: CGSize, scale: CGFloat) -> GhosttySurfaceReadinessDecision {
+    guard size.width > 0, size.height > 0 else { return .waitForSize }
+
+    pendingResize = GhosttyPendingSurfaceResize(size: size, scale: scale)
+    return .scheduleDeferredResize
+  }
+
+  mutating func recordSurfaceCreationAttemptFinished(
+    readiness: GhosttySurfaceReadiness
+  ) -> GhosttySurfaceReadinessDecision {
+    switch readiness {
+    case .waitingForWindow:
+      return .waitForWindow
+    case .waitingForSize:
+      return .waitForSize
+    case .ready:
+      surfaceCreationAttemptCount += 1
+      guard surfaceCreationAttemptCount >= maxSurfaceCreationAttempts else {
+        return .scheduleSurfaceRetry
+      }
+      return .fail(.terminalSurfaceCreationFailed)
+    }
+  }
+
+  mutating func recordSurfaceAttached() {
+    surfaceCreationAttemptCount = 0
+    pendingResize = nil
+  }
+
+  mutating func recordSurfaceDetached() {
+    surfaceCreationAttemptCount = 0
+  }
+}
 
 enum GhosttyLaunchEnvironment {
   static func sanitized(_ environment: [String: String]) -> [String: String] {
@@ -56,18 +131,34 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
   private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
+  private let surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy
 
   private var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   private var retiredHosts: [PaneContentID: NSView] = [:]
   private var failedHosts: [PaneContentID: NSView] = [:]
 
   public init() {
+    surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
   }
 
   init(
     closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool
   ) {
+    surfaceReadinessPolicy = .production
+    self.closeConfirmationPredicate = closeConfirmationPredicate
+  }
+
+  internal init(surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy) {
+    self.surfaceReadinessPolicy = surfaceReadinessPolicy
+    self.closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
+  }
+
+  internal init(
+    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool
+  ) {
+    self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
   }
 
@@ -107,7 +198,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       requestedCWD: request.requestedCWD,
       environment: launchEnvironment,
       view: terminalView,
-      viewState: viewState
+      viewState: viewState,
+      surfaceReadiness: GhosttySurfaceReadinessState(
+        maxSurfaceCreationAttempts: surfaceReadinessPolicy.maxSurfaceCreationAttempts
+      )
     )
     let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
     handle.delegate = delegate
@@ -158,8 +252,11 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return
     }
 
+    _ = handle.surfaceReadiness.recordResize(size: size, scale: scale)
     handle.view.setFrameSize(size)
     handle.view.fitToSize()
+    scheduleDeferredResize(for: paneContentID)
+    scheduleSurfaceCreationRetryIfReady(for: paneContentID)
   }
 
   public func close(
@@ -231,6 +328,20 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     )
   }
 
+  internal func debugRenderedConfiguration(for paneContentID: PaneContentID) -> String? {
+    guard let handle = handles[paneContentID] else {
+      return nil
+    }
+
+    return handle.view.controller?.renderedConfig
+  }
+
+  internal func debugPendingSurfaceResize(
+    for paneContentID: PaneContentID
+  ) -> GhosttyPendingSurfaceResize? {
+    handles[paneContentID]?.surfaceReadiness.pendingResize
+  }
+
   func recordSurfaceCreationFailure(
     for paneContentID: PaneContentID,
     code: TerminalRuntimeFailureCode
@@ -238,6 +349,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     guard let handle = handles[paneContentID], handle.isLive, handle.state != .running else {
       return
     }
+    handle.surfaceCreationRetryWorkItem?.cancel()
+    handle.surfaceCreationRetryWorkItem = nil
+    handle.deferredResizeWorkItem?.cancel()
+    handle.deferredResizeWorkItem = nil
+    handle.immediateDeferredResizeWorkItem?.cancel()
+    handle.immediateDeferredResizeWorkItem = nil
 
     handle.state = .failed
     handle.failureCode = code
@@ -246,27 +363,149 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   fileprivate func surfaceCreationAttemptFinished(for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
+    let decision = handle.surfaceReadiness.recordSurfaceCreationAttemptFinished(
+      readiness: surfaceReadiness(for: handle)
+    )
+
+    switch decision {
+    case .waitForWindow, .waitForSize:
+      return
+    case .scheduleSurfaceRetry:
+      scheduleSurfaceCreationRetryIfReady(for: paneContentID)
+    case .scheduleDeferredResize:
+      scheduleDeferredResize(for: paneContentID)
+    case .fail(let code):
+      recordSurfaceCreationFailure(for: paneContentID, code: code)
+    }
+  }
+
+  fileprivate func scheduleSurfaceCreationRetryIfReady(for paneContentID: PaneContentID) {
     guard let handle = handles[paneContentID],
-      handle.isPendingAttachedAndSized
+      handle.isLive,
+      surfaceReadiness(for: handle) == .ready,
+      handle.surfaceCreationRetryWorkItem == nil
     else {
       return
     }
 
-    recordSurfaceCreationFailure(
-      for: paneContentID,
-      code: .terminalSurfaceCreationFailed
+    let workItem = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        self?.runScheduledSurfaceCreationRetry(for: paneContentID)
+      }
+    }
+    handle.surfaceCreationRetryWorkItem = workItem
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + surfaceReadinessPolicy.retryDelay,
+      execute: workItem
     )
   }
 
+  fileprivate func scheduleDeferredResize(for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+    guard !handle.isApplyingDeferredResize else {
+      return
+    }
+
+    handle.deferredResizeWorkItem?.cancel()
+
+    if handle.immediateDeferredResizeWorkItem == nil {
+      let immediateWorkItem = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let handle = self?.handles[paneContentID], handle.isLive else {
+            self?.handles[paneContentID]?.immediateDeferredResizeWorkItem = nil
+            return
+          }
+          handle.immediateDeferredResizeWorkItem = nil
+          self?.applyDeferredResize(for: paneContentID, clearsScheduledWork: false)
+        }
+      }
+
+      handle.immediateDeferredResizeWorkItem = immediateWorkItem
+      DispatchQueue.main.async(execute: immediateWorkItem)
+    }
+
+    let workItem = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        self?.applyDeferredResize(for: paneContentID, clearsScheduledWork: true)
+      }
+    }
+    handle.deferredResizeWorkItem = workItem
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + surfaceReadinessPolicy.deferredResizeDelay,
+      execute: workItem
+    )
+  }
+
+  private func runScheduledSurfaceCreationRetry(for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
+    handle.surfaceCreationRetryWorkItem = nil
+    guard surfaceReadiness(for: handle) == .ready else {
+      return
+    }
+
+    (handle.view as? IbudoGhosttyTerminalView)?.retrySurfaceCreationFromAdapter()
+  }
+
+  private func applyDeferredResize(
+    for paneContentID: PaneContentID,
+    clearsScheduledWork: Bool
+  ) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+    guard !handle.isApplyingDeferredResize else {
+      return
+    }
+
+    handle.isApplyingDeferredResize = true
+    defer {
+      handle.isApplyingDeferredResize = false
+    }
+
+    if clearsScheduledWork {
+      handle.deferredResizeWorkItem = nil
+    }
+    (handle.view as? IbudoGhosttyTerminalView)?.applyDeferredResizeFromAdapter()
+  }
+
+  private func surfaceReadiness(for handle: GhosttyTerminalHandle) -> GhosttySurfaceReadiness {
+    guard handle.state == .pendingSurface else {
+      return .waitingForWindow
+    }
+    guard handle.view.window != nil else {
+      return .waitingForWindow
+    }
+    guard handle.view.bounds.width > 0, handle.view.bounds.height > 0 else {
+      return .waitingForSize
+    }
+    return .ready
+  }
+
   fileprivate func shouldAttemptSurfaceCreation(for paneContentID: PaneContentID) -> Bool {
-    handles[paneContentID]?.isPendingAttachedAndSized == true
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return false
+    }
+    return surfaceReadiness(for: handle) == .ready
   }
 
   func terminalDidAttachSurface(_ paneContentID: PaneContentID) {
     guard let handle = handles[paneContentID], handle.isLive else {
       return
     }
+    handle.surfaceCreationRetryWorkItem?.cancel()
+    handle.surfaceCreationRetryWorkItem = nil
+    handle.surfaceReadiness.recordSurfaceAttached()
     handle.state = .running
+    scheduleDeferredResize(for: paneContentID)
     lifecycleHandler?(paneContentID, .running, nil)
   }
 
@@ -274,8 +513,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     guard let handle = handles[paneContentID], handle.isLive else {
       return
     }
+    handle.surfaceReadiness.recordSurfaceDetached()
     handle.state = .pendingSurface
     lifecycleHandler?(paneContentID, .pendingSurface, nil)
+    scheduleSurfaceCreationRetryIfReady(for: paneContentID)
   }
 
   func terminalDidClose(_ paneContentID: PaneContentID, processAlive: Bool) {
@@ -416,19 +657,26 @@ private final class GhosttyTerminalHandle {
   var failureCode: TerminalRuntimeFailureCode?
   var childExitReport: TerminalProcessExitReport?
   var didEmitProcessExit = false
+  var surfaceReadiness: GhosttySurfaceReadinessState
+  var surfaceCreationRetryWorkItem: DispatchWorkItem?
+  var deferredResizeWorkItem: DispatchWorkItem?
+  var immediateDeferredResizeWorkItem: DispatchWorkItem?
+  var isApplyingDeferredResize = false
 
   init(
     paneContentID: PaneContentID,
     requestedCWD: String,
     environment: [String: String],
     view: TerminalView,
-    viewState: TerminalViewState
+    viewState: TerminalViewState,
+    surfaceReadiness: GhosttySurfaceReadinessState
   ) {
     self.paneContentID = paneContentID
     self.requestedCWD = requestedCWD
     self.environment = environment
     self.view = view
     self.viewState = viewState
+    self.surfaceReadiness = surfaceReadiness
   }
 
   var isLive: Bool {
@@ -449,14 +697,13 @@ private final class GhosttyTerminalHandle {
     }
   }
 
-  var isPendingAttachedAndSized: Bool {
-    guard state == .pendingSurface, view.window != nil else {
-      return false
-    }
-    return view.bounds.width > 0 && view.bounds.height > 0
-  }
-
   func retire() {
+    surfaceCreationRetryWorkItem?.cancel()
+    surfaceCreationRetryWorkItem = nil
+    deferredResizeWorkItem?.cancel()
+    deferredResizeWorkItem = nil
+    immediateDeferredResizeWorkItem?.cancel()
+    immediateDeferredResizeWorkItem = nil
     childExitReport = nil
     didEmitProcessExit = true
     state = .destroyed
@@ -497,16 +744,19 @@ private final class IbudoGhosttyTerminalView: TerminalView {
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
 
   override func layout() {
     super.layout()
+    adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    adapter?.scheduleDeferredResize(for: paneContentID)
     retrySurfaceCreationIfReady()
   }
 
@@ -520,9 +770,23 @@ private final class IbudoGhosttyTerminalView: TerminalView {
       return
     }
 
+    adapter?.scheduleSurfaceCreationRetryIfReady(for: paneContentID)
+  }
+
+  fileprivate func retrySurfaceCreationFromAdapter() {
+    guard adapter?.shouldAttemptSurfaceCreation(for: paneContentID) == true else {
+      return
+    }
+
     performSurfaceCreationOperation {
       super.viewDidMoveToWindow()
     }
+  }
+
+  fileprivate func applyDeferredResizeFromAdapter() {
+    layoutSubtreeIfNeeded()
+    fitToSize()
+    retrySurfaceCreationIfReady()
   }
 }
 

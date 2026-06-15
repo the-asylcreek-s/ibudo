@@ -1,5 +1,4 @@
 import AppKit
-import GhosttyTerminal
 import IbudoCore
 import XCTest
 
@@ -137,10 +136,9 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
       )
     )
 
-    let terminalView = adapter.hostView(for: paneID) as? TerminalView
-    let renderedConfig = terminalView?.controller?.renderedConfig
+    let renderedConfig = adapter.debugRenderedConfiguration(for: paneID)
 
-    XCTAssertNotNil(terminalView)
+    XCTAssertNotNil(renderedConfig)
     XCTAssertTrue(renderedConfig?.contains("env = CUSTOM_FLAG=1") == true)
     XCTAssertTrue(renderedConfig?.contains("env = EMPTY_VALUE=") == true)
     XCTAssertTrue(renderedConfig?.contains("env = SHELL=/bin/bash") == true)
@@ -213,6 +211,81 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
     )
 
     XCTAssertEqual(environment, base)
+  }
+
+  func testGhosttySurfaceReadinessRetriesBeforeFailing() {
+    var readiness = GhosttySurfaceReadinessState(maxSurfaceCreationAttempts: 3)
+
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .waitingForWindow),
+      .waitForWindow
+    )
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .waitingForSize),
+      .waitForSize
+    )
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 0)
+
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .ready),
+      .scheduleSurfaceRetry
+    )
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 1)
+
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .ready),
+      .scheduleSurfaceRetry
+    )
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 2)
+
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .ready),
+      .fail(.terminalSurfaceCreationFailed)
+    )
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 3)
+  }
+
+  func testGhosttySurfaceReadinessStoresLatestRenderableResize() {
+    var readiness = GhosttySurfaceReadinessState(maxSurfaceCreationAttempts: 3)
+
+    XCTAssertEqual(
+      readiness.recordResize(size: CGSize(width: 0, height: 200), scale: 2),
+      .waitForSize
+    )
+    XCTAssertNil(readiness.pendingResize)
+
+    XCTAssertEqual(
+      readiness.recordResize(size: CGSize(width: 400, height: 300), scale: 2),
+      .scheduleDeferredResize
+    )
+    XCTAssertEqual(
+      readiness.pendingResize,
+      GhosttyPendingSurfaceResize(size: CGSize(width: 400, height: 300), scale: 2)
+    )
+
+    XCTAssertEqual(
+      readiness.recordResize(size: CGSize(width: 640, height: 480), scale: 1),
+      .scheduleDeferredResize
+    )
+    XCTAssertEqual(
+      readiness.pendingResize,
+      GhosttyPendingSurfaceResize(size: CGSize(width: 640, height: 480), scale: 1)
+    )
+  }
+
+  func testGhosttySurfaceReadinessResetsRetryBudgetAfterAttach() {
+    var readiness = GhosttySurfaceReadinessState(maxSurfaceCreationAttempts: 3)
+
+    XCTAssertEqual(
+      readiness.recordSurfaceCreationAttemptFinished(readiness: .ready),
+      .scheduleSurfaceRetry
+    )
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 1)
+
+    readiness.recordSurfaceAttached()
+
+    XCTAssertEqual(readiness.surfaceCreationAttemptCount, 0)
+    XCTAssertNil(readiness.pendingResize)
   }
 
   func testGhosttySPMAdapterRequiresConfirmationWhenGhosttyPredicateRequiresIt() {
@@ -331,6 +404,30 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
       "ibudo-ghostty-terminal-failed-pane-ghostty"
     )
     XCTAssertEqual((failedHost as? NSTextField)?.stringValue, "Terminal failed to start")
+  }
+
+  func testGhosttySPMAdapterStoresLatestPendingResizeWithoutFailingSurface() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-ghostty")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd"
+      )
+    )
+
+    adapter.resize(paneID, to: CGSize(width: 320, height: 200), scale: 2)
+    adapter.resize(paneID, to: CGSize(width: 640, height: 480), scale: 1)
+
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.state, .pendingSurface)
+    XCTAssertNil(adapter.debugSnapshot(for: paneID)?.failureCode)
+    XCTAssertEqual(
+      adapter.debugPendingSurfaceResize(for: paneID),
+      GhosttyPendingSurfaceResize(size: CGSize(width: 640, height: 480), scale: 1)
+    )
   }
 
   func testGhosttySPMAdapterReportsUnknownExitWhenCloseHasNoChildExitMetadata() {
