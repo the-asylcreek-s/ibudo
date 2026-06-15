@@ -226,6 +226,64 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(event.metadata["exit_code"], .number(0))
   }
 
+  func testShellExitWithRealChildExitReportRecordsExitSourceAndRuntime() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+
+    runtime.terminalProcessDidExit(
+      "pane-1",
+      report: TerminalProcessExitReport(
+        status: .exited(code: 42),
+        runtimeDurationNanos: 1_250_000_000,
+        source: .ghosttyChildExited
+      )
+    )
+
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
+
+    let event = try Self.terminalEvent(
+      "terminal.process_exit.closed_pane",
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.metadata["exit_kind"], .string("exited"))
+    XCTAssertEqual(event.metadata["exit_code"], .number(42))
+    XCTAssertEqual(event.metadata["exit_status_source"], .string("ghostty.child_exited"))
+    XCTAssertEqual(event.metadata["exit_runtime_ms"], .number(1250))
+  }
+
+  func testShellExitWithUnknownStatusRecordsDiagnosticMetadata() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+
+    runtime.terminalProcessDidExit(
+      "pane-1",
+      report: .unknown(source: .ghosttyCloseWithoutExitMetadata)
+    )
+
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
+
+    let event = try Self.terminalEvent(
+      "terminal.process_exit.closed_pane",
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.metadata["exit_kind"], .string("unknown"))
+    XCTAssertEqual(
+      event.metadata["exit_status_source"],
+      .string("ghostty.close_without_exit_metadata")
+    )
+    XCTAssertNil(event.metadata["exit_code"])
+    XCTAssertNil(event.metadata["exit_signal"])
+    XCTAssertNil(event.metadata["exit_runtime_ms"])
+  }
+
   func testShellExitClosesNonLastPaneBeforeDestroyingExitedHost() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -678,7 +736,7 @@ private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeA
 {
   private var hosts: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
-  var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)?
+  var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
@@ -687,7 +745,11 @@ private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeA
   var onDestroy: ((PaneContentID) -> Void)?
 
   func emitProcessExit(_ paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
-    processExitHandler?(paneContentID, status)
+    processExitHandler?(paneContentID, .statusOnly(status))
+  }
+
+  func emitProcessExit(_ paneContentID: PaneContentID, report: TerminalProcessExitReport) {
+    processExitHandler?(paneContentID, report)
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {

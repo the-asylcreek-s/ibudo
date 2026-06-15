@@ -100,6 +100,45 @@ public enum TerminalClosePolicyResult: Equatable, Sendable {
 public enum TerminalProcessExitStatus: Equatable, Sendable {
   case exited(code: Int32)
   case signaled(signal: Int32)
+  case unknown
+}
+
+public enum TerminalProcessExitReportSource: String, Equatable, Sendable {
+  case runtimeStatusOnly = "runtime.status_only"
+  case ghosttyChildExited = "ghostty.child_exited"
+  case ghosttyCloseWithoutExitMetadata = "ghostty.close_without_exit_metadata"
+}
+
+public struct TerminalProcessExitReport: Equatable, Sendable {
+  public var status: TerminalProcessExitStatus
+  public var runtimeDurationNanos: UInt64?
+  public var source: TerminalProcessExitReportSource
+
+  public init(
+    status: TerminalProcessExitStatus,
+    runtimeDurationNanos: UInt64? = nil,
+    source: TerminalProcessExitReportSource
+  ) {
+    self.status = status
+    self.runtimeDurationNanos = runtimeDurationNanos
+    self.source = source
+  }
+
+  public static func statusOnly(_ status: TerminalProcessExitStatus) -> Self {
+    Self(status: status, source: .runtimeStatusOnly)
+  }
+
+  public static func ghosttyChildExited(code: Int32, runtimeMilliseconds: UInt64) -> Self {
+    Self(
+      status: .exited(code: code),
+      runtimeDurationNanos: runtimeMilliseconds * 1_000_000,
+      source: .ghosttyChildExited
+    )
+  }
+
+  public static func unknown(source: TerminalProcessExitReportSource) -> Self {
+    Self(status: .unknown, source: source)
+  }
 }
 
 public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
@@ -162,7 +201,7 @@ public protocol TerminalRuntimeAdapter: AnyObject {
 
 @MainActor
 public protocol TerminalProcessExitReportingAdapter: AnyObject {
-  var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)? {
+  var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)? {
     get set
   }
 }

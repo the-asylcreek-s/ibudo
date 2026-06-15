@@ -10,7 +10,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalLifecycleReportingAdapter,
   TerminalCloseCancellationAdapter
 {
-  public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)?
+  public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
     (
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
@@ -221,7 +221,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   func terminalDidClose(_ paneContentID: PaneContentID, processAlive: Bool) {
-    guard let handle = handles[paneContentID], handle.isLive else {
+    guard let handle = handles[paneContentID], handle.acceptsTerminalCloseCallback else {
       return
     }
 
@@ -229,7 +229,32 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     guard !processAlive else {
       return
     }
-    processExitHandler?(paneContentID, .exited(code: 0))
+    emitProcessExitIfNeeded(for: handle)
+  }
+
+  func terminalDidReceiveChildExit(
+    _ paneContentID: PaneContentID,
+    exitCode: Int32,
+    runtimeMilliseconds: UInt64
+  ) {
+    guard let handle = handles[paneContentID], handle.acceptsTerminalCloseCallback else {
+      return
+    }
+
+    handle.childExitReport = .ghosttyChildExited(
+      code: exitCode,
+      runtimeMilliseconds: runtimeMilliseconds
+    )
+  }
+
+  private func emitProcessExitIfNeeded(for handle: GhosttyTerminalHandle) {
+    guard !handle.didEmitProcessExit else {
+      return
+    }
+
+    handle.didEmitProcessExit = true
+    let report = handle.childExitReport ?? .unknown(source: .ghosttyCloseWithoutExitMetadata)
+    processExitHandler?(handle.paneContentID, report)
   }
 
   private func retiredHostView(for paneContentID: PaneContentID) -> NSView {
@@ -291,6 +316,8 @@ private final class GhosttyTerminalHandle {
   var state: TerminalRuntimeState = .pendingSurface
   var stateBeforeClose: TerminalRuntimeState?
   var failureCode: TerminalRuntimeFailureCode?
+  var childExitReport: TerminalProcessExitReport?
+  var didEmitProcessExit = false
 
   init(
     paneContentID: PaneContentID,
@@ -315,6 +342,15 @@ private final class GhosttyTerminalHandle {
     }
   }
 
+  var acceptsTerminalCloseCallback: Bool {
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running, .closing:
+      true
+    case .destroyed, .failed:
+      false
+    }
+  }
+
   var isPendingAttachedAndSized: Bool {
     guard state == .pendingSurface, view.window != nil else {
       return false
@@ -323,6 +359,8 @@ private final class GhosttyTerminalHandle {
   }
 
   func retire() {
+    childExitReport = nil
+    didEmitProcessExit = true
     state = .destroyed
     stateBeforeClose = nil
     viewState.onClose = nil
@@ -471,7 +509,7 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 
   func terminalDidClose(processAlive: Bool) {
-    guard let handle, isCurrent else {
+    guard let handle, acceptsTerminalCloseCallback else {
       return
     }
     viewState?.terminalDidClose(processAlive: processAlive)
@@ -516,5 +554,9 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
 
   private var isCurrent: Bool {
     handle?.isLive == true
+  }
+
+  private var acceptsTerminalCloseCallback: Bool {
+    handle?.acceptsTerminalCloseCallback == true
   }
 }

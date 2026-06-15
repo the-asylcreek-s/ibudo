@@ -77,7 +77,14 @@ final class IbudoRuntime {
     _ paneContentID: PaneContentID,
     status: TerminalProcessExitStatus
   ) {
-    terminalExitRouter.handleExit(paneContentID: paneContentID, status: status)
+    terminalProcessDidExit(paneContentID, report: .statusOnly(status))
+  }
+
+  func terminalProcessDidExit(
+    _ paneContentID: PaneContentID,
+    report: TerminalProcessExitReport
+  ) {
+    terminalExitRouter.handleExit(paneContentID: paneContentID, report: report)
   }
 }
 
@@ -166,8 +173,8 @@ enum RuntimeLaunchBootstrap {
         workspaceTabMutationObserver: workspaceTabMutationObserver
       )
       terminalRuntimeRegistry.bindProcessExitHandler {
-        [weak terminalExitRouter] paneContentID, status in
-        terminalExitRouter?.handleExit(paneContentID: paneContentID, status: status)
+        [weak terminalExitRouter] paneContentID, report in
+        terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
       }
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,

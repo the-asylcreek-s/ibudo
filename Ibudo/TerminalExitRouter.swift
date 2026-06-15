@@ -38,27 +38,31 @@ final class TerminalExitRouter {
   }
 
   func handleExit(paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
+    handleExit(paneContentID: paneContentID, report: .statusOnly(status))
+  }
+
+  func handleExit(paneContentID: PaneContentID, report: TerminalProcessExitReport) {
     guard let exitContext = context(for: paneContentID) else {
-      registry.processExited(paneContentID, status: status)
+      registry.processExited(paneContentID, status: report.status)
       return
     }
 
     if exitContext.paneCount > 1 {
-      closeExitedPane(exitContext, status: status)
+      closeExitedPane(exitContext, report: report)
       return
     }
 
     switch lastPaneExitPolicy {
     case .newTerminal:
-      replaceExitedPane(exitContext, status: status)
+      replaceExitedPane(exitContext, report: report)
     case .closeWorkspaceTab:
-      closeTabOrPreserveWorkspace(exitContext, status: status)
+      closeTabOrPreserveWorkspace(exitContext, report: report)
     }
   }
 
   private func closeTabOrPreserveWorkspace(
     _ exitContext: ExitContext,
-    status: TerminalProcessExitStatus
+    report: TerminalProcessExitReport
   ) {
     guard store.tabs.count > 1 else {
       traceLastWorkspaceTabPreserved(exitContext)
@@ -66,11 +70,11 @@ final class TerminalExitRouter {
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
         requestedCWD: exitContext.requestedCWD,
-        processStatus: status,
+        processReport: report,
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
-      replaceExitedPane(exitContext, status: status)
+      replaceExitedPane(exitContext, report: report)
       return
     }
 
@@ -81,13 +85,13 @@ final class TerminalExitRouter {
       for paneID in terminalPaneIDs where paneID != exitContext.paneContentID {
         registry.destroy(paneID)
       }
-      registry.processExited(exitContext.paneContentID, status: status)
+      registry.processExited(exitContext.paneContentID, status: report.status)
       didProcessExit = true
       TerminalActivityEventRecorder.recordProcessExitClosedWorkspaceTab(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
         requestedCWD: exitContext.requestedCWD,
-        processStatus: status,
+        processReport: report,
         terminalPaneCount: terminalPaneIDs.count,
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
@@ -103,7 +107,7 @@ final class TerminalExitRouter {
     bonsplitSurfaceRegistry.unregisterMissing(activeTabIDs: Set(store.tabs.map(\.id)))
     bonsplitSurfaceRegistry.refreshViewMenuAvailability()
     if !didProcessExit {
-      registry.processExited(exitContext.paneContentID, status: status)
+      registry.processExited(exitContext.paneContentID, status: report.status)
     }
     if let mutationNotification {
       workspaceTabMutationObserver?(mutationNotification)
@@ -112,19 +116,19 @@ final class TerminalExitRouter {
 
   private func closeExitedPane(
     _ exitContext: ExitContext,
-    status: TerminalProcessExitStatus
+    report: TerminalProcessExitReport
   ) {
     if let surface = bonsplitSurfaceRegistry.surface(for: exitContext.tabID) {
       switch surface.performClose(paneContentID: exitContext.paneContentID) {
       case .succeeded:
         focusSelectedTerminal(in: exitContext.tabID)
         focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID)
-        registry.processExited(exitContext.paneContentID, status: status)
+        registry.processExited(exitContext.paneContentID, status: report.status)
         TerminalActivityEventRecorder.recordProcessExitClosedPane(
           workspaceTabID: exitContext.tabID,
           paneContentID: exitContext.paneContentID,
           requestedCWD: exitContext.requestedCWD,
-          processStatus: status,
+          processReport: report,
           activityEventStore: activityEventStore,
           runtimeTraceRecorder: runtimeTraceRecorder
         )
@@ -138,12 +142,12 @@ final class TerminalExitRouter {
     if case .closed = store.closePaneContent(exitContext.paneContentID, in: exitContext.tabID) {
       focusSelectedTerminal(in: exitContext.tabID)
       focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID)
-      registry.processExited(exitContext.paneContentID, status: status)
+      registry.processExited(exitContext.paneContentID, status: report.status)
       TerminalActivityEventRecorder.recordProcessExitClosedPane(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
         requestedCWD: exitContext.requestedCWD,
-        processStatus: status,
+        processReport: report,
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
@@ -151,12 +155,12 @@ final class TerminalExitRouter {
       return
     }
     bonsplitSurfaceRegistry.refreshViewMenuAvailability()
-    registry.processExited(exitContext.paneContentID, status: status)
+    registry.processExited(exitContext.paneContentID, status: report.status)
   }
 
   private func replaceExitedPane(
     _ exitContext: ExitContext,
-    status: TerminalProcessExitStatus
+    report: TerminalProcessExitReport
   ) {
     switch store.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
@@ -168,14 +172,14 @@ final class TerminalExitRouter {
         paneContentID: exitContext.paneContentID,
         requestedCWD: exitContext.requestedCWD,
         replacementPaneContentID: newPaneContentID,
-        processStatus: status,
+        processReport: report,
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       guard let tab = store.tabs.first(where: { $0.id == exitContext.tabID }),
         let pane = tab.paneContents.first(where: { $0.id == newPaneContentID })
       else {
-        registry.processExited(exitContext.paneContentID, status: status)
+        registry.processExited(exitContext.paneContentID, status: report.status)
         return
       }
       bootstrap.prepare(pane, in: tab.id)
@@ -186,9 +190,9 @@ final class TerminalExitRouter {
       }
       registry.focus(newPaneContentID)
       bonsplitSurfaceRegistry.refreshViewMenuAvailability()
-      registry.processExited(exitContext.paneContentID, status: status)
+      registry.processExited(exitContext.paneContentID, status: report.status)
     case .paneNotFound, .notTerminal:
-      registry.processExited(exitContext.paneContentID, status: status)
+      registry.processExited(exitContext.paneContentID, status: report.status)
       return
     }
   }
@@ -312,7 +316,7 @@ enum TerminalActivityEventRecorder {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     requestedCWD: String,
-    processStatus: TerminalProcessExitStatus,
+    processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
@@ -326,7 +330,7 @@ enum TerminalActivityEventRecorder {
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
       requestedCWD: requestedCWD,
-      processStatus: processStatus,
+      processReport: processReport,
       scopeType: .pane,
       scopeID: paneContentID.rawValue,
       metadata: [:],
@@ -340,7 +344,7 @@ enum TerminalActivityEventRecorder {
     paneContentID: PaneContentID,
     requestedCWD: String,
     replacementPaneContentID: PaneContentID,
-    processStatus: TerminalProcessExitStatus,
+    processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
@@ -354,7 +358,7 @@ enum TerminalActivityEventRecorder {
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
       requestedCWD: requestedCWD,
-      processStatus: processStatus,
+      processReport: processReport,
       scopeType: .pane,
       scopeID: paneContentID.rawValue,
       metadata: ["replacement_pane_id": .string(replacementPaneContentID.rawValue)],
@@ -367,7 +371,7 @@ enum TerminalActivityEventRecorder {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     requestedCWD: String,
-    processStatus: TerminalProcessExitStatus,
+    processReport: TerminalProcessExitReport,
     terminalPaneCount: Int,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -382,7 +386,7 @@ enum TerminalActivityEventRecorder {
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
       requestedCWD: requestedCWD,
-      processStatus: processStatus,
+      processReport: processReport,
       scopeType: .tab,
       scopeID: workspaceTabID.rawValue,
       metadata: ["terminal_pane_count": .number(Double(terminalPaneCount))],
@@ -395,14 +399,14 @@ enum TerminalActivityEventRecorder {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     requestedCWD: String,
-    processStatus: TerminalProcessExitStatus,
+    processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
     guard let activityEventStore else {
       return
     }
-    var metadata = processExitMetadata(processStatus)
+    var metadata = processExitMetadata(processReport)
     metadata["preservation_policy"] = .string("replace_last_terminal")
     record(
       eventType: "terminal.process_exit.preserved_last_workspace_tab",
@@ -462,7 +466,7 @@ enum TerminalActivityEventRecorder {
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     requestedCWD: String,
-    processStatus: TerminalProcessExitStatus,
+    processReport: TerminalProcessExitReport,
     scopeType: ActivityEventScopeType,
     scopeID: String,
     metadata: [String: ActivityMetadataValue],
@@ -486,7 +490,7 @@ enum TerminalActivityEventRecorder {
         scopeType: scopeType,
         scopeID: scopeID
       ),
-      metadata: processExitMetadata(processStatus).merging(metadata) { _, new in new },
+      metadata: processExitMetadata(processReport).merging(metadata) { _, new in new },
       activityEventStore: activityEventStore,
       runtimeTraceRecorder: runtimeTraceRecorder
     )
@@ -572,20 +576,31 @@ enum TerminalActivityEventRecorder {
   }
 
   private static func processExitMetadata(
-    _ status: TerminalProcessExitStatus
+    _ report: TerminalProcessExitReport
   ) -> [String: ActivityMetadataValue] {
-    switch status {
+    var metadata: [String: ActivityMetadataValue]
+    switch report.status {
     case .exited(let code):
-      [
+      metadata = [
         "exit_kind": .string("exited"),
         "exit_code": .number(Double(code)),
       ]
     case .signaled(let signal):
-      [
+      metadata = [
         "exit_kind": .string("signaled"),
         "exit_signal": .number(Double(signal)),
       ]
+    case .unknown:
+      metadata = [
+        "exit_kind": .string("unknown")
+      ]
     }
+
+    metadata["exit_status_source"] = .string(report.source.rawValue)
+    if let runtimeDurationNanos = report.runtimeDurationNanos {
+      metadata["exit_runtime_ms"] = .number(Double(runtimeDurationNanos) / 1_000_000)
+    }
+    return metadata
   }
 
   private static func traceAttributes(

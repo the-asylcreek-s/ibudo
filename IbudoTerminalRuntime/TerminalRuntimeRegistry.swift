@@ -15,8 +15,8 @@ public final class TerminalRuntimeRegistry {
   ) {
     self.adapter = adapter
     self.traceRecorder = traceRecorder
-    bindProcessExitHandler { [weak self] paneContentID, status in
-      self?.processExited(paneContentID, status: status)
+    bindProcessExitHandler { [weak self] paneContentID, report in
+      self?.processExited(paneContentID, status: report.status)
     }
     bindLifecycleHandler { [weak self] paneContentID, state, failureCode in
       self?.surfaceLifecycleChanged(
@@ -28,7 +28,7 @@ public final class TerminalRuntimeRegistry {
   }
 
   public func bindProcessExitHandler(
-    _ handler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)?
+    _ handler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   ) {
     guard let processExitAdapter = adapter as? TerminalProcessExitReportingAdapter else {
       return
