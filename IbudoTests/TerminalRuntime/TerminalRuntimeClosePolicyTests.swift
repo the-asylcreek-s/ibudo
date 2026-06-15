@@ -172,6 +172,91 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
   }
 
+  func testActionCloseFocusesHistorySelectedSurvivorRuntime() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+
+    let splitRightResult: PaneSurfaceOperationResult = surface.performSplitRight(
+      targetPaneContentID: "pane-1"
+    )
+    XCTAssertEqual(splitRightResult, .succeeded)
+
+    let splitDownResult: PaneSurfaceOperationResult = surface.performSplitDown(
+      targetPaneContentID: "pane-2"
+    )
+    XCTAssertEqual(splitDownResult, .succeeded)
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-2"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let closeResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.close",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-2"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+
+    await Self.flushMainQueue()
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
+
+    let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
+    let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
+    let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
+    XCTAssertTrue(request.isFocused)
+  }
+
+  func testTabChromeCloseFocusesHistorySelectedSurvivorRuntime() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+
+    let splitRightResult: PaneSurfaceOperationResult = surface.performSplitRight(
+      targetPaneContentID: "pane-1"
+    )
+    XCTAssertEqual(splitRightResult, .succeeded)
+
+    let splitDownResult: PaneSurfaceOperationResult = surface.performSplitDown(
+      targetPaneContentID: "pane-2"
+    )
+    XCTAssertEqual(splitDownResult, .succeeded)
+
+    XCTAssertEqual(
+      surface.requestFocusFromBonsplitTabClick(paneContentID: "pane-2"),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
+
+    let closeResult = surface.requestCloseFromBonsplitTabChrome(paneContentID: "pane-2")
+
+    XCTAssertEqual(closeResult, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+
+    await Self.flushMainQueue()
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
+
+    let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
+    let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
+    let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
+    XCTAssertTrue(request.isFocused)
+  }
+
   func testMismatchedConfirmationIDDoesNotCloseTerminalPane() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-pane-1"))
@@ -383,6 +468,26 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     await Self.flushMainQueue()
 
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1", "pane-1"])
+  }
+
+  func testShellExitFocusesHistorySelectedSurvivorRenderRequest() async throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertEqual(surface.performSplitDown(targetPaneContentID: "pane-2"), .succeeded)
+
+    runtime.terminalProcessDidExit("pane-3", status: .exited(code: 0))
+
+    await Self.flushMainQueue()
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-2")
+
+    let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
+    XCTAssertTrue(request.isFocused)
   }
 
   func testShellExitReplacesLastPaneWithFreshTerminalForNewTerminalPolicy() throws {

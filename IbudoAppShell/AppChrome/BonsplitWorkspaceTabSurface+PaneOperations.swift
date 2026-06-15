@@ -26,7 +26,7 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func performClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
-    guard let tabID = tabID(for: paneContentID) else {
+    guard let closingTabID = tabID(for: paneContentID) else {
       return .unavailable("pane_not_found")
     }
     switch preflightClose(paneContentID: paneContentID) {
@@ -42,14 +42,23 @@ extension BonsplitWorkspaceTabSurface {
     defer {
       isApplyingProgrammaticClose = false
     }
-    if !controller.closeTab(tabID) {
+    if !controller.closeTab(closingTabID) {
       return .rejected("pane_operation_rejected")
     }
 
     switch closePaneContent(paneContentID) {
-    case .closed(let closedPaneContentID, _):
+    case .closed(let closedPaneContentID, let focusedPaneContentID):
       contentByID[closedPaneContentID] = nil
       tabIDMap = tabIDMap.filter { $0.value != closedPaneContentID }
+      if let focusedPaneContentID,
+        let focusedPaneID = paneID(for: focusedPaneContentID),
+        let focusedTabID = tabID(for: focusedPaneContentID)
+      {
+        if controller.selectedTab(inPane: focusedPaneID)?.id != focusedTabID {
+          controller.selectTab(focusedTabID)
+        }
+        controller.focusPane(focusedPaneID)
+      }
       switch reconcile() {
       case .applied:
         return .succeeded

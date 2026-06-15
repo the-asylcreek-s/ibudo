@@ -144,6 +144,16 @@ extension PaneActionHandlers {
       if shouldDestroyTerminalAfterClose {
         terminalRuntimeRegistry?.destroy(paneID)
       }
+      focusCurrentRuntimeTerminalIfNeeded(
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
+      focusCurrentRuntimeTerminalAfterCloseSettles(
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.close")
     case .rejected(let code):
       if shouldDestroyTerminalAfterClose {
@@ -276,6 +286,22 @@ extension PaneActionHandlers {
       store: store,
       terminalRuntimeRegistry: terminalRuntimeRegistry
     )
+  }
+
+  private static func focusCurrentRuntimeTerminalAfterCloseSettles(
+    tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        focusCurrentRuntimeTerminalIfNeeded(
+          tabID: tabID,
+          store: store,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        )
+      }
+    }
   }
 
   static func dispatchFocus(
