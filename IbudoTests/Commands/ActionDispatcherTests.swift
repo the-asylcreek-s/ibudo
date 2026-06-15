@@ -25,7 +25,7 @@ final class ActionDispatcherTests: XCTestCase {
     let descriptor = Self.descriptor(
       id: "git.discard_selected",
       payloadSchema: ActionPayloadSchema(fields: ["target": ActionPayloadField(.string)]),
-      handler: { _, _ in
+      handler: { _, _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "git.discard_selected"))
       }
@@ -192,7 +192,7 @@ final class ActionDispatcherTests: XCTestCase {
     let descriptor = Self.descriptor(
       id: "pane.close",
       availability: { _, _ in .unavailable(unavailable) },
-      handler: { _, _ in
+      handler: { _, _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
       }
@@ -215,7 +215,7 @@ final class ActionDispatcherTests: XCTestCase {
     let descriptor = Self.descriptor(
       id: "pane.reveal",
       availability: { _, _ in .hidden(unavailable) },
-      handler: { _, _ in
+      handler: { _, _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.reveal"))
       }
@@ -240,7 +240,7 @@ final class ActionDispatcherTests: XCTestCase {
       id: "git.discard_selected",
       requiresConfirmation: true,
       confirmationPrompt: prompt,
-      handler: { _, _ in
+      handler: { _, _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: "git.discard_selected"))
       }
@@ -264,7 +264,7 @@ final class ActionDispatcherTests: XCTestCase {
         message: "Discard selected changes?",
         destructive: true
       ),
-      handler: { request, _ in
+      handler: { request, _, _ in
         executed.markExecuted()
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }
@@ -274,7 +274,7 @@ final class ActionDispatcherTests: XCTestCase {
     let result = dispatcher.dispatch(
       ActionRequest(id: "git.discard_selected"),
       context: ActionContextSnapshot(),
-      confirmation: .confirmed
+      confirmation: .confirmed("test-confirmation")
     )
 
     XCTAssertTrue(executed.didExecute)
@@ -292,7 +292,7 @@ final class ActionDispatcherTests: XCTestCase {
     let result = dispatcher.dispatch(
       ActionRequest(id: "pane.split_vertical"),
       context: ActionContextSnapshot(),
-      confirmation: .confirmed
+      confirmation: .confirmed("test-confirmation")
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
@@ -336,7 +336,7 @@ final class ActionDispatcherTests: XCTestCase {
     requiresConfirmation: Bool = false,
     confirmationPrompt: ActionConfirmationPrompt? = nil,
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    handler: @escaping ActionHandler = { request, _ in
+    handler: @escaping ActionHandler = { request, _, _ in
       .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
   ) -> ActionDescriptor {

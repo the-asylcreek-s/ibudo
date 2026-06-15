@@ -33,6 +33,19 @@ func workspaceTabWindowTitleContext(
 }
 
 @MainActor
+func workspaceTabWindowBonsplitSurface(
+  for window: NSWindow?,
+  windowTabID: (NSWindow) -> WorkspaceTabID?,
+  bonsplitSurface: (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?,
+  selectedBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
+) -> BonsplitWorkspaceTabSurface? {
+  if let window, let tabID = windowTabID(window) {
+    return bonsplitSurface(tabID)
+  }
+  return selectedBonsplitSurface()
+}
+
+@MainActor
 func syncNativeWorkspaceTabWindowTitles(
   from model: WorkspaceTabStripModel,
   windowAppearanceController: WindowAppearanceController,
@@ -67,7 +80,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     rootView: MainWindowView(
       commandPaletteController: request.runtime.commandPaletteController,
       currentActionContext: currentActionContext,
-      currentBonsplitSurface: {
+      currentBonsplitSurface: { _ in
         request.workspaceTabActionContextProjection?.bonsplitSurface(for: request.workspaceTabID)
       },
       onWindowResolved: { window in

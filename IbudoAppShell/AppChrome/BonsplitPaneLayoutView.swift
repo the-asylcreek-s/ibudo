@@ -9,16 +9,8 @@ public struct BonsplitPaneLayoutView: View {
   }
 
   public var body: some View {
-    BonsplitView(controller: surface.controller) { tab, _ in
-      if let pane = surface.placeholderItem(for: tab.id) {
-        PanePlaceholderContentView(
-          pane: pane,
-          splitRight: { _ = surface.requestSplitRightFromVisibleControl(paneContentID: $0) },
-          splitDown: { _ = surface.requestSplitDownFromVisibleControl(paneContentID: $0) }
-        )
-      } else {
-        EmptyView()
-      }
+    BonsplitView(controller: surface.controller) { tab, paneID in
+      surface.renderContent(for: tab.id, in: paneID)
     } emptyPane: { _ in
       EmptyView()
     }

@@ -66,13 +66,21 @@ struct IbudoApp: App {
         nativeWindowCoordinator: nativeWindowCoordinator,
         lifecycleRecorder: lifecycleRecorder
       )
+      let observeWorkspaceTabMutation = makeWorkspaceTabStoreMutationObserver(
+        projectionProvider: { workspaceTabActionContextProjection },
+        windowAppearanceController: windowAppearanceController,
+        nativeWindowCoordinator: nativeWindowCoordinator
+      )
+      let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
       let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
         configuration: configuration,
         database: storage.database,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityStore,
         postDispatchObserver: observeWorkspaceTabDispatch,
-        recorder: lifecycleRecorder
+        workspaceTabMutationObserver: observeWorkspaceTabMutation,
+        recorder: lifecycleRecorder,
+        defaultTerminalCWD: terminalDefaultCWDResolver.defaultLocalCWD()
       )
       runtimeForPostDispatchObserver = initializedRuntime
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
@@ -80,13 +88,19 @@ struct IbudoApp: App {
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
-        dispatchAction: { request in
+        paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(),
+        terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
+        confirmAction: { prompt, _ in
+          RuntimeLaunchBootstrap.confirmAction(prompt)
+        },
+        dispatchAction: { request, confirmation in
           let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
           let result = RuntimeLaunchBootstrap.dispatchWithTrace(
             request,
             context: context,
             runtime: initializedRuntime.commandRoutingRuntime,
             source: "pane_surface",
+            confirmation: confirmation,
             tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder)
           )
           observeWorkspaceTabDispatch(request, result)
@@ -220,13 +234,17 @@ struct IbudoApp: App {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
-        currentBonsplitSurface: {
-          if let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow,
-            let tabID = nativeWindowCoordinator.tabID(for: activeWindow)
-          {
-            return workspaceTabActionContextProjection?.bonsplitSurface(for: tabID)
-          }
-          return workspaceTabActionContextProjection?.selectedBonsplitSurface()
+        currentBonsplitSurface: { window in
+          workspaceTabWindowBonsplitSurface(
+            for: window,
+            windowTabID: nativeWindowCoordinator.tabID(for:),
+            bonsplitSurface: { tabID in
+              workspaceTabActionContextProjection?.bonsplitSurface(for: tabID)
+            },
+            selectedBonsplitSurface: {
+              workspaceTabActionContextProjection?.selectedBonsplitSurface()
+            }
+          )
         },
         onWindowResolved: onWindowResolved
       )

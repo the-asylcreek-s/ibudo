@@ -41,6 +41,7 @@
 		000000000000000000000506 /* BonsplitLayoutSnapshotConverter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000050D /* BonsplitLayoutSnapshotConverter.swift */; };
 		00000000000000000000030C /* BonsplitPaneLayoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000030D /* BonsplitPaneLayoutView.swift */; };
 		00000000000000000000030E /* PanePlaceholderContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000030F /* PanePlaceholderContentView.swift */; };
+		000000000000000000000762 /* PaneContentRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000763 /* PaneContentRenderer.swift */; };
 		000000000000000000000030 /* AppLifecycleLoggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011 /* AppLifecycleLoggerTests.swift */; };
 		000000000000000000000031 /* IbudoThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000012 /* IbudoThemeTests.swift */; };
 		000000000000000000000032 /* WindowAppearancePlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000013 /* WindowAppearancePlanTests.swift */; };
@@ -51,8 +52,14 @@
 		000000000000000000000034 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000018 /* XCTest.framework */; };
 		000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084 /* AppChromeDescriptorTests.swift */; };
 		000000000000000000000310 /* AppShellBonsplitLayoutAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */; };
+		000000000000000000000760 /* PaneContentRendererTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000761 /* PaneContentRendererTests.swift */; };
 		000000000000000000000092 /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000090 /* CoreContractTests.swift */; };
+		000000000000000000000700 /* TerminalPaneContractsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000701 /* TerminalPaneContractsTests.swift */; };
+		000000000000000000000730 /* TerminalRuntimeRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000731 /* TerminalRuntimeRegistryTests.swift */; };
+		000000000000000000000790 /* TerminalRuntimeClosePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000791 /* TerminalRuntimeClosePolicyTests.swift */; };
+		0000000000000000000007C0 /* GhosttyTerminalRuntimeSPMTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000007C1 /* GhosttyTerminalRuntimeSPMTests.swift */; };
 		000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */; };
+		000000000000000000000720 /* WorkspaceTabTerminalContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000721 /* WorkspaceTabTerminalContextTests.swift */; };
 		0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */; };
 		000000000000000000000611 /* WorkspaceTabStoreTests+LayoutSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000610 /* WorkspaceTabStoreTests+LayoutSnapshots.swift */; };
 		000000000000000000000613 /* WorkspaceTabStoreTests+PaneContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000612 /* WorkspaceTabStoreTests+PaneContent.swift */; };
@@ -74,6 +81,7 @@
 		0000000000000000000000A6 /* PaneContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A1 /* PaneContracts.swift */; };
 		0000000000000000000000A7 /* ActionContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A2 /* ActionContracts.swift */; };
 		0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A3 /* DiagnosticsContracts.swift */; };
+		000000000000000000000704 /* TerminalPaneContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000705 /* TerminalPaneContracts.swift */; };
 		0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */; };
 		0000000000000000000001C1 /* ActivityEventContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001C0 /* ActivityEventContracts.swift */; };
 		000000000000000000000164 /* KeymapContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000165 /* KeymapContracts.swift */; };
@@ -111,6 +119,7 @@
 		00000000000000000000011E /* ConfigurationPathResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000011C /* ConfigurationPathResolver.swift */; };
 		00000000000000000000011F /* ConfigurationTemplateWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000011D /* ConfigurationTemplateWriter.swift */; };
 		000000000000000000000121 /* IbudoConfigLoaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000120 /* IbudoConfigLoaderTests.swift */; };
+		000000000000000000000702 /* TerminalExitPolicyConfigTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000703 /* TerminalExitPolicyConfigTests.swift */; };
 		000000000000000000000126 /* ConfigurationDiagnostic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000122 /* ConfigurationDiagnostic.swift */; };
 		000000000000000000000127 /* IbudoConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000123 /* IbudoConfig.swift */; };
 		000000000000000000000128 /* SimpleTomlParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* SimpleTomlParser.swift */; };
@@ -174,6 +183,7 @@
 		000000000000000000000649 /* RuntimeLaunchBootstrapTests+RuntimeSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000648 /* RuntimeLaunchBootstrapTests+RuntimeSetup.swift */; };
 		00000000000000000000064B /* RuntimeLaunchBootstrapTests+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000064A /* RuntimeLaunchBootstrapTests+Support.swift */; };
 		00000000000000000000064D /* RuntimeLaunchBootstrapTests+WorkspaceTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000064C /* RuntimeLaunchBootstrapTests+WorkspaceTabs.swift */; };
+		000000000000000000000780 /* TerminalRuntimeBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000781 /* TerminalRuntimeBootstrapTests.swift */; };
 		0000000000000000000002FF /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */; };
 		0000000000000000000002C1 /* RuntimeLaunchBootstrapTraceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */; };
 		000000000000000000000265 /* DiagnosticLifecycleRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000264 /* DiagnosticLifecycleRecorder.swift */; };
@@ -191,6 +201,8 @@
 		000000000000000000000233 /* SensitiveDataRedactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000232 /* SensitiveDataRedactionTests.swift */; };
 		000000000000000000000266 /* DiagnosticLifecycleRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000267 /* DiagnosticLifecycleRecorderTests.swift */; };
 		0000000000000000000001A1 /* RuntimeLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000019E /* RuntimeLaunchBootstrap.swift */; };
+		000000000000000000000782 /* TerminalRuntimeBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000783 /* TerminalRuntimeBootstrap.swift */; };
+		000000000000000000000792 /* TerminalExitRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000793 /* TerminalExitRouter.swift */; };
 		0000000000000000000001A2 /* CommandPaletteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000019F /* CommandPaletteController.swift */; };
 		0000000000000000000001A3 /* CommandPaletteOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001A0 /* CommandPaletteOverlay.swift */; };
 		0000000000000000000001A5 /* CommandPaletteSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001A4 /* CommandPaletteSearchField.swift */; };
@@ -230,6 +242,23 @@
 		000000000000000000000303 /* WorkspaceTabLayoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000305 /* WorkspaceTabLayoutModels.swift */; };
 		0000000000000000000002D7 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
 		0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
+		000000000000000000000740 /* libIbudoTerminalRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000732 /* libIbudoTerminalRuntime.a */; };
+		000000000000000000000741 /* libIbudoTerminalRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000732 /* libIbudoTerminalRuntime.a */; };
+		000000000000000000000742 /* libIbudoCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AA /* libIbudoCore.a */; };
+		000000000000000000000743 /* libIbudoDiagnostics.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000206 /* libIbudoDiagnostics.a */; };
+		000000000000000000000744 /* GhosttyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000753 /* GhosttyKit */; };
+		000000000000000000000745 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000754 /* GhosttyTerminal */; };
+		000000000000000000000796 /* GhosttyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000753 /* GhosttyKit */; settings = {ATTRIBUTES = (Weak, ); }; };
+		000000000000000000000797 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000754 /* GhosttyTerminal */; };
+		000000000000000000000798 /* GhosttyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000753 /* GhosttyKit */; settings = {ATTRIBUTES = (Weak, ); }; };
+		000000000000000000000799 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000754 /* GhosttyTerminal */; };
+		000000000000000000000756 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
+		000000000000000000000746 /* TerminalRuntimeContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000733 /* TerminalRuntimeContracts.swift */; };
+		000000000000000000000747 /* TerminalRuntimeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000734 /* TerminalRuntimeRegistry.swift */; };
+		000000000000000000000748 /* TerminalRuntimeDebugSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000735 /* TerminalRuntimeDebugSnapshot.swift */; };
+		000000000000000000000749 /* UnavailableTerminalRuntimeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000736 /* UnavailableTerminalRuntimeAdapter.swift */; };
+		0000000000000000000007BA /* HeadlessTerminalRuntimeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000007B9 /* HeadlessTerminalRuntimeAdapter.swift */; };
+		00000000000000000000074A /* GhosttyTerminalRuntimeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000737 /* GhosttyTerminalRuntimeAdapter.swift */; };
 		0000000000000000000002F0 /* WorkspaceTabActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F1 /* WorkspaceTabActionTests.swift */; };
 		0000000000000000000002F2 /* WorkspaceTabActionContextProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */; };
 		0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0000000000000000000002D6 /* libIbudoPaneRuntime.a */; };
@@ -371,6 +400,34 @@
 			remoteGlobalIDString = 0000000000000000000002DF;
 			remoteInfo = IbudoPaneRuntime;
 		};
+		00000000000000000000074B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000073B;
+			remoteInfo = IbudoTerminalRuntime;
+		};
+		00000000000000000000074D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 00000000000000000000073B;
+			remoteInfo = IbudoTerminalRuntime;
+		};
+		00000000000000000000074F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000AD;
+			remoteInfo = IbudoCore;
+		};
+		000000000000000000000751 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000226;
+			remoteInfo = IbudoDiagnostics;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -412,7 +469,9 @@
 		00000000000000000000050D /* BonsplitLayoutSnapshotConverter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/BonsplitLayoutSnapshotConverter.swift; sourceTree = "<group>"; };
 		00000000000000000000030D /* BonsplitPaneLayoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/BonsplitPaneLayoutView.swift; sourceTree = "<group>"; };
 		00000000000000000000030F /* PanePlaceholderContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/PanePlaceholderContentView.swift; sourceTree = "<group>"; };
+		000000000000000000000763 /* PaneContentRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChrome/PaneContentRenderer.swift; sourceTree = "<group>"; };
 		000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellBonsplitLayoutAdapterTests.swift; sourceTree = "<group>"; };
+		000000000000000000000761 /* PaneContentRendererTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneContentRendererTests.swift; sourceTree = "<group>"; };
 		000000000000000000000014 /* Ibudo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ibudo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000015 /* IbudoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = IbudoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000016 /* AppKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppKit.framework; path = System/Library/Frameworks/AppKit.framework; sourceTree = SDKROOT; };
@@ -420,7 +479,12 @@
 		000000000000000000000018 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		000000000000000000000084 /* AppChromeDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppChromeDescriptorTests.swift; sourceTree = "<group>"; };
 		000000000000000000000090 /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CoreContractTests.swift; sourceTree = "<group>"; };
+		000000000000000000000701 /* TerminalPaneContractsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/TerminalPaneContractsTests.swift; sourceTree = "<group>"; };
+		000000000000000000000731 /* TerminalRuntimeRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntime/TerminalRuntimeRegistryTests.swift; sourceTree = "<group>"; };
+		000000000000000000000791 /* TerminalRuntimeClosePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntime/TerminalRuntimeClosePolicyTests.swift; sourceTree = "<group>"; };
+		0000000000000000000007C1 /* GhosttyTerminalRuntimeSPMTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntime/GhosttyTerminalRuntimeSPMTests.swift; sourceTree = "<group>"; };
 		000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ModuleBoundaryDescriptorTests.swift; sourceTree = "<group>"; };
+		000000000000000000000721 /* WorkspaceTabTerminalContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabTerminalContextTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntime/WorkspaceTabStoreTests.swift; sourceTree = "<group>"; };
 		000000000000000000000610 /* WorkspaceTabStoreTests+LayoutSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaneRuntime/WorkspaceTabStoreTests+LayoutSnapshots.swift"; sourceTree = "<group>"; };
 		000000000000000000000612 /* WorkspaceTabStoreTests+PaneContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaneRuntime/WorkspaceTabStoreTests+PaneContent.swift"; sourceTree = "<group>"; };
@@ -442,6 +506,7 @@
 		0000000000000000000000A1 /* PaneContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneContext/PaneContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A2 /* ActionContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions/ActionContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A3 /* DiagnosticsContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/DiagnosticsContracts.swift; sourceTree = "<group>"; };
+		000000000000000000000705 /* TerminalPaneContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Terminal/TerminalPaneContracts.swift; sourceTree = "<group>"; };
 		0000000000000000000000A4 /* ModuleBoundaryDescriptors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleBoundaries/ModuleBoundaryDescriptors.swift; sourceTree = "<group>"; };
 		000000000000000000000230 /* SensitiveDataRedaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/SensitiveDataRedaction.swift; sourceTree = "<group>"; };
 		000000000000000000000204 /* RuntimeTraceContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeTraceContracts.swift; sourceTree = "<group>"; };
@@ -472,6 +537,13 @@
 		0000000000000000000002D3 /* WorkspaceTabStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabStore.swift; sourceTree = "<group>"; };
 		0000000000000000000002E9 /* WorkspaceTabTracing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabs/WorkspaceTabTracing.swift; sourceTree = "<group>"; };
 		0000000000000000000002D6 /* libIbudoPaneRuntime.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoPaneRuntime.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000732 /* libIbudoTerminalRuntime.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libIbudoTerminalRuntime.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000733 /* TerminalRuntimeContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntimeContracts.swift; sourceTree = "<group>"; };
+		000000000000000000000734 /* TerminalRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntimeRegistry.swift; sourceTree = "<group>"; };
+		000000000000000000000735 /* TerminalRuntimeDebugSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntimeDebugSnapshot.swift; sourceTree = "<group>"; };
+		000000000000000000000736 /* UnavailableTerminalRuntimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adapters/UnavailableTerminalRuntimeAdapter.swift; sourceTree = "<group>"; };
+		0000000000000000000007B9 /* HeadlessTerminalRuntimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adapters/HeadlessTerminalRuntimeAdapter.swift; sourceTree = "<group>"; };
+		000000000000000000000737 /* GhosttyTerminalRuntimeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adapters/GhosttyTerminalRuntimeAdapter.swift; sourceTree = "<group>"; };
 		0000000000000000000002F3 /* WorkspaceTabActionContextProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabActionContextProjection.swift; sourceTree = "<group>"; };
 		0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellWorkspaceTabIntegrationTests.swift; sourceTree = "<group>"; };
 		0000000000000000000000FA /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
@@ -492,6 +564,7 @@
 		00000000000000000000011C /* ConfigurationPathResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationPathResolver.swift; sourceTree = "<group>"; };
 		00000000000000000000011D /* ConfigurationTemplateWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationTemplateWriter.swift; sourceTree = "<group>"; };
 		000000000000000000000120 /* IbudoConfigLoaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoConfigLoaderTests.swift; sourceTree = "<group>"; };
+		000000000000000000000703 /* TerminalExitPolicyConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/TerminalExitPolicyConfigTests.swift; sourceTree = "<group>"; };
 		000000000000000000000122 /* ConfigurationDiagnostic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/ConfigurationDiagnostic.swift; sourceTree = "<group>"; };
 		000000000000000000000123 /* IbudoConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/IbudoConfig.swift; sourceTree = "<group>"; };
 		000000000000000000000124 /* SimpleTomlParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration/SimpleTomlParser.swift; sourceTree = "<group>"; };
@@ -553,6 +626,7 @@
 		000000000000000000000648 /* RuntimeLaunchBootstrapTests+RuntimeSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RuntimeLaunchBootstrapTests+RuntimeSetup.swift"; sourceTree = "<group>"; };
 		00000000000000000000064A /* RuntimeLaunchBootstrapTests+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RuntimeLaunchBootstrapTests+Support.swift"; sourceTree = "<group>"; };
 		00000000000000000000064C /* RuntimeLaunchBootstrapTests+WorkspaceTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RuntimeLaunchBootstrapTests+WorkspaceTabs.swift"; sourceTree = "<group>"; };
+		000000000000000000000781 /* TerminalRuntimeBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntimeBootstrapTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift; sourceTree = "<group>"; };
 		0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrapTraceTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001FF /* RuntimeTraceContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/RuntimeTraceContractTests.swift; sourceTree = "<group>"; };
@@ -567,6 +641,8 @@
 		000000000000000000000232 /* SensitiveDataRedactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/SensitiveDataRedactionTests.swift; sourceTree = "<group>"; };
 		0000000000000000000001BF /* TestFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport/TestFixtures.swift; sourceTree = "<group>"; };
 		00000000000000000000019E /* RuntimeLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeLaunchBootstrap.swift; sourceTree = "<group>"; };
+		000000000000000000000783 /* TerminalRuntimeBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRuntimeBootstrap.swift; sourceTree = "<group>"; };
+		000000000000000000000793 /* TerminalExitRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalExitRouter.swift; sourceTree = "<group>"; };
 		000000000000000000000400 /* ActionRuntimeTracing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionRuntimeTracing.swift; sourceTree = "<group>"; };
 		000000000000000000000401 /* PaneActionRuntimeAvailability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneActionRuntimeAvailability.swift; sourceTree = "<group>"; };
 		000000000000000000000402 /* PaneActionRuntimeDispatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneActionRuntimeDispatch.swift; sourceTree = "<group>"; };
@@ -600,8 +676,10 @@
 				000000000000000000000184 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000212 /* libIbudoDiagnostics.a in Frameworks */,
 				0000000000000000000002F4 /* libIbudoPaneRuntime.a in Frameworks */,
+				000000000000000000000740 /* libIbudoTerminalRuntime.a in Frameworks */,
 				000000000000000000000104 /* GRDB in Frameworks */,
 				000000000000000000000312 /* Bonsplit in Frameworks */,
+				000000000000000000000797 /* GhosttyTerminal in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -618,8 +696,10 @@
 				000000000000000000000144 /* libIbudoCommands.a in Frameworks */,
 				000000000000000000000213 /* libIbudoDiagnostics.a in Frameworks */,
 				0000000000000000000002D8 /* libIbudoPaneRuntime.a in Frameworks */,
+				000000000000000000000741 /* libIbudoTerminalRuntime.a in Frameworks */,
 				000000000000000000000105 /* GRDB in Frameworks */,
 				000000000000000000000313 /* Bonsplit in Frameworks */,
+				000000000000000000000799 /* GhosttyTerminal in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -680,6 +760,18 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		00000000000000000000073A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			displayName = Frameworks;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000756 /* AppKit.framework in Frameworks */,
+				000000000000000000000742 /* libIbudoCore.a in Frameworks */,
+				000000000000000000000743 /* libIbudoDiagnostics.a in Frameworks */,
+				000000000000000000000745 /* GhosttyTerminal in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -689,6 +781,7 @@
 				000000000000000000000005,
 				0000000000000000000000C0,
 				0000000000000000000002E3,
+				000000000000000000000738,
 				000000000000000000000207,
 				0000000000000000000000E1,
 				0000000000000000000000F0,
@@ -715,6 +808,8 @@
 				000000000000000000000138 /* ConfigurationLaunchBootstrap.swift */,
 				000000000000000000000183 /* CommandRoutingLaunchBootstrap.swift */,
 				00000000000000000000019E /* RuntimeLaunchBootstrap.swift */,
+				000000000000000000000783 /* TerminalRuntimeBootstrap.swift */,
+				000000000000000000000793 /* TerminalExitRouter.swift */,
 				000000000000000000000400 /* ActionRuntimeTracing.swift */,
 				000000000000000000000401 /* PaneActionRuntimeAvailability.swift */,
 				000000000000000000000402 /* PaneActionRuntimeDispatch.swift */,
@@ -739,13 +834,19 @@
 				0000000000000000000003C2 /* WindowGlassBackgroundTests.swift */,
 				000000000000000000000084 /* AppChromeDescriptorTests.swift */,
 				000000000000000000000311 /* AppShellBonsplitLayoutAdapterTests.swift */,
+				000000000000000000000761 /* PaneContentRendererTests.swift */,
 				0000000000000000000002FB /* AppShellWorkspaceTabIntegrationTests.swift */,
 				000000000000000000000090 /* CoreContractTests.swift */,
+				000000000000000000000701 /* TerminalPaneContractsTests.swift */,
+				000000000000000000000731 /* TerminalRuntimeRegistryTests.swift */,
+				000000000000000000000791 /* TerminalRuntimeClosePolicyTests.swift */,
+				0000000000000000000007C1 /* GhosttyTerminalRuntimeSPMTests.swift */,
 				0000000000000000000001C2 /* ActivityEventContractTests.swift */,
 				000000000000000000000091 /* ModuleBoundaryDescriptorTests.swift */,
 				000000000000000000000306 /* WorkspaceTabLayoutSnapshotTests.swift */,
 				0000000000000000000003D0 /* PaneFocusReducerTests.swift */,
 				0000000000000000000003D9 /* PaneOperationTests.swift */,
+				000000000000000000000721 /* WorkspaceTabTerminalContextTests.swift */,
 				0000000000000000000002D0 /* WorkspaceTabStoreTests.swift */,
 				000000000000000000000610 /* WorkspaceTabStoreTests+LayoutSnapshots.swift */,
 				000000000000000000000612 /* WorkspaceTabStoreTests+PaneContent.swift */,
@@ -767,6 +868,7 @@
 				000000000000000000000118 /* ConfigurationPathResolverTests.swift */,
 				000000000000000000000119 /* ConfigurationTemplateWriterTests.swift */,
 				000000000000000000000120 /* IbudoConfigLoaderTests.swift */,
+				000000000000000000000703 /* TerminalExitPolicyConfigTests.swift */,
 				00000000000000000000012A /* IbudoKeymapLoaderTests.swift */,
 				000000000000000000000132 /* ConfigurationBootstrapperTests.swift */,
 				000000000000000000000136 /* ConfigurationLaunchBootstrapTests.swift */,
@@ -804,6 +906,7 @@
 					000000000000000000000648 /* RuntimeLaunchBootstrapTests+RuntimeSetup.swift */,
 					00000000000000000000064A /* RuntimeLaunchBootstrapTests+Support.swift */,
 					00000000000000000000064C /* RuntimeLaunchBootstrapTests+WorkspaceTabs.swift */,
+					000000000000000000000781 /* TerminalRuntimeBootstrapTests.swift */,
 					0000000000000000000002FE /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift */,
 					0000000000000000000002C0 /* RuntimeLaunchBootstrapTraceTests.swift */,
 					000000000000000000000267 /* DiagnosticLifecycleRecorderTests.swift */,
@@ -838,9 +941,10 @@
 				000000000000000000000015,
 				0000000000000000000000AA /* libIbudoCore.a */,
 				0000000000000000000000D0 /* libIbudoAppShell.a */,
-				000000000000000000000206 /* libIbudoDiagnostics.a */,
-				0000000000000000000002D6 /* libIbudoPaneRuntime.a */,
-				0000000000000000000000ED /* libIbudoStorage.a */,
+					000000000000000000000206 /* libIbudoDiagnostics.a */,
+					0000000000000000000002D6 /* libIbudoPaneRuntime.a */,
+					000000000000000000000732 /* libIbudoTerminalRuntime.a */,
+					0000000000000000000000ED /* libIbudoStorage.a */,
 				000000000000000000000148 /* libIbudoCommands.a */,
 			);
 			name = Products;
@@ -851,6 +955,7 @@
 			children = (
 				0000000000000000000000A0 /* IdentityTypes.swift */,
 				0000000000000000000000A1 /* PaneContracts.swift */,
+				000000000000000000000705 /* TerminalPaneContracts.swift */,
 				0000000000000000000000A2 /* ActionContracts.swift */,
 				0000000000000000000000A3 /* DiagnosticsContracts.swift */,
 				0000000000000000000001C0 /* ActivityEventContracts.swift */,
@@ -895,6 +1000,20 @@
 			sourceTree = SOURCE_ROOT;
 			path = IbudoPaneRuntime;
 		};
+		000000000000000000000738 = {
+			isa = PBXGroup;
+			children = (
+					000000000000000000000733 /* TerminalRuntimeContracts.swift */,
+					000000000000000000000734 /* TerminalRuntimeRegistry.swift */,
+					000000000000000000000735 /* TerminalRuntimeDebugSnapshot.swift */,
+					000000000000000000000736 /* UnavailableTerminalRuntimeAdapter.swift */,
+					0000000000000000000007B9 /* HeadlessTerminalRuntimeAdapter.swift */,
+					000000000000000000000737 /* GhosttyTerminalRuntimeAdapter.swift */,
+				);
+				name = IbudoTerminalRuntime;
+				sourceTree = SOURCE_ROOT;
+				path = IbudoTerminalRuntime;
+			};
 		0000000000000000000000E1 = {
 			isa = PBXGroup;
 			children = (
@@ -909,6 +1028,7 @@
 				00000000000000000000050B /* BonsplitWorkspaceTabSurface+PaneOperations.swift */,
 				00000000000000000000050C /* BonsplitWorkspaceTabSurface+Restoration.swift */,
 				00000000000000000000030D /* BonsplitPaneLayoutView.swift */,
+				000000000000000000000763 /* PaneContentRenderer.swift */,
 				00000000000000000000030F /* PanePlaceholderContentView.swift */,
 				000000000000000000000083 /* AppShellRegions.swift */,
 				000000000000000000000082 /* AppShellView.swift */,
@@ -991,24 +1111,26 @@
 		000000000000000000000002 = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 000000000000000000000062;
-			buildPhases = (
-				000000000000000000000040,
-				000000000000000000000041,
-				000000000000000000000042,
-			);
+				buildPhases = (
+					000000000000000000000040,
+					000000000000000000000041,
+					000000000000000000000042,
+				);
 			buildRules = (
 			);
 			dependencies = (
 				0000000000000000000000DB,
 				0000000000000000000000F2,
 				000000000000000000000186,
-				000000000000000000000223,
-				0000000000000000000002F6,
-			);
+					000000000000000000000223,
+					0000000000000000000002F6,
+					00000000000000000000074C,
+				);
 			name = Ibudo;
 			packageProductDependencies = (
 				0000000000000000000000F8 /* GRDB */,
 				000000000000000000000300 /* Bonsplit */,
+				000000000000000000000754 /* GhosttyTerminal */,
 			);
 			productName = Ibudo;
 			productReference = 000000000000000000000014;
@@ -1032,11 +1154,13 @@
 				000000000000000000000152,
 				000000000000000000000224,
 				0000000000000000000002DC,
+				00000000000000000000074E,
 			);
 			name = IbudoTests;
 			packageProductDependencies = (
 				0000000000000000000000F8 /* GRDB */,
 				000000000000000000000300 /* Bonsplit */,
+				000000000000000000000754 /* GhosttyTerminal */,
 			);
 			productName = IbudoTests;
 			productReference = 000000000000000000000015;
@@ -1151,6 +1275,27 @@
 			productReference = 0000000000000000000002D6;
 			productType = "com.apple.product-type.library.static";
 		};
+			00000000000000000000073B = {
+				isa = PBXNativeTarget;
+				buildConfigurationList = 00000000000000000000073E;
+			buildPhases = (
+				000000000000000000000739,
+				00000000000000000000073A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000750,
+				000000000000000000000752,
+				);
+				name = IbudoTerminalRuntime;
+				packageProductDependencies = (
+					000000000000000000000754 /* GhosttyTerminal */,
+				);
+				productName = IbudoTerminalRuntime;
+				productReference = 000000000000000000000732;
+				productType = "com.apple.product-type.library.static";
+			};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1184,7 +1329,10 @@
 					0000000000000000000002DF = {
 						CreatedOnToolsVersion = 16.0;
 					};
-				};
+						00000000000000000000073B = {
+							CreatedOnToolsVersion = 16.0;
+						};
+					};
 			};
 			buildConfigurationList = 000000000000000000000052;
 			compatibilityVersion = "Xcode 16.0";
@@ -1196,6 +1344,7 @@
 			mainGroup = 000000000000000000000004;
 			packageReferences = (
 				0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+				000000000000000000000755 /* XCRemoteSwiftPackageReference "libghostty-spm" */,
 				000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */,
 			);
 			productRefGroup = 000000000000000000000008;
@@ -1208,9 +1357,10 @@
 				0000000000000000000000F1,
 				00000000000000000000014C,
 				000000000000000000000226,
-				0000000000000000000002DF,
-				000000000000000000000003,
-			);
+					0000000000000000000002DF,
+					00000000000000000000073B,
+					000000000000000000000003,
+				);
 		};
 /* End PBXProject section */
 
@@ -1256,6 +1406,8 @@
 				000000000000000000000182 /* CommandRoutingLaunchBootstrap.swift in Sources */,
 				000000000000000000000265 /* DiagnosticLifecycleRecorder.swift in Sources */,
 				0000000000000000000001A1 /* RuntimeLaunchBootstrap.swift in Sources */,
+				000000000000000000000782 /* TerminalRuntimeBootstrap.swift in Sources */,
+				000000000000000000000792 /* TerminalExitRouter.swift in Sources */,
 				000000000000000000000406 /* ActionRuntimeTracing.swift in Sources */,
 				000000000000000000000407 /* PaneActionRuntimeAvailability.swift in Sources */,
 				000000000000000000000408 /* PaneActionRuntimeDispatch.swift in Sources */,
@@ -1280,13 +1432,19 @@
 				0000000000000000000003C3 /* WindowGlassBackgroundTests.swift in Sources */,
 				000000000000000000000089 /* AppChromeDescriptorTests.swift in Sources */,
 				000000000000000000000310 /* AppShellBonsplitLayoutAdapterTests.swift in Sources */,
+				000000000000000000000760 /* PaneContentRendererTests.swift in Sources */,
 				0000000000000000000002FA /* AppShellWorkspaceTabIntegrationTests.swift in Sources */,
 				000000000000000000000092 /* CoreContractTests.swift in Sources */,
+				000000000000000000000700 /* TerminalPaneContractsTests.swift in Sources */,
+				000000000000000000000730 /* TerminalRuntimeRegistryTests.swift in Sources */,
+				000000000000000000000790 /* TerminalRuntimeClosePolicyTests.swift in Sources */,
+				0000000000000000000007C0 /* GhosttyTerminalRuntimeSPMTests.swift in Sources */,
 				0000000000000000000001C4 /* ActivityEventContractTests.swift in Sources */,
 				000000000000000000000093 /* ModuleBoundaryDescriptorTests.swift in Sources */,
 				000000000000000000000304 /* WorkspaceTabLayoutSnapshotTests.swift in Sources */,
 				0000000000000000000003D1 /* PaneFocusReducerTests.swift in Sources */,
 				0000000000000000000003DA /* PaneOperationTests.swift in Sources */,
+				000000000000000000000720 /* WorkspaceTabTerminalContextTests.swift in Sources */,
 				0000000000000000000002D1 /* WorkspaceTabStoreTests.swift in Sources */,
 				000000000000000000000611 /* WorkspaceTabStoreTests+LayoutSnapshots.swift in Sources */,
 				000000000000000000000613 /* WorkspaceTabStoreTests+PaneContent.swift in Sources */,
@@ -1303,6 +1461,7 @@
 				00000000000000000000011A /* ConfigurationPathResolverTests.swift in Sources */,
 				00000000000000000000011B /* ConfigurationTemplateWriterTests.swift in Sources */,
 				000000000000000000000121 /* IbudoConfigLoaderTests.swift in Sources */,
+				000000000000000000000702 /* TerminalExitPolicyConfigTests.swift in Sources */,
 				00000000000000000000012B /* IbudoKeymapLoaderTests.swift in Sources */,
 				000000000000000000000133 /* ConfigurationBootstrapperTests.swift in Sources */,
 				000000000000000000000137 /* ConfigurationLaunchBootstrapTests.swift in Sources */,
@@ -1341,6 +1500,7 @@
 					000000000000000000000649 /* RuntimeLaunchBootstrapTests+RuntimeSetup.swift in Sources */,
 					00000000000000000000064B /* RuntimeLaunchBootstrapTests+Support.swift in Sources */,
 					00000000000000000000064D /* RuntimeLaunchBootstrapTests+WorkspaceTabs.swift in Sources */,
+					000000000000000000000780 /* TerminalRuntimeBootstrapTests.swift in Sources */,
 					0000000000000000000002FF /* RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift in Sources */,
 					0000000000000000000002C1 /* RuntimeLaunchBootstrapTraceTests.swift in Sources */,
 				000000000000000000000266 /* DiagnosticLifecycleRecorderTests.swift in Sources */,
@@ -1370,6 +1530,7 @@
 				0000000000000000000000A6 /* PaneContracts.swift in Sources */,
 				0000000000000000000000A7 /* ActionContracts.swift in Sources */,
 				0000000000000000000000A8 /* DiagnosticsContracts.swift in Sources */,
+				000000000000000000000704 /* TerminalPaneContracts.swift in Sources */,
 				0000000000000000000001C1 /* ActivityEventContracts.swift in Sources */,
 				0000000000000000000000A9 /* ModuleBoundaryDescriptors.swift in Sources */,
 				000000000000000000000231 /* SensitiveDataRedaction.swift in Sources */,
@@ -1419,6 +1580,7 @@
 				000000000000000000000504 /* BonsplitWorkspaceTabSurface+PaneOperations.swift in Sources */,
 				000000000000000000000505 /* BonsplitWorkspaceTabSurface+Restoration.swift in Sources */,
 				00000000000000000000030C /* BonsplitPaneLayoutView.swift in Sources */,
+				000000000000000000000762 /* PaneContentRenderer.swift in Sources */,
 				00000000000000000000030E /* PanePlaceholderContentView.swift in Sources */,
 				000000000000000000000087 /* AppShellView.swift in Sources */,
 				000000000000000000000088 /* AppShellRegions.swift in Sources */,
@@ -1500,6 +1662,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		000000000000000000000739 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			displayName = Sources;
+			buildActionMask = 2147483647;
+				files = (
+					000000000000000000000746 /* TerminalRuntimeContracts.swift in Sources */,
+					000000000000000000000747 /* TerminalRuntimeRegistry.swift in Sources */,
+					000000000000000000000748 /* TerminalRuntimeDebugSnapshot.swift in Sources */,
+					000000000000000000000749 /* UnavailableTerminalRuntimeAdapter.swift in Sources */,
+					0000000000000000000007BA /* HeadlessTerminalRuntimeAdapter.swift in Sources */,
+					00000000000000000000074A /* GhosttyTerminalRuntimeAdapter.swift in Sources */,
+				);
+				runOnlyForDeploymentPostprocessing = 0;
+			};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1598,6 +1774,26 @@
 			target = 0000000000000000000002DF;
 			targetProxy = 000000000000000000000309;
 		};
+		00000000000000000000074C = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000073B;
+			targetProxy = 00000000000000000000074B;
+		};
+		00000000000000000000074E = {
+			isa = PBXTargetDependency;
+			target = 00000000000000000000073B;
+			targetProxy = 00000000000000000000074D;
+		};
+		000000000000000000000750 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000AD;
+			targetProxy = 00000000000000000000074F;
+		};
+			000000000000000000000752 = {
+				isa = PBXTargetDependency;
+				target = 000000000000000000000226;
+				targetProxy = 000000000000000000000751;
+			};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1987,6 +2183,49 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		00000000000000000000073C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				ENABLE_TESTABILITY = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoTerminalRuntime;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		00000000000000000000073D = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGNING_ALLOWED = NO;
+				DEFINES_MODULE = YES;
+				EXECUTABLE_PREFIX = lib;
+				MACH_O_TYPE = staticlib;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_NAME = IbudoTerminalRuntime;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+			00000000000000000000073E = {
+				isa = XCConfigurationList;
+				buildConfigurations = (
+					00000000000000000000073C,
+					00000000000000000000073D,
+				);
+				defaultConfigurationIsVisible = 0;
+				defaultConfigurationName = Debug;
+			};
 /* End XCBuildConfiguration section */
 /* Begin XCLocalSwiftPackageReference section */
 		000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */ = {
@@ -2003,6 +2242,14 @@
 				minimumVersion = 7.10.0;
 			};
 		};
+		000000000000000000000755 /* XCRemoteSwiftPackageReference "libghostty-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Lakr233/libghostty-spm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.2.3;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 /* Begin XCSwiftPackageProductDependency section */
 		0000000000000000000000F8 /* GRDB */ = {
@@ -2014,6 +2261,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 000000000000000000000302 /* XCLocalSwiftPackageReference "bonsplit" */;
 			productName = Bonsplit;
+		};
+		000000000000000000000753 /* GhosttyKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000755 /* XCRemoteSwiftPackageReference "libghostty-spm" */;
+			productName = GhosttyKit;
+		};
+		000000000000000000000754 /* GhosttyTerminal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000755 /* XCRemoteSwiftPackageReference "libghostty-spm" */;
+			productName = GhosttyTerminal;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

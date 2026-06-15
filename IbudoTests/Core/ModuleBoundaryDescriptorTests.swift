@@ -43,6 +43,7 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
         "IbudoStorage",
         "IbudoDiagnostics",
         "IbudoPaneRuntime",
+        "IbudoTerminalRuntime",
         "SwiftUI",
         "AppKit",
       ]
@@ -94,5 +95,23 @@ final class ModuleBoundaryDescriptorTests: XCTestCase {
     XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.sqlite) == true)
     XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.webKit) == true)
     XCTAssertTrue(paneRuntime?.forbiddenDependencies.contains(.externalProcess) == true)
+  }
+
+  func testStorageBoundaryOwnsParsingOnly() {
+    let storage = ModuleBoundaryDescriptor.futureModules.first { $0.id == .storage }
+
+    XCTAssertEqual(storage?.allowedDependencies, [.core])
+    XCTAssertTrue(storage?.forbiddenDependencies.contains(.paneRuntime) == true)
+    XCTAssertTrue(storage?.forbiddenDependencies.contains(.terminalRuntime) == true)
+  }
+
+  func testTerminalRuntimeBoundaryOwnsGhosttySymbols() {
+    let terminalRuntime = ModuleBoundaryDescriptor.futureModules.first { $0.id == .terminalRuntime }
+
+    XCTAssertEqual(
+      terminalRuntime?.allowedDependencies, [.core, .diagnostics, .appKit, .libghostty])
+    XCTAssertTrue(terminalRuntime?.forbiddenDependencies.contains(.appShell) == true)
+    XCTAssertTrue(terminalRuntime?.forbiddenDependencies.contains(.swiftUI) == true)
+    XCTAssertTrue(terminalRuntime?.forbiddenDependencies.contains(.sqlite) == true)
   }
 }

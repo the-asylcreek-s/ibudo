@@ -30,6 +30,12 @@ public enum PaneContentReplaceResult: Equatable, Sendable {
   case tabNotFound(WorkspaceTabID)
 }
 
+public enum WorkspaceTabTerminalReplacementResult: Equatable, Sendable {
+  case replaced(oldPaneContentID: PaneContentID, newPaneContentID: PaneContentID)
+  case paneNotFound(PaneContentID)
+  case notTerminal(PaneContentID)
+}
+
 public enum PaneContentMoveResult: Equatable, Sendable {
   case moved(paneContentID: PaneContentID, targetSlotID: PaneSlotID)
   case paneNotFound(PaneContentID)

@@ -185,7 +185,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     var firstProjection: WorkspaceTabActionContextProjection? = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,
       bonsplitSurfaceRegistry: registry,
-      dispatchAction: { request in
+      dispatchAction: { request, _ in
         firstRequests.append(request)
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }
@@ -198,7 +198,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     let secondProjection = WorkspaceTabActionContextProjection(
       workspaceTabStore: store,
       bonsplitSurfaceRegistry: registry,
-      dispatchAction: { request in
+      dispatchAction: { request, _ in
         secondRequests.append(request)
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }

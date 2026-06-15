@@ -93,7 +93,8 @@ final class WorkspaceTabActionTests: XCTestCase {
 
     let result = handler(
       ActionRequest(id: "workspace_tab.rename", payload: ["workspace_tab_id": .string("tab-1")]),
-      ActionContextSnapshot()
+      ActionContextSnapshot(),
+      .none
     )
 
     guard case .failed(let failure) = result else {

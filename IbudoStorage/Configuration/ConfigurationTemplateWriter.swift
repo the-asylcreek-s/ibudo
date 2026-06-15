@@ -105,6 +105,9 @@ public struct ConfigurationTemplateWriter {
     [terminal.profile.per_pane]
     enabled = \(config.terminal.perPane.enabled)
 
+    [terminal]
+    when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
+
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
     restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)

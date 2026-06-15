@@ -10,7 +10,8 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   public init() {}
 
   private var surfaces: [WorkspaceTabID: BonsplitWorkspaceTabSurface] = [:]
-  private var dispatchActionCallback: (@MainActor (ActionRequest) -> ActionDispatchResult)?
+  private var dispatchActionCallback:
+    (@MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult)?
   private var refreshViewMenuAvailabilityCallback: (() -> Void)?
 
   func surface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
@@ -24,7 +25,10 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
   }
 
   func bindDispatchAction(
-    _ callback: @escaping @MainActor (ActionRequest) -> ActionDispatchResult
+    _ callback:
+      @escaping @MainActor (
+        ActionRequest, ActionDispatchConfirmation
+      ) -> ActionDispatchResult
   ) {
     dispatchActionCallback = callback
   }
@@ -33,8 +37,11 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     refreshViewMenuAvailabilityCallback?()
   }
 
-  func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
-    dispatchActionCallback?(request)
+  func dispatch(
+    _ request: ActionRequest,
+    confirmation: ActionDispatchConfirmation = .none
+  ) -> ActionDispatchResult {
+    dispatchActionCallback?(request, confirmation)
       ?? .unavailable(
         ActionUnavailable(
           reason: "Action dispatch unavailable",
@@ -131,7 +138,8 @@ private func focusedPaneContext(for tab: WorkspaceTabRecord?) -> PaneActionConte
     id: pane.id,
     index: pane.displayIndex,
     kind: pane.kind,
-    title: pane.effectiveTitle
+    title: pane.effectiveTitle,
+    localCWD: pane.terminalContext?.effectiveCWD
   )
 }
 
@@ -146,7 +154,10 @@ private func lastTerminalLikePaneContext(
     return nil
   }
 
-  return TerminalLikeActionContext(id: pane.id)
+  return TerminalLikeActionContext(
+    id: pane.id,
+    localCWD: pane.terminalContext?.effectiveCWD
+  )
 }
 
 @MainActor
@@ -157,21 +168,33 @@ public final class WorkspaceTabActionContextProjection {
   private let workspaceTabStore: WorkspaceTabStore
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  private let paneContentRenderer: PaneContentRenderer?
+  private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+  private let confirmAction: ActionConfirmationRequester?
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
     paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
     bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry =
       BonsplitWorkspaceTabSurfaceRegistry(),
-    dispatchAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = { _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
-    }
+    paneContentRenderer: PaneContentRenderer? = nil,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    confirmAction: ActionConfirmationRequester? = nil,
+    dispatchAction:
+      @escaping @MainActor (
+        ActionRequest, ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
+      }
   ) {
     self.workspaceTabStore = workspaceTabStore
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
+    self.paneContentRenderer = paneContentRenderer
+    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.confirmAction = confirmAction
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -233,13 +256,19 @@ public final class WorkspaceTabActionContextProjection {
       reservePane: { [workspaceTabStore] in
         workspaceTabStore.reservePlaceholderPaneIdentity(for: tab.id)
       },
-      applySnapshot: { [workspaceTabStore, weak bonsplitSurfaceRegistry] snapshot, paneContent in
+      applySnapshot: {
+        [workspaceTabStore, terminalRuntimeBootstrap, weak bonsplitSurfaceRegistry]
+        snapshot,
+        paneContent in
         let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
           snapshot,
           to: tab.id,
           appendingPaneContent: paneContent
         )
         if case .applied = result {
+          if let paneContent {
+            terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
+          }
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
         }
         return result
@@ -253,6 +282,9 @@ public final class WorkspaceTabActionContextProjection {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
         }
         return result
+      },
+      preflightClosePaneContent: { [workspaceTabStore] paneID in
+        workspaceTabStore.preflightClosePaneContent(paneID, in: tab.id)
       },
       closePaneContent: { [workspaceTabStore, weak bonsplitSurfaceRegistry] paneID in
         let result = workspaceTabStore.closePaneContent(paneID, in: tab.id)
@@ -268,8 +300,8 @@ public final class WorkspaceTabActionContextProjection {
           selectedSlotID: selectedSlotID
         )
       },
-      dispatchAction: { [weak bonsplitSurfaceRegistry] request in
-        bonsplitSurfaceRegistry?.dispatch(request)
+      dispatchAction: { [weak bonsplitSurfaceRegistry] request, confirmation in
+        bonsplitSurfaceRegistry?.dispatch(request, confirmation: confirmation)
           ?? .unavailable(
             ActionUnavailable(
               reason: "Action dispatch unavailable",
@@ -277,7 +309,9 @@ public final class WorkspaceTabActionContextProjection {
             )
           )
       },
-      layoutLifecycleRecorder: paneLayoutLifecycleRecorder
+      confirmAction: confirmAction ?? { _, _ in false },
+      layoutLifecycleRecorder: paneLayoutLifecycleRecorder,
+      paneContentRenderer: paneContentRenderer
     )
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     return surface

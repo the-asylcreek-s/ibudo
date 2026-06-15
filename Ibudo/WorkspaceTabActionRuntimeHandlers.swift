@@ -2,33 +2,51 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoTerminalRuntime
 
 @MainActor
 extension WorkspaceTabActionHandlers {
-  static func storeBacked(_ store: WorkspaceTabStore) -> WorkspaceTabActionHandlers {
+  static func storeBacked(
+    _ store: WorkspaceTabStore,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil
+  ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
-      create: createHandler(store),
-      select: selectHandler(store),
+      create: createHandler(store, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
+      select: selectHandler(store, terminalRuntimeRegistry: terminalRuntimeRegistry),
       rename: renameHandler(store),
-      close: closeHandler(store)
+      close: closeHandler(store, terminalRuntimeRegistry: terminalRuntimeRegistry)
     )
   }
 
-  private static func createHandler(_ store: WorkspaceTabStore) -> ActionHandler {
-    { _, _ in
+  private static func createHandler(
+    _ store: WorkspaceTabStore,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+  ) -> ActionHandler {
+    { _, _, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.create")
       }
 
       return MainActor.assumeIsolated {
-        _ = store.createTab()
+        let result = store.createTab()
+        if case .created(let tabID) = result,
+          let tab = store.tabs.first(where: { $0.id == tabID })
+        {
+          for paneContent in tab.paneContents {
+            terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
+          }
+        }
         return succeeded("workspace_tab.create")
       }
     }
   }
 
-  private static func selectHandler(_ store: WorkspaceTabStore) -> ActionHandler {
-    { request, _ in
+  private static func selectHandler(
+    _ store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) -> ActionHandler {
+    { request, _, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.select")
       }
@@ -41,8 +59,10 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        switch store.selectTab(WorkspaceTabID(id)) {
+        let tabID = WorkspaceTabID(id)
+        switch store.selectTab(tabID) {
         case .selected:
+          focusCurrentTerminal(in: tabID, store: store, registry: terminalRuntimeRegistry)
           return succeeded("workspace_tab.select")
         case .notFound:
           return workspaceTabNotFound()
@@ -51,8 +71,25 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
+  private static func focusCurrentTerminal(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    registry: TerminalRuntimeRegistry?
+  ) {
+    guard
+      let registry,
+      let tab = store.tabs.first(where: { $0.id == tabID }),
+      let paneID = tab.focusState.focusedPaneContentID,
+      tab.paneContents.first(where: { $0.id == paneID })?.kind == .terminal
+    else {
+      return
+    }
+
+    registry.focus(paneID)
+  }
+
   private static func renameHandler(_ store: WorkspaceTabStore) -> ActionHandler {
-    { request, _ in
+    { request, _, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.rename")
       }
@@ -88,8 +125,11 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func closeHandler(_ store: WorkspaceTabStore) -> ActionHandler {
-    { request, _ in
+  private static func closeHandler(
+    _ store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) -> ActionHandler {
+    { request, _, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.close")
       }
@@ -102,8 +142,12 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
+        let terminalPaneIDs = terminalPaneIDs(in: WorkspaceTabID(id), store: store)
         switch store.closeTab(WorkspaceTabID(id)) {
         case .closed:
+          for paneID in terminalPaneIDs {
+            terminalRuntimeRegistry?.destroy(paneID)
+          }
           return succeeded("workspace_tab.close")
         case .lastTabRejected:
           return .unavailable(
@@ -116,6 +160,17 @@ extension WorkspaceTabActionHandlers {
         }
       }
     }
+  }
+
+  private static func terminalPaneIDs(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> [PaneContentID] {
+    store.tabs
+      .first { $0.id == tabID }?
+      .paneContents
+      .filter { $0.kind == .terminal }
+      .map(\.id) ?? []
   }
 
   private nonisolated static func payloadString(

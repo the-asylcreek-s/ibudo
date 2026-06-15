@@ -96,31 +96,131 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.feedback, "Actions are not available yet.")
   }
 
-  func testConfirmationRequiredRestoresPaletteAndShowsFeedback() {
+  func testDismissedClosePaneConfirmationLeavesPaletteClosed() {
+    var confirmations: [ActionDispatchConfirmation] = []
     let controller = CommandPaletteController(
-      searchRows: { _ in [RootSearchSection(title: "Results", rows: [Self.row()])] },
-      dispatch: { _, _ in
-        .requiresConfirmation(
+      searchRows: { _ in
+        [RootSearchSection(title: "Results", rows: [Self.row(actionID: "pane.close")])]
+      },
+      dispatchWithConfirmation: { _, _, confirmation in
+        confirmations.append(confirmation)
+        return .requiresConfirmation(
           ActionConfirmationPrompt(
-            title: "Discard Changes",
-            message: "Discard selected changes?",
+            id: "close-pane-1",
+            title: "Close Terminal?",
+            message: "This terminal is still running.",
             destructive: true
           ))
+      },
+      confirmAction: { prompt, _, _ in
+        XCTAssertEqual(prompt.id, "close-pane-1")
+        return false
       },
       recordUsage: { _ in }
     )
 
     controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
-    controller.updateQuery("discard")
+    controller.updateQuery("close")
     controller.runSelected()
 
-    XCTAssertTrue(controller.isOpen)
-    XCTAssertEqual(controller.query, "discard")
-    XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-1")
-    XCTAssertEqual(controller.feedback, "Confirmation is not available yet.")
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertNil(controller.feedback)
+    XCTAssertEqual(confirmations, [.none])
+  }
+
+  func testConfirmationRequiredCanRetrySelectedAction() {
+    var confirmations: [ActionDispatchConfirmation] = []
+    var recorded: [ActionID] = []
+    let row = Self.row(actionID: "pane.close")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatchWithConfirmation: { _, _, confirmation in
+        confirmations.append(confirmation)
+        switch confirmation {
+        case .none:
+          return .requiresConfirmation(
+            ActionConfirmationPrompt(
+              id: "close-pane-1",
+              title: "Close Terminal?",
+              message: "This terminal is still running.",
+              destructive: true
+            ))
+        case .confirmed("close-pane-1"):
+          return .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+        case .confirmed:
+          return .failed(
+            ActionDispatchFailure(
+              message: "Wrong confirmation.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: "pane.close",
+                domain: .system,
+                severity: .error,
+                recovery: .retryable,
+                message: "Wrong confirmation.",
+                diagnosticCode: "wrong_confirmation"
+              )
+            ))
+        }
+      },
+      confirmAction: { prompt, _, _ in
+        XCTAssertEqual(prompt.id, "close-pane-1")
+        return true
+      },
+      recordUsage: { recorded.append($0) }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertEqual(confirmations, [.none, .confirmed("close-pane-1")])
+    XCTAssertEqual(recorded, ["pane.close"])
+  }
+
+  func testAcceptedClosePaneConfirmationLeavesPaletteClosedWhenRetryIsUnavailable() {
+    var confirmations: [ActionDispatchConfirmation] = []
+    let row = Self.row(actionID: "pane.close")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatchWithConfirmation: { _, _, confirmation in
+        confirmations.append(confirmation)
+        switch confirmation {
+        case .none:
+          return .requiresConfirmation(
+            ActionConfirmationPrompt(
+              id: "close-pane-1",
+              title: "Close Terminal?",
+              message: "This terminal is still running.",
+              destructive: true
+            ))
+        case .confirmed:
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Cannot close the last pane.",
+              diagnosticCode: "last_pane_rejected"
+            ))
+        }
+      },
+      confirmAction: { prompt, _, _ in
+        XCTAssertEqual(prompt.id, "close-pane-1")
+        return true
+      },
+      recordUsage: { _ in XCTFail("Unavailable retry should not record usage.") }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertNil(controller.feedback)
+    XCTAssertEqual(confirmations, [.none, .confirmed("close-pane-1")])
   }
 
   private static func row() -> RootSearchRow {
     RootSearchRowFixture.action()
+  }
+
+  private static func row(actionID: ActionID) -> RootSearchRow {
+    RootSearchRowFixture.action(actionID: actionID)
   }
 }

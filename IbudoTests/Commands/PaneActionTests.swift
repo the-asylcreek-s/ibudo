@@ -59,11 +59,11 @@ final class PaneActionTests: XCTestCase {
     let closeProbe = PaneActionExecutionProbe()
 
     let paneActions = paneActionHandlers(
-      splitRight: { _, _ in
+      splitRight: { _, _, _ in
         splitRightProbe.call()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.split_right.custom"))
       },
-      close: { _, _ in
+      close: { _, _, _ in
         closeProbe.call()
         return .succeeded(ActionDispatchReceipt(actionID: "pane.close.custom"))
       }
@@ -192,5 +192,6 @@ private let testPaneUnavailable = ActionUnavailable(
   reason: "Pane action not configured in test.",
   diagnosticCode: "pane_action_test_missing"
 )
-private let testPaneUnavailableHandler: ActionHandler = { _, _ in .unavailable(testPaneUnavailable)
+private let testPaneUnavailableHandler: ActionHandler = { _, _, _ in
+  .unavailable(testPaneUnavailable)
 }

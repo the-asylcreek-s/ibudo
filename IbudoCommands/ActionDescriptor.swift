@@ -114,18 +114,6 @@ public struct ActionDispatchFailure: Equatable, Sendable {
   }
 }
 
-public struct ActionConfirmationPrompt: Equatable, Sendable {
-  public let title: String
-  public let message: String
-  public let destructive: Bool
-
-  public init(title: String, message: String, destructive: Bool) {
-    self.title = title
-    self.message = message
-    self.destructive = destructive
-  }
-}
-
 public enum ActionDispatchResult: Equatable, Sendable {
   case succeeded(ActionDispatchReceipt)
   case unavailable(ActionUnavailable)
@@ -136,7 +124,8 @@ public enum ActionDispatchResult: Equatable, Sendable {
 public typealias ActionAvailabilityEvaluator =
   @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability
 public typealias ActionHandler =
-  @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  @Sendable (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
+  ActionDispatchResult
 
 public struct ActionDescriptor: Sendable {
   public let id: ActionID

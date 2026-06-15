@@ -26,13 +26,18 @@ final class WorkspaceTabNativeWindowCoordinator {
   var onWindowSelectionObserved: ((NSWindow) -> Void)?
 
   private let recorder: AppLifecycleRecording
+  private let isWindowSelected: (NSWindow) -> Bool
   private var tabIDsByWindow: [ObjectIdentifier: WorkspaceTabID] = [:]
   private var windowsByTabID: [WorkspaceTabID: WeakWindowReference] = [:]
   private var selectionObserversByWindow: [ObjectIdentifier: [NSObjectProtocol]] = [:]
   private var programmaticSelectionsByWindow: [ObjectIdentifier: WorkspaceTabID] = [:]
 
-  init(recorder: AppLifecycleRecording) {
+  init(
+    recorder: AppLifecycleRecording,
+    isWindowSelected: @escaping (NSWindow) -> Bool = { $0.isKeyWindow || $0.isMainWindow }
+  ) {
     self.recorder = recorder
+    self.isWindowSelected = isWindowSelected
   }
 
   func register(_ window: NSWindow, tabID: WorkspaceTabID) {
@@ -74,6 +79,12 @@ final class WorkspaceTabNativeWindowCoordinator {
   func selectNativeWindow(for tabID: WorkspaceTabID) {
     guard let window = window(for: tabID) else {
       recorder.record(.warning("native_tab_selection_missing_window"))
+      return
+    }
+
+    guard !isWindowSelected(window) else {
+      programmaticSelectionsByWindow.removeValue(forKey: ObjectIdentifier(window))
+      recorder.record(.info("native_tab_window_selection_already_current"))
       return
     }
 

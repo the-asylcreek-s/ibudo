@@ -7,7 +7,7 @@ public let paneOperationUnavailable = ActionUnavailable(
 public let paneOperationUnavailableEvaluator: ActionAvailabilityEvaluator = { _, _ in
   .unavailable(paneOperationUnavailable)
 }
-public let paneOperationUnavailableHandler: ActionHandler = { _, _ in
+public let paneOperationUnavailableHandler: ActionHandler = { _, _, _ in
   .unavailable(paneOperationUnavailable)
 }
 

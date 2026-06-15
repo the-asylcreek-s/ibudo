@@ -3,16 +3,25 @@ import IbudoCommands
 import IbudoCore
 import SwiftUI
 
+private final class MainWindowReference {
+  weak var window: NSWindow?
+
+  init(_ window: NSWindow) {
+    self.window = window
+  }
+}
+
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let currentActionContext: () -> ActionContextSnapshot
-  private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
+  private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let onWindowResolved: (NSWindow) -> Void
+  @State private var resolvedWindow: MainWindowReference?
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
-    currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
+    currentBonsplitSurface: @escaping (NSWindow?) -> BonsplitWorkspaceTabSurface? = { _ in nil },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
@@ -28,13 +37,18 @@ public struct MainWindowView: View {
 
       AppShellView(
         currentActionContext: currentActionContext,
-        currentBonsplitSurface: currentBonsplitSurface,
+        currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
         commandPaletteController: commandPaletteController
       )
     }
     .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .containerBackground(.clear, for: .window)
-    .background(WindowAccessor(onResolve: onWindowResolved))
+    .background(
+      WindowAccessor { window in
+        resolvedWindow = MainWindowReference(window)
+        onWindowResolved(window)
+      }
+    )
   }
 }

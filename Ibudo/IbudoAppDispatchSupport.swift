@@ -86,15 +86,13 @@ func makeWorkspaceTabDispatchObserver(
     guard request.id.rawValue.hasPrefix("workspace_tab.") else {
       return
     }
-    projectionProvider()?.refresh()
-    if let model = projectionProvider()?.model {
-      syncNativeWorkspaceTabWindowTitles(
-        from: model,
-        windowAppearanceController: windowAppearanceController,
-        nativeWindowCoordinator: nativeWindowCoordinator
-      )
-      nativeWindowCoordinator.syncSelection(after: request, result: result, model: model)
-    }
+    syncWorkspaceTabProjectionAfterMutation(
+      request: request,
+      result: result,
+      projectionProvider: projectionProvider,
+      windowAppearanceController: windowAppearanceController,
+      nativeWindowCoordinator: nativeWindowCoordinator
+    )
     let bridge = WorkspaceTabWindowActionBridge(
       resolveActiveWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
       createChildWindow: { parentWindow in
@@ -121,6 +119,43 @@ func makeWorkspaceTabDispatchObserver(
     )
     bridge.createWindowIfNeeded(request, after: result)
   }
+}
+
+@MainActor
+func makeWorkspaceTabStoreMutationObserver(
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
+  windowAppearanceController: WindowAppearanceController,
+  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator
+) -> WorkspaceTabStoreMutationObserver {
+  { notification in
+    syncWorkspaceTabProjectionAfterMutation(
+      request: notification.workspaceTabAction,
+      result: notification.result,
+      projectionProvider: projectionProvider,
+      windowAppearanceController: windowAppearanceController,
+      nativeWindowCoordinator: nativeWindowCoordinator
+    )
+  }
+}
+
+@MainActor
+func syncWorkspaceTabProjectionAfterMutation(
+  request: ActionRequest,
+  result: ActionDispatchResult,
+  projectionProvider: () -> WorkspaceTabActionContextProjection?,
+  windowAppearanceController: WindowAppearanceController,
+  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator
+) {
+  projectionProvider()?.refresh()
+  guard let model = projectionProvider()?.model else {
+    return
+  }
+  syncNativeWorkspaceTabWindowTitles(
+    from: model,
+    windowAppearanceController: windowAppearanceController,
+    nativeWindowCoordinator: nativeWindowCoordinator
+  )
+  nativeWindowCoordinator.syncSelection(after: request, result: result, model: model)
 }
 
 @MainActor

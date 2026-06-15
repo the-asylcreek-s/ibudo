@@ -155,7 +155,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
       requiresConfirmation: false,
       recordsActivity: false,
       availability: availability,
-      handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
+      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }
 }
@@ -209,7 +209,7 @@ private func availablePaneHandlers() -> PaneActionHandlers {
   )
 }
 
-private let actionRootSearchPaneUnavailableHandler: ActionHandler = { _, _ in
+private let actionRootSearchPaneUnavailableHandler: ActionHandler = { _, _, _ in
   .unavailable(
     ActionUnavailable(
       reason: "Pane action not configured for this test.", diagnosticCode: "pane_action_missing")

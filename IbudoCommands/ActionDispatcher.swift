@@ -2,8 +2,8 @@ import Foundation
 import IbudoCore
 
 public enum ActionDispatchConfirmation: Equatable, Sendable {
-  case notConfirmed
-  case confirmed
+  case none
+  case confirmed(ActionConfirmationID)
 }
 
 public struct ActionDispatcher: Sendable {
@@ -24,7 +24,7 @@ public struct ActionDispatcher: Sendable {
   public func dispatch(
     _ request: ActionRequest,
     context: ActionContextSnapshot,
-    confirmation: ActionDispatchConfirmation = .notConfirmed
+    confirmation: ActionDispatchConfirmation = .none
   ) -> ActionDispatchResult {
     let descriptor: ActionDescriptor
     let canonicalRequest: ActionRequest
@@ -52,12 +52,12 @@ public struct ActionDispatcher: Sendable {
       return .unavailable(unavailable)
     }
 
-    if descriptor.requiresConfirmation && confirmation != .confirmed {
+    if descriptor.requiresConfirmation && !confirmation.isConfirmed {
       return .requiresConfirmation(
         descriptor.confirmationPrompt ?? Self.confirmationPrompt(for: descriptor))
     }
 
-    return descriptor.handler(canonicalRequest, context)
+    return descriptor.handler(canonicalRequest, context, confirmation)
   }
 
   public func availability(_ request: ActionRequest, context: ActionContextSnapshot)
@@ -150,6 +150,15 @@ public struct ActionDispatcher: Sendable {
         diagnosticCode: diagnosticCode
       )
     )
+  }
+}
+
+extension ActionDispatchConfirmation {
+  fileprivate var isConfirmed: Bool {
+    guard case .confirmed = self else {
+      return false
+    }
+    return true
   }
 }
 

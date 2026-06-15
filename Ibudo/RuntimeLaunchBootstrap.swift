@@ -6,8 +6,16 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
+typealias WorkspaceTabStoreMutationObserver =
+  @MainActor (WorkspaceTabStoreMutationNotification) -> Void
+
+struct WorkspaceTabStoreMutationNotification {
+  let workspaceTabAction: ActionRequest
+  let result: ActionDispatchResult
+}
 
 @MainActor
 final class IbudoRuntime {
@@ -18,6 +26,9 @@ final class IbudoRuntime {
   let commandRoutingRuntime: CommandRoutingRuntime
   let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
   let workspaceTabStore: WorkspaceTabStore
+  let terminalRuntimeRegistry: TerminalRuntimeRegistry
+  let terminalRuntimeBootstrap: TerminalRuntimeBootstrap
+  let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
@@ -32,6 +43,9 @@ final class IbudoRuntime {
     commandRoutingRuntime: CommandRoutingRuntime,
     workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
     workspaceTabStore: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
+    terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     actionDispatcher: ActionDispatcher,
     commandUsageStore: CommandUsageStore,
@@ -45,6 +59,9 @@ final class IbudoRuntime {
     self.commandRoutingRuntime = commandRoutingRuntime
     self.workspaceTabLifecycleRecorder = workspaceTabLifecycleRecorder
     self.workspaceTabStore = workspaceTabStore
+    self.terminalRuntimeRegistry = terminalRuntimeRegistry
+    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.actionDispatcher = actionDispatcher
     self.commandUsageStore = commandUsageStore
@@ -54,6 +71,13 @@ final class IbudoRuntime {
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func terminalProcessDidExit(
+    _ paneContentID: PaneContentID,
+    status: TerminalProcessExitStatus
+  ) {
+    terminalExitRouter.handleExit(paneContentID: paneContentID, status: status)
   }
 }
 
@@ -70,9 +94,19 @@ enum RuntimeLaunchBootstrap {
     },
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil,
-    workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid()
+    workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
+    defaultTerminalCWD: String = TerminalDefaultCWDResolver().defaultLocalCWD(),
+    terminalRuntimeAdapterFactory: @escaping TerminalRuntimeAdapterFactory = { _, _, _ in
+      if AppDiagnosticsBootstrap.isRunningUnderXCTest(
+        environment: ProcessInfo.processInfo.environment
+      ) {
+        return HeadlessTerminalRuntimeAdapter()
+      }
+      return GhosttyTerminalRuntimeAdapter()
+    }
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -99,19 +133,58 @@ enum RuntimeLaunchBootstrap {
       )
       let workspaceTabStore = WorkspaceTabStore(
         idGenerator: workspaceTabIDGenerator,
+        defaultTerminalCWD: defaultTerminalCWD,
         lifecycleRecorder: workspaceTabLifecycleRecorder,
         paneLifecycleRecorder: workspaceTabLifecycleRecorder
       )
+      let terminalRuntimeRegistry = TerminalRuntimeBootstrap.registry(
+        configuration: configuration,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        adapterFactory: terminalRuntimeAdapterFactory
+      )
+      let terminalLaunchCWDResolver = TerminalLaunchCWDResolver(
+        defaultTerminalCWD: defaultTerminalCWD,
+        warningRecorder: { warning in
+          recordTerminalCWDWarning(warning, runtimeTraceRecorder: runtimeTraceRecorder)
+        }
+      )
+      let terminalRuntimeBootstrap = TerminalRuntimeBootstrap(
+        registry: terminalRuntimeRegistry,
+        defaultTerminalCWD: defaultTerminalCWD,
+        cwdResolver: terminalLaunchCWDResolver
+      )
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
+      let terminalExitRouter = TerminalExitRouter(
+        store: workspaceTabStore,
+        registry: terminalRuntimeRegistry,
+        bootstrap: terminalRuntimeBootstrap,
+        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        workspaceTabMutationObserver: workspaceTabMutationObserver
+      )
+      terminalRuntimeRegistry.bindProcessExitHandler {
+        [weak terminalExitRouter] paneContentID, status in
+        terminalExitRouter?.handleExit(paneContentID: paneContentID, status: status)
+      }
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
-        workspaceTabActions: .storeBacked(workspaceTabStore),
+        workspaceTabActions: .storeBacked(
+          workspaceTabStore,
+          terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        ),
         paneActions: .storeBacked(
           store: workspaceTabStore,
+          terminalRuntimeRegistry: terminalRuntimeRegistry,
           runtimeTraceRecorder: runtimeTraceRecorder,
+          activityEventStore: activityEventStore,
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         )
       )
+      terminalRuntimeBootstrap.prepareExistingTerminals(in: workspaceTabStore)
       let actionDispatcher = ActionDispatcher(
         registry: registry,
         availabilityRejectionObserver: { request, context, unavailable in
@@ -168,6 +241,9 @@ enum RuntimeLaunchBootstrap {
         commandRoutingRuntime: commandRoutingRuntime,
         workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
         workspaceTabStore: workspaceTabStore,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         actionDispatcher: actionDispatcher,
         commandUsageStore: usageStore,
@@ -186,6 +262,22 @@ enum RuntimeLaunchBootstrap {
   private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
     RuntimeTraceRecorder(
       writer: RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL))
+  }
+
+  private static func recordTerminalCWDWarning(
+    _ warning: TerminalCWDResolutionWarning,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    let span = runtimeTraceRecorder.startSpan(
+      name: "terminal.cwd.invalid_fallback",
+      category: .paneLifecycle,
+      attributes: [
+        "workspace_tab_id": .string(warning.workspaceTabID.rawValue),
+        "pane_content_id": .string(warning.paneContentID.rawValue),
+        "diagnostic.code": .string(warning.diagnosticCode),
+      ]
+    )
+    span.finish(status: .succeeded)
   }
 
   private static func usageScoreCache(
@@ -287,7 +379,7 @@ enum RuntimeLaunchBootstrap {
         )
         return sections
       },
-      dispatch: { request, context in
+      dispatchWithConfirmation: { request, context, confirmation in
         let selectionSpan = traceDependencies.runtimeTraceRecorder.startSpan(
           name: "palette.dispatch_selected",
           category: .action,
@@ -318,6 +410,7 @@ enum RuntimeLaunchBootstrap {
           context: context,
           runtime: traceDependencies.commandRoutingRuntime,
           source: "command_palette",
+          confirmation: confirmation,
           tracing: traceContext
         )
         traceDependencies.postDispatchObserver?(request, result)
@@ -327,10 +420,23 @@ enum RuntimeLaunchBootstrap {
         )
         return result
       },
+      confirmAction: { prompt, _, _ in
+        confirmAction(prompt)
+      },
       recordUsage: { actionID in
         usageScoreCache.record(actionID)
       }
     )
+  }
+
+  static func confirmAction(_ prompt: ActionConfirmationPrompt) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = prompt.title
+    alert.informativeText = prompt.message
+    alert.alertStyle = prompt.destructive ? .warning : .informational
+    alert.addButton(withTitle: "Confirm")
+    alert.addButton(withTitle: "Cancel")
+    return alert.runModal() == .alertFirstButtonReturn
   }
 
   @discardableResult
@@ -339,6 +445,7 @@ enum RuntimeLaunchBootstrap {
     context: ActionContextSnapshot,
     runtime: CommandRoutingRuntime,
     source: String,
+    confirmation: ActionDispatchConfirmation = .none,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
   ) -> ActionDispatchResult {
     let span = tracing.runtimeTraceRecorder?.startSpan(
@@ -346,7 +453,7 @@ enum RuntimeLaunchBootstrap {
       category: .action,
       attributes: dispatchSpanAttributes(request: request, source: source, context: context)
     )
-    let result = runtime.dispatcher.dispatch(request, context: context)
+    let result = runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
     let appendFailure = tracing.appendActivity(result, request, context, span?.context)
     if let appendFailure {
       span?.addEvent(

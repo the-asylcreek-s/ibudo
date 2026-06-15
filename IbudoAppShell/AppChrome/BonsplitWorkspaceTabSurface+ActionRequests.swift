@@ -22,7 +22,18 @@ extension BonsplitWorkspaceTabSurface {
   public func requestCloseFromBonsplitTabChrome(paneContentID: PaneContentID)
     -> ActionDispatchResult
   {
-    dispatch(action: "pane.close", paneContentID: paneContentID)
+    let request = actionRequest(action: "pane.close", paneContentID: paneContentID)
+    let result = dispatchAction(request, .none)
+    guard case .requiresConfirmation(let prompt) = result,
+      confirmAction(prompt, request)
+    else {
+      return result
+    }
+
+    return dispatchAction(
+      request,
+      .confirmed(prompt.id)
+    )
   }
 
   public func requestToggleMaximizeFromBonsplitChrome(paneContentID: PaneContentID)
@@ -62,15 +73,21 @@ extension BonsplitWorkspaceTabSurface {
     }
   }
 
-  func dispatch(action: ActionID, paneContentID: PaneContentID) -> ActionDispatchResult {
-    dispatchAction(
-      ActionRequest(
-        id: action,
-        payload: [
-          "workspace_tab_id": .string(workspaceTabID.rawValue),
-          "pane_id": .string(paneContentID.rawValue),
-        ]
-      )
+  func dispatch(
+    action: ActionID,
+    paneContentID: PaneContentID,
+    confirmation: ActionDispatchConfirmation = .none
+  ) -> ActionDispatchResult {
+    dispatchAction(actionRequest(action: action, paneContentID: paneContentID), confirmation)
+  }
+
+  private func actionRequest(action: ActionID, paneContentID: PaneContentID) -> ActionRequest {
+    ActionRequest(
+      id: action,
+      payload: [
+        "workspace_tab_id": .string(workspaceTabID.rawValue),
+        "pane_id": .string(paneContentID.rawValue),
+      ]
     )
   }
 }

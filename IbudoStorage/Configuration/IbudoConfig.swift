@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 
 public struct IbudoConfig: Equatable, Sendable {
   public var appearance: Appearance
@@ -30,7 +31,8 @@ public struct IbudoConfig: Equatable, Sendable {
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
       global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
-      perPane: Terminal.PerPane(enabled: true)
+      perPane: Terminal.PerPane(enabled: true),
+      whenLastPaneExits: .default
     ),
     session: Session(
       restoreOnStartup: .lastSession, restoreTerminalScrollback: false,
@@ -67,6 +69,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public struct Terminal: Equatable, Sendable {
     public var global: Global
     public var perPane: PerPane
+    public var whenLastPaneExits: TerminalLastPaneExitPolicy
 
     public struct Global: Equatable, Sendable {
       public var fontFamily: String

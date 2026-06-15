@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import XCTest
 
 @testable import Ibudo
@@ -118,6 +119,73 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
         .info("native_tab_window_registered"),
         .info("native_tab_window_registered"),
         .info("native_tab_window_selection_requested"),
+      ])
+  }
+
+  func testWorkspaceTabStoreMutationObserverRefreshesProjectionAndNativeTitles() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    let recorder = InMemoryLifecycleRecorder()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
+    let appearance = WindowAppearanceController(recorder: recorder)
+    let firstWindow = Self.window()
+    let secondWindow = Self.window()
+    firstWindow.title = "Tab 1"
+    secondWindow.title = "Tab 2"
+    coordinator.register(firstWindow, tabID: "tab-1")
+    coordinator.register(secondWindow, tabID: "tab-2")
+
+    XCTAssertEqual(store.renameTab("tab-2", title: "API"), .renamed("tab-2"))
+    let observer = makeWorkspaceTabStoreMutationObserver(
+      projectionProvider: { projection },
+      windowAppearanceController: appearance,
+      nativeWindowCoordinator: coordinator
+    )
+    observer(
+      WorkspaceTabStoreMutationNotification(
+        workspaceTabAction: ActionRequest(
+          id: "workspace_tab.rename",
+          payload: ["workspace_tab_id": .string("tab-2"), "title": .string("API")]
+        ),
+        result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.rename"))
+      )
+    )
+
+    XCTAssertEqual(projection.model.tabs.last?.title, "API")
+    XCTAssertEqual(secondWindow.title, "API")
+  }
+
+  func testNativeWindowCoordinatorSkipsProgrammaticSelectionWhenWindowAlreadySelected() {
+    let recorder = InMemoryLifecycleRecorder()
+    let selectedWindow = Self.window()
+    let coordinator = WorkspaceTabNativeWindowCoordinator(
+      recorder: recorder,
+      isWindowSelected: { $0 === selectedWindow }
+    )
+    let firstWindow = Self.window()
+    let model = WorkspaceTabStripModel(
+      tabs: [
+        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "One", isSelected: false),
+        WorkspaceTabStripItem(id: "tab-2", index: 2, title: "Two", isSelected: true),
+      ],
+      selectedTabID: "tab-2"
+    )
+
+    coordinator.register(firstWindow, tabID: "tab-1")
+    coordinator.register(selectedWindow, tabID: "tab-2")
+    coordinator.syncSelection(
+      after: ActionRequest(id: "workspace_tab.select"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")),
+      model: model
+    )
+
+    XCTAssertEqual(
+      recorder.events,
+      [
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_registered"),
+        .info("native_tab_window_selection_already_current"),
       ])
   }
 
@@ -323,6 +391,26 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
 
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
     XCTAssertEqual(context.workspaceTab?.title, "Tab 1")
+  }
+
+  func testWindowBonsplitSurfaceUsesResolvedWindowMappingBeforeSelectedFallback() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    let resolvedWindow = Self.window()
+
+    _ = store.createTab()
+
+    let surface = workspaceTabWindowBonsplitSurface(
+      for: resolvedWindow,
+      windowTabID: { window in
+        window === resolvedWindow ? "tab-1" : nil
+      },
+      bonsplitSurface: projection.bonsplitSurface(for:),
+      selectedBonsplitSurface: projection.selectedBonsplitSurface
+    )
+
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+    XCTAssertEqual(surface?.workspaceTabID, "tab-1")
   }
 
   private static func window() -> NSWindow {

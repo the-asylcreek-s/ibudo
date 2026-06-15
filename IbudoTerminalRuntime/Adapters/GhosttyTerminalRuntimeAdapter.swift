@@ -1,0 +1,520 @@
+import AppKit
+import CoreGraphics
+import Darwin
+import GhosttyTerminal
+import IbudoCore
+
+@MainActor
+public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalProcessExitReportingAdapter,
+  TerminalLifecycleReportingAdapter,
+  TerminalCloseCancellationAdapter
+{
+  public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)?
+  public var lifecycleHandler:
+    (
+      @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
+    )?
+
+  private var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
+  private var retiredHosts: [PaneContentID: NSView] = [:]
+  private var failedHosts: [PaneContentID: NSView] = [:]
+
+  public init() {}
+
+  public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    if let handle = handles[request.paneContentID] {
+      return .prepared(request.paneContentID, state: handle.state)
+    }
+
+    let options = TerminalSurfaceOptions(
+      backend: .exec,
+      workingDirectory: request.requestedCWD,
+      context: .split
+    )
+    let viewState = TerminalViewState()
+    viewState.configuration = options
+
+    let terminalView = IbudoGhosttyTerminalView(
+      frame: .zero,
+      paneContentID: request.paneContentID,
+      launchEnvironment: request.environment,
+      adapter: self
+    )
+    terminalView.setAccessibilityIdentifier(
+      "ibudo-ghostty-terminal-\(request.paneContentID.rawValue)"
+    )
+    terminalView.configuration = options
+    terminalView.controller = viewState.controller
+
+    let handle = GhosttyTerminalHandle(
+      paneContentID: request.paneContentID,
+      requestedCWD: request.requestedCWD,
+      environment: request.environment,
+      view: terminalView,
+      viewState: viewState
+    )
+    let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
+    handle.delegate = delegate
+    terminalView.delegate = delegate
+    handles[request.paneContentID] = handle
+    retiredHosts[request.paneContentID] = nil
+    failedHosts[request.paneContentID] = nil
+
+    return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  public func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let handle = handles[paneContentID], handle.state == .failed {
+      return failedHostView(for: paneContentID, code: handle.failureCode)
+    }
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return retiredHostView(for: paneContentID)
+    }
+    return handle.view
+  }
+
+  public func focus(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
+    if let window = handle.view.window {
+      window.makeFirstResponder(handle.view)
+    } else {
+      handle.view.becomeFirstResponder()
+    }
+  }
+
+  public func blur(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID] else {
+      return
+    }
+
+    if handle.view.window?.firstResponder === handle.view {
+      handle.view.window?.makeFirstResponder(nil)
+    } else {
+      _ = handle.view.resignFirstResponder()
+    }
+  }
+
+  public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
+    handle.view.setFrameSize(size)
+    handle.view.fitToSize()
+  }
+
+  public func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    guard let handle = handles[paneContentID] else {
+      return .notRunning(paneContentID)
+    }
+
+    guard handle.isLive else {
+      return .notRunning(paneContentID)
+    }
+
+    let prompt = Self.closeConfirmationPrompt(for: paneContentID)
+    switch reason {
+    case .userRequested where handle.state == .running:
+      return .requiresConfirmation(prompt)
+    case .userConfirmed(let confirmationID)
+    where handle.state == .running && confirmationID != prompt.id:
+      return .requiresConfirmation(prompt)
+    case .userRequested, .userConfirmed, .paneDestroyed, .runtimeFailed:
+      break
+    }
+
+    handle.stateBeforeClose = handle.state
+    handle.state = .closing
+    handle.view.setSurfaceVisible(false)
+    return .closed(paneContentID)
+  }
+
+  public func cancelClose(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.state == .closing else {
+      return
+    }
+
+    handle.state = handle.stateBeforeClose ?? .running
+    handle.stateBeforeClose = nil
+    if handle.isLive {
+      handle.view.setSurfaceVisible(true)
+    }
+  }
+
+  public func destroy(_ paneContentID: PaneContentID) {
+    failedHosts[paneContentID] = nil
+    guard let handle = handles.removeValue(forKey: paneContentID) else {
+      retiredHosts[paneContentID] = retiredHostView(for: paneContentID)
+      return
+    }
+
+    handle.retire()
+    retiredHosts[paneContentID] = retiredHostView(for: paneContentID)
+  }
+
+  public func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard let handle = handles[paneContentID] else {
+      return nil
+    }
+
+    return TerminalRuntimeDebugSnapshot(
+      paneContentID: paneContentID,
+      state: handle.state,
+      failureCode: handle.failureCode,
+      requestedCWD: handle.requestedCWD,
+      environmentKeys: handle.environment.keys.sorted()
+    )
+  }
+
+  func recordSurfaceCreationFailure(
+    for paneContentID: PaneContentID,
+    code: TerminalRuntimeFailureCode
+  ) {
+    guard let handle = handles[paneContentID], handle.isLive, handle.state != .running else {
+      return
+    }
+
+    handle.state = .failed
+    handle.failureCode = code
+    failedHosts[paneContentID] = Self.makeFailedHostView(for: paneContentID, code: code)
+    lifecycleHandler?(paneContentID, .failed, code)
+  }
+
+  fileprivate func surfaceCreationAttemptFinished(for paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID],
+      handle.isPendingAttachedAndSized
+    else {
+      return
+    }
+
+    recordSurfaceCreationFailure(
+      for: paneContentID,
+      code: .terminalSurfaceCreationFailed
+    )
+  }
+
+  fileprivate func shouldAttemptSurfaceCreation(for paneContentID: PaneContentID) -> Bool {
+    handles[paneContentID]?.isPendingAttachedAndSized == true
+  }
+
+  func terminalDidAttachSurface(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+    handle.state = .running
+    lifecycleHandler?(paneContentID, .running, nil)
+  }
+
+  func terminalDidDetachSurface(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+    handle.state = .pendingSurface
+    lifecycleHandler?(paneContentID, .pendingSurface, nil)
+  }
+
+  func terminalDidClose(_ paneContentID: PaneContentID, processAlive: Bool) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
+    handle.state = .closing
+    guard !processAlive else {
+      return
+    }
+    processExitHandler?(paneContentID, .exited(code: 0))
+  }
+
+  private func retiredHostView(for paneContentID: PaneContentID) -> NSView {
+    if let host = retiredHosts[paneContentID] {
+      return host
+    }
+
+    let host = NSView()
+    host.setAccessibilityIdentifier("ibudo-ghostty-terminal-retired-\(paneContentID.rawValue)")
+    retiredHosts[paneContentID] = host
+    return host
+  }
+
+  private func failedHostView(
+    for paneContentID: PaneContentID,
+    code: TerminalRuntimeFailureCode?
+  ) -> NSView {
+    if let host = failedHosts[paneContentID] {
+      return host
+    }
+
+    let host = Self.makeFailedHostView(for: paneContentID, code: code)
+    failedHosts[paneContentID] = host
+    return host
+  }
+
+  private static func makeFailedHostView(
+    for paneContentID: PaneContentID,
+    code: TerminalRuntimeFailureCode?
+  ) -> NSView {
+    let label = NSTextField(labelWithString: "Terminal failed to start")
+    label.setAccessibilityIdentifier("ibudo-ghostty-terminal-failed-\(paneContentID.rawValue)")
+    if let code {
+      label.toolTip = code.rawValue
+    }
+    return label
+  }
+
+  private static func closeConfirmationPrompt(
+    for paneContentID: PaneContentID
+  ) -> ActionConfirmationPrompt {
+    ActionConfirmationPrompt(
+      id: "terminal-close-\(paneContentID.rawValue)",
+      title: "Close Terminal?",
+      message: "This terminal is still running.",
+      destructive: true
+    )
+  }
+}
+
+@MainActor
+private final class GhosttyTerminalHandle {
+  let paneContentID: PaneContentID
+  let requestedCWD: String
+  let environment: [String: String]
+  let view: TerminalView
+  let viewState: TerminalViewState
+  var delegate: GhosttyTerminalDelegate?
+  var state: TerminalRuntimeState = .pendingSurface
+  var stateBeforeClose: TerminalRuntimeState?
+  var failureCode: TerminalRuntimeFailureCode?
+
+  init(
+    paneContentID: PaneContentID,
+    requestedCWD: String,
+    environment: [String: String],
+    view: TerminalView,
+    viewState: TerminalViewState
+  ) {
+    self.paneContentID = paneContentID
+    self.requestedCWD = requestedCWD
+    self.environment = environment
+    self.view = view
+    self.viewState = viewState
+  }
+
+  var isLive: Bool {
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running:
+      true
+    case .closing, .destroyed, .failed:
+      false
+    }
+  }
+
+  var isPendingAttachedAndSized: Bool {
+    guard state == .pendingSurface, view.window != nil else {
+      return false
+    }
+    return view.bounds.width > 0 && view.bounds.height > 0
+  }
+
+  func retire() {
+    state = .destroyed
+    stateBeforeClose = nil
+    viewState.onClose = nil
+    view.delegate = nil
+    view.controller = nil
+    view.setSurfaceVisible(false)
+    delegate = nil
+  }
+}
+
+@MainActor
+private final class IbudoGhosttyTerminalView: TerminalView {
+  private let paneContentID: PaneContentID
+  private let launchEnvironment: [String: String]
+  private weak var adapter: GhosttyTerminalRuntimeAdapter?
+
+  init(
+    frame: NSRect,
+    paneContentID: PaneContentID,
+    launchEnvironment: [String: String],
+    adapter: GhosttyTerminalRuntimeAdapter
+  ) {
+    self.paneContentID = paneContentID
+    self.launchEnvironment = launchEnvironment
+    self.adapter = adapter
+    super.init(frame: frame)
+  }
+
+  @available(*, unavailable)
+  required init?(coder _: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidMoveToWindow() {
+    performSurfaceCreationOperation {
+      super.viewDidMoveToWindow()
+    }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    performWithLaunchEnvironment {
+      super.setFrameSize(newSize)
+    }
+    retrySurfaceCreationIfReady()
+  }
+
+  override func layout() {
+    performWithLaunchEnvironment {
+      super.layout()
+    }
+    retrySurfaceCreationIfReady()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    performWithLaunchEnvironment {
+      super.viewDidChangeBackingProperties()
+    }
+    retrySurfaceCreationIfReady()
+  }
+
+  private func performWithLaunchEnvironment(_ operation: () -> Void) {
+    TerminalLaunchEnvironmentScope.perform(launchEnvironment) {
+      operation()
+    }
+  }
+
+  private func performSurfaceCreationOperation(_ operation: () -> Void) {
+    performWithLaunchEnvironment(operation)
+    adapter?.surfaceCreationAttemptFinished(for: paneContentID)
+  }
+
+  private func retrySurfaceCreationIfReady() {
+    guard adapter?.shouldAttemptSurfaceCreation(for: paneContentID) == true else {
+      return
+    }
+
+    performSurfaceCreationOperation {
+      super.viewDidMoveToWindow()
+    }
+  }
+}
+
+private enum TerminalLaunchEnvironmentScope {
+  static func perform(_ environment: [String: String], operation: () -> Void) {
+    let validEnvironment = environment.filter { key, _ in
+      !key.isEmpty && !key.contains("=")
+    }
+    let previousValues = validEnvironment.reduce(into: [String: String?]()) { result, pair in
+      result[pair.key] = getenv(pair.key).map { String(cString: $0) }
+    }
+
+    for pair in validEnvironment {
+      setenv(pair.key, pair.value, 1)
+    }
+
+    operation()
+
+    for pair in previousValues {
+      if let previousValue = pair.value {
+        setenv(pair.key, previousValue, 1)
+      } else {
+        unsetenv(pair.key)
+      }
+    }
+  }
+}
+
+@MainActor
+private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
+  TerminalSurfaceGridResizeDelegate,
+  TerminalSurfaceFocusDelegate,
+  TerminalSurfaceCloseDelegate,
+  TerminalSurfaceBellDelegate,
+  TerminalSurfaceCommandFinishedDelegate,
+  TerminalSurfaceDesktopNotificationDelegate,
+  TerminalSurfacePwdDelegate,
+  TerminalSurfaceLifecycleDelegate
+{
+  private weak var adapter: GhosttyTerminalRuntimeAdapter?
+  private weak var handle: GhosttyTerminalHandle?
+  private weak var viewState: TerminalViewState?
+
+  init(
+    adapter: GhosttyTerminalRuntimeAdapter,
+    handle: GhosttyTerminalHandle,
+    viewState: TerminalViewState
+  ) {
+    self.adapter = adapter
+    self.handle = handle
+    self.viewState = viewState
+  }
+
+  func terminalDidChangeTitle(_ title: String) {
+    guard isCurrent else { return }
+    viewState?.terminalDidChangeTitle(title)
+  }
+
+  func terminalDidResize(_ size: TerminalGridMetrics) {
+    guard isCurrent else { return }
+    viewState?.terminalDidResize(size)
+  }
+
+  func terminalDidChangeFocus(_ focused: Bool) {
+    guard isCurrent else { return }
+    viewState?.terminalDidChangeFocus(focused)
+  }
+
+  func terminalDidClose(processAlive: Bool) {
+    guard let handle, isCurrent else {
+      return
+    }
+    viewState?.terminalDidClose(processAlive: processAlive)
+    adapter?.terminalDidClose(handle.paneContentID, processAlive: processAlive)
+  }
+
+  func terminalDidRingBell() {
+    guard isCurrent else { return }
+    viewState?.terminalDidRingBell()
+  }
+
+  func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
+    guard isCurrent else { return }
+    viewState?.terminalDidFinishCommand(exitCode: exitCode, durationNanos: durationNanos)
+  }
+
+  func terminalDidRequestDesktopNotification(title: String, body: String) {
+    guard isCurrent else { return }
+    viewState?.terminalDidRequestDesktopNotification(title: title, body: body)
+  }
+
+  func terminalDidChangeWorkingDirectory(_ path: String) {
+    guard isCurrent else { return }
+    viewState?.terminalDidChangeWorkingDirectory(path)
+  }
+
+  func terminalDidAttachSurface(_ surface: TerminalSurface) {
+    guard let handle, isCurrent else {
+      return
+    }
+    viewState?.terminalDidAttachSurface(surface)
+    adapter?.terminalDidAttachSurface(handle.paneContentID)
+  }
+
+  func terminalDidDetachSurface() {
+    guard let handle, isCurrent else {
+      return
+    }
+    viewState?.terminalDidDetachSurface()
+    adapter?.terminalDidDetachSurface(handle.paneContentID)
+  }
+
+  private var isCurrent: Bool {
+    handle?.isLive == true
+  }
+}

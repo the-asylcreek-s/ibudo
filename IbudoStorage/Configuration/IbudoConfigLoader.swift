@@ -104,6 +104,13 @@ public struct IbudoConfigLoader {
     "terminal.profile.per_pane.enabled": { value, config in
       config.terminal.perPane.enabled = try bool(value, key: "terminal.profile.per_pane.enabled")
     },
+    "terminal.when_last_pane_exits": { value, config in
+      config.terminal.whenLastPaneExits = try enumValue(
+        value,
+        key: "terminal.when_last_pane_exits",
+        type: TerminalLastPaneExitPolicy.self
+      )
+    },
     "session.restore_on_startup": { value, config in
       config.session.restoreOnStartup = try enumValue(
         value,

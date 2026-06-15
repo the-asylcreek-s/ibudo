@@ -30,3 +30,24 @@ public struct ActionRequest: Equatable, Sendable {
     self.payload = payload
   }
 }
+
+public typealias ActionConfirmationID = String
+
+public struct ActionConfirmationPrompt: Equatable, Sendable {
+  public let id: ActionConfirmationID
+  public let title: String
+  public let message: String
+  public let destructive: Bool
+
+  public init(
+    id: ActionConfirmationID = "",
+    title: String,
+    message: String,
+    destructive: Bool
+  ) {
+    self.id = id
+    self.title = title
+    self.message = message
+    self.destructive = destructive
+  }
+}

@@ -90,6 +90,7 @@ extension BonsplitWorkspaceTabSurface {
     if case .applied = result {
       knownSlotRecordsByID = Dictionary(
         uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
+      repairVisibleTerminalHostsAfterLayout()
     }
     return result
   }
@@ -117,9 +118,6 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   func closePaneContentThroughStore(_ paneContentID: PaneContentID) -> Bool {
-    if suppressCloseSync.remove(paneContentID) != nil {
-      return true
-    }
     switch closePaneContent(paneContentID) {
     case .closed:
       contentByID[paneContentID] = nil
@@ -147,6 +145,22 @@ extension BonsplitWorkspaceTabSurface {
     return slotRecord.selectedContentID ?? slotRecord.contentIDs.first
   }
 
+  public func preflightClose(paneContentID: PaneContentID) -> PaneSurfaceOperationResult {
+    guard paneID(for: paneContentID) != nil else {
+      return .unavailable("pane_not_found")
+    }
+    switch preflightClosePaneContent(paneContentID) {
+    case .closed:
+      return .succeeded
+    case .lastPaneRejected:
+      return .unavailable("last_pane_rejected")
+    case .paneNotFound:
+      return .unavailable("pane_not_found")
+    case .tabNotFound:
+      return .unavailable("workspace_tab_not_found")
+    }
+  }
+
   func tabID(for paneContentID: PaneContentID) -> TabID? {
     tabIDMap.first { _, value in value == paneContentID }?.key
   }
@@ -171,13 +185,6 @@ extension BonsplitWorkspaceTabSurface {
 
   func sourcePaneID(for targetSlotID: PaneSlotID) -> PaneID? {
     paneIDMap.first(where: { $0.value == targetSlotID })?.key
-  }
-
-  func closeResult(for paneContentID: PaneContentID) -> PaneContentCloseResult? {
-    guard paneID(for: paneContentID) != nil else {
-      return nil
-    }
-    return closePaneContent(paneContentID)
   }
 
   func rollbackRejectedSplit(

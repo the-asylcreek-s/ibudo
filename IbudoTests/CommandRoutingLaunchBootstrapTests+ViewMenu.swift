@@ -85,7 +85,7 @@ extension CommandRoutingLaunchBootstrapTests {
 
   func testViewMenuPaneRenameRequestIncludesFocusedPaneTitleAndCanDispatch() throws {
     let registry = try ActionRegistry.builtIns(
-      paneActions: PaneActionHandlers(handler: { request, _ in
+      paneActions: PaneActionHandlers(handler: { request, _, _ in
         .succeeded(ActionDispatchReceipt(actionID: request.id))
       })
     )

@@ -424,7 +424,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       requiresConfirmation: false,
       recordsActivity: false,
       availability: { _, _ in .available },
-      handler: { request, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
+      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
     )
   }
 

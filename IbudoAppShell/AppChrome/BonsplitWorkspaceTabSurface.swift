@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import Observation
+import SwiftUI
 
 public struct PanePlaceholderItem: Equatable, Sendable {
   public let id: PaneContentID
@@ -18,20 +19,26 @@ public enum PaneSurfaceOperationResult: Equatable, Sendable {
   case rejected(String)
 }
 
+public typealias ActionConfirmationRequester =
+  @MainActor (ActionConfirmationPrompt, ActionRequest) -> Bool
+
 @MainActor
 @Observable
 public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDelegate {
   public let workspaceTabID: WorkspaceTabID
   public let controller: BonsplitController
+  @ObservationIgnored public var paneContentRenderer: PaneContentRenderer
 
   let reservePane: () -> ReservedPanePlaceholder
   let applySnapshot:
     (WorkspaceTabLayoutState, PaneContentRecord?)
       -> ApplyBonsplitLayoutSnapshotResult
   let focusPaneContent: (PaneContentID) -> PaneFocusResult
+  let preflightClosePaneContent: (PaneContentID) -> PaneContentCloseResult
   let closePaneContent: (PaneContentID) -> PaneContentCloseResult
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
-  let dispatchAction: @MainActor (ActionRequest) -> ActionDispatchResult
+  let dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  @ObservationIgnored public var confirmAction: ActionConfirmationRequester
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   var paneIDMap: [PaneID: PaneSlotID] = [:]
@@ -39,7 +46,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var contentByID: [PaneContentID: PaneContentRecord] = [:]
   var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   var isApplyingProgrammaticSplit = false
-  var suppressCloseSync: Set<PaneContentID> = []
+  var isApplyingProgrammaticClose = false
   var suppressProgrammaticSplitGeometryUntil: Date?
 
   public var ibudoPaneCount: Int {
@@ -61,25 +68,48 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
         PaneContentRecord?
       ) -> ApplyBonsplitLayoutSnapshotResult,
     focusPaneContent: @escaping (PaneContentID) -> PaneFocusResult = { .notFound($0) },
+    preflightClosePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = {
+      .paneNotFound($0)
+    },
     closePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = { .paneNotFound($0) },
     recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
-    dispatchAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = { _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
-    },
-    layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil
+    dispatchAction:
+      @escaping @MainActor (
+        ActionRequest, ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
+      },
+    confirmAction: @escaping ActionConfirmationRequester = { _, _ in false },
+    layoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
+    paneContentRenderer: PaneContentRenderer? = nil
   ) {
     self.workspaceTabID = workspaceTabID
     self.reservePane = reservePane
     self.applySnapshot = applySnapshot
     self.focusPaneContent = focusPaneContent
+    self.preflightClosePaneContent = preflightClosePaneContent
     self.closePaneContent = closePaneContent
     self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
     self.dispatchAction = dispatchAction
+    self.confirmAction = confirmAction
     self.layoutLifecycleRecorder = layoutLifecycleRecorder
+    self.paneContentRenderer =
+      paneContentRenderer
+      ?? PaneContentRenderer.placeholder(splitRight: { _ in }, splitDown: { _ in })
     self.controller = BonsplitController(configuration: Self.configuration)
     super.init()
+    if paneContentRenderer == nil {
+      self.paneContentRenderer = PaneContentRenderer.placeholder(
+        splitRight: { [weak self] paneContentID in
+          _ = self?.requestSplitRightFromVisibleControl(paneContentID: paneContentID)
+        },
+        splitDown: { [weak self] paneContentID in
+          _ = self?.requestSplitDownFromVisibleControl(paneContentID: paneContentID)
+        }
+      )
+    }
 
     let contentIDs = paneContents.map(\.id)
     guard layoutState.validationResult(contentIDs: contentIDs) == .valid else {
@@ -131,6 +161,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     controller.delegate = self
     installActionMediatedBonsplitRequests()
+    repairVisibleTerminalHostsAfterLayout()
   }
 
   public func placeholderItem(for tabID: TabID) -> PanePlaceholderItem? {
@@ -149,6 +180,35 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     )
   }
 
+  public func renderRequest(for tabID: TabID, in paneID: PaneID) -> PaneContentRenderRequest? {
+    guard let pane = placeholderItem(for: tabID) else {
+      return nil
+    }
+
+    let selectedTabID = controller.selectedTab(inPane: paneID)?.id
+    let isFocused = controller.focusedPaneId == paneID && selectedTabID == tabID
+
+    return PaneContentRenderRequest(
+      paneContentID: pane.id,
+      displayIndex: pane.displayIndex,
+      title: pane.title,
+      kind: pane.kind,
+      isFocused: isFocused
+    )
+  }
+
+  public func renderContent(for tabID: TabID, in paneID: PaneID) -> AnyView {
+    guard let request = renderRequest(for: tabID, in: paneID) else {
+      return AnyView(EmptyView())
+    }
+
+    if request.kind == .terminal {
+      return paneContentRenderer.render(request)
+    }
+
+    return placeholderContentRenderer().render(request)
+  }
+
   public func updatePaneContentTitle(
     paneContentID: PaneContentID,
     titleOverride: String?
@@ -157,5 +217,45 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return
     }
     contentByID[paneContentID]?.titleOverride = titleOverride
+  }
+
+  public func replacePaneContent(
+    _ oldPaneContentID: PaneContentID,
+    with paneContent: PaneContentRecord
+  ) -> Bool {
+    guard let tabID = tabID(for: oldPaneContentID) else {
+      return false
+    }
+
+    tabIDMap[tabID] = paneContent.id
+    contentByID[oldPaneContentID] = nil
+    contentByID[paneContent.id] = paneContent
+    return true
+  }
+
+  private func placeholderContentRenderer() -> PaneContentRenderer {
+    PaneContentRenderer.placeholder(
+      splitRight: { [weak self] paneContentID in
+        _ = self?.requestSplitRightFromVisibleControl(paneContentID: paneContentID)
+      },
+      splitDown: { [weak self] paneContentID in
+        _ = self?.requestSplitDownFromVisibleControl(paneContentID: paneContentID)
+      }
+    )
+  }
+
+  func repairVisibleTerminalHostsAfterLayout() {
+    let requests = controller.allPaneIds.compactMap { paneID -> PaneContentRenderRequest? in
+      guard let tabID = controller.selectedTab(inPane: paneID)?.id else {
+        return nil
+      }
+      return renderRequest(for: tabID, in: paneID)
+    }.filter { $0.kind == .terminal }
+
+    guard !requests.isEmpty else {
+      return
+    }
+
+    paneContentRenderer.repairVisibleContent(requests)
   }
 }

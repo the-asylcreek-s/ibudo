@@ -62,7 +62,7 @@ public struct WorkspaceTabActionHandlers: Sendable {
     close: unavailableHandler
   )
 
-  private static let unavailableHandler: ActionHandler = { _, _ in
+  private static let unavailableHandler: ActionHandler = { _, _, _ in
     .unavailable(
       ActionUnavailable(
         reason: "Workspace tab runtime is not available yet.",
@@ -95,7 +95,7 @@ public enum BuiltInActions {
         category: .diagnostics,
         context: .workspace,
         availability: shellActions.copyActionContextAvailability,
-        handler: { _, context in shellActions.copyActionContext(context) }
+        handler: { _, context, _ in shellActions.copyActionContext(context) }
       )
     )
     return descriptors
@@ -108,7 +108,7 @@ public enum BuiltInActions {
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
-      handler: { _, context in shellActions.openCommandPalette(context) }
+      handler: { _, context, _ in shellActions.openCommandPalette(context) }
     )
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
@@ -363,7 +363,7 @@ public enum BuiltInActions {
       confirmationPrompt: confirmationPrompt,
       recordsActivity: recordsActivity,
       availability: availability,
-      handler: handler ?? { request, _ in
+      handler: handler ?? { request, _, _ in
         .unavailable(
           ActionUnavailable(
             reason: "No handler is available for \(request.id.rawValue).",

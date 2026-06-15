@@ -55,7 +55,7 @@ Status values:
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `terminal.01` | libghostty Integration Decision And Build Path | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-01-design.md` |
-| `terminal.02` | Local Terminal Pane Lifecycle | Terminal | Not started |  |
+| `terminal.02` | Local Terminal Pane Lifecycle | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-02-design.md`; `docs/plans/2026-06-13-ibudo-terminal-02.md`; `docs/specs/2026-06-13-ibudo-terminal-02-completion.md` |
 | `terminal.03` | Terminal Config Sandwich | Terminal | Not started |  |
 | `terminal.04` | Terminal Key And Clipboard Behavior | Terminal | Not started |  |
 | `terminal.05` | Terminal Metadata Signals | Terminal | Not started |  |

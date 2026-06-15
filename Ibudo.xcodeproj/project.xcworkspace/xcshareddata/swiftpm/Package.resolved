@@ -1,5 +1,5 @@
 {
-  "originHash" : "69af18545a9ebabbc2f70ea05eb558aed1fccba3c1961e2c357c23437d8df20c",
+  "originHash" : "6fedbfba37a5e890f242143b9a910b7f6176f2452fde8c351b69b109372978bb",
   "pins" : [
     {
       "identity" : "grdb.swift",
@@ -8,6 +8,24 @@
       "state" : {
         "revision" : "9ed8c8457e00ff9c7aedb3bf213f20a2cfdf509e",
         "version" : "7.11.0"
+      }
+    },
+    {
+      "identity" : "libghostty-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Lakr233/libghostty-spm.git",
+      "state" : {
+        "revision" : "df168f41e5a22b319c184e40f021895746ad4e8f",
+        "version" : "1.2.3"
+      }
+    },
+    {
+      "identity" : "msdisplaylink",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Lakr233/MSDisplayLink.git",
+      "state" : {
+        "revision" : "1ba3e769b734e456317fa7e45321fa7f53eefb67",
+        "version" : "2.1.0"
       }
     }
   ],

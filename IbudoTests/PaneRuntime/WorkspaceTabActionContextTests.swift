@@ -35,7 +35,10 @@ final class WorkspaceTabActionContextTests: XCTestCase {
   }
 
   func testActionContextIncludesFocusedPaneAndLastTerminalLikePane() {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/Users/example"
+    )
 
     let context = store.actionContext(focusedWindowID: "window-1")
 
@@ -43,10 +46,36 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.focusedPane?.index, 1)
     XCTAssertEqual(context.focusedPane?.kind, .terminal)
     XCTAssertEqual(context.focusedPane?.title, "Terminal 1")
-    XCTAssertNil(context.focusedPane?.localCWD)
+    XCTAssertEqual(context.focusedPane?.localCWD, "/Users/example")
     XCTAssertNil(context.focusedPane?.remoteCWD)
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
-    XCTAssertNil(context.lastTerminalLikePane?.localCWD)
+    XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/Users/example")
+    XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
+  }
+
+  func testActionContextUsesEffectiveCWDFromStoredTerminalContext() {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/Users/example"
+    )
+    let pane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/repo", reportedCWD: "/repo/subdir"),
+      fallbackTitle: "Terminal 1"
+    )
+
+    XCTAssertEqual(
+      store.replacePaneContent("pane-1", with: pane, in: "tab-1"),
+      .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-1")
+    )
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedPane?.localCWD, "/repo/subdir")
+    XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/repo/subdir")
+    XCTAssertNil(context.focusedPane?.remoteCWD)
     XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
   }
 

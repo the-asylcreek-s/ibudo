@@ -29,7 +29,10 @@ public final class CommandPaletteController {
 
   @ObservationIgnored private let searchRows: @MainActor (RootSearchQuery) -> [RootSearchSection]
   @ObservationIgnored private let dispatch:
-    @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+    @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
+      ActionDispatchResult
+  @ObservationIgnored private let confirmAction:
+    @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
 
@@ -39,7 +42,28 @@ public final class CommandPaletteController {
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
-    self.dispatch = dispatch
+    self.dispatch = { request, context, _ in
+      dispatch(request, context)
+    }
+    self.confirmAction = { _, _, _ in false }
+    self.recordUsage = recordUsage
+  }
+
+  public init(
+    searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
+    dispatchWithConfirmation:
+      @escaping @MainActor (
+        ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
+      ) -> ActionDispatchResult,
+    confirmAction:
+      @escaping @MainActor (
+        ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
+      ) -> Bool = { _, _, _ in false },
+    recordUsage: @escaping @MainActor (ActionID) -> Void
+  ) {
+    self.searchRows = searchRows
+    self.dispatch = dispatchWithConfirmation
+    self.confirmAction = confirmAction
     self.recordUsage = recordUsage
   }
 
@@ -101,7 +125,7 @@ public final class CommandPaletteController {
     )
     close()
 
-    switch dispatch(request, context) {
+    switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
       recordUsage(receipt.actionID)
     case .unavailable(let unavailable):
@@ -111,13 +135,13 @@ public final class CommandPaletteController {
         selectedIndex: preservedSelectedIndex,
         results: preservedResults)
       feedback = unavailable.reason
-    case .requiresConfirmation:
-      restoreOpenState(
-        context: context,
-        query: preservedQuery,
-        selectedIndex: preservedSelectedIndex,
-        results: preservedResults)
-      feedback = "Confirmation is not available yet."
+    case .requiresConfirmation(let prompt):
+      guard confirmAction(prompt, request, context) else {
+        return
+      }
+      if case .succeeded(let receipt) = dispatch(request, context, .confirmed(prompt.id)) {
+        recordUsage(receipt.actionID)
+      }
     case .failed(let failure):
       restoreOpenState(
         context: context,

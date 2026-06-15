@@ -428,6 +428,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.ibudoPaneCount, 1)
     XCTAssertEqual(surface.mappedTabCount, 1)
     XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
 
     harness.closeResult = .lastPaneRejected
     let lastCloseResult = surface.performClose(paneContentID: "pane-1")
@@ -435,6 +436,7 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.ibudoPaneCount, 1)
     XCTAssertEqual(surface.mappedTabCount, 1)
     XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(harness.closedPaneContentIDs, ["pane-2"])
   }
 
   func testMoveToSlotPreservesPaneContentID() {
@@ -542,14 +544,18 @@ private final class BonsplitSurfaceHarness {
   var applyResult: ApplyBonsplitLayoutSnapshotResult
   var closeResult: PaneContentCloseResult?
   var reservedTitleOverride: String?
-  private let dispatchAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult
+  private let dispatchAction:
+    @MainActor @Sendable (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
 
   init(
     applyResult: ApplyBonsplitLayoutSnapshotResult = .applied("tab-1"),
-    dispatchAction: @escaping @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = { _ in
-      .unavailable(
-        ActionUnavailable(reason: "dispatch_unavailable", diagnosticCode: "dispatch_unavailable"))
-    }
+    dispatchAction:
+      @escaping @MainActor @Sendable (
+        ActionRequest, ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(reason: "dispatch_unavailable", diagnosticCode: "dispatch_unavailable"))
+      }
   ) {
     self.applyResult = applyResult
     self.dispatchAction = dispatchAction
@@ -584,6 +590,9 @@ private final class BonsplitSurfaceHarness {
         self?.focusedPaneContentIDs.append(paneID)
         return .focused(paneID)
       },
+      preflightClosePaneContent: { [weak self] paneID in
+        self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+      },
       closePaneContent: { [weak self] paneID in
         self?.closedPaneContentIDs.append(paneID)
         return self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
@@ -614,6 +623,7 @@ private final class BonsplitSurfaceHarness {
 @MainActor
 private final class ActionDispatchRecorder: @unchecked Sendable {
   private(set) var requests: [ActionRequest] = []
+  private(set) var confirmations: [ActionDispatchConfirmation] = []
   let result: ActionDispatchResult
 
   init(result: ActionDispatchResult = .succeeded(ActionDispatchReceipt(actionID: "pane.action"))) {
@@ -621,8 +631,12 @@ private final class ActionDispatchRecorder: @unchecked Sendable {
   }
 
   @MainActor
-  func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
+  func dispatch(
+    _ request: ActionRequest,
+    confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
     requests.append(request)
+    confirmations.append(confirmation)
     return result
   }
 }

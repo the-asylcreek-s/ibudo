@@ -25,29 +25,32 @@ The remaining ambiguity is technical: how Ibudo should build, link, configure, a
 
 Implement `terminal.01` as a buildable terminal-runtime boundary, not as terminal pane lifecycle.
 
-`IbudoTerminalRuntime` should become a real target with real policy/status code and tests. It should compile in a deterministic stub mode by default, and it should document the path for an artifact-backed `GhosttyKit` adapter. The app shell should keep rendering existing terminal placeholders, and existing terminal actions should continue to report `missing_terminal_runtime` until `terminal.02` wires pane lifecycle to a real runtime.
+`IbudoTerminalRuntime` should become a real target with real policy/status code and tests. It should keep a deterministic fake/unavailable adapter for tests and diagnostics, and it should document the path for a `libghostty-spm` backed adapter. The app shell should keep rendering existing terminal placeholders, and existing terminal actions should continue to report `missing_terminal_runtime` until `terminal.02` wires pane lifecycle to a real runtime.
 
 This satisfies the catalog requirement that a minimal surface can be compiled or stubbed behind a clear boundary, while avoiding speculative libghostty wiring before pane-owned surface lifecycle is implemented.
+
+Implementation follow-up: the default Ghostty ingestion path for `terminal.02` is `libghostty-spm`, which provides `GhosttyKit` and `GhosttyTerminal`. The durable `terminal.01` decision is the `IbudoTerminalRuntime` boundary and fork isolation policy; the concrete package/artifact ingestion path may change behind that boundary.
 
 ## Approaches Considered
 
 | Approach | Result | Reason |
 | --- | --- | --- |
 | Build Ghostty from upstream source as part of every Ibudo app build | Rejected | It would make normal Xcode builds depend on Zig and Ghostty build graph churn. Ghostty source remains the artifact source, not the default app build path. |
-| Use a pinned `GhosttyKit.xcframework` artifact with a deterministic stub fallback | Selected | It matches local Swift/AppKit references, keeps app builds fast, allows checksum-pinned updates, and lets Ibudo compile when the artifact is absent. |
+| Use `libghostty-spm` as the default package ingestion path | Selected for `terminal.02` | It provides `GhosttyKit` and `GhosttyTerminal`, matches the Thelm reference shape, avoids local fork/artifact maintenance, and still keeps Ghostty-specific types isolated to `IbudoTerminalRuntime`. |
+| Use a pinned `GhosttyKit.xcframework` artifact with a fake/unavailable adapter fallback | Deferred | It remains a viable future replacement if `libghostty-spm` becomes insufficient or Ibudo needs fork-only Ghostty APIs, but it is not the default path now. |
 | Copy cmux fork-only APIs into Ibudo's assumptions | Rejected | cmux's fork notes show that fork APIs are expensive to carry. Ibudo should isolate fork risk until runtime evidence proves an upstream gap. |
 
 ## Module Boundary
 
 `IbudoTerminalRuntime` owns the Ghostty/libghostty integration boundary:
 
-- artifact/linkage status
+- package/linkage/capability status
 - bundled Ghostty resource policy
 - Ghostty config import policy
 - terminal runtime capability reporting
 - future terminal surface adapter and registry keyed by `PaneContentID`
 
-It may depend on `IbudoCore`, `Foundation`, AppKit-layer types needed for terminal hosts, and libghostty/GhosttyKit inside the adapter. It must not depend on `IbudoAppShell`, `IbudoCommands`, `IbudoStorage`, SQLite, WebKit, or SwiftUI view code.
+It may depend on `IbudoCore`, `Foundation`, AppKit/SwiftUI types needed for terminal hosts, and `libghostty-spm` products inside the adapter. It must not depend on `IbudoAppShell`, `IbudoCommands`, `IbudoStorage`, SQLite, WebKit, or app-shell SwiftUI view code.
 
 Existing modules keep their current responsibilities:
 
@@ -63,11 +66,19 @@ Existing modules keep their current responsibilities:
 
 `ModuleBoundaryDescriptor` should be updated when the target is added so `IbudoTerminalRuntime` is no longer only a future boundary. The descriptor should make libghostty allowed only for the terminal runtime boundary.
 
-## Build And Artifact Policy
+## Build And Package Policy
 
-The default app build must not fetch dependencies from the network.
+The default app build must not build Ghostty from source or fetch mutable latest artifacts.
 
-`terminal.01` should define a pinned artifact path and lock format for a future artifact-backed build:
+Use `libghostty-spm` as the default ingestion path:
+
+- Add `https://github.com/Lakr233/libghostty-spm.git` as a Swift package dependency.
+- Pin the package in `Ibudo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
+- Link `GhosttyKit` and `GhosttyTerminal` only to `IbudoTerminalRuntime`.
+- Keep `GhosttyKit`, `GhosttyTerminal`, raw Ghostty surface types, and package-specific option types out of `IbudoCore`, `IbudoPaneRuntime`, `IbudoAppShell`, `IbudoCommands`, and `IbudoStorage`.
+- Prefer `GhosttyTerminal` for visible terminal hosting; use re-exported `GhosttyKit` only inside the terminal adapter for lifecycle details that the higher-level wrapper does not expose.
+
+If `libghostty-spm` later cannot satisfy Ibudo's runtime requirements, the same boundary can switch to a pinned artifact path and lock format:
 
 ```text
 vendor/ghostty/GhosttyKit.xcframework
@@ -97,7 +108,7 @@ Contents/Resources/ghostty
 Contents/Resources/terminfo
 ```
 
-`GHOSTTY_RESOURCES_DIR` should point at the bundled `ghostty` directory. Ibudo should not set `TERMINFO` directly; Ghostty derives it from the resources directory.
+If the active ingestion path exposes bundled resources directly, `GHOSTTY_RESOURCES_DIR` should point at the bundled `ghostty` directory. Ibudo should not set `TERMINFO` directly; Ghostty derives it from the resources directory.
 
 The spec distinguishes `libghostty-vt` from the macOS Ghostty surface library. `libghostty-vt` is not enough for Ibudo's native terminal pane surface.
 
@@ -113,7 +124,7 @@ If a fork becomes necessary:
 - `IbudoCore`, `IbudoPaneRuntime`, `IbudoAppShell`, `IbudoCommands`, and `IbudoStorage` must not reference fork-specific names.
 - A capability object reports which Ghostty features are available.
 - The lock file records patch purpose, upstream base SHA, fork SHA, conflict notes, verification commands, and the condition for deleting the patch.
-- The fallback stub remains available when the artifact is absent or invalid.
+- The fake/unavailable adapter remains available for deterministic tests and explicit unavailable-runtime diagnostics.
 
 ## Ghostty Config Import Boundary
 
@@ -152,18 +163,18 @@ TerminalRuntimeAdapter
   makeSurfaceHost(request)
 ```
 
-The default stub adapter returns explicit unavailable statuses such as:
+The fake/unavailable adapter returns explicit unavailable statuses such as:
 
 ```text
-ghostty_artifact_missing
+ghostty_runtime_unavailable
 ghostty_resources_missing
 ghostty_config_unreadable
-terminal_surface_stubbed
+terminal_surface_unavailable
 ```
 
-The stub must not spawn shells, own PTYs, write input, fake cwd/title signals, or report a running terminal. It exists to keep the dependency boundary and app behavior honest.
+The fake/unavailable adapter must not spawn shells, own PTYs, write input, fake cwd/title signals, or report a running terminal. It exists to keep the dependency boundary and app behavior honest.
 
-If a valid artifact is present, an artifact-backed smoke adapter may compile and link against GhosttyKit. For `terminal.01`, that adapter may prove linkage and resource discovery without creating user-visible terminal lifecycle behavior.
+With `libghostty-spm` present, a smoke adapter may compile and link against `GhosttyKit` and `GhosttyTerminal`. For `terminal.01`, that adapter may prove linkage and resource discovery without creating user-visible terminal lifecycle behavior.
 
 ## Route Through Completed Work
 
@@ -209,21 +220,22 @@ Focused tests should cover:
 
 - `IbudoTerminalRuntime` target compiles.
 - Module-boundary descriptors allow libghostty only inside terminal runtime.
-- Stub adapter reports unavailable linkage without spawning a shell.
-- Artifact manifest parsing rejects missing checksum, mismatched checksum, and stale version.
+- Fake/unavailable adapter reports unavailable runtime status without spawning a shell.
+- Package policy records the pinned `libghostty-spm` dependency and keeps Ghostty products isolated to `IbudoTerminalRuntime`.
+- Future artifact lock policy rejects missing checksum, mismatched checksum, and stale version if Ibudo switches to a pinned artifact path.
 - Resource layout policy requires sibling `ghostty` and `terminfo` directories.
 - Config import policy preserves Ghostty-owned and Ibudo-owned option boundaries.
 - Existing terminal actions remain unavailable with `missing_terminal_runtime`.
 - Existing pane, command, storage, diagnostics, and app-shell tests continue to pass.
 
-If a GhosttyKit artifact is available, add a separate smoke test or build setting that proves link/resource discovery. The main suite must still pass without the artifact.
+Add a smoke test or build setting that proves `GhosttyKit` and `GhosttyTerminal` link through `libghostty-spm`. Pure policy tests should still be able to exercise the fake/unavailable adapter without launching a shell.
 
 ## Exit Criteria Mapping
 
 | Catalog criterion | Design answer |
 | --- | --- |
-| libghostty integration path is documented | Pinned artifact path, lock format, resource layout, setup constraints, and upstream source role are defined. |
-| A minimal terminal surface can be compiled or stubbed behind a clear boundary | `IbudoTerminalRuntime` provides a stub adapter by default and an artifact-backed smoke path when available. |
+| libghostty integration path is documented | `libghostty-spm` is the default ingestion path; pinned artifact/fork paths remain future replacements behind the same runtime boundary. |
+| A minimal terminal surface can be compiled or stubbed behind a clear boundary | `IbudoTerminalRuntime` provides a fake/unavailable adapter and a `libghostty-spm` smoke path. |
 | Fork or upstream dependency policy is explicit | Upstream-first; fork-only APIs are isolated inside the terminal runtime adapter and require evidence plus manifest metadata. |
 | Ghostty config import boundary is documented | `IbudoStorage` owns Ibudo TOML; terminal runtime owns Ghostty import policy; full config application is deferred to `terminal.03`. |
 

@@ -1,0 +1,209 @@
+import Bonsplit
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import SwiftUI
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class PaneContentRendererTests: XCTestCase {
+  func testInjectedTerminalRendererReceivesFocusedRenderRequest() throws {
+    var requests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer { request in
+      requests.append(request)
+      return AnyView(Text("Injected terminal host").accessibilityIdentifier("terminal-host"))
+    }
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface(
+      paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: ["Injected terminal host"]
+    )
+
+    XCTAssertEqual(
+      requests,
+      [
+        PaneContentRenderRequest(
+          paneContentID: "pane-1",
+          displayIndex: 1,
+          title: "Terminal 1",
+          kind: .terminal,
+          isFocused: true
+        )
+      ]
+    )
+  }
+
+  func testDefaultRendererKeepsNonTerminalPlaceholderMetadata() throws {
+    let surface = PaneContentRendererHarness(kind: .browser, fallbackTitle: "Browser").makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: [
+        "PanePlaceholderContentView",
+        "Browser",
+        "browser",
+      ]
+    )
+
+    XCTAssertEqual(
+      surface.placeholderItem(for: tabID),
+      PanePlaceholderItem(
+        id: "pane-1",
+        displayIndex: 1,
+        title: "Browser",
+        kind: .browser
+      )
+    )
+    XCTAssertEqual(
+      surface.renderRequest(for: tabID, in: paneID),
+      PaneContentRenderRequest(
+        paneContentID: "pane-1",
+        displayIndex: 1,
+        title: "Browser",
+        kind: .browser,
+        isFocused: true
+      )
+    )
+  }
+
+  func testInjectedRendererDoesNotReplaceNonTerminalPlaceholder() throws {
+    var requests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer { request in
+      requests.append(request)
+      return AnyView(Text("Injected terminal host"))
+    }
+    let surface = PaneContentRendererHarness(kind: .browser, fallbackTitle: "Browser").makeSurface(
+      paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: [
+        "PanePlaceholderContentView",
+        "Browser",
+        "browser",
+      ]
+    )
+    XCTAssertEqual(requests, [])
+  }
+
+  func testInjectedRendererDoesNotReplaceSSHTerminalPlaceholder() throws {
+    var requests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer { request in
+      requests.append(request)
+      return AnyView(Text("Injected terminal host"))
+    }
+    let surface = PaneContentRendererHarness(kind: .sshTerminal, fallbackTitle: "SSH").makeSurface(
+      paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: [
+        "PanePlaceholderContentView",
+        "SSH",
+        "sshTerminal",
+      ]
+    )
+    XCTAssertEqual(requests, [])
+  }
+
+  func testAppShellDoesNotImportTerminalRuntimeModules() throws {
+    let appShellRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("IbudoAppShell")
+    let forbiddenImports = [
+      "import IbudoTerminalRuntime",
+      "import GhosttyKit",
+      "import GhosttyTerminal",
+    ]
+    let swiftFiles = try FileManager.default.subpathsOfDirectory(atPath: appShellRoot.path)
+      .filter { $0.hasSuffix(".swift") }
+
+    for swiftFile in swiftFiles {
+      let contents = try String(
+        contentsOf: appShellRoot.appendingPathComponent(swiftFile),
+        encoding: .utf8
+      )
+      for forbiddenImport in forbiddenImports {
+        XCTAssertFalse(
+          contents.contains(forbiddenImport),
+          "\(swiftFile) must not contain \(forbiddenImport)"
+        )
+      }
+    }
+  }
+}
+
+@MainActor
+private func assertRenderedContentDump(
+  _ content: AnyView,
+  contains expectedFragments: [String],
+  file: StaticString = #filePath,
+  line: UInt = #line
+) {
+  let output = String(reflecting: content)
+
+  for fragment in expectedFragments {
+    XCTAssertTrue(
+      output.contains(fragment),
+      "Expected rendered content dump to contain \(fragment):\n\(output)",
+      file: file,
+      line: line
+    )
+  }
+}
+
+@MainActor
+private final class PaneContentRendererHarness {
+  private let kind: PaneKind
+  private let fallbackTitle: String
+
+  init(kind: PaneKind, fallbackTitle: String = "Terminal 1") {
+    self.kind = kind
+    self.fallbackTitle = fallbackTitle
+  }
+
+  func makeSurface(paneContentRenderer: PaneContentRenderer? = nil) -> BonsplitWorkspaceTabSurface {
+    BonsplitWorkspaceTabSurface(
+      workspaceTabID: "tab-1",
+      layoutState: WorkspaceTabLayoutState.initial(
+        slotID: "slot-1",
+        paneContentID: "pane-1",
+        now: Date(timeIntervalSince1970: 1)
+      ),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: kind,
+          fallbackTitle: fallbackTitle
+        )
+      ],
+      reservePane: {
+        ReservedPanePlaceholder(
+          slotID: "slot-2",
+          paneContent: PaneContentRecord(
+            id: "pane-2",
+            displayIndex: 2,
+            kind: .terminal,
+            fallbackTitle: "Terminal 2"
+          )
+        )
+      },
+      applySnapshot: { _, _ in .applied("tab-1") },
+      paneContentRenderer: paneContentRenderer
+    )
+  }
+}

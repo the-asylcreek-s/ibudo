@@ -52,6 +52,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var id: PaneContentID
   public var displayIndex: Int
   public var kind: PaneKind
+  public var terminalContext: TerminalPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
@@ -63,12 +64,14 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     id: PaneContentID,
     displayIndex: Int,
     kind: PaneKind,
+    terminalContext: TerminalPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
     self.id = id
     self.displayIndex = displayIndex
     self.kind = kind
+    self.terminalContext = terminalContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }

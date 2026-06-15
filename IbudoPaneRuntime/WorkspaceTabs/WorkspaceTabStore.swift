@@ -9,6 +9,7 @@ public final class WorkspaceTabStore {
   private weak var paneLifecycleRecorder: PaneContentLifecycleRecording?
   private var nextPaneSlotIndex: Int
   private var nextPaneContentIndex: Int
+  private let defaultTerminalCWD: String
 
   private var idGenerator: WorkspaceTabIDGenerator
 
@@ -18,6 +19,7 @@ public final class WorkspaceTabStore {
 
   public init(
     idGenerator: WorkspaceTabIDGenerator = .uuid(),
+    defaultTerminalCWD: String = NSHomeDirectory(),
     now: Date = Date(),
     lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
     paneLifecycleRecorder: PaneContentLifecycleRecording? = nil
@@ -28,11 +30,13 @@ public final class WorkspaceTabStore {
       displayIndex: 1,
       paneID: PaneContentID("pane-1"),
       slotID: PaneSlotID("slot-1"),
+      terminalCWD: defaultTerminalCWD,
       now: now
     )
     self.idGenerator = generator
     self.nextPaneSlotIndex = 2
     self.nextPaneContentIndex = 2
+    self.defaultTerminalCWD = defaultTerminalCWD
     self.lifecycleRecorder = lifecycleRecorder
     self.paneLifecycleRecorder = paneLifecycleRecorder
     self.tabs = [tab]
@@ -42,13 +46,15 @@ public final class WorkspaceTabStore {
   public func createTab(now: Date = Date()) -> WorkspaceTabCreateResult {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex
+    let paneContentID = nextFreshPaneContentID()
     nextPaneSlotIndex += 1
-    nextPaneContentIndex = max(nextPaneContentIndex, paneSlotIndex + 1)
+    let terminalCWD = selectedTab.map(terminalCWD) ?? defaultTerminalCWD
     let tab = Self.makeTab(
       id: idGenerator.nextID(),
       displayIndex: displayIndex,
-      paneID: PaneContentID("pane-\(paneSlotIndex)"),
+      paneID: paneContentID,
       slotID: PaneSlotID("slot-\(paneSlotIndex)"),
+      terminalCWD: terminalCWD,
       now: now
     )
     tabs.append(tab)
@@ -198,11 +204,12 @@ public final class WorkspaceTabStore {
   public func reservePlaceholderPaneIdentity(
     for tabID: WorkspaceTabID? = nil
   ) -> ReservedPanePlaceholder {
-    let paneDisplayIndex = nextPaneDisplayIndex(for: tabID ?? selectedTabID)
+    let targetTabID = tabID ?? selectedTabID
+    let paneDisplayIndex = nextPaneDisplayIndex(for: targetTabID)
     let slotID = PaneSlotID("slot-\(nextPaneSlotIndex)")
-    let paneContentID = PaneContentID("pane-\(nextPaneContentIndex)")
+    let paneContentID = nextFreshPaneContentID()
     nextPaneSlotIndex += 1
-    nextPaneContentIndex += 1
+    let inheritedCWD = tabs.first { $0.id == targetTabID }.map(terminalCWD) ?? defaultTerminalCWD
 
     return ReservedPanePlaceholder(
       slotID: slotID,
@@ -210,9 +217,65 @@ public final class WorkspaceTabStore {
         id: paneContentID,
         displayIndex: paneDisplayIndex,
         kind: .terminal,
+        terminalContext: TerminalPaneContext(requestedCWD: inheritedCWD),
         fallbackTitle: "Terminal \(paneDisplayIndex)"
       )
     )
+  }
+
+  func replaceFocusedTerminalContext(_ context: TerminalPaneContext) {
+    guard let tabIndex = tabs.firstIndex(where: { $0.id == selectedTabID }) else {
+      return
+    }
+
+    let focusedPaneID = tabs[tabIndex].focusState.focusedPaneContentID
+    let lastTerminalPaneID = tabs[tabIndex].focusState.lastFocusedTerminalLikePaneContentID
+    guard let paneID = focusedPaneID ?? lastTerminalPaneID else {
+      return
+    }
+    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneID }) else {
+      return
+    }
+    guard tabs[tabIndex].paneContents[paneIndex].kind == .terminal else {
+      return
+    }
+
+    tabs[tabIndex].paneContents[paneIndex].terminalContext = context
+  }
+
+  @discardableResult
+  public func replaceExitedTerminalWithFreshTerminal(
+    paneContentID: PaneContentID,
+    requestedCWD: String
+  ) -> WorkspaceTabTerminalReplacementResult {
+    guard
+      let tabIndex = tabs.firstIndex(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      })
+    else {
+      return .paneNotFound(paneContentID)
+    }
+    guard let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID })
+    else {
+      return .paneNotFound(paneContentID)
+    }
+
+    let previousPane = tabs[tabIndex].paneContents[paneIndex]
+    guard previousPane.kind == .terminal else {
+      return .notTerminal(paneContentID)
+    }
+
+    let newPaneID = nextFreshPaneContentID()
+    let newPane = PaneContentRecord(
+      id: newPaneID,
+      displayIndex: previousPane.displayIndex,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: requestedCWD),
+      titleOverride: previousPane.titleOverride,
+      fallbackTitle: previousPane.fallbackTitle
+    )
+    _ = replacePaneContent(paneContentID, with: newPane, in: tabs[tabIndex].id)
+    return .replaced(oldPaneContentID: paneContentID, newPaneContentID: newPaneID)
   }
 
   @discardableResult
@@ -428,6 +491,25 @@ public final class WorkspaceTabStore {
     )
   }
 
+  public func preflightClosePaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentCloseResult {
+    guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
+      return .tabNotFound(tabID)
+    }
+    guard tabs[index].paneContents.contains(where: { $0.id == paneID }) else {
+      return .paneNotFound(paneID)
+    }
+    guard tabs[index].paneContents.count > 1 else {
+      return .lastPaneRejected
+    }
+    return .closed(
+      closedPaneContentID: paneID,
+      focusedPaneContentID: tabs[index].focusState.focusedPaneContentID
+    )
+  }
+
   @discardableResult
   public func replacePaneContent(
     _ oldPaneID: PaneContentID,
@@ -441,7 +523,7 @@ public final class WorkspaceTabStore {
     guard let paneIndex = tabs[index].paneContents.firstIndex(where: { $0.id == oldPaneID }) else {
       return .paneNotFound(oldPaneID)
     }
-    if oldPaneID != newPane.id, tabs[index].paneContents.contains(where: { $0.id == newPane.id }) {
+    if containsPaneContentID(newPane.id, except: oldPaneID, in: tabID) {
       return .duplicatePaneContentID(newPane.id)
     }
 
@@ -524,12 +606,14 @@ public final class WorkspaceTabStore {
     displayIndex: Int,
     paneID: PaneContentID,
     slotID: PaneSlotID,
+    terminalCWD: String,
     now: Date
   ) -> WorkspaceTabRecord {
     let pane = PaneContentRecord(
       id: paneID,
       displayIndex: 1,
       kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: terminalCWD),
       fallbackTitle: "Terminal 1"
     )
 
@@ -554,6 +638,48 @@ public final class WorkspaceTabStore {
       return 1
     }
     return (tab.paneContents.map(\.displayIndex).max() ?? 0) + 1
+  }
+
+  private func terminalCWD(in tab: WorkspaceTabRecord) -> String {
+    if let paneID = tab.focusState.lastFocusedTerminalLikePaneContentID,
+      let context = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .terminal })?
+        .terminalContext
+    {
+      return context.effectiveCWD
+    }
+
+    if let context = tab.paneContents.first(where: { $0.kind == .terminal })?.terminalContext {
+      return context.effectiveCWD
+    }
+
+    return defaultTerminalCWD
+  }
+
+  private func nextFreshPaneContentID() -> PaneContentID {
+    let usedPaneIDs = Set(
+      tabs.flatMap { tab in
+        tab.paneContents.map(\.id)
+      })
+
+    while true {
+      let candidate = PaneContentID("pane-\(nextPaneContentIndex)")
+      nextPaneContentIndex += 1
+      if !usedPaneIDs.contains(candidate) {
+        return candidate
+      }
+    }
+  }
+
+  private func containsPaneContentID(
+    _ paneID: PaneContentID,
+    except oldPaneID: PaneContentID,
+    in tabID: WorkspaceTabID
+  ) -> Bool {
+    tabs.contains { tab in
+      tab.paneContents.contains { pane in
+        pane.id == paneID && !(tab.id == tabID && pane.id == oldPaneID)
+      }
+    }
   }
 
   private func reindexTabs(updatedAt: Date? = nil) {

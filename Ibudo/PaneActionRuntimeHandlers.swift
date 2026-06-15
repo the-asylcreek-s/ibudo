@@ -5,13 +5,17 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoStorage
+import IbudoTerminalRuntime
 
 private typealias PaneActionSurfaceLookup =
   @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
 
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let store: WorkspaceTabStore
+  let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
+  let activityEventStore: ActivityEventStore?
   let surfaceForTab: PaneActionSurfaceLookup
 }
 
@@ -19,12 +23,16 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
 extension PaneActionHandlers {
   static func storeBacked(
     store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
       store: store,
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore,
       surfaceForTab: surfaceForTab
     )
 
@@ -159,7 +167,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_right",
       additionalAttributes: { _ in ["pane.direction": .string("right")] },
-      operation: { _, target, runtime in
+      operation: { _, target, runtime, _ in
         dispatchSplitRight(target: target, surfaceForTab: runtime.surfaceForTab)
       }
     )
@@ -170,21 +178,35 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_down",
       additionalAttributes: { _ in ["pane.direction": .string("down")] },
-      operation: { _, target, runtime in
+      operation: { _, target, runtime, _ in
         dispatchSplitDown(target: target, surfaceForTab: runtime.surfaceForTab)
       }
     )
   }
 
   private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.close") { _, target, runtime in
-      dispatchClose(target: target, surfaceForTab: runtime.surfaceForTab)
+    tracedPaneHandler(runtime, spanName: "pane.operation.close") {
+      _, target, runtime, confirmation in
+      dispatchClose(
+        target: target,
+        store: runtime.store,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+        activityEventStore: runtime.activityEventStore,
+        confirmation: confirmation,
+        surfaceForTab: runtime.surfaceForTab
+      )
     }
   }
 
   private static func focusHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime in
-      dispatchFocus(target: target, surfaceForTab: runtime.surfaceForTab)
+    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime, _ in
+      dispatchFocus(
+        target: target,
+        store: runtime.store,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+        surfaceForTab: runtime.surfaceForTab
+      )
     }
   }
 
@@ -200,6 +222,8 @@ extension PaneActionHandlers {
         dispatchFocusAdjacent(
           direction: direction,
           target: target,
+          store: runtime.store,
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -233,7 +257,7 @@ extension PaneActionHandlers {
           ["pane.target_index": .number(Double($0))]
         } ?? [:]
       },
-      operation: { request, target, runtime in
+      operation: { request, target, runtime, _ in
         dispatchReorderInSlot(
           request: request,
           target: target,
@@ -248,7 +272,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.move_to_slot",
       additionalAttributes: moveToSlotTraceAttributes,
-      operation: { request, target, runtime in
+      operation: { request, target, runtime, _ in
         dispatchMoveToSlot(
           request: request,
           target: target,
@@ -263,7 +287,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_with_pane",
       additionalAttributes: splitWithPaneTraceAttributes,
-      operation: { request, target, runtime in
+      operation: { request, target, runtime, _ in
         dispatchSplitWithPane(
           request: request,
           target: target,
@@ -280,7 +304,7 @@ extension PaneActionHandlers {
       additionalAttributes: { request in
         payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
       },
-      operation: { request, target, runtime in
+      operation: { request, target, runtime, _ in
         dispatchRename(
           request: request,
           target: target,
@@ -292,7 +316,7 @@ extension PaneActionHandlers {
   }
 
   private static func clearTitleHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime in
+    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime, _ in
       dispatchClearTitle(
         target: target,
         store: runtime.store,
@@ -304,7 +328,8 @@ extension PaneActionHandlers {
   private static func toggleMaximizeHandler(
     _ runtime: PaneActionRuntimeContext
   ) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.toggle_maximize") { _, target, runtime in
+    tracedPaneHandler(runtime, spanName: "pane.operation.toggle_maximize") {
+      _, target, runtime, _ in
       dispatchToggleMaximize(
         target: target,
         store: runtime.store,
@@ -326,7 +351,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: spanName,
       additionalAttributes: { _ in ["pane.direction": .string(directionName(direction))] },
-      operation: { _, target, runtime in
+      operation: { _, target, runtime, _ in
         operation(direction, target, runtime)
       }
     )
@@ -340,10 +365,10 @@ extension PaneActionHandlers {
       RuntimeTraceAttributeValue] = { _ in [:] },
     operation:
       @escaping @MainActor (
-        ActionRequest, PaneActionTarget, PaneActionRuntimeContext
+        ActionRequest, PaneActionTarget, PaneActionRuntimeContext, ActionDispatchConfirmation
       ) -> ActionDispatchResult
   ) -> ActionHandler {
-    { request, context in
+    { request, context, confirmation in
       guard Thread.isMainThread else {
         return paneOffMainThreadFailure(actionID: request.id)
       }
@@ -362,7 +387,7 @@ extension PaneActionHandlers {
           store: runtime.store,
           additionalAttributes: additionalAttributes(request)
         ) {
-          operation(request, target, runtime)
+          operation(request, target, runtime, confirmation)
         }
       }
     }
@@ -374,7 +399,12 @@ extension PaneActionHandlers {
     navigation: String
   ) -> ActionHandler {
     tracedWorkspaceTabHandler(runtime, navigation: navigation) { context, runtime in
-      selectAdjacentTab(store: runtime.store, context: context, offset: offset)
+      selectAdjacentTab(
+        store: runtime.store,
+        context: context,
+        offset: offset,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
+      )
     }
   }
 
@@ -387,6 +417,11 @@ extension PaneActionHandlers {
         )
       }
       _ = runtime.store.selectTab(firstTabID)
+      focusCurrentRuntimeTerminalIfNeeded(
+        tabID: firstTabID,
+        store: runtime.store,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
+      )
       return succeeded("workspace_tab.first")
     }
   }
@@ -400,6 +435,11 @@ extension PaneActionHandlers {
         )
       }
       _ = runtime.store.selectTab(lastTabID)
+      focusCurrentRuntimeTerminalIfNeeded(
+        tabID: lastTabID,
+        store: runtime.store,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
+      )
       return succeeded("workspace_tab.last")
     }
   }
@@ -412,7 +452,7 @@ extension PaneActionHandlers {
         ActionContextSnapshot, PaneActionRuntimeContext
       ) -> ActionDispatchResult
   ) -> ActionHandler {
-    { request, context in
+    { request, context, _ in
       guard Thread.isMainThread else {
         return paneOffMainThreadFailure(actionID: request.id)
       }

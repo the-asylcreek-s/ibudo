@@ -1,0 +1,584 @@
+import AppKit
+import IbudoCore
+
+@MainActor
+public final class TerminalRuntimeRegistry {
+  private let adapter: TerminalRuntimeAdapter
+  private let traceRecorder: TerminalRuntimeTraceRecorder?
+  private var entries: [PaneContentID: Entry] = [:]
+  private var hostViews: [PaneContentID: NSView] = [:]
+  private var focusedPaneContentID: PaneContentID?
+
+  public init(
+    adapter: TerminalRuntimeAdapter,
+    traceRecorder: TerminalRuntimeTraceRecorder? = nil
+  ) {
+    self.adapter = adapter
+    self.traceRecorder = traceRecorder
+    bindProcessExitHandler { [weak self] paneContentID, status in
+      self?.processExited(paneContentID, status: status)
+    }
+    bindLifecycleHandler { [weak self] paneContentID, state, failureCode in
+      self?.surfaceLifecycleChanged(
+        paneContentID,
+        state: state,
+        failureCode: failureCode
+      )
+    }
+  }
+
+  public func bindProcessExitHandler(
+    _ handler: (@MainActor (PaneContentID, TerminalProcessExitStatus) -> Void)?
+  ) {
+    guard let processExitAdapter = adapter as? TerminalProcessExitReportingAdapter else {
+      return
+    }
+    processExitAdapter.processExitHandler = handler
+  }
+
+  public func bindLifecycleHandler(
+    _ handler: (
+      @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
+    )?
+  ) {
+    guard let lifecycleAdapter = adapter as? TerminalLifecycleReportingAdapter else {
+      return
+    }
+    lifecycleAdapter.lifecycleHandler = handler
+  }
+
+  public func prepareLocalTerminal(_ request: LocalTerminalLaunchRequest) -> TerminalPrepareResult {
+    if let entry = entries[request.paneContentID] {
+      return entry.prepareResult
+    }
+
+    entries[request.paneContentID] = Entry(
+      paneContentID: request.paneContentID,
+      state: .recorded,
+      workspaceTabID: request.workspaceTabID,
+      requestedCWD: request.requestedCWD
+    )
+
+    let adapterResult = adapter.prepare(request)
+    let prepareResult: TerminalPrepareResult
+
+    switch adapterResult {
+    case .running(let paneContentID):
+      prepareResult = preparedResult(
+        paneContentID,
+        state: .running,
+        requestedPaneContentID: request.paneContentID
+      )
+    case .prepared(let paneContentID, let state):
+      prepareResult = preparedResult(
+        paneContentID,
+        state: state,
+        requestedPaneContentID: request.paneContentID
+      )
+    case .failed(let failure):
+      let failureCode =
+        failure.paneContentID == request.paneContentID
+        ? failure.code
+        : TerminalRuntimeFailureCode.terminalHandleMismatch
+      prepareResult = TerminalPrepareResult(
+        handleID: request.paneContentID,
+        paneContentID: request.paneContentID,
+        state: .failed,
+        failureCode: failureCode
+      )
+    }
+
+    entries[request.paneContentID] = Entry(
+      paneContentID: request.paneContentID,
+      state: prepareResult.state,
+      workspaceTabID: request.workspaceTabID,
+      requestedCWD: request.requestedCWD,
+      failureCode: prepareResult.failureCode,
+      prepareResult: prepareResult
+    )
+    record("terminal.lifecycle.prepare", paneContentID: request.paneContentID)
+    recordSurfaceLifecycle(for: request.paneContentID)
+    return prepareResult
+  }
+
+  public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    let result = prepareLocalTerminal(request)
+
+    if let failureCode = result.failureCode {
+      return .failed(.init(code: failureCode, paneContentID: result.paneContentID))
+    }
+
+    switch result.state {
+    case .running:
+      return .running(result.handleID)
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize:
+      return .prepared(result.handleID, state: result.state)
+    case .closing, .destroyed, .failed:
+      return .failed(
+        .init(code: .terminalRuntimeUnavailable, paneContentID: result.paneContentID)
+      )
+    }
+  }
+
+  public func hostView(for paneContentID: PaneContentID) -> NSView {
+    guard let entry = entries[paneContentID] else {
+      record("terminal.lifecycle.host_view_stale", paneContentID: paneContentID, state: .destroyed)
+      return makeRetiredHostView(for: paneContentID)
+    }
+
+    if entry.state == .destroyed {
+      return retiredHostView(for: paneContentID)
+    }
+
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+
+    let hostView = adapter.hostView(for: paneContentID)
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  public func focus(_ paneContentID: PaneContentID) {
+    guard isLive(paneContentID) else {
+      return
+    }
+
+    blurFocusedPaneContent(replacingWith: paneContentID)
+    adapter.focus(paneContentID)
+    focusedPaneContentID = paneContentID
+    record("terminal.lifecycle.focus", paneContentID: paneContentID)
+  }
+
+  public func blur(_ paneContentID: PaneContentID) {
+    guard focusedPaneContentID == paneContentID else {
+      return
+    }
+
+    blurFocusedPaneContent(paneContentID)
+  }
+
+  public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
+    guard isLive(paneContentID) else {
+      return
+    }
+
+    adapter.resize(paneContentID, to: size, scale: scale)
+    record("terminal.lifecycle.resize", paneContentID: paneContentID)
+  }
+
+  public func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    guard var entry = entries[paneContentID], entry.canClose else {
+      return entries[paneContentID]?.closeResult ?? .notRunning(paneContentID)
+    }
+
+    let effectiveReason: TerminalCloseReason
+    switch reason {
+    case .userConfirmed(let confirmationID):
+      guard let prompt = entry.pendingConfirmationPrompt else {
+        effectiveReason = .userRequested
+        break
+      }
+      guard prompt.id == confirmationID else {
+        record("terminal.lifecycle.close", paneContentID: paneContentID)
+        return .requiresConfirmation(prompt)
+      }
+      effectiveReason = reason
+    case .userRequested, .paneDestroyed, .runtimeFailed:
+      effectiveReason = reason
+    }
+
+    let result = normalize(
+      adapter.close(paneContentID, reason: effectiveReason), for: paneContentID)
+    switch result {
+    case .closed, .notRunning:
+      blur(paneContentID)
+      entry.stateBeforeClose = entry.state
+      entry.state = .closing
+      entry.closeResult = result
+      entry.pendingConfirmationPrompt = nil
+    case .failed(let failure):
+      blur(paneContentID)
+      entry.state = .failed
+      entry.failureCode = failure.code
+      entry.closeResult = result
+      entry.pendingConfirmationPrompt = nil
+      hostViews[paneContentID] = nil
+    case .requiresConfirmation(let prompt):
+      entry.pendingConfirmationPrompt = prompt
+      entries[paneContentID] = entry
+      record("terminal.lifecycle.close", paneContentID: paneContentID)
+      return result
+    }
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: entry.state,
+      failureCode: entry.failureCode
+    )
+    entries[paneContentID] = entry
+    record("terminal.lifecycle.close", paneContentID: paneContentID)
+    return result
+  }
+
+  public func cancelClose(_ paneContentID: PaneContentID) {
+    guard var entry = entries[paneContentID],
+      entry.state == .closing,
+      let stateBeforeClose = entry.stateBeforeClose
+    else {
+      return
+    }
+
+    (adapter as? TerminalCloseCancellationAdapter)?.cancelClose(paneContentID)
+    entry.state = stateBeforeClose
+    entry.closeResult = nil
+    entry.stateBeforeClose = nil
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: stateBeforeClose,
+      failureCode: entry.failureCode
+    )
+    entries[paneContentID] = entry
+    record("terminal.lifecycle.close_cancelled", paneContentID: paneContentID)
+  }
+
+  public func destroy(_ paneContentID: PaneContentID) {
+    if entries[paneContentID]?.state == .destroyed {
+      return
+    }
+
+    blur(paneContentID)
+    adapter.destroy(paneContentID)
+    hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
+    var entry = entries[paneContentID] ?? Entry(paneContentID: paneContentID, state: .destroyed)
+    entry.state = .destroyed
+    entry.closeResult = nil
+    entry.pendingConfirmationPrompt = nil
+    entry.stateBeforeClose = nil
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: .destroyed,
+      failureCode: entry.failureCode
+    )
+    entries[paneContentID] = entry
+    record("terminal.lifecycle.destroy", paneContentID: paneContentID)
+  }
+
+  public func processExited(
+    _ paneContentID: PaneContentID,
+    status: TerminalProcessExitStatus
+  ) {
+    guard var entry = entries[paneContentID] else {
+      record(
+        "terminal.lifecycle.process_exit_stale", paneContentID: paneContentID, state: .destroyed)
+      return
+    }
+
+    guard entry.state != .destroyed else {
+      record(
+        "terminal.lifecycle.process_exit_stale", paneContentID: paneContentID, state: entry.state)
+      return
+    }
+
+    blur(paneContentID)
+    adapter.destroy(paneContentID)
+    hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
+    entry.state = .destroyed
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: .destroyed,
+      failureCode: entry.failureCode
+    )
+    entries[paneContentID] = entry
+    record("terminal.lifecycle.process_exit", paneContentID: paneContentID)
+  }
+
+  public func surfaceLifecycleChanged(
+    _ paneContentID: PaneContentID,
+    state: TerminalRuntimeState,
+    failureCode: TerminalRuntimeFailureCode? = nil
+  ) {
+    guard var entry = entries[paneContentID] else {
+      record("terminal.lifecycle.surface_stale", paneContentID: paneContentID, state: .destroyed)
+      return
+    }
+
+    guard entry.state != .destroyed else {
+      record("terminal.lifecycle.surface_stale", paneContentID: paneContentID, state: entry.state)
+      return
+    }
+
+    guard let next = lifecycleEntryState(state, failureCode: failureCode) else {
+      return
+    }
+
+    if entry.state == next.state && entry.failureCode == next.failureCode {
+      return
+    }
+
+    if next.state == .failed {
+      blur(paneContentID)
+      hostViews[paneContentID] = nil
+    }
+    entry.state = next.state
+    entry.failureCode = next.failureCode
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: next.state,
+      failureCode: next.failureCode
+    )
+    entries[paneContentID] = entry
+    recordSurfaceLifecycle(for: paneContentID)
+  }
+
+  public func isRunning(_ paneContentID: PaneContentID) -> Bool {
+    entries[paneContentID]?.state == .running
+  }
+
+  public func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard let entry = entries[paneContentID] else {
+      return adapter.debugSnapshot(for: paneContentID)
+    }
+
+    return TerminalRuntimeDebugSnapshot(
+      paneContentID: paneContentID,
+      state: entry.state,
+      adapterState: adapter.debugSnapshot(for: paneContentID)?.state,
+      failureCode: entry.failureCode
+    )
+  }
+
+  private func isLive(_ paneContentID: PaneContentID) -> Bool {
+    entries[paneContentID]?.isLive == true
+  }
+
+  private func blurFocusedPaneContent(replacingWith paneContentID: PaneContentID) {
+    guard focusedPaneContentID != paneContentID else {
+      return
+    }
+    guard let focusedPaneContentID else {
+      return
+    }
+
+    blurFocusedPaneContent(focusedPaneContentID)
+  }
+
+  private func blurFocusedPaneContent(_ paneContentID: PaneContentID) {
+    focusedPaneContentID = nil
+    guard isLive(paneContentID) else {
+      return
+    }
+
+    adapter.blur(paneContentID)
+    record("terminal.lifecycle.blur", paneContentID: paneContentID)
+  }
+
+  private func preparedResult(
+    _ adapterPaneContentID: PaneContentID,
+    state: TerminalRuntimeState,
+    requestedPaneContentID: PaneContentID
+  ) -> TerminalPrepareResult {
+    guard adapterPaneContentID == requestedPaneContentID else {
+      return TerminalPrepareResult(
+        handleID: requestedPaneContentID,
+        paneContentID: requestedPaneContentID,
+        state: .failed,
+        failureCode: .terminalHandleMismatch
+      )
+    }
+
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running:
+      return TerminalPrepareResult(
+        handleID: requestedPaneContentID,
+        paneContentID: requestedPaneContentID,
+        state: state
+      )
+    case .closing, .destroyed, .failed:
+      return TerminalPrepareResult(
+        handleID: requestedPaneContentID,
+        paneContentID: requestedPaneContentID,
+        state: .failed,
+        failureCode: .terminalRuntimeUnavailable
+      )
+    }
+  }
+
+  private func record(_ name: String, paneContentID: PaneContentID) {
+    guard let entry = entries[paneContentID] else {
+      return
+    }
+
+    record(name, entry: entry)
+  }
+
+  private func record(
+    _ name: String,
+    paneContentID: PaneContentID,
+    state: TerminalRuntimeState
+  ) {
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: entry?.requestedCWD,
+        state: state,
+        failureCode: entry?.failureCode
+      )
+    )
+  }
+
+  private func record(_ name: String, entry: Entry) {
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: entry.workspaceTabID,
+        paneContentID: entry.paneContentID,
+        requestedCWD: entry.requestedCWD,
+        state: entry.state,
+        failureCode: entry.failureCode
+      )
+    )
+  }
+
+  private func recordSurfaceLifecycle(for paneContentID: PaneContentID) {
+    guard let entry = entries[paneContentID],
+      let name = surfaceLifecycleTraceName(for: entry.state)
+    else {
+      return
+    }
+    record(name, entry: entry)
+  }
+
+  private func surfaceLifecycleTraceName(for state: TerminalRuntimeState) -> String? {
+    switch state {
+    case .pendingSurface, .waitingForWindow, .waitingForSize:
+      "terminal.lifecycle.surface_pending"
+    case .running:
+      "terminal.lifecycle.surface_created"
+    case .failed:
+      "terminal.lifecycle.surface_failed"
+    case .recorded, .closing, .destroyed:
+      nil
+    }
+  }
+
+  private func normalize(
+    _ result: TerminalClosePolicyResult,
+    for paneContentID: PaneContentID
+  ) -> TerminalClosePolicyResult {
+    switch result {
+    case .closed:
+      .closed(paneContentID)
+    case .notRunning:
+      .notRunning(paneContentID)
+    case .requiresConfirmation(let prompt):
+      .requiresConfirmation(prompt)
+    case .failed(let failure):
+      .failed(
+        .init(
+          code: failure.paneContentID == paneContentID ? failure.code : .terminalHandleMismatch,
+          paneContentID: paneContentID
+        )
+      )
+    }
+  }
+
+  private func lifecycleEntryState(
+    _ state: TerminalRuntimeState,
+    failureCode: TerminalRuntimeFailureCode?
+  ) -> (state: TerminalRuntimeState, failureCode: TerminalRuntimeFailureCode?)? {
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running:
+      (state, nil)
+    case .failed:
+      (.failed, failureCode ?? .terminalRuntimeUnavailable)
+    case .closing, .destroyed:
+      nil
+    }
+  }
+
+  private func retiredHostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+
+    let hostView = makeRetiredHostView(for: paneContentID)
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  private func makeRetiredHostView(for paneContentID: PaneContentID) -> NSView {
+    let hostView = NSView()
+    hostView.setAccessibilityIdentifier("ibudo-terminal-retired-\(paneContentID.rawValue)")
+    return hostView
+  }
+}
+
+private struct Entry {
+  var paneContentID: PaneContentID
+  var state: TerminalRuntimeState
+  var workspaceTabID: WorkspaceTabID?
+  var requestedCWD: String?
+  var failureCode: TerminalRuntimeFailureCode?
+  var closeResult: TerminalClosePolicyResult?
+  var pendingConfirmationPrompt: ActionConfirmationPrompt?
+  var stateBeforeClose: TerminalRuntimeState?
+  var prepareResult: TerminalPrepareResult
+
+  init(
+    paneContentID: PaneContentID,
+    state: TerminalRuntimeState,
+    workspaceTabID: WorkspaceTabID? = nil,
+    requestedCWD: String? = nil,
+    failureCode: TerminalRuntimeFailureCode? = nil,
+    closeResult: TerminalClosePolicyResult? = nil,
+    pendingConfirmationPrompt: ActionConfirmationPrompt? = nil,
+    stateBeforeClose: TerminalRuntimeState? = nil,
+    prepareResult: TerminalPrepareResult? = nil
+  ) {
+    self.paneContentID = paneContentID
+    self.state = state
+    self.workspaceTabID = workspaceTabID
+    self.requestedCWD = requestedCWD
+    self.failureCode = failureCode
+    self.closeResult = closeResult
+    self.pendingConfirmationPrompt = pendingConfirmationPrompt
+    self.stateBeforeClose = stateBeforeClose
+    self.prepareResult =
+      prepareResult
+      ?? TerminalPrepareResult(
+        handleID: paneContentID,
+        paneContentID: paneContentID,
+        state: state,
+        failureCode: failureCode
+      )
+  }
+
+  var isLive: Bool {
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running:
+      true
+    case .closing, .destroyed, .failed:
+      false
+    }
+  }
+
+  var canClose: Bool {
+    switch state {
+    case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize, .running:
+      true
+    case .closing, .destroyed, .failed:
+      false
+    }
+  }
+}

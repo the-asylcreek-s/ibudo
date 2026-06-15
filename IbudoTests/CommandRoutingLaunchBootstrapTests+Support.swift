@@ -173,7 +173,7 @@ extension CommandRoutingLaunchBootstrapTests {
       requiresConfirmation: false,
       recordsActivity: false,
       availability: { _, _ in .available },
-      handler: { request, _ in
+      handler: { request, _, _ in
         counter.increment()
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }

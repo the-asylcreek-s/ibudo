@@ -19,7 +19,7 @@ extension BonsplitWorkspaceTabSurface {
       tabBarHeight: 33,
       tabTitleFontSize: 11,
       animationDuration: 0.15,
-      enableAnimations: true,
+      enableAnimations: false,
       chromeColors: .init(
         backgroundHex: IbudoTheme.backgroundHex,
         tabBarBackgroundHex: "#00000000",

@@ -6,7 +6,7 @@ extension BonsplitWorkspaceTabSurface {
     _ controller: BonsplitController,
     didChangeGeometry snapshot: LayoutSnapshot
   ) {
-    guard !isApplyingProgrammaticSplit else {
+    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose else {
       return
     }
     if let suppressionDeadline = suppressProgrammaticSplitGeometryUntil {
@@ -43,6 +43,9 @@ extension BonsplitWorkspaceTabSurface {
     inPane pane: PaneID
   ) -> Bool {
     guard !isApplyingProgrammaticSplit else {
+      return true
+    }
+    guard !isApplyingProgrammaticClose else {
       return true
     }
     guard let paneContentID = tabIDMap[tab.id] else {

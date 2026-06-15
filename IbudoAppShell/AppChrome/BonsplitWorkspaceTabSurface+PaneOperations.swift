@@ -29,19 +29,35 @@ extension BonsplitWorkspaceTabSurface {
     guard let tabID = tabID(for: paneContentID) else {
       return .unavailable("pane_not_found")
     }
-    guard let result = closeResult(for: paneContentID) else {
-      return .unavailable("pane_not_found")
+    switch preflightClose(paneContentID: paneContentID) {
+    case .succeeded:
+      break
+    case .unavailable(let code):
+      return .unavailable(code)
+    case .rejected(let code):
+      return .rejected(code)
     }
-    switch result {
+
+    isApplyingProgrammaticClose = true
+    defer {
+      isApplyingProgrammaticClose = false
+    }
+    if !controller.closeTab(tabID) {
+      return .rejected("pane_operation_rejected")
+    }
+
+    switch closePaneContent(paneContentID) {
     case .closed(let closedPaneContentID, _):
-      suppressCloseSync.insert(closedPaneContentID)
-      defer {
-        suppressCloseSync.remove(closedPaneContentID)
-      }
-      if !controller.closeTab(tabID) {
+      contentByID[closedPaneContentID] = nil
+      tabIDMap = tabIDMap.filter { $0.value != closedPaneContentID }
+      switch reconcile() {
+      case .applied:
+        return .succeeded
+      case .rejected:
         return .rejected("pane_operation_rejected")
+      case .tabNotFound:
+        return .unavailable("workspace_tab_not_found")
       }
-      return .succeeded
     case .lastPaneRejected:
       return .unavailable("last_pane_rejected")
     case .paneNotFound:
@@ -63,7 +79,8 @@ extension BonsplitWorkspaceTabSurface {
     controller.focusPane(paneID)
     switch focusPaneContent(paneContentID) {
     case .focused, .unchanged:
-      switch reconcile() {
+      let reconcileResult = reconcile()
+      switch reconcileResult {
       case .rejected:
         return .rejected("pane_operation_rejected")
       case .applied:
