@@ -116,6 +116,18 @@ final class TerminalCallbackBridge {
             (delegate as? any TerminalSurfaceOpenURLDelegate)?
                 .terminalDidRequestOpenURL(url, kind: kind)
 
+        case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
+            let exit = action.action.child_exited
+            TerminalDebugLog.log(
+                .actions,
+                "callback action=show_child_exited exit=\(exit.exit_code) runtime_ms=\(exit.timetime_ms)"
+            )
+            (delegate as? any TerminalSurfaceChildExitDelegate)?
+                .terminalDidReceiveChildExit(
+                    exitCode: exit.exit_code,
+                    runtimeMilliseconds: exit.timetime_ms
+                )
+
         case GHOSTTY_ACTION_MOUSE_OVER_LINK:
             let payload = action.action.mouse_over_link
             let url: String? = {

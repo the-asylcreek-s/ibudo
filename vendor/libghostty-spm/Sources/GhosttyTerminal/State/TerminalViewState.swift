@@ -25,6 +25,8 @@ public final class TerminalViewState: ObservableObject {
 
     @Published public internal(set) var lastCommandExitCode: Int?
     @Published public internal(set) var lastCommandDurationNanos: UInt64?
+    @Published public internal(set) var lastChildExitCode: UInt32?
+    @Published public internal(set) var lastChildExitRuntimeMilliseconds: UInt64?
 
     public internal(set) weak var surface: TerminalSurface?
 

@@ -528,6 +528,7 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   TerminalSurfaceGridResizeDelegate,
   TerminalSurfaceFocusDelegate,
   TerminalSurfaceCloseDelegate,
+  TerminalSurfaceChildExitDelegate,
   TerminalSurfaceBellDelegate,
   TerminalSurfaceCommandFinishedDelegate,
   TerminalSurfaceDesktopNotificationDelegate,
@@ -579,6 +580,21 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
     guard isCurrent else { return }
     viewState?.terminalDidFinishCommand(exitCode: exitCode, durationNanos: durationNanos)
+  }
+
+  func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
+    guard let handle, acceptsTerminalCloseCallback else {
+      return
+    }
+    viewState?.terminalDidReceiveChildExit(
+      exitCode: exitCode,
+      runtimeMilliseconds: runtimeMilliseconds
+    )
+    adapter?.terminalDidReceiveChildExit(
+      handle.paneContentID,
+      exitCode: Int32(clamping: exitCode),
+      runtimeMilliseconds: runtimeMilliseconds
+    )
   }
 
   func terminalDidRequestDesktopNotification(title: String, body: String) {

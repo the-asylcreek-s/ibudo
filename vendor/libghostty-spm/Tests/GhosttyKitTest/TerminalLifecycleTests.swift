@@ -1,4 +1,5 @@
 @testable import GhosttyTerminal
+import GhosttyKit
 import Testing
 
 @MainActor
@@ -71,6 +72,27 @@ struct TerminalLifecycleTests {
     }
 
     @Test
+    func `child exit action reaches child exit delegate`() {
+        let delegate = ChildExitDelegate()
+        let bridge = TerminalCallbackBridge(delegate: delegate)
+        var payload = ghostty_action_u()
+        payload.child_exited = ghostty_surface_message_childexited_s(
+            exit_code: 42,
+            timetime_ms: 320
+        )
+
+        bridge.handleAction(
+            ghostty_action_s(
+                tag: GHOSTTY_ACTION_SHOW_CHILD_EXITED,
+                action: payload
+            )
+        )
+
+        #expect(delegate.exitCode == 42)
+        #expect(delegate.runtimeMilliseconds == 320)
+    }
+
+    @Test
     func `application active state controls immediate ticks`() async {
         let coordinator = TerminalSurfaceCoordinator()
         var renders = 0
@@ -90,5 +112,16 @@ struct TerminalLifecycleTests {
         await Task.yield()
 
         #expect(renders == 1)
+    }
+}
+
+@MainActor
+private final class ChildExitDelegate: TerminalSurfaceChildExitDelegate {
+    var exitCode: UInt32?
+    var runtimeMilliseconds: UInt64?
+
+    func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
+        self.exitCode = exitCode
+        self.runtimeMilliseconds = runtimeMilliseconds
     }
 }

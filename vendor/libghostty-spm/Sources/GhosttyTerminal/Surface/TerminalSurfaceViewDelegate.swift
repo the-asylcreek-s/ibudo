@@ -42,6 +42,11 @@ public protocol TerminalSurfaceCloseDelegate: TerminalSurfaceViewDelegate {
     func terminalDidClose(processAlive: Bool)
 }
 
+@MainActor
+public protocol TerminalSurfaceChildExitDelegate: TerminalSurfaceViewDelegate {
+    func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64)
+}
+
 // MARK: - Extended action delegates
 
 /// State of an OSC 9;4 / DECSET progress report.

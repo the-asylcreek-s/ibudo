@@ -17,6 +17,7 @@ extension TerminalViewState:
     TerminalSurfaceDesktopNotificationDelegate,
     TerminalSurfacePwdDelegate,
     TerminalSurfaceCommandFinishedDelegate,
+    TerminalSurfaceChildExitDelegate,
     TerminalSurfaceLifecycleDelegate
 {
     public func terminalDidChangeTitle(_ title: String) {
@@ -53,6 +54,11 @@ extension TerminalViewState:
     public func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
         lastCommandExitCode = exitCode
         lastCommandDurationNanos = durationNanos
+    }
+
+    public func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
+        lastChildExitCode = exitCode
+        lastChildExitRuntimeMilliseconds = runtimeMilliseconds
     }
 
     public func terminalDidAttachSurface(_ surface: TerminalSurface) {
