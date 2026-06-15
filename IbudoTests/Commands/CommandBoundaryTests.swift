@@ -43,6 +43,26 @@ final class CommandBoundaryTests: XCTestCase {
     }
   }
 
+  func testGhosttyImportsAreLimitedToTerminalRuntimeSources() throws {
+    let root = repositoryRoot()
+    let swiftFiles = try FileManager.default.subpathsOfDirectory(atPath: root.path)
+      .filter { path in
+        path.hasSuffix(".swift") && !path.hasPrefix("vendor/")
+      }
+
+    let offenders = try swiftFiles.filter { path in
+      guard !path.hasPrefix("IbudoTerminalRuntime/") else {
+        return false
+      }
+
+      let source = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+      let modules = importedModules(in: source)
+      return modules.contains("GhosttyKit") || modules.contains("GhosttyTerminal")
+    }
+
+    XCTAssertEqual(offenders, [])
+  }
+
   func testForbiddenImportScannerMatchesTypedImportsAndIgnoresCommentsAndStrings() {
     let source = """
       // import SwiftUI

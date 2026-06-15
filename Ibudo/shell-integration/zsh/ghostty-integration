@@ -1,0 +1,73 @@
+[[ -o interactive ]] || return 0
+(( ! $+_ibudo_ghostty_prompt_state )) || return 0
+
+builtin typeset -gi _ibudo_ghostty_prompt_state=0
+builtin typeset -g _ibudo_ghostty_clean_ps1
+builtin typeset -g _ibudo_ghostty_clean_ps2
+builtin typeset -g _ibudo_ghostty_marked_ps1
+builtin typeset -g _ibudo_ghostty_marked_ps2
+
+_ibudo_ghostty_restore_prompt() {
+    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+
+    if [[ -n ${_ibudo_ghostty_marked_ps1+x} && $PS1 == $_ibudo_ghostty_marked_ps1 ]]; then
+        PS1=$_ibudo_ghostty_clean_ps1
+    fi
+    if [[ -n ${_ibudo_ghostty_marked_ps2+x} && $PS2 == $_ibudo_ghostty_marked_ps2 ]]; then
+        PS2=$_ibudo_ghostty_clean_ps2
+    fi
+}
+
+_ibudo_ghostty_report_pwd() {
+    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+    builtin print -nru1 $'\e]7;kitty-shell-cwd://'"$HOST$PWD"$'\a'
+}
+
+_ibudo_ghostty_precmd() {
+    builtin local -i command_status=$?
+    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+
+    _ibudo_ghostty_restore_prompt
+
+    if (( _ibudo_ghostty_prompt_state == 1 )); then
+        builtin print -nru1 $'\e]133;D;'"$command_status"$'\a'
+    elif (( _ibudo_ghostty_prompt_state == 2 )); then
+        builtin print -nru1 $'\e]133;D\a'
+    fi
+
+    _ibudo_ghostty_report_pwd
+
+    if [[ -o prompt_percent ]]; then
+        _ibudo_ghostty_clean_ps1=$PS1
+        _ibudo_ghostty_clean_ps2=$PS2
+        PS1=$'%{\e]133;A;cl=line\a%}'"$PS1"$'%{\e]133;B\a%}'
+        PS2=$'%{\e]133;P;k=s\a%}'"$PS2"$'%{\e]133;B\a%}'
+        _ibudo_ghostty_marked_ps1=$PS1
+        _ibudo_ghostty_marked_ps2=$PS2
+    else
+        builtin print -nru1 $'\e]133;A;cl=line\a'
+    fi
+
+    (( _ibudo_ghostty_prompt_state = 2 ))
+}
+
+_ibudo_ghostty_preexec() {
+    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+    _ibudo_ghostty_restore_prompt
+    builtin print -nru1 $'\e]133;C\a'
+    (( _ibudo_ghostty_prompt_state = 1 ))
+}
+
+_ibudo_ghostty_deferred_init() {
+    builtin emulate -L zsh -o no_warn_create_global -o no_aliases
+
+    builtin typeset -ag precmd_functions
+    builtin typeset -ag preexec_functions
+    precmd_functions=(${precmd_functions:#_ibudo_ghostty_deferred_init})
+    precmd_functions=(${precmd_functions:#_ibudo_ghostty_precmd} _ibudo_ghostty_precmd)
+    preexec_functions=(${preexec_functions:#_ibudo_ghostty_preexec} _ibudo_ghostty_preexec)
+    _ibudo_ghostty_precmd
+}
+
+builtin typeset -ag precmd_functions
+precmd_functions=(${precmd_functions:#_ibudo_ghostty_deferred_init} _ibudo_ghostty_deferred_init)

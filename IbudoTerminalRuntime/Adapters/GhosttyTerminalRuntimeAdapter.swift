@@ -15,18 +15,30 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     (
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
+  private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
 
   private var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   private var retiredHosts: [PaneContentID: NSView] = [:]
   private var failedHosts: [PaneContentID: NSView] = [:]
 
-  public init() {}
+  public init() {
+    closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
+  }
+
+  init(
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool
+  ) {
+    self.closeConfirmationPredicate = closeConfirmationPredicate
+  }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     if let handle = handles[request.paneContentID] {
       return .prepared(request.paneContentID, state: handle.state)
     }
 
+    let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
+      base: request.environment
+    )
     let options = TerminalSurfaceOptions(
       backend: .exec,
       workingDirectory: request.requestedCWD,
@@ -38,7 +50,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let terminalView = IbudoGhosttyTerminalView(
       frame: .zero,
       paneContentID: request.paneContentID,
-      launchEnvironment: request.environment,
+      launchEnvironment: launchEnvironment,
       adapter: self
     )
     terminalView.setAccessibilityIdentifier(
@@ -50,7 +62,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let handle = GhosttyTerminalHandle(
       paneContentID: request.paneContentID,
       requestedCWD: request.requestedCWD,
-      environment: request.environment,
+      environment: launchEnvironment,
       view: terminalView,
       viewState: viewState
     )
@@ -120,11 +132,14 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     let prompt = Self.closeConfirmationPrompt(for: paneContentID)
+    let shouldConfirmClose = handle.state == .running
+      && closeConfirmationPredicate(paneContentID, handle.view)
+
     switch reason {
-    case .userRequested where handle.state == .running:
+    case .userRequested where shouldConfirmClose:
       return .requiresConfirmation(prompt)
     case .userConfirmed(let confirmationID)
-    where handle.state == .running && confirmationID != prompt.id:
+    where shouldConfirmClose && confirmationID != prompt.id:
       return .requiresConfirmation(prompt)
     case .userRequested, .userConfirmed, .paneDestroyed, .runtimeFailed:
       break
@@ -291,6 +306,46 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       label.toolTip = code.rawValue
     }
     return label
+  }
+
+  private static func ghosttyNeedsCloseConfirmation(
+    paneContentID _: PaneContentID,
+    view: TerminalView
+  ) -> Bool {
+    view.needsConfirmQuit
+  }
+
+  static func environmentWithGhosttyShellIntegration(
+    base: [String: String],
+    resourcesURL: URL? = Bundle.main.resourceURL,
+    processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+    fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> [String: String] {
+    guard let resourcesURL else {
+      return base
+    }
+
+    let zshDirectory = resourcesURL
+      .appendingPathComponent("shell-integration", isDirectory: true)
+      .appendingPathComponent("zsh", isDirectory: true)
+    let bootstrapPath = zshDirectory.appendingPathComponent(".zshenv").path
+    guard fileExists(bootstrapPath) else {
+      return base
+    }
+
+    let shellPath = base["SHELL"] ?? processEnvironment["SHELL"] ?? "/bin/zsh"
+    guard URL(fileURLWithPath: shellPath).lastPathComponent == "zsh" else {
+      return base
+    }
+
+    var environment = base
+    environment["GHOSTTY_RESOURCES_DIR"] = resourcesURL.path
+    let originalZdotdir = base["ZDOTDIR"] ?? processEnvironment["ZDOTDIR"]
+    if let originalZdotdir, !originalZdotdir.isEmpty, originalZdotdir != zshDirectory.path {
+      environment["GHOSTTY_ZSH_ZDOTDIR"] = originalZdotdir
+    }
+    environment["ZDOTDIR"] = zshDirectory.path
+    return environment
   }
 
   private static func closeConfirmationPrompt(

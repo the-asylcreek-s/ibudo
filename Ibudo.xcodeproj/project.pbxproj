@@ -24,6 +24,7 @@
 		000000000000000000000026 /* IbudoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F /* IbudoApp.swift */; };
 		000000000000000000000115 /* StorageLaunchBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000114 /* StorageLaunchBootstrap.swift */; };
 		000000000000000000000027 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010 /* Assets.xcassets */; };
+		000000000000000000000A01 /* shell-integration in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000A00 /* shell-integration */; };
 		0000000000000000000001FA /* ActivityLaunchRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000001FB /* ActivityLaunchRecorder.swift */; };
 		000000000000000000000028 /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000016 /* AppKit.framework */; };
 		000000000000000000000029 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000000000017 /* SwiftUI.framework */; };
@@ -444,6 +445,7 @@
 		0000000000000000000001FB /* ActivityLaunchRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLaunchRecorder.swift; sourceTree = "<group>"; };
 		000000000000000000000114 /* StorageLaunchBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageLaunchBootstrap.swift; sourceTree = "<group>"; };
 		000000000000000000000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000A00 /* shell-integration */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "shell-integration"; sourceTree = "<group>"; };
 		000000000000000000000011 /* AppLifecycleLoggerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLifecycleLoggerTests.swift; sourceTree = "<group>"; };
 		000000000000000000000012 /* IbudoThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IbudoThemeTests.swift; sourceTree = "<group>"; };
 		000000000000000000000013 /* WindowAppearancePlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAppearancePlanTests.swift; sourceTree = "<group>"; };
@@ -929,6 +931,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000010,
+				000000000000000000000A00 /* shell-integration */,
 			);
 			name = Resources;
 			sourceTree = SOURCE_ROOT;
@@ -1371,6 +1374,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000027 /* Assets.xcassets in Resources */,
+				000000000000000000000A01 /* shell-integration in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2232,6 +2236,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = vendor/bonsplit;
 		};
+		000000000000000000000755 /* XCLocalSwiftPackageReference "libghostty-spm" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "vendor/libghostty-spm";
+		};
 /* End XCLocalSwiftPackageReference section */
 /* Begin XCRemoteSwiftPackageReference section */
 		0000000000000000000000F9 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
@@ -2240,14 +2248,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 7.10.0;
-			};
-		};
-		000000000000000000000755 /* XCRemoteSwiftPackageReference "libghostty-spm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Lakr233/libghostty-spm.git";
-			requirement = {
-				kind = exactVersion;
-				version = 1.2.3;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

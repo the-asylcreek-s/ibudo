@@ -648,23 +648,6 @@ final class TerminalRuntimeRegistryTests: XCTestCase {
     XCTAssertEqual(registry.debugSnapshot(for: request.paneContentID)?.state, .failed)
   }
 
-  func testGhosttyImportsAreLimitedToTerminalRuntimeSources() throws {
-    let root = try repositoryRoot()
-    let swiftFiles = try FileManager.default.subpathsOfDirectory(atPath: root.path)
-      .filter { $0.hasSuffix(".swift") }
-
-    let offenders = try swiftFiles.filter { path in
-      guard !path.hasPrefix("IbudoTerminalRuntime/") else {
-        return false
-      }
-
-      let contents = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
-      return importsGhosttyModule(contents)
-    }
-
-    XCTAssertEqual(offenders, [])
-  }
-
   private func launchRequest(
     paneContentID: PaneContentID = PaneContentID("pane-terminal")
   ) -> LocalTerminalLaunchRequest {
@@ -676,31 +659,6 @@ final class TerminalRuntimeRegistryTests: XCTestCase {
       environment: ["TERM": "xterm-256color"],
       profileID: "default"
     )
-  }
-
-  private func repositoryRoot() throws -> URL {
-    var url = URL(fileURLWithPath: #filePath)
-
-    while url.path != "/" {
-      if FileManager.default.fileExists(atPath: url.appendingPathComponent("Ibudo.xcodeproj").path)
-      {
-        return url
-      }
-
-      url.deleteLastPathComponent()
-    }
-
-    throw XCTSkip("Repository root not found")
-  }
-
-  private func importsGhosttyModule(_ contents: String) -> Bool {
-    contents.split(separator: "\n").contains { line in
-      let tokens = line.split { $0 == " " || $0 == "\t" }
-      return tokens == ["import", "GhosttyKit"]
-        || tokens == ["import", "GhosttyTerminal"]
-        || tokens == ["@testable", "import", "GhosttyKit"]
-        || tokens == ["@testable", "import", "GhosttyTerminal"]
-    }
   }
 }
 

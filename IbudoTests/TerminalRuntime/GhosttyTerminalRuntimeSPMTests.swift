@@ -19,6 +19,7 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
         environment: [
           "CUSTOM_FLAG": "1",
           "IBUDO_PANE_ID": paneID.rawValue,
+          "SHELL": "/bin/bash",
         ],
         profileID: "default"
       )
@@ -32,12 +33,84 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.requestedCWD, "/tmp/ghostty-cwd")
     XCTAssertEqual(
       adapter.debugSnapshot(for: paneID)?.environmentKeys,
-      ["CUSTOM_FLAG", "IBUDO_PANE_ID"]
+      ["CUSTOM_FLAG", "IBUDO_PANE_ID", "SHELL"]
     )
   }
 
-  func testGhosttySPMAdapterRequiresConfirmationBeforeClosingRunningShell() {
-    let adapter = GhosttyTerminalRuntimeAdapter()
+  func testGhosttyShellIntegrationEnvironmentRedirectsZshStartup() {
+    let resourcesURL = URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources")
+
+    let environment = GhosttyTerminalRuntimeAdapter.environmentWithGhosttyShellIntegration(
+      base: ["SHELL": "/bin/zsh"],
+      resourcesURL: resourcesURL,
+      processEnvironment: [:],
+      fileExists: {
+        $0 == "/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh/.zshenv"
+      }
+    )
+
+    XCTAssertEqual(
+      environment["GHOSTTY_RESOURCES_DIR"],
+      "/Applications/Ibudo.app/Contents/Resources"
+    )
+    XCTAssertEqual(
+      environment["ZDOTDIR"],
+      "/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh"
+    )
+    XCTAssertNil(environment["GHOSTTY_ZSH_ZDOTDIR"])
+  }
+
+  func testGhosttyShellIntegrationEnvironmentPreservesExistingZdotdir() {
+    let resourcesURL = URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources")
+
+    let environment = GhosttyTerminalRuntimeAdapter.environmentWithGhosttyShellIntegration(
+      base: ["SHELL": "/bin/zsh", "ZDOTDIR": "/Users/asyl/.config/zsh"],
+      resourcesURL: resourcesURL,
+      processEnvironment: [:],
+      fileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") }
+    )
+
+    XCTAssertEqual(environment["GHOSTTY_ZSH_ZDOTDIR"], "/Users/asyl/.config/zsh")
+    XCTAssertEqual(
+      environment["ZDOTDIR"],
+      "/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh"
+    )
+  }
+
+  func testGhosttyShellIntegrationEnvironmentLeavesNonZshShellsUntouched() {
+    let resourcesURL = URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources")
+    let base = ["SHELL": "/bin/bash", "CUSTOM_FLAG": "1"]
+
+    let environment = GhosttyTerminalRuntimeAdapter.environmentWithGhosttyShellIntegration(
+      base: base,
+      resourcesURL: resourcesURL,
+      processEnvironment: [:],
+      fileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") }
+    )
+
+    XCTAssertEqual(environment, base)
+  }
+
+  func testGhosttyShellIntegrationEnvironmentLeavesEnvironmentWhenBootstrapIsMissing() {
+    let resourcesURL = URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources")
+    let base = ["SHELL": "/bin/zsh", "CUSTOM_FLAG": "1"]
+
+    let environment = GhosttyTerminalRuntimeAdapter.environmentWithGhosttyShellIntegration(
+      base: base,
+      resourcesURL: resourcesURL,
+      processEnvironment: [:],
+      fileExists: { _ in false }
+    )
+
+    XCTAssertEqual(environment, base)
+  }
+
+  func testGhosttySPMAdapterRequiresConfirmationWhenGhosttyPredicateRequiresIt() {
+    var predicateRequests: [PaneContentID] = []
+    let adapter = GhosttyTerminalRuntimeAdapter(closeConfirmationPredicate: { paneID, _ in
+      predicateRequests.append(paneID)
+      return true
+    })
     let paneID = PaneContentID("pane-ghostty")
 
     _ = adapter.prepare(
@@ -58,11 +131,38 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
       XCTFail("Expected close confirmation for running Ghostty terminal")
     }
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.state, .running)
+    XCTAssertEqual(predicateRequests, [paneID])
 
     XCTAssertEqual(
       adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ghostty")),
       .closed(paneID)
     )
+    XCTAssertEqual(predicateRequests, [paneID, paneID])
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.state, .closing)
+  }
+
+  func testGhosttySPMAdapterClosesRunningShellWithoutConfirmationWhenGhosttyPredicateAllowsIt() {
+    var predicateRequests: [PaneContentID] = []
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { paneContentID, _ in
+        predicateRequests.append(paneContentID)
+        return false
+      }
+    )
+    let paneID = PaneContentID("pane-ghostty")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd"
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    XCTAssertEqual(adapter.close(paneID, reason: .userRequested), .closed(paneID))
+    XCTAssertEqual(predicateRequests, [paneID])
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.state, .closing)
   }
 
