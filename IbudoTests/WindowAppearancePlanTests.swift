@@ -1,4 +1,5 @@
 import AppKit
+import IbudoCore
 import SwiftUI
 import XCTest
 
@@ -16,7 +17,7 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(plan.titlebarTabChrome, .appManagedTabs)
   }
 
-  func testAppManagedTabsUseFullSizeContentChromeWithoutFallbackWarning() {
+  func testAppManagedTabsUseTitlebarAccessoryWithoutFallbackWarning() {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)
     let window = NSWindow(
@@ -29,8 +30,60 @@ final class WindowAppearancePlanTests: XCTestCase {
     controller.apply(.default, to: window)
 
     XCTAssertEqual(window.titleVisibility, .hidden)
-    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.count, 1)
     XCTAssertNotEqual(window.toolbar?.identifier, nativeTitlebarToolbarIdentifier)
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testAppManagedTabsInstallLeftTitlebarAccessoryWithVisibleWidth() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(.default, to: window)
+
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.count, 1)
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.layoutAttribute, .left)
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.view.frame.width, 152)
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.preferredContentSize.width, 152)
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testAppManagedTabsAccessoryWidthCapsAtNinetyFivePercentOfWindowWidth() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let tabs = (1...20).map { index in
+      WorkspaceTabStripItem(
+        id: WorkspaceTabID("tab-\(index)"),
+        index: index,
+        title: "Tab \(index)",
+        isSelected: index == 1
+      )
+    }
+
+    controller.apply(
+      .default,
+      to: window,
+      workspaceTabStripModel: {
+        WorkspaceTabStripModel(tabs: tabs, selectedTabID: "tab-1")
+      }
+    )
+
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.view.frame.width, 760)
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.preferredContentSize.width, 760)
     XCTAssertEqual(recorder.events, [])
   }
 

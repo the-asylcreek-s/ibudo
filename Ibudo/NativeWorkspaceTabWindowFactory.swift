@@ -72,6 +72,23 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       focusedWindowID: String(child.windowNumber)
     ) ?? request.runtime.currentActionContext(focusedWindowID: String(child.windowNumber))
   }
+  let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
+    request.workspaceTabActionContextProjection?.model
+      ?? request.runtime.workspaceTabStore.workspaceTabStripModel()
+  }
+  let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
+    actionRequest in
+    let result =
+      request.workspaceTabActionContextProjection?.dispatchWorkspaceTabAction(
+        actionRequest,
+        focusedWindowID: String(child.windowNumber)
+      ) { actionRequest, context in
+        request.runtime.actionDispatcher.dispatch(actionRequest, context: context)
+      }
+      ?? request.runtime.actionDispatcher.dispatch(actionRequest, context: currentActionContext())
+    request.runtime.postDispatchObserver?(actionRequest, result)
+    return result
+  }
   child.title = workspaceTabWindowTitle(
     from: currentActionContext(),
     fallback: request.parentWindow.title
@@ -83,15 +100,25 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       currentBonsplitSurface: { _ in
         request.workspaceTabActionContextProjection?.bonsplitSurface(for: request.workspaceTabID)
       },
+      workspaceTabStripModel: workspaceTabStripModel,
+      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)
-        request.windowAppearanceController.apply(to: window)
+        request.windowAppearanceController.apply(
+          to: window,
+          workspaceTabStripModel: workspaceTabStripModel,
+          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+        )
         (NSApp.delegate as? AppDelegate)?.observeMainWindow(window)
       }
     )
   )
 
-  request.windowAppearanceController.apply(to: child)
+  request.windowAppearanceController.apply(
+    to: child,
+    workspaceTabStripModel: workspaceTabStripModel,
+    dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+  )
   request.parentWindow.addTabbedWindow(child, ordered: .above)
   if let model = request.workspaceTabActionContextProjection?.model {
     request.nativeWindowCoordinator.syncTitles(

@@ -22,6 +22,7 @@ enum AppChromeStyle {
   static let workspaceTabStripHorizontalPadding: CGFloat = 0
   static let workspaceTabStripVerticalPadding: CGFloat = 0
   static let workspaceTabMinimumWidth: CGFloat = 100
+  static let workspaceTabAddButtonWidth: CGFloat = 52
   static let workspaceTabTitleFontSize: CGFloat = 13
   static let interactiveControlsUsePointingHandCursor = true
 

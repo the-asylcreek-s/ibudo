@@ -10,6 +10,7 @@ struct AppShellView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let workspaceTabLeadingInset: CGFloat
+  private let showsWorkspaceTabStrip: Bool
   @State private var inspectorPresented = false
   @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
@@ -28,6 +29,7 @@ struct AppShellView: View {
       )
     }
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
+    self.showsWorkspaceTabStrip = true
     self.commandPaletteController = commandPaletteController
   }
 
@@ -44,6 +46,7 @@ struct AppShellView: View {
       )
     },
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
+    showsWorkspaceTabStrip: Bool = true,
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
@@ -51,6 +54,7 @@ struct AppShellView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
+    self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
     self.commandPaletteController = commandPaletteController
   }
 
@@ -66,11 +70,13 @@ struct AppShellView: View {
 
   private var shell: some View {
     VStack(spacing: 0) {
-      WorkspaceTabStripView(
-        model: workspaceTabStripModel(),
-        dispatchAction: dispatchWorkspaceTabAction,
-        leadingInset: workspaceTabLeadingInset
-      )
+      if showsWorkspaceTabStrip {
+        WorkspaceTabStripView(
+          model: workspaceTabStripModel(),
+          dispatchAction: dispatchWorkspaceTabAction,
+          leadingInset: workspaceTabLeadingInset
+        )
+      }
 
       CenterShellView(
         composerState: composerState,

@@ -55,6 +55,7 @@ public struct MainWindowView: View {
         workspaceTabStripModel: workspaceTabStripModel,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         workspaceTabLeadingInset: workspaceTabLeadingInset,
+        showsWorkspaceTabStrip: false,
         commandPaletteController: commandPaletteController
       )
     }

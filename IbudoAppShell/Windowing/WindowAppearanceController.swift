@@ -1,4 +1,6 @@
 import AppKit
+import IbudoCommands
+import IbudoCore
 
 public enum WindowTitlebarTabChrome: Equatable, Sendable {
   case appManagedTabs
@@ -41,6 +43,8 @@ public struct WindowAppearancePlan: Equatable {
 public final class WindowAppearanceController {
   private let recorder: AppLifecycleRecording
   private let onNativeTabCreateRequested: (@MainActor () -> Void)?
+  private static var appManagedTitlebarAccessoryCoordinators:
+    [ObjectIdentifier: AppManagedTitlebarAccessoryTabChromeCoordinator] = [:]
   private static var nativeTitlebarCoordinators:
     [ObjectIdentifier: NativeTitlebarTabChromeCoordinator] = [:]
   private static var nativeTabCreateResponders: [ObjectIdentifier: NativeTabCreateResponder] = [:]
@@ -64,7 +68,20 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
-  public func apply(_ plan: WindowAppearancePlan = .default, to window: NSWindow?) {
+  public func apply(
+    _ plan: WindowAppearancePlan = .default,
+    to window: NSWindow?,
+    workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
+    dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = {
+      _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab dispatch unavailable",
+          diagnosticCode: "workspace_tab_dispatch_unavailable"
+        )
+      )
+    }
+  ) {
     guard let window else {
       recorder.record(.warning("window_appearance_missing_window"))
       return
@@ -79,7 +96,22 @@ public final class WindowAppearanceController {
 
     switch plan.titlebarTabChrome {
     case .appManagedTabs:
-      Self.applyCurrentChrome(plan, to: window)
+      guard window.styleMask.contains(.titled) else {
+        recorder.record(.warning("window_appearance_tab_chrome_unavailable"))
+        recorder.record(.warning("window_appearance_tab_chrome_fallback"))
+        Self.applyCurrentChrome(plan, to: window)
+        return
+      }
+
+      Self.removeNativeTitlebarCoordinator(for: window)
+      Self.removeNativeTabCreateResponder(for: window)
+      let coordinator = Self.appManagedCoordinator(for: window, recorder: recorder)
+      coordinator.apply(
+        title: title,
+        backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor),
+        workspaceTabStripModel: workspaceTabStripModel,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+      )
     case .native:
       guard window.styleMask.contains(.titled) else {
         recorder.record(.warning("window_appearance_tab_chrome_unavailable"))
@@ -88,6 +120,7 @@ public final class WindowAppearanceController {
         return
       }
 
+      Self.removeAppManagedTitlebarAccessoryCoordinator(for: window)
       let coordinator = Self.coordinator(
         for: window,
         recorder: recorder,
@@ -109,6 +142,7 @@ public final class WindowAppearanceController {
 
   @MainActor
   private static func applyCurrentChrome(_ plan: WindowAppearancePlan, to window: NSWindow) {
+    WindowAppearanceController.removeAppManagedTitlebarAccessoryCoordinator(for: window)
     WindowAppearanceController.removeNativeTitlebarCoordinator(for: window)
     WindowAppearanceController.removeNativeTabCreateResponder(for: window)
     if window.toolbar?.identifier == nativeTitlebarToolbarIdentifier {
@@ -122,6 +156,25 @@ public final class WindowAppearanceController {
       Self.hideTitlebarDecoration(in: window)
       Self.neutralizeTitlebarSafeArea(in: window)
     }
+  }
+
+  @MainActor
+  private static func appManagedCoordinator(
+    for window: NSWindow,
+    recorder: AppLifecycleRecording
+  ) -> AppManagedTitlebarAccessoryTabChromeCoordinator {
+    let key = ObjectIdentifier(window)
+
+    if let existing = appManagedTitlebarAccessoryCoordinators[key] {
+      return existing
+    }
+
+    let coordinator = AppManagedTitlebarAccessoryTabChromeCoordinator(
+      window: window,
+      recorder: recorder
+    )
+    appManagedTitlebarAccessoryCoordinators[key] = coordinator
+    return coordinator
   }
 
   @MainActor
@@ -144,6 +197,16 @@ public final class WindowAppearanceController {
     )
     nativeTitlebarCoordinators[key] = coordinator
     return coordinator
+  }
+
+  @MainActor
+  static func removeAppManagedTitlebarAccessoryCoordinator(for window: NSWindow) {
+    removeAppManagedTitlebarAccessoryCoordinator(forWindowID: ObjectIdentifier(window))
+  }
+
+  @MainActor
+  static func removeAppManagedTitlebarAccessoryCoordinator(forWindowID windowIdentifier: ObjectIdentifier) {
+    appManagedTitlebarAccessoryCoordinators.removeValue(forKey: windowIdentifier)?.invalidate()
   }
 
   @MainActor

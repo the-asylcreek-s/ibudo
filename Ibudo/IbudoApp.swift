@@ -145,10 +145,40 @@ struct IbudoApp: App {
         ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
           ?? ActionContextSnapshot()
       }
+      let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
+        workspaceTabActionContextProjection?.model
+          ?? runtime?.workspaceTabStore.workspaceTabStripModel()
+          ?? .placeholder
+      }
+      let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
+        request in
+        guard let runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Workspace tab runtime is not available.",
+              diagnosticCode: "missing_workspace_tab_runtime"
+            )
+          )
+        }
+        let context = currentActionContext()
+        let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+          request,
+          context: context,
+          runtime: runtime.commandRoutingRuntime,
+          source: "workspace_tab_strip",
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+        )
+        observeWorkspaceTabDispatch(request, result)
+        return result
+      }
 
       let onWindowResolved: (NSWindow) -> Void = { window in
         window.title = WindowAppearancePlan.default.title
-        windowAppearanceController.apply(to: window)
+        windowAppearanceController.apply(
+          to: window,
+          workspaceTabStripModel: workspaceTabStripModel,
+          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+        )
         appDelegate.observeMainWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
         AppShellRouteContextProvider.isCommandPaletteOpen = {
@@ -212,31 +242,8 @@ struct IbudoApp: App {
         currentBonsplitSurface: { _ in
           workspaceTabActionContextProjection?.selectedBonsplitSurface()
         },
-        workspaceTabStripModel: {
-          workspaceTabActionContextProjection?.model
-            ?? runtime?.workspaceTabStore.workspaceTabStripModel()
-            ?? .placeholder
-        },
-        dispatchWorkspaceTabAction: { request in
-          guard let runtime else {
-            return .unavailable(
-              ActionUnavailable(
-                reason: "Workspace tab runtime is not available.",
-                diagnosticCode: "missing_workspace_tab_runtime"
-              )
-            )
-          }
-          let context = currentActionContext()
-          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: runtime.commandRoutingRuntime,
-            source: "workspace_tab_strip",
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-          )
-          observeWorkspaceTabDispatch(request, result)
-          return result
-        },
+        workspaceTabStripModel: workspaceTabStripModel,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         onWindowResolved: onWindowResolved
       )
     }

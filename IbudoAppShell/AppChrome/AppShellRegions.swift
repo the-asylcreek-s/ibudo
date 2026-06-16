@@ -88,21 +88,6 @@ struct WorkspaceTabStripView: View {
             .buttonStyle(.plain)
             .pointingHandCursor()
           }
-
-          Button {
-            _ = model.createTab(dispatch: dispatchAction)
-          } label: {
-            Image(systemName: "plus")
-              .font(.system(size: 16))
-              .foregroundStyle(IbudoTheme.accent)
-              .frame(
-                width: 52,
-                height: AppChromeStyle.tabStripHeight
-              )
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .pointingHandCursor()
         }
         .padding(
           .trailing,
@@ -113,11 +98,24 @@ struct WorkspaceTabStripView: View {
           AppChromeStyle.workspaceTabStripVerticalPadding
         )
       }
+
+      Button {
+        _ = model.createTab(dispatch: dispatchAction)
+      } label: {
+        Image(systemName: "plus")
+          .font(.system(size: 16))
+          .foregroundStyle(IbudoTheme.accent)
+          .frame(
+            width: AppChromeStyle.workspaceTabAddButtonWidth,
+            height: AppChromeStyle.tabStripHeight
+          )
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .pointingHandCursor()
     }
     .frame(height: AppChromeStyle.tabStripHeight)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
-    }.overlay(alignment: .top) {
+    .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
   }
