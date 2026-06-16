@@ -150,27 +150,28 @@ struct IbudoApp: App {
           ?? runtime?.workspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
-      let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
-        request in
-        guard let runtime else {
-          return .unavailable(
-            ActionUnavailable(
-              reason: "Workspace tab runtime is not available.",
-              diagnosticCode: "missing_workspace_tab_runtime"
+      let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult =
+        {
+          request in
+          guard let runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Workspace tab runtime is not available.",
+                diagnosticCode: "missing_workspace_tab_runtime"
+              )
             )
+          }
+          let context = currentActionContext()
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "workspace_tab_strip",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
           )
+          observeWorkspaceTabDispatch(request, result)
+          return result
         }
-        let context = currentActionContext()
-        let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-          request,
-          context: context,
-          runtime: runtime.commandRoutingRuntime,
-          source: "workspace_tab_strip",
-          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-        )
-        observeWorkspaceTabDispatch(request, result)
-        return result
-      }
 
       let onWindowResolved: (NSWindow) -> Void = { window in
         window.title = WindowAppearancePlan.default.title

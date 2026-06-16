@@ -1,6 +1,6 @@
-import XCTest
 import IbudoCommands
 import IbudoCore
+import XCTest
 
 @testable import IbudoAppShell
 

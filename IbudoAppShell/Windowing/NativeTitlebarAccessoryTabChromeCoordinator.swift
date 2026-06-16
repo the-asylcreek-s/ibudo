@@ -145,7 +145,7 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
           guard let model = self.renderedModel else { return }
           self.updateTitlebarSideTabStripSize(for: window, model: model)
         }
-      }
+      },
     ]
   }
 

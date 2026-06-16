@@ -217,7 +217,9 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
-  static func removeAppManagedTitlebarAccessoryCoordinator(forWindowID windowIdentifier: ObjectIdentifier) {
+  static func removeAppManagedTitlebarAccessoryCoordinator(
+    forWindowID windowIdentifier: ObjectIdentifier
+  ) {
     appManagedTitlebarAccessoryCoordinators.removeValue(forKey: windowIdentifier)?.invalidate()
   }
 
