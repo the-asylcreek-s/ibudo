@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import XCTest
 
 @testable import Ibudo
@@ -475,5 +476,37 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(
       CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(newestHandledEvent)
     )
+  }
+
+  func testCmdTRoutesWorkspaceTabCreateThroughShortcutDispatch() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let registry = try ActionRegistry.builtIns(workspaceTabActions: .storeBacked(store))
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults),
+      registry: registry
+    )
+    let event = keyEvent(
+      characters: "t",
+      modifierFlags: [.command],
+      keyCode: 17,
+      timestamp: 90.0
+    )
+
+    let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: event,
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-t"), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.workspace],
+        actionContext: ActionContextSnapshot()
+      )
+    )
+
+    XCTAssertEqual(
+      decision,
+      .dispatch(ActionRequest(id: "workspace_tab.create"), ActionContextSnapshot())
+    )
+    XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-2"])
+    XCTAssertEqual(store.selectedTabID, "tab-2")
   }
 }

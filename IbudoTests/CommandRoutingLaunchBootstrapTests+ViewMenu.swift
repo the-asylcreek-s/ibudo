@@ -83,6 +83,35 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(request.payload.isEmpty)
   }
 
+  func testNativeMenuShortcutDescriptorForNewTabUsesCommandT() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "workspace_tab.create",
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("t"), modifiers: .command)
+    )
+  }
+
+  func testNewTabMenuRequestHasNoPayload() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+
+    let request = IbudoApp.viewMenuActionRequest(
+      for: "workspace_tab.create",
+      context: context
+    )
+
+    XCTAssertEqual(request.id, "workspace_tab.create")
+    XCTAssertTrue(request.payload.isEmpty)
+  }
+
   func testViewMenuPaneRenameRequestIncludesFocusedPaneTitleAndCanDispatch() throws {
     let registry = try ActionRegistry.builtIns(
       paneActions: PaneActionHandlers(handler: { request, _, _ in

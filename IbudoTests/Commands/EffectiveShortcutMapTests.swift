@@ -27,6 +27,25 @@ final class EffectiveShortcutMapTests: XCTestCase {
     )
   }
 
+  func testDefaultKeymapResolvesNewWorkspaceTabShortcut() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertEqual(result.diagnostics, [])
+    XCTAssertEqual(result.conflictDiagnostics, [])
+    XCTAssertEqual(
+      result.map.binding(for: Shortcut("cmd-t"), in: .workspace),
+      ResolvedShortcut(
+        context: .workspace,
+        shortcut: Shortcut("cmd-t"),
+        actionID: "workspace_tab.create",
+        payload: [:]
+      )
+    )
+  }
+
   func testUnknownActionRejectsBinding() throws {
     let shortcut = Shortcut("cmd-x")
     let result = EffectiveShortcutMap.build(

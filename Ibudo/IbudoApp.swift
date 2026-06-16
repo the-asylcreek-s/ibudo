@@ -250,7 +250,9 @@ struct IbudoApp: App {
     .defaultSize(width: 1200, height: 800)
     .commands {
       CommandGroup(replacing: .printItem) {}
-      CommandGroup(replacing: .newItem) {}
+      CommandGroup(replacing: .newItem) {
+        newTabMenuButton
+      }
       CommandGroup(after: IbudoCommandMenuDescriptor.commandPaletteViewPlacement) {
         commandPaletteMenuButton
         Divider()
@@ -391,6 +393,19 @@ extension IbudoApp {
 
     let button = Button(title) {
       dispatchCommandPaletteMenuAction()
+    }
+
+    Self.applyNativeMenuShortcut(button, descriptor: descriptor)
+  }
+
+  @ViewBuilder
+  fileprivate var newTabMenuButton: some View {
+    let descriptor = Self.nativeMenuShortcutDescriptor(
+      for: "workspace_tab.create",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let button = Button("New Tab") {
+      dispatchViewMenuAction("workspace_tab.create")
     }
 
     Self.applyNativeMenuShortcut(button, descriptor: descriptor)

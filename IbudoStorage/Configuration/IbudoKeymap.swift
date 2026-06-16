@@ -6,6 +6,9 @@ extension IbudoKeymap {
       context: .workspace, shortcut: Shortcut("cmd-p"),
       value: .action("command_palette.open", payload: [:])),
     KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-t"),
+      value: .action("workspace_tab.create", payload: [:])),
+    KeymapBinding(
       context: .workspace, shortcut: Shortcut("cmd-,"),
       value: .action("settings.open", payload: [:])),
     KeymapBinding(
