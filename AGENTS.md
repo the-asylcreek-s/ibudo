@@ -1,0 +1,11 @@
+- Tests tend to take at least 2 minutes to run
+- Use -enableCodeCoverage NO when running any test
+- Keep the Xcode test split intact:
+  - `just unit-test` runs unhosted, pure unit tests.
+  - `just component-test` runs unhosted app-support/runtime tests that must not require the app host.
+  - `just integration-test` runs hosted tests against `IbudoDebug.app`.
+  - Keep these recipes serial with `-parallel-testing-enabled NO`; parallel test workers have been unreliable for this project.
+- Do not leave large build/test artifacts in `/private/tmp`.
+- If you create temporary build directories, especially `/private/tmp/ibudo-*`, remove them after verification unless the user explicitly asks to preserve them.
+- Prefer project-local or stable cache paths for reusable build state; use `/private/tmp` only for disposable work.
+- After adding, moving, or deleting source/resource files that should be part of the Xcode project, update `project.yml` when target membership, resources, settings, dependencies, or schemes need to change, then run `just generate` or `xcodegen generate --spec project.yml`.
