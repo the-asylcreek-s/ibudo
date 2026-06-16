@@ -5,6 +5,9 @@ destination := "platform=macOS,arch=arm64"
 default:
     @just --list
 
+generate:
+    xcodegen generate --spec project.yml
+
 format:
     swift-format format --recursive --in-place Ibudo IbudoAppShell IbudoCommands IbudoCore IbudoStorage IbudoTests
     swiftlint --fix --no-cache
@@ -12,10 +15,10 @@ format:
 lint:
     swiftlint lint --no-cache
 
-build:
+build: generate
     xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
 
-open-app:
+open-app: generate
     #!/usr/bin/env sh
     set -eu
     target_build_dir="$(xcodebuild -project "{{project}}" -scheme "{{scheme}}" -destination "{{destination}}" -showBuildSettings | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
@@ -24,7 +27,7 @@ open-app:
 
 run: build open-app
 
-test:
+test: generate
     xcodebuild test -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO
 
 check: format lint

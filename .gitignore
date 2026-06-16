@@ -1,4 +1,5 @@
 *.xcuserstate
 xcuserdata/
+Ibudo.xcodeproj/
 default.profraw
 AGENTS.md
