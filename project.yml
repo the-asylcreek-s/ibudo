@@ -37,7 +37,16 @@ settingGroups:
     EXECUTABLE_PREFIX: lib
     MACH_O_TYPE: staticlib
     SKIP_INSTALL: YES
-  test_settings:
+  unit_test_settings:
+    BUNDLE_LOADER: ""
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    DEVELOPMENT_TEAM: ""
+    GENERATE_INFOPLIST_FILE: YES
+    TEST_HOST: ""
+  integration_test_settings:
     BUNDLE_LOADER: "$(TEST_HOST)"
     CODE_SIGN_IDENTITY: ""
     CODE_SIGN_STYLE: Manual
@@ -45,9 +54,7 @@ settingGroups:
     CODE_SIGNING_REQUIRED: NO
     DEVELOPMENT_TEAM: ""
     GENERATE_INFOPLIST_FILE: YES
-    PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.tests
-    PRODUCT_NAME: IbudoTests
-    TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Ibudo.app/Contents/MacOS/Ibudo"
+    TEST_HOST: "$(BUILT_PRODUCTS_DIR)/IbudoDebug.app/Contents/MacOS/IbudoDebug"
   grdb_consumer_settings:
     OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -fmodule-map-file=$(BUILD_DIR)/../../SourcePackages/checkouts/GRDB.swift/Sources/GRDBSQLite/module.modulemap"
 targets:
@@ -292,23 +299,165 @@ targets:
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false
-  IbudoTests:
+  IbudoUnitTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - IbudoTests
+      - path: IbudoTests
+        excludes:
+          - ActivityLaunchRecorderTests.swift
+          - AppShellWorkspaceTabIntegrationTests.swift
+          - CommandRoutingLaunchBootstrapRouteTests.swift
+          - CommandRoutingLaunchBootstrapTests.swift
+          - CommandRoutingLaunchBootstrapTests+Activity.swift
+          - CommandRoutingLaunchBootstrapTests+KeyboardDispatch.swift
+          - CommandRoutingLaunchBootstrapTests+Runtime.swift
+          - CommandRoutingLaunchBootstrapTests+Support.swift
+          - CommandRoutingLaunchBootstrapTests+ViewMenu.swift
+          - Commands/WorkspaceTabActionTests.swift
+          - ConfigurationLaunchBootstrapTests.swift
+          - Diagnostics/DiagnosticLifecycleRecorderTests.swift
+          - NativeShortcutBridgeTests.swift
+          - PaneRuntime/WorkspaceTabActionContextTests.swift
+          - RuntimeLaunchBootstrapTests.swift
+          - RuntimeLaunchBootstrapTests+CommandPalette.swift
+          - RuntimeLaunchBootstrapTests+PaneActions.swift
+          - RuntimeLaunchBootstrapTests+PaneOperations.swift
+          - RuntimeLaunchBootstrapTests+PaneTracing.swift
+          - RuntimeLaunchBootstrapTests+RuntimeSetup.swift
+          - RuntimeLaunchBootstrapTests+Support.swift
+          - RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
+          - RuntimeLaunchBootstrapTraceTests.swift
+          - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
+          - StorageLaunchBootstrapTests.swift
+          - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
+          - TerminalRuntimeBootstrapTests.swift
+          - WindowAppearancePlanTests.swift
+          - WorkspaceTabWindowActionBridgeTests.swift
     settings:
       groups:
-        - test_settings
+        - unit_test_settings
         - grdb_consumer_settings
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.unit-tests
+        PRODUCT_NAME: IbudoUnitTests
       configs:
         Debug:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
       - sdk: XCTest.framework
-      - target: Ibudo
+      - target: IbudoCore
+      - target: IbudoAppShell
+      - target: IbudoStorage
+      - target: IbudoCommands
+      - target: IbudoDiagnostics
+      - target: IbudoPaneRuntime
+      - target: IbudoTerminalRuntime
+      - package: GRDB
+        product: GRDB
+      - package: GRDB
+        product: GRDBSQLite
+      - package: Bonsplit
+        product: Bonsplit
+      - package: GhosttyKit
+        product: GhosttyTerminal
+  IbudoComponentTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Ibudo
+        excludes:
+          - Assets.xcassets
+          - Info.plist
+          - IbudoApp.swift
+          - shell-integration
+      - IbudoTests/CommandRoutingLaunchBootstrapRouteTests.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+Activity.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+KeyboardDispatch.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+Runtime.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+PaneTracing.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+RuntimeSetup.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+Support.swift
+      - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
+      - IbudoTests/RuntimeLaunchBootstrapTraceTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
+      - IbudoTests/TestSupport/TestFixtures.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
+      - IbudoTests/TerminalRuntimeBootstrapTests.swift
+    settings:
+      groups:
+        - unit_test_settings
+        - grdb_consumer_settings
+      base:
+        OTHER_SWIFT_FLAGS: "$(inherited) -D IBUDO_COMPONENT_TESTS"
+        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.component-tests
+        PRODUCT_NAME: IbudoComponentTests
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: XCTest.framework
+      - target: IbudoCore
+      - target: IbudoAppShell
+      - target: IbudoStorage
+      - target: IbudoCommands
+      - target: IbudoDiagnostics
+      - target: IbudoPaneRuntime
+      - target: IbudoTerminalRuntime
+      - package: GRDB
+        product: GRDB
+      - package: GRDB
+        product: GRDBSQLite
+      - package: Bonsplit
+        product: Bonsplit
+      - package: GhosttyKit
+        product: GhosttyTerminal
+  IbudoIntegrationTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - IbudoTests/ActivityLaunchRecorderTests.swift
+      - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
+      - IbudoTests/CommandRoutingLaunchBootstrapTests+ViewMenu.swift
+      - IbudoTests/Commands/WorkspaceTabActionTests.swift
+      - IbudoTests/ConfigurationLaunchBootstrapTests.swift
+      - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
+      - IbudoTests/NativeShortcutBridgeTests.swift
+      - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
+      - IbudoTests/StorageLaunchBootstrapTests.swift
+      - IbudoTests/TestSupport/TestFixtures.swift
+      - IbudoTests/WindowAppearancePlanTests.swift
+      - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
+    settings:
+      groups:
+        - integration_test_settings
+        - grdb_consumer_settings
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.integration-tests
+        PRODUCT_NAME: IbudoIntegrationTests
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: XCTest.framework
+      - target: IbudoDebug
       - target: IbudoCore
       - target: IbudoAppShell
       - target: IbudoStorage
@@ -334,8 +483,12 @@ schemes:
     test:
       config: Debug
       targets:
-        - name: IbudoTests
-          parallelizable: true
+        - name: IbudoUnitTests
+          parallelizable: false
+        - name: IbudoComponentTests
+          parallelizable: false
+        - name: IbudoIntegrationTests
+          parallelizable: false
     profile:
       config: Release
     analyze:
@@ -354,9 +507,50 @@ schemes:
       config: Debug
     test:
       config: Debug
+      targets:
+        - name: IbudoIntegrationTests
+          parallelizable: false
     profile:
       config: Debug
     analyze:
       config: Debug
     archive:
+      config: Debug
+  IbudoUnitTests:
+    build:
+      targets:
+        IbudoUnitTests:
+          - test
+    test:
+      config: Debug
+      targets:
+        - name: IbudoUnitTests
+          parallelizable: false
+    analyze:
+      config: Debug
+  IbudoComponentTests:
+    build:
+      targets:
+        IbudoComponentTests:
+          - test
+    test:
+      config: Debug
+      targets:
+        - name: IbudoComponentTests
+          parallelizable: false
+    analyze:
+      config: Debug
+  IbudoIntegrationTests:
+    build:
+      targets:
+        IbudoDebug:
+          - test
+        IbudoIntegrationTests:
+          - test
+    test:
+      config: Debug
+      targets:
+        - name: IbudoIntegrationTests
+          parallelizable: false
+    analyze:
       config: Debug

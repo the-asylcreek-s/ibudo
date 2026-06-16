@@ -1,7 +1,7 @@
 import IbudoDiagnostics
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoDebug
 @testable import IbudoAppShell
 @testable import IbudoStorage
 

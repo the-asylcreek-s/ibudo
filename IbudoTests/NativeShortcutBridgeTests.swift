@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoDebug
 
 @MainActor
 final class NativeShortcutBridgeTests: XCTestCase {

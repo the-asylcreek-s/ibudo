@@ -6,7 +6,6 @@ import IbudoDiagnostics
 import IbudoStorage
 import XCTest
 
-@testable import Ibudo
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {

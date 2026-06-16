@@ -4,7 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoDebug
 @testable import IbudoStorage
 
 final class ActivityLaunchRecorderTests: XCTestCase {

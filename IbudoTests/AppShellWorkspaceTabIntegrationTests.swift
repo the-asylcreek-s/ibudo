@@ -3,7 +3,7 @@ import IbudoCore
 import IbudoPaneRuntime
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoDebug
 @testable import IbudoAppShell
 
 @MainActor

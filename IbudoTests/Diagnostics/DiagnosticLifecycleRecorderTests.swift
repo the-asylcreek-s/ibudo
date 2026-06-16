@@ -4,7 +4,7 @@ import IbudoDiagnostics
 import IbudoStorage
 import XCTest
 
-@testable import Ibudo
+@testable import IbudoDebug
 @testable import IbudoAppShell
 
 final class DiagnosticLifecycleRecorderTests: XCTestCase {

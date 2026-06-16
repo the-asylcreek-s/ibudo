@@ -7,7 +7,6 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
-@testable import Ibudo
 @testable import IbudoAppShell
 
 @MainActor

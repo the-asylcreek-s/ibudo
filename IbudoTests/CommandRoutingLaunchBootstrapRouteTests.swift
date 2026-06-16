@@ -6,7 +6,6 @@ import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 
-@testable import Ibudo
 @testable import IbudoAppShell
 
 @MainActor
@@ -229,13 +228,13 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
     let store = CommandRoutingMonitorStore()
-    let mainWindow = NSWindow()
+    let mainWindowNumber = 1001
     var createdMonitor: FakeCommandRoutingMonitor?
 
     CommandRoutingLaunchBootstrap.install(
       runtime: runtime,
-      mainWindow: mainWindow,
       monitorStore: store,
+      windowNumberProvider: { mainWindowNumber },
       makeMonitor: { route, eventFilter in
         let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
         createdMonitor = monitor
@@ -250,7 +249,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           characters: "p",
           modifierFlags: [.command],
           keyCode: 35,
-          windowNumber: mainWindow.windowNumber + 1
+          windowNumber: mainWindowNumber + 1
         ),
         keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
       ),
@@ -264,15 +263,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       configuration: bootstrapResult(keymap: .defaults))
     let recorder = InMemoryLifecycleRecorder()
     let store = CommandRoutingMonitorStore()
-    let firstWindow = NSWindow()
-    let replacementWindow = NSWindow()
+    var currentMainWindowNumber = 1001
+    let replacementWindowNumber = 2002
     var createdMonitor: FakeCommandRoutingMonitor?
 
     CommandRoutingLaunchBootstrap.install(
       runtime: runtime,
-      mainWindow: firstWindow,
       monitorStore: store,
-      windowNumberProvider: { replacementWindow.windowNumber },
+      windowNumberProvider: { currentMainWindowNumber },
       makeMonitor: { route, eventFilter in
         let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
         createdMonitor = monitor
@@ -280,6 +278,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       },
       recorder: recorder
     )
+    currentMainWindowNumber = replacementWindowNumber
 
     XCTAssertEqual(
       createdMonitor?.route(
@@ -287,13 +286,13 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           characters: "p",
           modifierFlags: [.command],
           keyCode: 35,
-          windowNumber: replacementWindow.windowNumber
+          windowNumber: replacementWindowNumber
         ),
         keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false)
       ),
       .dispatch(
         ActionRequest(id: "command_palette.open"),
-        defaultShellActionContext(focusedWindowID: "\(replacementWindow.windowNumber)")
+        defaultShellActionContext()
       )
     )
     XCTAssertEqual(
