@@ -1,4 +1,6 @@
 import XCTest
+import IbudoCommands
+import IbudoCore
 
 @testable import IbudoAppShell
 
@@ -69,5 +71,58 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertEqual(state.targetLabel, "No terminal target")
     XCTAssertEqual(state.detail, "Focus a terminal or SSH pane to enable send.")
     XCTAssertFalse(state.canSend)
+  }
+
+  func testCloseDispatchEmitsWorkspaceTabCloseActionWithID() {
+    let model = WorkspaceTabStripModel(
+      tabs: [
+        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "Tab 1", isSelected: true),
+        WorkspaceTabStripItem(id: "tab-2", index: 2, title: "API", isSelected: false),
+      ],
+      selectedTabID: "tab-1"
+    )
+    var request: ActionRequest?
+
+    _ = model.closeTab(
+      "tab-2",
+      dispatch: {
+        request = $0
+        return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+      })
+
+    XCTAssertEqual(request?.id, "workspace_tab.close")
+    if let request = request {
+      XCTAssertEqual(request.payload["workspace_tab_id"], .string("tab-2"))
+    } else {
+      XCTFail("Expected close request")
+    }
+  }
+
+  func testWorkspaceTabCloseChromeShowsOnlyWhenHoveredAndClosable() {
+    XCTAssertEqual(
+      WorkspaceTabCloseChromeDescriptor(isHovered: false, isOnlyTab: false),
+      WorkspaceTabCloseChromeDescriptor(
+        reservesSlot: true,
+        showsSymbol: false
+      )
+    )
+
+    XCTAssertEqual(
+      WorkspaceTabCloseChromeDescriptor(isHovered: true, isOnlyTab: false),
+      WorkspaceTabCloseChromeDescriptor(
+        reservesSlot: true,
+        showsSymbol: true
+      )
+    )
+  }
+
+  func testWorkspaceTabCloseChromeDisablesLastTabClose() {
+    XCTAssertEqual(
+      WorkspaceTabCloseChromeDescriptor(isHovered: true, isOnlyTab: true),
+      WorkspaceTabCloseChromeDescriptor(
+        reservesSlot: false,
+        showsSymbol: false
+      )
+    )
   }
 }

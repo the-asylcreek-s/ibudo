@@ -106,6 +106,10 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     isInstalled = false
   }
 
+  func isAttached(to window: NSWindow) -> Bool {
+    self.window === window
+  }
+
   private func installWindowObservers(for window: NSWindow) {
     notificationObservers = [
       NotificationCenter.default.addObserver(
@@ -227,6 +231,10 @@ final class NativeTitlebarTabChromeCoordinator: NSObject, NSToolbarDelegate {
 
     notificationObservers.forEach(NotificationCenter.default.removeObserver)
     notificationObservers.removeAll()
+  }
+
+  func isAttached(to window: NSWindow) -> Bool {
+    self.window === window
   }
 
   func apply(title: String, backgroundColor: NSColor) {

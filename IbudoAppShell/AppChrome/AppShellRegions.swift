@@ -52,41 +52,22 @@ struct WorkspaceTabStripView: View {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 0) {
           ForEach(model.tabs) { tab in
-            let chrome = WorkspaceTabChromeDescriptor(
-              isSelected: tab.isSelected
+            WorkspaceTabButton(
+              tab: tab,
+              isOnlyTab: model.tabs.count == 1,
+              selectTab: {
+                _ = model.selectTab(
+                  tab.id,
+                  dispatch: dispatchAction
+                )
+              },
+              closeTab: {
+                _ = model.closeTab(
+                  tab.id,
+                  dispatch: dispatchAction
+                )
+              }
             )
-            Button {
-              _ = model.selectTab(
-                tab.id,
-                dispatch: dispatchAction
-              )
-            } label: {
-              Text(tab.title)
-                .font(
-                  AppChromeStyle.labelFont(
-                    size: AppChromeStyle
-                      .workspaceTabTitleFontSize,
-                  )
-                )
-                .foregroundStyle(
-                  tab.isSelected
-                    ? AppChromeStyle.selectedText
-                    : AppChromeStyle.secondaryText
-                )
-                .frame(
-                  minWidth: AppChromeStyle
-                    .workspaceTabMinimumWidth
-                )
-                .frame(height: AppChromeStyle.tabStripHeight)
-                .background(
-                  chrome.hasBackground
-                    ? AppChromeStyle.selectedTabFill
-                    : Color.clear
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointingHandCursor()
           }
         }
         .padding(
@@ -118,6 +99,75 @@ struct WorkspaceTabStripView: View {
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
+  }
+}
+
+private struct WorkspaceTabButton: View {
+  let tab: WorkspaceTabStripItem
+  let isOnlyTab: Bool
+  let selectTab: () -> Void
+  let closeTab: () -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    let chrome = WorkspaceTabChromeDescriptor(isSelected: tab.isSelected)
+    let closeChrome = WorkspaceTabCloseChromeDescriptor(
+      isHovered: isHovered,
+      isOnlyTab: isOnlyTab
+    )
+
+    ZStack(alignment: .leading) {
+      Button(action: selectTab) {
+        Text(tab.title)
+          .font(
+            AppChromeStyle.labelFont(
+              size: AppChromeStyle.workspaceTabTitleFontSize
+            )
+          )
+          .foregroundStyle(
+            tab.isSelected
+              ? AppChromeStyle.selectedText
+              : AppChromeStyle.secondaryText
+          )
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .padding(.horizontal, closeChrome.reservesSlot ? 26 : 8)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+      }
+      .buttonStyle(.plain)
+      .contentShape(Rectangle())
+      .pointingHandCursor()
+
+      if closeChrome.reservesSlot {
+        if closeChrome.showsSymbol {
+          Button(action: closeTab) {
+            Image(systemName: "xmark")
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(AppChromeStyle.secondaryText)
+              .frame(width: 14, height: 14)
+              .contentShape(Rectangle())
+              .padding(.horizontal, 8)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Close \(tab.title)")
+        } else {
+          Color.clear
+            .frame(width: 14, height: 14)
+        }
+      }
+    }
+    .frame(
+      minWidth: AppChromeStyle.workspaceTabMinimumWidth
+    )
+    .frame(height: AppChromeStyle.tabStripHeight)
+    .background(
+      chrome.hasBackground
+        ? AppChromeStyle.selectedTabFill
+        : Color.clear
+    )
+    .contentShape(Rectangle())
+    .onHover { isHovered = $0 }
+    .pointingHandCursor()
   }
 }
 

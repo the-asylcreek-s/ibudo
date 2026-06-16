@@ -166,6 +166,10 @@ public final class WindowAppearanceController {
     let key = ObjectIdentifier(window)
 
     if let existing = appManagedTitlebarAccessoryCoordinators[key] {
+      if !existing.isAttached(to: window) {
+        removeAppManagedTitlebarAccessoryCoordinator(forWindowID: key)
+        return appManagedCoordinator(for: window, recorder: recorder)
+      }
       return existing
     }
 
@@ -186,6 +190,14 @@ public final class WindowAppearanceController {
     let key = ObjectIdentifier(window)
 
     if let existing = nativeTitlebarCoordinators[key] {
+      if !existing.isAttached(to: window) {
+        removeNativeTitlebarCoordinator(forWindowID: key)
+        return coordinator(
+          for: window,
+          recorder: recorder,
+          onNativeTabCreateRequested: onNativeTabCreateRequested
+        )
+      }
       existing.onNativeTabCreateRequested = onNativeTabCreateRequested
       return existing
     }
@@ -222,6 +234,13 @@ public final class WindowAppearanceController {
     }
 
     if let existing = nativeTabCreateResponders[key] {
+      if !existing.isAttached(to: window) {
+        removeNativeTabCreateResponder(forWindowID: key)
+        return installNativeTabCreateResponder(
+          for: window,
+          onNativeTabCreateRequested: onNativeTabCreateRequested
+        )
+      }
       existing.onCreate = onNativeTabCreateRequested
       return
     }
@@ -305,6 +324,10 @@ private final class NativeTabCreateResponder: NSResponder {
       window.nextResponder = nextResponder
     }
     nextResponder = nil
+  }
+
+  func isAttached(to window: NSWindow) -> Bool {
+    self.window === window
   }
 
   @IBAction override func newWindowForTab(_ sender: Any?) {

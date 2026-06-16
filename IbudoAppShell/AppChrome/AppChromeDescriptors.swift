@@ -136,6 +136,23 @@ struct WorkspaceTabChromeDescriptor: Equatable {
   }
 }
 
+struct WorkspaceTabCloseChromeDescriptor: Equatable {
+  let reservesSlot: Bool
+  let showsSymbol: Bool
+
+  init(isHovered: Bool, isOnlyTab: Bool) {
+    self.init(
+      reservesSlot: !isOnlyTab,
+      showsSymbol: isHovered && !isOnlyTab
+    )
+  }
+
+  init(reservesSlot: Bool, showsSymbol: Bool) {
+    self.reservesSlot = reservesSlot
+    self.showsSymbol = showsSymbol
+  }
+}
+
 public struct WorkspaceTabStripItem: Equatable, Identifiable, Sendable {
   public let id: WorkspaceTabID
   public let index: Int
@@ -177,6 +194,18 @@ public struct WorkspaceTabStripModel: Equatable, Sendable {
 
   public func createTab(dispatch: (ActionRequest) -> ActionDispatchResult) -> ActionDispatchResult {
     dispatch(ActionRequest(id: "workspace_tab.create"))
+  }
+
+  public func closeTab(
+    _ id: WorkspaceTabID,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(
+      ActionRequest(
+        id: "workspace_tab.close",
+        payload: ["workspace_tab_id": .string(id.rawValue)]
+      )
+    )
   }
 
   public func selectTab(
