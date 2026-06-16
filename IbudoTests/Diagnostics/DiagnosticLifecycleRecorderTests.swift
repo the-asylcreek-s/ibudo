@@ -4,8 +4,8 @@ import IbudoDiagnostics
 import IbudoStorage
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoAppShell
+@testable import IbudoDebug
 
 final class DiagnosticLifecycleRecorderTests: XCTestCase {
   func testLifecycleRecorderWritesExpectedTraceSpan() throws {

@@ -5,10 +5,11 @@ import IbudoCore
 import IbudoStorage
 import XCTest
 
-#if !IBUDO_COMPONENT_TESTS
-@testable import IbudoDebug
-#endif
 @testable import IbudoAppShell
+
+#if !IBUDO_COMPONENT_TESTS
+  @testable import IbudoDebug
+#endif
 
 extension CommandRoutingLaunchBootstrapTests {
   enum RuntimeTraceParseError: Error {

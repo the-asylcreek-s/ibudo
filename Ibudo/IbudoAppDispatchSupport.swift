@@ -76,9 +76,9 @@ func makeWorkspaceTabDispatchObserver(
 ) -> ActionPostDispatchObserver {
   { request, _ in
     #if !IBUDO_COMPONENT_TESTS
-    if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
-      projectionProvider()?.refreshViewMenuAvailability()
-    }
+      if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
+        projectionProvider()?.refreshViewMenuAvailability()
+      }
     #endif
 
     guard request.id.rawValue.hasPrefix("workspace_tab.") else {

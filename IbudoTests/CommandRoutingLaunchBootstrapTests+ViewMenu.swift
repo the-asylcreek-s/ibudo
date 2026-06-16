@@ -4,8 +4,8 @@ import IbudoCommands
 import IbudoCore
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoAppShell
+@testable import IbudoDebug
 
 extension CommandRoutingLaunchBootstrapTests {
   func testViewMenuPaneCommandsAreOrdered() {

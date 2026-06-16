@@ -3,8 +3,8 @@ import IbudoCore
 import IbudoPaneRuntime
 import XCTest
 
-@testable import IbudoDebug
 @testable import IbudoAppShell
+@testable import IbudoDebug
 
 @MainActor
 final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
