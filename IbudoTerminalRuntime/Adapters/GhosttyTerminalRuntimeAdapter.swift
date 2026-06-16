@@ -1,6 +1,6 @@
 import AppKit
-import Foundation
 import CoreGraphics
+import Foundation
 import GhosttyTerminal
 import IbudoCore
 
@@ -124,7 +124,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
   TerminalCloseCancellationAdapter,
-  TerminalObservedFocusReportingAdapter
+  TerminalObservedFocusReportingAdapter,
+  TerminalWorkingDirectoryReportingAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -132,6 +133,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       @MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void
     )?
   public var observedFocusHandler: TerminalObservedFocusHandler?
+  public var workingDirectoryHandler: TerminalWorkingDirectoryHandler?
   private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
   private let surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy
 
@@ -253,6 +255,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     observedFocusHandler?(paneContentID, focused)
   }
 
+  func terminalDidChangeWorkingDirectory(_ paneContentID: PaneContentID, path: String) {
+    workingDirectoryHandler?(paneContentID, path)
+  }
+
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
     guard let handle = handles[paneContentID], handle.isLive else {
       return
@@ -278,7 +284,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     let prompt = Self.closeConfirmationPrompt(for: paneContentID)
-    let shouldConfirmClose = handle.state == .running
+    let shouldConfirmClose =
+      handle.state == .running
       && closeConfirmationPredicate(paneContentID, handle.view)
 
     switch reason {
@@ -615,7 +622,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return base
     }
 
-    let zshDirectory = resourcesURL
+    let zshDirectory =
+      resourcesURL
       .appendingPathComponent("shell-integration", isDirectory: true)
       .appendingPathComponent("zsh", isDirectory: true)
     let bootstrapPath = zshDirectory.appendingPathComponent(".zshenv").path
@@ -892,8 +900,9 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 
   func terminalDidChangeWorkingDirectory(_ path: String) {
-    guard isCurrent else { return }
+    guard let handle, isCurrent else { return }
     viewState?.terminalDidChangeWorkingDirectory(path)
+    adapter?.terminalDidChangeWorkingDirectory(handle.paneContentID, path: path)
   }
 
   func terminalDidAttachSurface(_ surface: TerminalSurface) {

@@ -56,6 +56,13 @@ public final class TerminalRuntimeRegistry {
     observedFocusHandler = handler
   }
 
+  public func bindWorkingDirectoryHandler(_ handler: TerminalWorkingDirectoryHandler?) {
+    guard let workingDirectoryAdapter = adapter as? TerminalWorkingDirectoryReportingAdapter else {
+      return
+    }
+    workingDirectoryAdapter.workingDirectoryHandler = handler
+  }
+
   public func prepareLocalTerminal(_ request: LocalTerminalLaunchRequest) -> TerminalPrepareResult {
     if let entry = entries[request.paneContentID] {
       return entry.prepareResult

@@ -52,6 +52,29 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, "/tmp/ibudo-bootstrap")
   }
 
+  func testAcceptedSplitInheritsLiveReportedTerminalCWD() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let defaultCWD = try Self.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: defaultCWD) }
+    let reportedCWD = defaultCWD.appendingPathComponent("subdir")
+    try FileManager.default.createDirectory(at: reportedCWD, withIntermediateDirectories: true)
+    let runtime = try Self.runtime(adapter: adapter, defaultTerminalCWD: defaultCWD.path)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    adapter.emitWorkingDirectory("pane-1", cwd: reportedCWD.path)
+    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+    XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
+  }
+
   func testPaneFocusRoutesToPreparedTerminalHandle() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -525,7 +548,8 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
 
 @MainActor
 private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalObservedFocusReportingAdapter
+  TerminalObservedFocusReportingAdapter,
+  TerminalWorkingDirectoryReportingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
@@ -534,6 +558,7 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
   private(set) var resizeRequests: [BootstrapResizeRequest] = []
   var prepareResult: TerminalAdapterPrepareResult?
   var observedFocusHandler: TerminalObservedFocusHandler?
+  var workingDirectoryHandler: (@MainActor (PaneContentID, String) -> Void)?
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
@@ -577,6 +602,10 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
 
   func emitFocusChange(_ paneContentID: PaneContentID, focused: Bool) {
     observedFocusHandler?(paneContentID, focused)
+  }
+
+  func emitWorkingDirectory(_ paneContentID: PaneContentID, cwd: String) {
+    workingDirectoryHandler?(paneContentID, cwd)
   }
 }
 

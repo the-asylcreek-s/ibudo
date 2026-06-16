@@ -213,7 +213,7 @@ public final class WorkspaceTabStore {
     let inheritedCWD =
       tabs.first { $0.id == targetTabID }
       .map { terminalCWD(in: $0, inheritingFrom: sourcePaneContentID) }
-        ?? defaultTerminalCWD
+      ?? defaultTerminalCWD
 
     return ReservedPanePlaceholder(
       slotID: slotID,
@@ -245,6 +245,27 @@ public final class WorkspaceTabStore {
     }
 
     tabs[tabIndex].paneContents[paneIndex].terminalContext = context
+  }
+
+  @discardableResult
+  public func recordTerminalReportedCWD(
+    _ cwd: String,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    guard
+      let tabIndex = tabs.firstIndex(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      }),
+      let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID }),
+      tabs[tabIndex].paneContents[paneIndex].kind == .terminal,
+      var context = tabs[tabIndex].paneContents[paneIndex].terminalContext
+    else {
+      return false
+    }
+
+    context.reportedCWD = cwd
+    tabs[tabIndex].paneContents[paneIndex].terminalContext = context
+    return true
   }
 
   @discardableResult

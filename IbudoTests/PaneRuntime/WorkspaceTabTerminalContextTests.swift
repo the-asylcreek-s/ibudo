@@ -29,6 +29,24 @@ final class WorkspaceTabTerminalContextTests: XCTestCase {
     XCTAssertNil(reserved.paneContent.terminalContext?.reportedCWD)
   }
 
+  func testReportedTerminalCWDUpdatesEffectiveCWDForFutureSplits() {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/Users/example"
+    )
+
+    XCTAssertTrue(store.recordTerminalReportedCWD("/repo/subdir", for: "pane-1"))
+
+    XCTAssertEqual(
+      store.selectedTab?.paneContents.first?.terminalContext?.requestedCWD, "/Users/example")
+    XCTAssertEqual(
+      store.selectedTab?.paneContents.first?.terminalContext?.reportedCWD, "/repo/subdir")
+
+    let reserved = store.reservePlaceholderPaneIdentity()
+
+    XCTAssertEqual(reserved.paneContent.terminalContext?.requestedCWD, "/repo/subdir")
+  }
+
   func testSplitTerminalCanInheritExplicitSourcePaneCWDWhenFocusStateIsStale() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),

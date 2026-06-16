@@ -161,6 +161,9 @@ enum RuntimeLaunchBootstrap {
         defaultTerminalCWD: defaultTerminalCWD,
         cwdResolver: terminalLaunchCWDResolver
       )
+      terminalRuntimeRegistry.bindWorkingDirectoryHandler { paneContentID, cwd in
+        workspaceTabStore.recordTerminalReportedCWD(cwd, for: paneContentID)
+      }
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
       let terminalExitRouter = TerminalExitRouter(
         store: workspaceTabStore,

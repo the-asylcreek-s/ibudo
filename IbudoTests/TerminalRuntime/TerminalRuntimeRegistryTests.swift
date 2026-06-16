@@ -592,6 +592,23 @@ final class TerminalRuntimeRegistryTests: XCTestCase {
     XCTAssertEqual(events.first?.failureCode, .terminalRuntimeUnavailable)
   }
 
+  func testAdapterWorkingDirectoryCallbackReportsPaneCWD() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let request = launchRequest()
+    var reports: [(PaneContentID, String)] = []
+
+    registry.bindWorkingDirectoryHandler { paneContentID, cwd in
+      reports.append((paneContentID, cwd))
+    }
+    _ = registry.prepareLocalTerminal(request)
+
+    adapter.emitWorkingDirectory(request.paneContentID, cwd: "/tmp/project/subdir")
+
+    XCTAssertEqual(
+      reports.map { "\($0.0.rawValue)|\($0.1)" }, ["pane-terminal|/tmp/project/subdir"])
+  }
+
   func testTraceEventAttributesExcludeTerminalPayloads() {
     let request = launchRequest()
     let event = TerminalRuntimeTraceEvent(
@@ -694,6 +711,7 @@ final class TerminalRuntimeRegistryTests: XCTestCase {
 @MainActor
 private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalLifecycleReportingAdapter,
+  TerminalWorkingDirectoryReportingAdapter,
   TerminalCloseCancellationAdapter
 {
   var prepareCallCount = 0
@@ -701,6 +719,7 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   var hostCreationCount = 0
   var lifecycleHandler:
     (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
+  var workingDirectoryHandler: (@MainActor (PaneContentID, String) -> Void)?
   var prepareResults: [PaneContentID: TerminalAdapterPrepareResult] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var snapshots: [PaneContentID: TerminalRuntimeDebugSnapshot] = [:]
@@ -779,6 +798,10 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       failedPaneContentIDs.remove(paneContentID)
     }
     lifecycleHandler?(paneContentID, state, failureCode)
+  }
+
+  func emitWorkingDirectory(_ paneContentID: PaneContentID, cwd: String) {
+    workingDirectoryHandler?(paneContentID, cwd)
   }
 
   func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {

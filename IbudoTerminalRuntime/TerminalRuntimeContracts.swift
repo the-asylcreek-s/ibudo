@@ -185,6 +185,7 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
 
 public typealias TerminalRuntimeTraceRecorder = @MainActor (TerminalRuntimeTraceEvent) -> Void
 public typealias TerminalObservedFocusHandler = @MainActor (PaneContentID, Bool) -> Void
+public typealias TerminalWorkingDirectoryHandler = @MainActor (PaneContentID, String) -> Void
 
 public protocol TerminalRuntimeAdapter: AnyObject {
   @MainActor func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult
@@ -219,6 +220,11 @@ public protocol TerminalLifecycleReportingAdapter: AnyObject {
   {
     get set
   }
+}
+
+@MainActor
+public protocol TerminalWorkingDirectoryReportingAdapter: AnyObject {
+  var workingDirectoryHandler: TerminalWorkingDirectoryHandler? { get set }
 }
 
 @MainActor
