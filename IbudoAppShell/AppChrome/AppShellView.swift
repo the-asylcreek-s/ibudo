@@ -7,6 +7,9 @@ struct AppShellView: View {
   private let composerState = ComposerEmptyState.noTerminalTarget
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
+  private let workspaceTabStripModel: () -> WorkspaceTabStripModel
+  private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+  private let workspaceTabLeadingInset: CGFloat
   @State private var inspectorPresented = false
   @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
@@ -15,16 +18,39 @@ struct AppShellView: View {
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.currentActionContext = { ActionContextSnapshot() }
     self.currentBonsplitSurface = { nil }
+    self.workspaceTabStripModel = { .placeholder }
+    self.dispatchWorkspaceTabAction = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    }
+    self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.commandPaletteController = commandPaletteController
   }
 
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
+    workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
+    dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
+    workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceTabStripModel = workspaceTabStripModel
+    self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
+    self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.commandPaletteController = commandPaletteController
   }
 
@@ -40,6 +66,12 @@ struct AppShellView: View {
 
   private var shell: some View {
     VStack(spacing: 0) {
+      WorkspaceTabStripView(
+        model: workspaceTabStripModel(),
+        dispatchAction: dispatchWorkspaceTabAction,
+        leadingInset: workspaceTabLeadingInset
+      )
+
       CenterShellView(
         composerState: composerState,
         isComposerPresented: composerPresented,

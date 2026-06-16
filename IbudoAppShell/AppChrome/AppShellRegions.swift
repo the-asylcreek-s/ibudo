@@ -32,11 +32,22 @@ struct RegionLabel: View {
 struct WorkspaceTabStripView: View {
   let model: WorkspaceTabStripModel
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
+  let leadingInset: CGFloat
+
+  init(
+    model: WorkspaceTabStripModel,
+    dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult,
+    leadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth
+  ) {
+    self.model = model
+    self.dispatchAction = dispatchAction
+    self.leadingInset = leadingInset
+  }
 
   var body: some View {
     HStack(spacing: 0) {
       Color.clear
-        .frame(width: AppChromeStyle.windowControlsReservedWidth)
+        .frame(width: leadingInset)
 
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 0) {

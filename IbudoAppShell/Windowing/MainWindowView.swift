@@ -15,18 +15,32 @@ public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
+  private let workspaceTabStripModel: () -> WorkspaceTabStripModel
+  private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
+  @State private var workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     currentBonsplitSurface: @escaping (NSWindow?) -> BonsplitWorkspaceTabSurface? = { _ in nil },
+    workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
+    dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
     self.currentActionContext = currentActionContext
     self.currentBonsplitSurface = currentBonsplitSurface
+    self.workspaceTabStripModel = workspaceTabStripModel
+    self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.onWindowResolved = onWindowResolved
   }
 
@@ -38,6 +52,9 @@ public struct MainWindowView: View {
       AppShellView(
         currentActionContext: currentActionContext,
         currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
+        workspaceTabStripModel: workspaceTabStripModel,
+        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        workspaceTabLeadingInset: workspaceTabLeadingInset,
         commandPaletteController: commandPaletteController
       )
     }
@@ -47,6 +64,7 @@ public struct MainWindowView: View {
     .background(
       WindowAccessor { window in
         resolvedWindow = MainWindowReference(window)
+        workspaceTabLeadingInset = AppChromeStyle.workspaceTabLeadingInset(for: window)
         onWindowResolved(window)
       }
     )

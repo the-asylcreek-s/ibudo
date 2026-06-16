@@ -72,13 +72,9 @@ func recordUserDispatchOutcome(
 
 @MainActor
 func makeWorkspaceTabDispatchObserver(
-  runtimeProvider: @escaping () -> IbudoRuntime?,
-  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
-  windowAppearanceController: WindowAppearanceController,
-  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator,
-  lifecycleRecorder: AppLifecycleRecording
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?
 ) -> ActionPostDispatchObserver {
-  { request, result in
+  { request, _ in
     if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
       projectionProvider()?.refreshViewMenuAvailability()
     }
@@ -86,55 +82,17 @@ func makeWorkspaceTabDispatchObserver(
     guard request.id.rawValue.hasPrefix("workspace_tab.") else {
       return
     }
-    syncWorkspaceTabProjectionAfterMutation(
-      request: request,
-      result: result,
-      projectionProvider: projectionProvider,
-      windowAppearanceController: windowAppearanceController,
-      nativeWindowCoordinator: nativeWindowCoordinator
-    )
-    let bridge = WorkspaceTabWindowActionBridge(
-      resolveActiveWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
-      createChildWindow: { parentWindow in
-        guard let runtime = runtimeProvider() else {
-          return nil
-        }
-        guard let tabID = projectionProvider()?.model.selectedTabID else {
-          return nil
-        }
-        return createNativeWorkspaceTabWindow(
-          NativeWorkspaceTabWindowRequest(
-            parentWindow: parentWindow,
-            runtime: runtime,
-            workspaceTabActionContextProjection: projectionProvider(),
-            windowAppearanceController: windowAppearanceController,
-            nativeWindowCoordinator: nativeWindowCoordinator,
-            workspaceTabID: tabID
-          )
-        )
-      },
-      onMissingActiveWindow: {
-        lifecycleRecorder.record(.warning("workspace_tab_create_missing_parent_window"))
-      }
-    )
-    bridge.createWindowIfNeeded(request, after: result)
+
+    projectionProvider()?.refresh()
   }
 }
 
 @MainActor
 func makeWorkspaceTabStoreMutationObserver(
-  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
-  windowAppearanceController: WindowAppearanceController,
-  nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?
 ) -> WorkspaceTabStoreMutationObserver {
-  { notification in
-    syncWorkspaceTabProjectionAfterMutation(
-      request: notification.workspaceTabAction,
-      result: notification.result,
-      projectionProvider: projectionProvider,
-      windowAppearanceController: windowAppearanceController,
-      nativeWindowCoordinator: nativeWindowCoordinator
-    )
+  { _ in
+    projectionProvider()?.refresh()
   }
 }
 

@@ -122,25 +122,19 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
       ])
   }
 
-  func testWorkspaceTabStoreMutationObserverRefreshesProjectionAndNativeTitles() {
+  func testWorkspaceTabStoreMutationObserverRefreshesProjectionOnly() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
     let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
     let recorder = InMemoryLifecycleRecorder()
     let coordinator = WorkspaceTabNativeWindowCoordinator(recorder: recorder)
-    let appearance = WindowAppearanceController(recorder: recorder)
-    let firstWindow = Self.window()
     let secondWindow = Self.window()
-    firstWindow.title = "Tab 1"
     secondWindow.title = "Tab 2"
-    coordinator.register(firstWindow, tabID: "tab-1")
     coordinator.register(secondWindow, tabID: "tab-2")
 
     XCTAssertEqual(store.renameTab("tab-2", title: "API"), .renamed("tab-2"))
     let observer = makeWorkspaceTabStoreMutationObserver(
-      projectionProvider: { projection },
-      windowAppearanceController: appearance,
-      nativeWindowCoordinator: coordinator
+      projectionProvider: { projection }
     )
     observer(
       WorkspaceTabStoreMutationNotification(
@@ -153,7 +147,7 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     )
 
     XCTAssertEqual(projection.model.tabs.last?.title, "API")
-    XCTAssertEqual(secondWindow.title, "API")
+    XCTAssertEqual(secondWindow.title, "Tab 2")
   }
 
   func testNativeWindowCoordinatorSkipsProgrammaticSelectionWhenWindowAlreadySelected() {

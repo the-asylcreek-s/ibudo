@@ -10,8 +10,6 @@ import SwiftUI
 struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
-  @MainActor private let nativeWindowCoordinator: WorkspaceTabNativeWindowCoordinator
-  @MainActor private let nativeWorkspaceTabCreateDispatcher: NativeWorkspaceTabCreateDispatcher
   @MainActor private let runtime: IbudoRuntime?
   @MainActor private let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State private var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -21,15 +19,8 @@ struct IbudoApp: App {
     let runtimeTraceRecorder = diagnosticsRuntime.traceRecorder
     let lifecycleRecorder = DiagnosticLifecycleRecorder(traceRecorder: runtimeTraceRecorder)
     self.lifecycleRecorder = lifecycleRecorder
-    let nativeWindowCoordinator = WorkspaceTabNativeWindowCoordinator(recorder: lifecycleRecorder)
-    self.nativeWindowCoordinator = nativeWindowCoordinator
-    let nativeWorkspaceTabCreateDispatcher = NativeWorkspaceTabCreateDispatcher()
-    self.nativeWorkspaceTabCreateDispatcher = nativeWorkspaceTabCreateDispatcher
     let windowAppearanceController = WindowAppearanceController(
-      recorder: lifecycleRecorder,
-      onNativeTabCreateRequested: {
-        nativeWorkspaceTabCreateDispatcher.requestCreate()
-      }
+      recorder: lifecycleRecorder
     )
     self.windowAppearanceController = windowAppearanceController
     let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
@@ -57,19 +48,12 @@ struct IbudoApp: App {
         for: configuration,
         using: diagnosticsRuntime.writer
       )
-      var runtimeForPostDispatchObserver: IbudoRuntime?
       var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
       let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
-        runtimeProvider: { runtimeForPostDispatchObserver },
-        projectionProvider: { workspaceTabActionContextProjection },
-        windowAppearanceController: windowAppearanceController,
-        nativeWindowCoordinator: nativeWindowCoordinator,
-        lifecycleRecorder: lifecycleRecorder
+        projectionProvider: { workspaceTabActionContextProjection }
       )
       let observeWorkspaceTabMutation = makeWorkspaceTabStoreMutationObserver(
-        projectionProvider: { workspaceTabActionContextProjection },
-        windowAppearanceController: windowAppearanceController,
-        nativeWindowCoordinator: nativeWindowCoordinator
+        projectionProvider: { workspaceTabActionContextProjection }
       )
       let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
       let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
@@ -82,7 +66,6 @@ struct IbudoApp: App {
         recorder: lifecycleRecorder,
         defaultTerminalCWD: terminalDefaultCWDResolver.defaultLocalCWD()
       )
-      runtimeForPostDispatchObserver = initializedRuntime
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
         workspaceTabStore: initializedRuntime.workspaceTabStore,
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
@@ -137,19 +120,6 @@ struct IbudoApp: App {
           return result
         }
       )
-      installNativeTabSelectionDispatch(
-        nativeWindowCoordinator: nativeWindowCoordinator,
-        projectionProvider: { workspaceTabActionContextProjection },
-        runtime: initializedRuntime,
-        lifecycleRecorder: lifecycleRecorder,
-        postDispatchObserver: observeWorkspaceTabDispatch
-      )
-      installNativeTabCreateDispatch(
-        dispatcher: nativeWorkspaceTabCreateDispatcher,
-        runtime: initializedRuntime,
-        lifecycleRecorder: lifecycleRecorder,
-        postDispatchObserver: observeWorkspaceTabDispatch
-      )
       runtime = initializedRuntime
       _workspaceTabActionContextProjection = State(
         initialValue: workspaceTabActionContextProjection
@@ -166,42 +136,18 @@ struct IbudoApp: App {
 
   var body: some Scene {
     WindowGroup {
-      let windowActionContext: (NSWindow) -> ActionContextSnapshot? = { window in
-        guard let tabID = nativeWindowCoordinator.tabID(for: window) else {
-          return nil
-        }
-        return workspaceTabActionContextProjection?.actionContext(
-          tabID: tabID,
-          focusedWindowID: String(window.windowNumber)
-        ) ?? runtime?.currentActionContext(focusedWindowID: String(window.windowNumber))
-      }
+      let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
+        projectionProvider: { workspaceTabActionContextProjection }
+      )
       let currentActionContext = {
-        if let activeWindow = NSApp.keyWindow ?? NSApp.mainWindow,
-          let context = windowActionContext(activeWindow)
-        {
-          return context
-        }
-        return workspaceTabActionContextProjection?.actionContext(
+        workspaceTabActionContextProjection?.actionContext(
           focusedWindowID: "main-window"
         ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
           ?? ActionContextSnapshot()
       }
 
       let onWindowResolved: (NSWindow) -> Void = { window in
-        if nativeWindowCoordinator.tabID(for: window) == nil,
-          let tabID = workspaceTabActionContextProjection?.model.selectedTabID
-            ?? runtime?.workspaceTabStore.selectedTabID
-        {
-          nativeWindowCoordinator.register(window, tabID: tabID)
-        }
-        window.title = workspaceTabWindowTitle(
-          from: workspaceTabWindowTitleContext(
-            for: window,
-            windowActionContext: windowActionContext,
-            currentActionContext: currentActionContext
-          ),
-          fallback: WindowAppearancePlan.default.title
-        )
+        window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(to: window)
         appDelegate.observeMainWindow(window)
         let commandPaletteController = runtime?.commandPaletteController
@@ -209,7 +155,7 @@ struct IbudoApp: App {
           commandPaletteController?.isOpen == true
         }
         AppShellRouteContextProvider.currentActionContext = currentActionContext
-        AppShellRouteContextProvider.actionContextForWindow = windowActionContext
+        AppShellRouteContextProvider.actionContextForWindow = { _ in currentActionContext() }
         NativeShortcutBridge.install { event in
           guard let runtime else {
             return false
@@ -263,17 +209,33 @@ struct IbudoApp: App {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
-        currentBonsplitSurface: { window in
-          workspaceTabWindowBonsplitSurface(
-            for: window,
-            windowTabID: nativeWindowCoordinator.tabID(for:),
-            bonsplitSurface: { tabID in
-              workspaceTabActionContextProjection?.bonsplitSurface(for: tabID)
-            },
-            selectedBonsplitSurface: {
-              workspaceTabActionContextProjection?.selectedBonsplitSurface()
-            }
+        currentBonsplitSurface: { _ in
+          workspaceTabActionContextProjection?.selectedBonsplitSurface()
+        },
+        workspaceTabStripModel: {
+          workspaceTabActionContextProjection?.model
+            ?? runtime?.workspaceTabStore.workspaceTabStripModel()
+            ?? .placeholder
+        },
+        dispatchWorkspaceTabAction: { request in
+          guard let runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Workspace tab runtime is not available.",
+                diagnosticCode: "missing_workspace_tab_runtime"
+              )
+            )
+          }
+          let context = currentActionContext()
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "workspace_tab_strip",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
           )
+          observeWorkspaceTabDispatch(request, result)
+          return result
         },
         onWindowResolved: onWindowResolved
       )

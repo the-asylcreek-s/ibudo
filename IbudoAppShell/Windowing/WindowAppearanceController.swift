@@ -1,6 +1,7 @@
 import AppKit
 
 public enum WindowTitlebarTabChrome: Equatable, Sendable {
+  case appManagedTabs
   case native
   case current
 }
@@ -18,7 +19,7 @@ public struct WindowAppearancePlan: Equatable {
     isOpaque: false,
     backgroundColor: .clear,
     prefersLiquidGlass: true,
-    titlebarTabChrome: .native
+    titlebarTabChrome: .appManagedTabs
   )
 
   public init(
@@ -26,7 +27,7 @@ public struct WindowAppearancePlan: Equatable {
     isOpaque: Bool,
     backgroundColor: NSColor,
     prefersLiquidGlass: Bool,
-    titlebarTabChrome: WindowTitlebarTabChrome = .native
+    titlebarTabChrome: WindowTitlebarTabChrome = .appManagedTabs
   ) {
     self.title = title
     self.isOpaque = isOpaque
@@ -77,6 +78,8 @@ public final class WindowAppearanceController {
     window.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
 
     switch plan.titlebarTabChrome {
+    case .appManagedTabs:
+      Self.applyCurrentChrome(plan, to: window)
     case .native:
       guard window.styleMask.contains(.titled) else {
         recorder.record(.warning("window_appearance_tab_chrome_unavailable"))

@@ -15,6 +15,7 @@ struct ShellRegionDescriptor: Equatable {
   let label: String
 
   static let defaultRegions: [ShellRegionDescriptor] = [
+    ShellRegionDescriptor(id: .workspaceTabStrip, label: "Workspace Tabs"),
     ShellRegionDescriptor(id: .paneCanvas, label: "Pane Canvas"),
     ShellRegionDescriptor(id: .rightSidebar, label: "Right Sidebar"),
     ShellRegionDescriptor(id: .composerDrawer, label: "Composer"),

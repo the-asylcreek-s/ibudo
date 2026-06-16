@@ -1,9 +1,10 @@
+import AppKit
 import SwiftUI
 
 enum AppChromeStyle {
   static let windowMinWidth: CGFloat = 1100
   static let windowMinHeight: CGFloat = 720
-  static let tabStripHeight: CGFloat = 48
+  static let tabStripHeight: CGFloat = 32
   static let composerHeight: CGFloat = 132
   static let statusBarHeight: CGFloat = 28
   static let inspectorWidth: CGFloat = 292
@@ -54,5 +55,37 @@ enum AppChromeStyle {
 
   static func titleFont(size: CGFloat = 14, weight: Font.Weight = .semibold) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
+  }
+
+  @MainActor
+  static func workspaceTabLeadingInset(for window: NSWindow?) -> CGFloat {
+    guard
+      let window,
+      let contentView = window.contentView
+    else {
+      return windowControlsReservedWidth
+    }
+
+    let buttonFrames = [
+      window.standardWindowButton(.closeButton),
+      window.standardWindowButton(.miniaturizeButton),
+      window.standardWindowButton(.zoomButton),
+    ].compactMap { button -> CGRect? in
+      guard
+        let button,
+        let superview = button.superview
+      else {
+        return nil
+      }
+
+      let frameInWindow = superview.convert(button.frame, to: nil)
+      return contentView.convert(frameInWindow, from: nil)
+    }
+
+    guard let maxButtonX = buttonFrames.map(\.maxX).max() else {
+      return windowControlsReservedWidth
+    }
+
+    return max(windowControlsReservedWidth, ceil(maxButtonX + innerPadding))
   }
 }

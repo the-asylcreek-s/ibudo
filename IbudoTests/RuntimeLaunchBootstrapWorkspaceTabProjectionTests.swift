@@ -11,6 +11,30 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapProjectionTests: XCTestCase {
+  func testAppManagedWorkspaceTabCreateRefreshesProjectionModel() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore
+    )
+
+    let result = projection.dispatchWorkspaceTabAction(
+      ActionRequest(id: "workspace_tab.create"),
+      focusedWindowID: "main-window"
+    ) { request, context in
+      runtime.actionDispatcher.dispatch(request, context: context)
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    XCTAssertEqual(projection.model.tabs.map(\.id), ["tab-1", "tab-2"])
+    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
+  }
+
   func testCommandPaletteRootSearchCreateTabRefreshesProjectionModel() throws {
     let database = try StorageTestFixture.migratedDatabase()
     var projection: WorkspaceTabActionContextProjection?

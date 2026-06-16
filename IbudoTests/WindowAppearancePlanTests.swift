@@ -13,7 +13,25 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertFalse(plan.isOpaque)
     XCTAssertTrue(plan.prefersLiquidGlass)
     XCTAssertEqual(plan.backgroundColor, NSColor.clear)
-    XCTAssertEqual(plan.titlebarTabChrome, .native)
+    XCTAssertEqual(plan.titlebarTabChrome, .appManagedTabs)
+  }
+
+  func testAppManagedTabsUseFullSizeContentChromeWithoutFallbackWarning() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(.default, to: window)
+
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertNotEqual(window.toolbar?.identifier, nativeTitlebarToolbarIdentifier)
+    XCTAssertEqual(recorder.events, [])
   }
 
   func testClearTitlebarBackgroundResolvesToSharedAppSurface() {

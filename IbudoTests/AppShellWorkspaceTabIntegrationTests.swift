@@ -35,6 +35,30 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     )
   }
 
+  func testWorkspaceTabStripUsesInjectedModelAndDispatchesCreate() {
+    let model = WorkspaceTabStripModel(
+      tabs: [
+        WorkspaceTabStripItem(id: "tab-1", index: 1, title: "Tab 1", isSelected: true)
+      ],
+      selectedTabID: "tab-1"
+    )
+    var requests: [ActionRequest] = []
+
+    _ = model.createTab {
+      requests.append($0)
+      return .succeeded(ActionDispatchReceipt(actionID: $0.id))
+    }
+
+    XCTAssertEqual(requests.map(\.id), ["workspace_tab.create"])
+  }
+
+  func testWorkspaceTabLeadingInsetFallsBackToReservedWindowControlsWidth() {
+    XCTAssertGreaterThanOrEqual(
+      AppChromeStyle.workspaceTabLeadingInset(for: nil),
+      AppChromeStyle.windowControlsReservedWidth
+    )
+  }
+
   func testSelectDispatchEmitsWorkspaceTabSelectActionWithID() {
     let model = WorkspaceTabStripModel(
       tabs: [
