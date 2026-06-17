@@ -33,12 +33,14 @@ public final class CommandPaletteController {
       ActionDispatchResult
   @ObservationIgnored private let confirmAction:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
+  @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
 
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
     dispatch: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult,
+    restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
@@ -46,6 +48,7 @@ public final class CommandPaletteController {
       dispatch(request, context)
     }
     self.confirmAction = { _, _, _ in false }
+    self.restoreFocus = restoreFocus
     self.recordUsage = recordUsage
   }
 
@@ -59,11 +62,13 @@ public final class CommandPaletteController {
       @escaping @MainActor (
         ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
       ) -> Bool = { _, _, _ in false },
+    restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
     self.dispatch = dispatchWithConfirmation
     self.confirmAction = confirmAction
+    self.restoreFocus = restoreFocus
     self.recordUsage = recordUsage
   }
 
@@ -77,12 +82,20 @@ public final class CommandPaletteController {
   }
 
   public func close() {
+    close(restoringFocus: true)
+  }
+
+  private func close(restoringFocus: Bool) {
+    let context = openedContext
     isOpen = false
     query = ""
     selectedIndex = 0
     openedContext = nil
     results = RootSearchResult(sections: [])
     feedback = nil
+    if restoringFocus, let context {
+      restoreFocus(context)
+    }
   }
 
   public func refreshResultsIfOpen() {
@@ -123,11 +136,12 @@ public final class CommandPaletteController {
       id: actionID,
       payload: selectedRow?.primaryAction.payload ?? [:]
     )
-    close()
+    close(restoringFocus: false)
 
     switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
       recordUsage(receipt.actionID)
+      restoreFocus(context)
     case .unavailable(let unavailable):
       restoreOpenState(
         context: context,
@@ -137,10 +151,15 @@ public final class CommandPaletteController {
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
       guard confirmAction(prompt, request, context) else {
+        restoreFocus(context)
         return
       }
-      if case .succeeded(let receipt) = dispatch(request, context, .confirmed(prompt.id)) {
+      switch dispatch(request, context, .confirmed(prompt.id)) {
+      case .succeeded(let receipt):
         recordUsage(receipt.actionID)
+        restoreFocus(context)
+      case .failed, .unavailable, .requiresConfirmation:
+        restoreFocus(context)
       }
     case .failed(let failure):
       restoreOpenState(

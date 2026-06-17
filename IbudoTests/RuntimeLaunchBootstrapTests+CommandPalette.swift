@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -85,6 +87,28 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertTrue(runtime.commandPaletteController.isOpen)
     XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testClosingCommandPaletteRestoresFocusedTerminalPane() throws {
+    let database = try Self.migratedDatabase()
+    let adapter = RecordingPaletteFocusTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: context
+    )
+    runtime.commandPaletteController.close()
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 
   func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() throws {
@@ -286,5 +310,39 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
     XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
+  }
+}
+
+@MainActor
+private final class RecordingPaletteFocusTerminalAdapter: TerminalRuntimeAdapter {
+  private(set) var focusedPaneContentIDs: [PaneContentID] = []
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    NSView()
+  }
+
+  func focus(_ paneContentID: PaneContentID) {
+    focusedPaneContentIDs.append(paneContentID)
+  }
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {}
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    nil
   }
 }
