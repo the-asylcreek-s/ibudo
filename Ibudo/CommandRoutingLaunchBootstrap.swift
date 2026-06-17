@@ -306,6 +306,62 @@ enum CommandRoutingLaunchBootstrap {
   }
 
   @MainActor
+  static func shouldDeferTerminalKeyEquivalentToHost(event: NSEvent) -> Bool {
+    guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
+      return false
+    }
+
+    let hostDecision = HostShortcutPolicy().resolve(
+      HostShortcutRequest(
+        keyEvent: keyEvent,
+        routeContext: ShortcutRouteContext(
+          activeContexts: [],
+          terminalFocused: true,
+          actionContext: ActionContextSnapshot()
+        ),
+        routeDecision: .terminalPassthrough,
+        source: .terminalKeyEquivalentQuery
+      )
+    )
+
+    return shouldDeferTerminalKeyEquivalentToHost(hostDecision)
+  }
+
+  @MainActor
+  static func shouldDeferTerminalKeyEquivalentToHost(
+    event: NSEvent,
+    runtime: CommandRoutingRuntime,
+    routeContext: ShortcutRouteContext
+  ) -> Bool {
+    guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
+      return false
+    }
+
+    let routeDecision = runtime.router.route(keyEvent, context: routeContext)
+    let hostDecision = HostShortcutPolicy().resolve(
+      HostShortcutRequest(
+        keyEvent: keyEvent,
+        routeContext: routeContext,
+        routeDecision: routeDecision,
+        source: .terminalKeyEquivalentQuery
+      )
+    )
+
+    return shouldDeferTerminalKeyEquivalentToHost(hostDecision)
+  }
+
+  private static func shouldDeferTerminalKeyEquivalentToHost(
+    _ hostDecision: HostShortcutDecision
+  ) -> Bool {
+    switch hostDecision {
+    case .terminalInput:
+      return false
+    case .dispatch, .consume, .appKit, .nativeInput:
+      return true
+    }
+  }
+
+  @MainActor
   static func dispatchNativeKeyEquivalent(
     event: NSEvent,
     runtime: CommandRoutingRuntime,

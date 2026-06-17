@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import IbudoAppShell
@@ -66,16 +67,22 @@ final class AppLifecycleLoggerTests: XCTestCase {
 
   func testLaunchActivationCanBeSkippedForTestHost() {
     let recorder = InMemoryLifecycleRecorder()
+    var configureMainMenuCount = 0
     let appDelegate = AppDelegate(
       recorder: recorder,
       shouldActivateApplication: { false },
-      activateApplication: { XCTFail("Launch activation should be skipped") }
+      activateApplication: { XCTFail("Launch activation should be skipped") },
+      configureMainMenu: { configureMainMenuCount += 1 }
     )
 
     appDelegate.applicationDidFinishLaunching(
       Notification(name: NSApplication.didFinishLaunchingNotification))
 
     XCTAssertEqual(recorder.events, [.appDidFinishLaunching])
+    XCTAssertGreaterThanOrEqual(configureMainMenuCount, 1)
+    let menu = mainMenu(titles: ["File", "Edit"])
+    XCTAssertTrue(NativeMainMenuPolicy.removeFileMenu(from: menu))
+    XCTAssertEqual(menu.items.map(\.title), ["Edit"])
   }
 
   func testRestoreMainWindowOrdersExistingWindowFront() {
@@ -110,4 +117,12 @@ final class AppLifecycleLoggerTests: XCTestCase {
       )
     )
   }
+}
+
+private func mainMenu(titles: [String]) -> NSMenu {
+  let menu = NSMenu()
+  for title in titles {
+    menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+  }
+  return menu
 }

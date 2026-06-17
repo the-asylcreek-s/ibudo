@@ -9,7 +9,8 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
-  func testCommandPaletteMenuPlacementBelongsToViewMenu() {
+  func testPrimaryCommandsBelongToViewMenu() {
+    XCTAssertEqual(IbudoCommandMenuDescriptor.newTabMenu, .view)
     XCTAssertEqual(IbudoCommandMenuDescriptor.commandPaletteMenu, .view)
   }
 

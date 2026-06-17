@@ -346,6 +346,59 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     )
   }
 
+  func testTerminalKeyEquivalentQueryDefersCommandQuitToHost() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+    let event = keyEvent(characters: "q", modifierFlags: [.command], keyCode: 12)
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: event,
+        runtime: runtime,
+        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+      )
+    )
+  }
+
+  func testTerminalKeyEquivalentQueryDefersCommandQuitToHostWithoutRuntime() {
+    let event = keyEvent(characters: "q", modifierFlags: [.command], keyCode: 12)
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(event: event)
+    )
+  }
+
+  func testTerminalKeyEquivalentQueryDefersIbudoCommandCommaToHost() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+    let event = keyEvent(characters: ",", modifierFlags: [.command], keyCode: 43)
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: event,
+        runtime: runtime,
+        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+      )
+    )
+  }
+
+  func testTerminalKeyEquivalentQueryAllowsControlCommaToTerminal() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+    let event = keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43)
+
+    XCTAssertFalse(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: event,
+        runtime: runtime,
+        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+      )
+    )
+  }
+
   func testInstalledRouteContextUsesWorkspaceTabRuntime() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
@@ -447,6 +500,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       keyCode: keyCode
     )!
   }
+}
+
+extension ShortcutRouteContext {
+  fileprivate static let terminalFocusedForHostShortcutPolicyRouteTests = ShortcutRouteContext(
+    activeContexts: [.terminalPane, .workspaceTab, .workspace],
+    terminalFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
 }
 
 private final class ActivityDraftCollector: @unchecked Sendable {
