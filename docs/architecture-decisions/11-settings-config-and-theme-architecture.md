@@ -59,19 +59,28 @@ enabled = true
 Ghostty config pipeline:
 
 ```text
-ibudo-ghostty-defaults.conf
+pre-recursive generated config
+  -> Ibudo terminal defaults
+  -> config-file = "/expanded/user/ghostty/config"
+libghostty recursive config loading
   -> user ~/.config/ghostty/config
-  -> ibudo-ghostty-overrides.conf
+  -> nested Ghostty config-file imports
+post-recursive generated config
+  -> explicit Ibudo TOML terminal profile overrides
+  -> pane overrides
+  -> Ibudo runtime overrides
 ```
 
-Ghostty override file:
+The post-recursive generated config must be loaded after libghostty follows recursive `config-file` imports. A single wrapper file with Ibudo overrides after the initial `config-file` line is insufficient because nested Ghostty imports can apply later and erase Ibudo-owned overrides.
+
+Ibudo runtime override section:
 
 ```text
 background-opacity = 0
 background-blur = 0
 ```
 
-The override file prevents double opacity and double background effects. Ibudo reads the Ghostty theme, font, palette, and cursor values, but applies effective window opacity and glass style itself at the native window/chrome layer.
+The runtime override section prevents double opacity and double background effects. Ibudo lets libghostty parse the configured Ghostty file and its recursive imports, but applies effective window opacity and glass style itself at the native window/chrome layer.
 
 Runtime components:
 
@@ -91,8 +100,9 @@ WindowAppearanceController
   syncs titlebar/chrome background
 
 GhosttyConfigController
-  loads libghostty config
-  applies wrapper config files
+  loads pre-recursive generated config
+  asks libghostty to recursively load Ghostty config-file imports
+  loads post-recursive generated config
   reloads existing terminal surfaces
   exposes resolved terminal colors
 ```

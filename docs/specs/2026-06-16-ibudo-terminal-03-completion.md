@@ -8,6 +8,8 @@ Task: `terminal.03` Terminal Config Sandwich
 
 - Added source-aware Ibudo TOML terminal profile override tracking.
 - Added Ghostty-compatible terminal config sandwich rendering.
+- Updated Ghostty execution to use split pre-recursive and post-recursive sandwich slices so recursive Ghostty `config-file` imports cannot erase Ibudo-owned overrides.
+- Derived rendered/debug Ghostty config from the executable sandwich slices instead of accepting a separate rendered string.
 - Applied effective terminal config during local terminal launch.
 - Added explicit in-place terminal config reload.
 - Registered command-palette action `terminal.reload_config` without a default keymap binding.

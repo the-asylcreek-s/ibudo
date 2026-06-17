@@ -37,6 +37,8 @@ pane-specific overrides
 app-required runtime overrides
 ```
 
+The conceptual layer order above is represented by split executable slices. `EffectiveTerminalConfiguration.contents` remains the human-readable conceptual sandwich. `preRecursiveContents` contains Ibudo defaults plus the configured Ghostty `config-file` line. `postRecursiveContents` contains explicit Ibudo TOML profile overrides, pane overrides, and app-required runtime overrides. The Ghostty adapter loads the pre-recursive slice, asks libghostty to follow recursive `config-file` imports, then loads the post-recursive slice so Ibudo-owned overrides remain last even when the user's Ghostty config imports more files.
+
 The resolver should produce an adapter-facing `EffectiveTerminalConfiguration` for each local terminal pane. The Ghostty-backed adapter validates the rendered config through libghostty before applying it. Successful config reload updates live terminal surfaces without recreating pane runtime handles. Failed reload keeps the previous live config, reports diagnostics, and does not change shell lifecycle state.
 
 This task should route through `terminal.02` by using the existing `TerminalRuntimeBootstrap`, `TerminalRuntimeRegistry`, `LocalTerminalLaunchRequest`, and `GhosttyTerminalRuntimeAdapter` seams. It should not add new pane ownership, new terminal processes, new key routing, or terminal metadata behavior.
@@ -60,7 +62,7 @@ They should include only stable values Ibudo needs for a usable first-run termin
 
 ### 2. Imported Ghostty Config
 
-If `IbudoConfig.ghostty.readUserConfig` is true, read the expanded `IbudoConfig.ghostty.configPath`.
+If `IbudoConfig.ghostty.readUserConfig` is true, expand and check `IbudoConfig.ghostty.configPath`, then emit it as a Ghostty `config-file` directive in the pre-recursive slice. Ibudo checks existence and readability; libghostty parses the file contents.
 
 Rules:
 
@@ -71,6 +73,7 @@ Rules:
 - `~` expansion is supported; environment expansion is not added in this task.
 - The imported file remains user-owned and is never rewritten by Ibudo.
 - Ghostty `config-file` includes must be interpreted by libghostty, preserving optional include, relative path, recursive include, cycle, and diagnostic behavior.
+- Ibudo post-recursive overrides must be loaded after libghostty recursive config loading so nested Ghostty imports cannot erase Ibudo-owned runtime overrides.
 
 Ghostty-owned options include font, theme/colors, cursor, shell integration settings, and non-conflicting terminal keybindings where libghostty supports them.
 
@@ -198,16 +201,26 @@ Rules:
 - Stale generated files are cleaned when superseded where the underlying API does not already manage cleanup.
 - `/private/tmp` must not be used for durable generated config state.
 
-The rendered sandwich may use Ghostty `config-file` directives or generated contents depending on what the active `libghostty-spm` API supports best. The implementation must preserve the documented layer order and validate through libghostty either way.
+The rendered sandwich uses Ghostty `config-file` directives for user-owned Ghostty config, but the executable config must be split around libghostty recursive loading. The implementation must preserve the documented layer order and validate through libghostty either way.
 
-Prefer a wrapper file shape when it better preserves Ghostty include semantics:
+Use this executable shape:
 
 ```text
-ibudo-defaults.conf
+pre-recursive generated config:
+ibudo defaults
 config-file = "/expanded/user/ghostty/config"
-ibudo-toml-overrides.conf
-ibudo-runtime-overrides.conf
+
+libghostty recursive config loading:
+user Ghostty config
+nested Ghostty config-file imports
+
+post-recursive generated config:
+ibudo-toml-overrides
+pane-overrides
+ibudo-runtime-overrides
 ```
+
+A single wrapper file with Ibudo overrides after the initial `config-file` directive is not sufficient. libghostty can apply nested imports after that wrapper line, so Ibudo-owned overrides must be loaded in a separate post-recursive pass.
 
 Generated files should be marked as generated and not user-editable. Users edit Ibudo TOML or Ghostty config, never generated sandwich artifacts.
 
