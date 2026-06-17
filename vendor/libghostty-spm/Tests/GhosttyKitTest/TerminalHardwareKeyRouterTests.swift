@@ -148,6 +148,67 @@ struct TerminalHardwareKeyRouterTests {
         )
     }
 
+    @MainActor
+    @Test
+    func `app terminal view defers command quit key equivalent to app kit`() throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.command],
+                timestamp: 1,
+                windowNumber: 0,
+                context: nil,
+                characters: "q",
+                charactersIgnoringModifiers: "q",
+                isARepeat: false,
+                keyCode: 0x0C
+            )
+        )
+
+        #expect(AppTerminalView.shouldDeferAppKeyEquivalent(event))
+    }
+
+    @Test
+    func `control comma keeps printable text for terminal replay`() throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.control],
+                timestamp: 1,
+                windowNumber: 0,
+                context: nil,
+                characters: ",",
+                charactersIgnoringModifiers: ",",
+                isARepeat: false,
+                keyCode: 0x2B
+            )
+        )
+
+        #expect(TerminalKeyEventHandler.shouldIncludeTextWhenReplayingInterpretedCommand(event))
+    }
+
+    @Test
+    func `control letters replay through keycode and modifiers`() throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.control],
+                timestamp: 1,
+                windowNumber: 0,
+                context: nil,
+                characters: "\u{01}",
+                charactersIgnoringModifiers: "a",
+                isARepeat: false,
+                keyCode: 0x00
+            )
+        )
+
+        #expect(!TerminalKeyEventHandler.shouldIncludeTextWhenReplayingInterpretedCommand(event))
+    }
+
     /// Quote HID 0x34 must translate to AppKit keycode 0x27, not fall
     /// through to `0` (which is AppKit's keycode for the `A` key) nor to
     /// `GHOSTTY_KEY_QUOTE.rawValue` (which happens to equal AppKit's

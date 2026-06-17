@@ -23,16 +23,20 @@ public enum AppShellRouteContextProvider {
   ) -> ShortcutRouteContext {
     var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
     actionContext.focusedWindowID = event.window.map { String($0.windowNumber) }
+    let firstResponder = event.window?.firstResponder
+    let nativeTextInputFocused = firstResponder is NSTextInputClient
+    let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
+    let activeContexts = activeContexts(for: actionContext)
 
-    return ShortcutRouteContext(
-      activeContexts: activeContexts(for: actionContext),
+    let context = ShortcutRouteContext(
+      activeContexts: activeContexts,
       commandPaletteOpen: isCommandPaletteOpen(),
-      nativeTextInputFocused: event.window?.firstResponder is NSTextInputClient,
-      firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(
-        event.window?.firstResponder
-      ),
+      nativeTextInputFocused: nativeTextInputFocused,
+      firstResponderHasMarkedText: firstResponderHasMarkedText,
+      terminalFocused: actionContext.focusedPane?.kind.isTerminalLike == true,
       actionContext: actionContext
     )
+    return context
   }
 
   public static let installedShellContexts: [KeymapContext] = [

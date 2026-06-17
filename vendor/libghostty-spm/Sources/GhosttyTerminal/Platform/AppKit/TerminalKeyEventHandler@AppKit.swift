@@ -42,6 +42,19 @@
             return true
         }
 
+        nonisolated static func shouldIncludeTextWhenReplayingInterpretedCommand(
+            _ event: NSEvent
+        ) -> Bool {
+            let shortcutFlags = event.modifierFlags.intersection([
+                .shift,
+                .control,
+                .option,
+                .command,
+            ])
+            return shortcutFlags == .control
+                && event.charactersIgnoringModifiers == ","
+        }
+
         func handleKeyDown(with event: NSEvent) {
             guard let view, let surface = view.surface else { return }
 
@@ -87,7 +100,7 @@
                         translationEvent: translationEvent,
                         action: action,
                         to: surface,
-                        includeText: false,
+                        includeText: Self.shouldIncludeTextWhenReplayingInterpretedCommand(event),
                         composing: inputMethodHandler?.hasMarkedText == true || markedTextBefore
                     )
                     return

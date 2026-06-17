@@ -19,6 +19,10 @@
             guard window?.firstResponder === self else { return false }
             guard let surface else { return false }
 
+            if Self.shouldDeferAppKeyEquivalent(event) {
+                return false
+            }
+
             if keyIsBinding(event, on: surface) {
                 keyDown(with: event)
                 return true
@@ -81,6 +85,17 @@
 
             keyDown(with: translatedEvent)
             return true
+        }
+
+        static func shouldDeferAppKeyEquivalent(_ event: NSEvent) -> Bool {
+            let shortcutFlags = event.modifierFlags.intersection([
+                .shift,
+                .control,
+                .option,
+                .command,
+            ])
+            return shortcutFlags == .command
+                && event.charactersIgnoringModifiers?.lowercased() == "q"
         }
 
         override open func keyUp(with event: NSEvent) {

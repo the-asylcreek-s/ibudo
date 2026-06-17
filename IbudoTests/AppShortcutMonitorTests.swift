@@ -87,6 +87,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertEqual(context.actionContext.activePanelMode, .git)
     XCTAssertEqual(context.actionContext.selectedPanelItemID, "file-1")
     XCTAssertEqual(context.activeContexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
+    XCTAssertTrue(context.terminalFocused)
   }
 
   private func keyDown(
