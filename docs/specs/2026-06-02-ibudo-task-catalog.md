@@ -268,6 +268,33 @@ Unblocks: command-system.02, settings-keymaps.02, terminal.03
 
 Reference notes: Warp shows settings must remain discoverable through commands. cmux shows config reload needs explicit diagnostics.
 
+### settings-keymaps.02: Settings Surface And Config Editing
+
+Track: Settings and Keymaps
+Size: M
+Technical risk: medium
+UX risk: high
+
+Purpose: Expose the first Ibudo settings surface backed by the TOML config and JSONC keymap sources created by `settings-keymaps.01`.
+
+Explicit prerequisites: Config/keymap loading, main window and app chrome.
+
+Depends on: settings-keymaps.01, app-shell.02
+
+Exit criteria / evidence:
+
+```text
+The settings surface opens from app chrome.
+Supported Ibudo TOML settings can be inspected and edited without introducing a second settings source of truth.
+The config and keymap source paths are visible, and users can open the editable source files.
+Config/keymap diagnostics from bootstrap or reload are visible from the settings surface.
+Valid config edits apply through the existing configuration reload path.
+```
+
+Unblocks: settings-keymaps.03
+
+Reference notes: This task does not implement a rich keybinding editor, shortcut recorder, shortcut conflict UI, file watchers, or Ghostty terminal config refresh. Those require later command routing, palette, and terminal config work.
+
 ### command-system.01: Stable Action Registry
 
 Track: Command System
@@ -348,6 +375,34 @@ Unavailable actions are hidden or disabled according to design.
 Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03
 
 Reference notes: Ibudo should borrow Raycast-style density but not Raycast feature scope.
+
+### settings-keymaps.03: Keybinding Editor And Shortcut Hints
+
+Track: Settings and Keymaps
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Add the user-facing keybinding editor, shortcut conflict feedback, and visible shortcut hints using the active keymap and action registry.
+
+Explicit prerequisites: Settings surface, key routing, command palette foundation.
+
+Depends on: settings-keymaps.02, command-system.02, command-system.03
+
+Exit criteria / evidence:
+
+```text
+The settings surface lists registered actions with their resolved active shortcuts.
+Users can change, disable, and restore supported keybindings by writing keymap.jsonc.
+Shortcut conflicts are detected before saving and explain the overlapping contexts.
+Rejected shortcut recordings keep capture active and preserve the previous keymap.
+Command palette rows and local hint surfaces display resolved user shortcuts.
+Tests cover conflict reporting, disable/restore behavior, recorder rejection, and resolved shortcut labels.
+```
+
+Unblocks: settings-keymaps.04
+
+Reference notes: This task builds on command routing and palette metadata. It should not add file watchers, terminal config refresh, global hotkeys, key sequences, or base keymap presets.
 
 ### command-system.04: Ibudo CLI And Control Contract
 
@@ -613,6 +668,34 @@ Config reload reports success or diagnostics.
 Unblocks: settings-keymaps.04, terminal.07
 
 Reference notes: Muxy terminal docs show Ghostty config reuse. cmux Ghostty fork notes show generated config should be isolated.
+
+### settings-keymaps.04: Config Watchers And Live Reload
+
+Track: Settings and Keymaps
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Add file watchers and live reload coordination for Ibudo TOML, keymap JSONC, and the configured Ghostty config path.
+
+Explicit prerequisites: Terminal config sandwich, keybinding editor, activity diagnostics.
+
+Depends on: terminal.03, settings-keymaps.03, activity-diagnostics.01
+
+Exit criteria / evidence:
+
+```text
+External Ibudo TOML edits reload, validate, and apply supported live settings without restarting.
+External keymap JSONC edits reload through the active keymap path and preserve the last valid keymap on failure.
+External Ghostty config edits trigger terminal config reload for existing terminal panes without recreating pane lifecycle state.
+Reload success and failure are visible in settings diagnostics and recorded as low-volume activity events.
+Watcher failures degrade to explicit reload without corrupting config or keymap files.
+Tests cover valid reloads, invalid reload preservation, deleted source fallback, Ghostty config reload coordination, and watcher failure diagnostics.
+```
+
+Unblocks: terminal.07, hardening.01
+
+Reference notes: This task connects the explicit reload paths from `settings-keymaps.01` and `terminal.03` to file-system observation. It should keep user-authored files untouched on parse or validation failure.
 
 ### terminal.04: Terminal Key And Clipboard Behavior
 

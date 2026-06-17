@@ -34,9 +34,11 @@ Status values:
 | --- | --- | --- | --- | --- |
 | `storage-restore.01` | SQLite Store And Migration Runner | Storage and Restore | Complete | `docs/specs/2026-06-02-ibudo-storage-restore-01-design.md`; `docs/plans/2026-06-02-ibudo-storage-restore-01.md`; `docs/specs/2026-06-02-ibudo-storage-restore-01-completion.md` |
 | `settings-keymaps.01` | Config And Keymap Loading | Settings and Keymaps | Complete | `docs/specs/2026-06-03-ibudo-settings-keymaps-01-design.md`; `docs/plans/2026-06-03-ibudo-settings-keymaps-01.md`; `docs/specs/2026-06-03-ibudo-settings-keymaps-01-completion.md` |
+| `settings-keymaps.02` | Settings Surface And Config Editing | Settings and Keymaps | Not started |  |
 | `command-system.01` | Stable Action Registry | Command System | Complete | `docs/specs/2026-06-03-ibudo-command-system-01-design.md`; `docs/plans/2026-06-03-ibudo-command-system-01.md`; `docs/specs/2026-06-03-ibudo-command-system-01-completion.md` |
 | `command-system.02` | Key Routing And Shortcut Resolution | Command System | Complete | `docs/specs/2026-06-03-ibudo-command-system-02-design.md`; `docs/plans/2026-06-03-ibudo-command-system-02.md`; `docs/specs/2026-06-03-ibudo-command-system-02-completion.md` |
 | `command-system.03` | Command Palette Foundation | Command System | Complete | `docs/specs/2026-06-04-ibudo-command-system-03-design.md`; `docs/plans/2026-06-04-ibudo-command-system-03.md`; `docs/specs/2026-06-04-ibudo-command-system-03-completion.md` |
+| `settings-keymaps.03` | Keybinding Editor And Shortcut Hints | Settings and Keymaps | Not started |  |
 | `command-system.04` | Ibudo CLI And Control Contract | Command System | Not started |  |
 | `activity-diagnostics.01` | Activity Event Store | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-01.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-completion.md` |
 | `activity-diagnostics.02` | Runtime Trace And Log Policy | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-02.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-completion.md` |
@@ -57,6 +59,7 @@ Status values:
 | `terminal.01` | libghostty Integration Decision And Build Path | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-01-design.md` |
 | `terminal.02` | Local Terminal Pane Lifecycle | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-02-design.md`; `docs/plans/2026-06-13-ibudo-terminal-02.md`; `docs/specs/2026-06-13-ibudo-terminal-02-completion.md` |
 | `terminal.03` | Terminal Config Sandwich | Terminal | Complete | `docs/specs/2026-06-16-ibudo-terminal-03-design.md`; `docs/plans/2026-06-16-ibudo-terminal-03.md`; `docs/specs/2026-06-16-ibudo-terminal-03-completion.md` |
+| `settings-keymaps.04` | Config Watchers And Live Reload | Settings and Keymaps | Not started |  |
 | `terminal.04` | Terminal Key And Clipboard Behavior | Terminal | Not started |  |
 | `terminal.05` | Terminal Metadata Signals | Terminal | Not started |  |
 | `ssh.01` | SSH Architecture Boundary | SSH | Not started |  |
