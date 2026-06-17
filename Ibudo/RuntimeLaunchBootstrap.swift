@@ -159,7 +159,9 @@ enum RuntimeLaunchBootstrap {
       let terminalRuntimeBootstrap = TerminalRuntimeBootstrap(
         registry: terminalRuntimeRegistry,
         defaultTerminalCWD: defaultTerminalCWD,
-        cwdResolver: terminalLaunchCWDResolver
+        cwdResolver: terminalLaunchCWDResolver,
+        configuration: configuration,
+        configResolver: TerminalConfigRuntimeBridge().resolve
       )
       terminalRuntimeRegistry.bindWorkingDirectoryHandler { paneContentID, cwd in
         workspaceTabStore.recordTerminalReportedCWD(cwd, for: paneContentID)
@@ -179,6 +181,15 @@ enum RuntimeLaunchBootstrap {
         [weak terminalExitRouter] paneContentID, report in
         terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
       }
+      let terminalConfigReloadCoordinator = TerminalConfigReloadCoordinator(
+        store: workspaceTabStore,
+        registry: terminalRuntimeRegistry,
+        activityEventStore: activityEventStore
+      )
+      let terminalConfigActions = TerminalConfigActionHandlers.reloadBacked(
+        terminalConfigReloadCoordinator,
+        configuration: configuration
+      )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceTabActions: .storeBacked(
@@ -192,7 +203,8 @@ enum RuntimeLaunchBootstrap {
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
-        )
+        ),
+        terminalConfigActions: terminalConfigActions
       )
       terminalRuntimeBootstrap.prepareExistingTerminals(in: workspaceTabStore)
       let actionDispatcher = ActionDispatcher(

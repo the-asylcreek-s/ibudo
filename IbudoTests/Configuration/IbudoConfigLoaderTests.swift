@@ -80,15 +80,28 @@ final class IbudoConfigLoaderTests: XCTestCase {
 
   func testEscapedStringsRoundTripFromRenderedConfigTemplate() throws {
     var config = IbudoConfig.defaults
-    config.terminal.global.fontFamily = "Maple \"Mono\""
     config.ghostty.configPath = #"C:\Users\example\ghostty\config"#
     let url = try writeConfig(ConfigurationTemplateWriter.configTemplate(for: config))
 
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     XCTAssertEqual(result.state, .loaded)
-    XCTAssertEqual(result.config.terminal.global.fontFamily, "Maple \"Mono\"")
     XCTAssertEqual(result.config.ghostty.configPath, #"C:\Users\example\ghostty\config"#)
+    XCTAssertTrue(result.diagnostics.isEmpty)
+  }
+
+  func testEscapedTerminalProfileStringsLoadFromExplicitConfig() throws {
+    let url = try writeConfig(
+      """
+      [terminal.profile.global]
+      font_family = "Maple \\"Mono\\""
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    XCTAssertEqual(result.state, .loaded)
+    XCTAssertEqual(result.config.terminal.global.fontFamily, "Maple \"Mono\"")
+    XCTAssertTrue(result.sourcePresence.contains("terminal.profile.global.font_family"))
     XCTAssertTrue(result.diagnostics.isEmpty)
   }
 

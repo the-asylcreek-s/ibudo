@@ -330,6 +330,7 @@ targets:
           - RuntimeLaunchBootstrapTraceTests.swift
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
           - StorageLaunchBootstrapTests.swift
+          - TerminalConfigReloadCoordinatorTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntimeBootstrapTests.swift
           - WindowAppearancePlanTests.swift
@@ -391,6 +392,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTraceTests.swift
       - IbudoTests/RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
+      - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
     settings:

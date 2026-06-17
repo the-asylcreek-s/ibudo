@@ -6,20 +6,23 @@ extension ActionRegistry {
     try builtIns(
       shellActions: .unavailable,
       workspaceTabActions: .unavailable,
-      paneActions: .unavailable
+      paneActions: .unavailable,
+      terminalConfigActions: .unavailable
     )
   }
 
   public static func builtIns(
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
-    paneActions: PaneActionHandlers = .unavailable
+    paneActions: PaneActionHandlers = .unavailable,
+    terminalConfigActions: TerminalConfigActionHandlers = .unavailable
   ) throws -> ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
         shellActions: shellActions,
         workspaceTabActions: workspaceTabActions,
-        paneActions: paneActions
+        paneActions: paneActions,
+        terminalConfigActions: terminalConfigActions
       ))
   }
 
@@ -75,18 +78,21 @@ public enum BuiltInActions {
   public static let descriptors: [ActionDescriptor] = descriptors(
     shellActions: .unavailable,
     workspaceTabActions: .unavailable,
-    paneActions: .unavailable
+    paneActions: .unavailable,
+    terminalConfigActions: .unavailable
   )
 
   public static func descriptors(
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
-    paneActions: PaneActionHandlers = .unavailable
+    paneActions: PaneActionHandlers = .unavailable,
+    terminalConfigActions: TerminalConfigActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
       workspaceTabActions: workspaceTabActions,
-      paneActions: paneActions
+      paneActions: paneActions,
+      terminalConfigActions: terminalConfigActions
     )
     descriptors.append(
       descriptor(
@@ -104,7 +110,8 @@ public enum BuiltInActions {
   private static func defaultDescriptors(
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers,
-    paneActions: PaneActionHandlers
+    paneActions: PaneActionHandlers,
+    terminalConfigActions: TerminalConfigActionHandlers
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
@@ -112,6 +119,7 @@ public enum BuiltInActions {
     )
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
+      + terminalConfigDescriptors(actions: terminalConfigActions)
       + gitDescriptors()
   }
 
@@ -240,6 +248,23 @@ public enum BuiltInActions {
   private static let workspaceTabIDPayloadSchema = ActionPayloadSchema(fields: [
     "workspace_tab_id": ActionPayloadField(.string)
   ])
+
+  private static func terminalConfigDescriptors(
+    actions: TerminalConfigActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "terminal.reload_config",
+        title: "Reload Terminal Config",
+        category: .terminal,
+        context: .workspace,
+        sideEffects: [.mutatesConfig],
+        recordsActivity: true,
+        availability: actions.reloadConfigAvailability,
+        handler: { _, context, _ in actions.reloadConfig(context) }
+      )
+    ]
+  }
 
   private static let terminalClearAvailability: ActionAvailabilityEvaluator = { _, context in
     guard context.focusedPane?.kind.isTerminalLike == true else {

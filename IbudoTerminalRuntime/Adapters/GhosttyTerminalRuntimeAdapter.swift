@@ -125,7 +125,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalLifecycleReportingAdapter,
   TerminalCloseCancellationAdapter,
   TerminalObservedFocusReportingAdapter,
-  TerminalWorkingDirectoryReportingAdapter
+  TerminalWorkingDirectoryReportingAdapter,
+  TerminalRuntimeConfigurationReloadingAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -136,14 +137,27 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public var workingDirectoryHandler: TerminalWorkingDirectoryHandler?
   private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
   private let surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy
+  private let shellIntegrationResourcesURL: URL?
+  private let shellIntegrationProcessEnvironment: [String: String]
+  private let shellIntegrationFileExists: (String) -> Bool
+  private let configRenderer = TerminalConfigSandwichRenderer()
 
   private var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
   private var retiredHosts: [PaneContentID: NSView] = [:]
   private var failedHosts: [PaneContentID: NSView] = [:]
 
-  public init() {
+  public init(
+    shellIntegrationResourcesURL: URL? = Bundle.main.resourceURL,
+    shellIntegrationProcessEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+    shellIntegrationFileExists: @escaping (String) -> Bool = {
+      FileManager.default.fileExists(atPath: $0)
+    }
+  ) {
     surfaceReadinessPolicy = .production
     closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
+    self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
+    self.shellIntegrationProcessEnvironment = shellIntegrationProcessEnvironment
+    self.shellIntegrationFileExists = shellIntegrationFileExists
   }
 
   init(
@@ -151,11 +165,17 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     surfaceReadinessPolicy = .production
     self.closeConfirmationPredicate = closeConfirmationPredicate
+    shellIntegrationResourcesURL = Bundle.main.resourceURL
+    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
+    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
   }
 
   internal init(surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy) {
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
+    shellIntegrationResourcesURL = Bundle.main.resourceURL
+    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
+    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
   }
 
   internal init(
@@ -164,6 +184,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) {
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
+    shellIntegrationResourcesURL = Bundle.main.resourceURL
+    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
+    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
   }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
@@ -171,18 +194,31 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .prepared(request.paneContentID, state: handle.state)
     }
 
+    let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
     let launchEnvironment = GhosttyLaunchEnvironment.sanitized(
-      Self.environmentWithGhosttyShellIntegration(base: request.environment)
+      Self.environmentWithGhosttyShellIntegration(
+        base: request.environment,
+        resourcesURL: shellIntegrationResourcesURL,
+        processEnvironment: shellIntegrationProcessEnvironment,
+        fileExists: shellIntegrationFileExists
+      )
     )
     let options = TerminalSurfaceOptions(
       backend: .exec,
       workingDirectory: request.requestedCWD,
       context: .split
     )
+    let effectiveConfiguration = launchConfiguration(
+      request.effectiveConfiguration,
+      baseEnvironment: baseEnvironment,
+      launchEnvironment: launchEnvironment
+    )
     let viewState = TerminalViewState(
-      terminalConfiguration: GhosttyLaunchEnvironment.terminalConfiguration(
-        for: launchEnvironment
-      )
+      configSource: .generated(effectiveConfiguration.contents)
+    )
+    let acceptedConfiguration = acceptedInitialConfiguration(
+      effectiveConfiguration,
+      viewState: viewState
     )
     viewState.configuration = options
 
@@ -200,7 +236,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     let handle = GhosttyTerminalHandle(
       paneContentID: request.paneContentID,
       requestedCWD: request.requestedCWD,
+      baseEnvironment: baseEnvironment,
       environment: launchEnvironment,
+      effectiveConfiguration: acceptedConfiguration,
       view: terminalView,
       viewState: viewState,
       surfaceReadiness: GhosttySurfaceReadinessState(
@@ -271,6 +309,108 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     scheduleSurfaceCreationRetryIfReady(for: paneContentID)
   }
 
+  public func reloadConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    for paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource
+  ) -> TerminalConfigReloadResult {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return .skipped(paneContentID, reason: "terminal_not_running")
+    }
+    let reloadConfiguration = configurationWithAdapterEnvironment(configuration, handle: handle)
+    guard handle.effectiveConfiguration.fingerprint != reloadConfiguration.fingerprint else {
+      return .unchanged(paneContentID, fingerprint: reloadConfiguration.fingerprint)
+    }
+
+    let didApply = handle.viewState.controller.updateConfigSource(
+      .generated(reloadConfiguration.contents)
+    )
+    guard didApply else {
+      return .failed(
+        TerminalConfigReloadFailure(
+          paneContentID: paneContentID,
+          diagnosticCode: rejectionDiagnosticCode(for: reloadConfiguration),
+          message: "Terminal runtime rejected generated configuration."
+        ))
+    }
+
+    handle.effectiveConfiguration = reloadConfiguration
+    return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
+  }
+
+  private func launchConfiguration(
+    _ configuration: EffectiveTerminalConfiguration?,
+    baseEnvironment: [String: String],
+    launchEnvironment: [String: String]
+  ) -> EffectiveTerminalConfiguration {
+    guard let configuration else {
+      return EffectiveTerminalConfiguration(
+        contents: GhosttyLaunchEnvironment.terminalConfiguration(for: launchEnvironment).rendered,
+        fingerprint: "environment-only",
+        layerNames: ["runtime_overrides"]
+      )
+    }
+
+    return configRenderer.appendingRuntimeEnvironment(
+      adapterRuntimeEnvironment(baseEnvironment: baseEnvironment, launchEnvironment: launchEnvironment),
+      to: configuration,
+      layerName: "runtime_shell_integration"
+    )
+  }
+
+  private func configurationWithAdapterEnvironment(
+    _ configuration: EffectiveTerminalConfiguration,
+    handle: GhosttyTerminalHandle
+  ) -> EffectiveTerminalConfiguration {
+    configRenderer.appendingRuntimeEnvironment(
+      adapterRuntimeEnvironment(
+        baseEnvironment: handle.baseEnvironment,
+        launchEnvironment: handle.environment
+      ),
+      to: configuration,
+      layerName: "runtime_shell_integration"
+    )
+  }
+
+  private func adapterRuntimeEnvironment(
+    baseEnvironment: [String: String],
+    launchEnvironment: [String: String]
+  ) -> [String: String] {
+    launchEnvironment.filter { key, value in
+      baseEnvironment[key] != value
+    }
+  }
+
+  private func acceptedInitialConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    viewState: TerminalViewState
+  ) -> EffectiveTerminalConfiguration {
+    let expectedContents = configuration.contents.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard viewState.renderedConfig.contains(expectedContents) else {
+      return configRenderer.replacingContents(
+        viewState.renderedConfig,
+        of: configuration,
+        layerName: "runtime_fallback",
+        diagnostics: [
+          TerminalConfigDiagnostic(
+            diagnosticCode: rejectionDiagnosticCode(for: configuration),
+            message: "Terminal runtime rejected generated configuration during launch."
+          )
+        ]
+      )
+    }
+
+    return configuration
+  }
+
+  private func rejectionDiagnosticCode(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> String {
+    configuration.layerNames.contains("imported_ghostty")
+      ? "terminal_config_import_invalid"
+      : "terminal_config_runtime_rejected"
+  }
+
   public func close(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
@@ -337,7 +477,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       state: handle.state,
       failureCode: handle.failureCode,
       requestedCWD: handle.requestedCWD,
-      environmentKeys: handle.environment.keys.sorted()
+      environmentKeys: handle.environment.keys.sorted(),
+      configFingerprint: handle.effectiveConfiguration.fingerprint,
+      configLayerNames: handle.effectiveConfiguration.layerNames,
+      configDiagnostics: handle.effectiveConfiguration.diagnostics
     )
   }
 
@@ -662,7 +805,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 private final class GhosttyTerminalHandle {
   let paneContentID: PaneContentID
   let requestedCWD: String
+  let baseEnvironment: [String: String]
   let environment: [String: String]
+  var effectiveConfiguration: EffectiveTerminalConfiguration
   let view: TerminalView
   let viewState: TerminalViewState
   var delegate: GhosttyTerminalDelegate?
@@ -680,14 +825,18 @@ private final class GhosttyTerminalHandle {
   init(
     paneContentID: PaneContentID,
     requestedCWD: String,
+    baseEnvironment: [String: String],
     environment: [String: String],
+    effectiveConfiguration: EffectiveTerminalConfiguration,
     view: TerminalView,
     viewState: TerminalViewState,
     surfaceReadiness: GhosttySurfaceReadinessState
   ) {
     self.paneContentID = paneContentID
     self.requestedCWD = requestedCWD
+    self.baseEnvironment = baseEnvironment
     self.environment = environment
+    self.effectiveConfiguration = effectiveConfiguration
     self.view = view
     self.viewState = viewState
     self.surfaceReadiness = surfaceReadiness

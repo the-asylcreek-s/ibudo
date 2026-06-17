@@ -212,6 +212,20 @@ final class BuiltInActionCatalogTests: XCTestCase {
     )
   }
 
+  func testTerminalReloadConfigIsRegisteredForPaletteWithoutDefaultKeymapBinding() throws {
+    let registry = try ActionRegistry.builtIns()
+    let descriptor = try XCTUnwrap(registry.descriptor(for: "terminal.reload_config"))
+
+    XCTAssertEqual(descriptor.title, "Reload Terminal Config")
+    XCTAssertEqual(descriptor.category, .terminal)
+    XCTAssertEqual(descriptor.context, .workspace)
+    XCTAssertTrue(descriptor.sideEffects.contains(.mutatesConfig))
+    XCTAssertFalse(descriptor.requiresConfirmation)
+
+    let keymapActionIDs = Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
+    XCTAssertFalse(keymapActionIDs.contains("terminal.reload_config"))
+  }
+
   func testDescriptorsDoNotExposeShortcutBindings() throws {
     let descriptor = try XCTUnwrap(
       try ActionRegistry.builtIns().descriptor(for: "command_palette.open"))

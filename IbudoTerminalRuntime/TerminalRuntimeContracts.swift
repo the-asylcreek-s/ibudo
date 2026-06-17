@@ -9,6 +9,7 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
   public var requestedCWD: String
   public var environment: [String: String]
   public var profileID: String?
+  public var effectiveConfiguration: EffectiveTerminalConfiguration?
 
   public init(
     workspaceTabID: WorkspaceTabID,
@@ -16,7 +17,8 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     paneIndex: Int,
     requestedCWD: String,
     environment: [String: String] = [:],
-    profileID: String? = nil
+    profileID: String? = nil,
+    effectiveConfiguration: EffectiveTerminalConfiguration? = nil
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
@@ -24,6 +26,7 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
     self.requestedCWD = requestedCWD
     self.environment = environment
     self.profileID = profileID
+    self.effectiveConfiguration = effectiveConfiguration
   }
 }
 
@@ -148,6 +151,10 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
   public var requestedCWD: String?
   public var state: TerminalRuntimeState
   public var failureCode: TerminalRuntimeFailureCode?
+  public var configFingerprint: String?
+  public var configLayerNames: [String]
+  public var reloadSource: TerminalConfigReloadSource?
+  public var reloadFailureDiagnosticCode: String?
 
   public init(
     name: String,
@@ -155,7 +162,11 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     paneContentID: PaneContentID,
     requestedCWD: String? = nil,
     state: TerminalRuntimeState,
-    failureCode: TerminalRuntimeFailureCode? = nil
+    failureCode: TerminalRuntimeFailureCode? = nil,
+    configFingerprint: String? = nil,
+    configLayerNames: [String] = [],
+    reloadSource: TerminalConfigReloadSource? = nil,
+    reloadFailureDiagnosticCode: String? = nil
   ) {
     self.name = name
     self.workspaceTabID = workspaceTabID
@@ -163,6 +174,10 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     self.requestedCWD = requestedCWD
     self.state = state
     self.failureCode = failureCode
+    self.configFingerprint = configFingerprint
+    self.configLayerNames = configLayerNames
+    self.reloadSource = reloadSource
+    self.reloadFailureDiagnosticCode = reloadFailureDiagnosticCode
   }
 
   public var attributes: [String: String] {
@@ -176,8 +191,19 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     if let requestedCWD {
       attributes["requested_cwd"] = requestedCWD
     }
-    if let failureCode {
+    if let reloadFailureDiagnosticCode {
+      attributes["diagnostic.code"] = reloadFailureDiagnosticCode
+    } else if let failureCode {
       attributes["diagnostic.code"] = failureCode.rawValue
+    }
+    if let configFingerprint {
+      attributes["terminal_config_fingerprint"] = configFingerprint
+    }
+    if !configLayerNames.isEmpty {
+      attributes["terminal_config_layers"] = configLayerNames.joined(separator: ",")
+    }
+    if let reloadSource {
+      attributes["terminal_config_reload_source"] = reloadSource.rawValue
     }
     return attributes
   }

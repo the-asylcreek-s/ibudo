@@ -84,15 +84,21 @@ public final class TerminalRuntimeBootstrap {
   let registry: TerminalRuntimeRegistry
   private let defaultTerminalCWD: String
   private let cwdResolver: TerminalLaunchCWDResolver
+  private let configuration: ConfigurationBootstrapResult?
+  private let configResolver: TerminalRuntimeConfigResolver?
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
 
   init(
     registry: TerminalRuntimeRegistry,
     defaultTerminalCWD: String,
-    cwdResolver: TerminalLaunchCWDResolver? = nil
+    cwdResolver: TerminalLaunchCWDResolver? = nil,
+    configuration: ConfigurationBootstrapResult? = nil,
+    configResolver: TerminalRuntimeConfigResolver? = nil
   ) {
     self.registry = registry
     self.defaultTerminalCWD = defaultTerminalCWD
+    self.configuration = configuration
+    self.configResolver = configResolver
     self.cwdResolver =
       cwdResolver
       ?? TerminalLaunchCWDResolver(
@@ -113,14 +119,16 @@ public final class TerminalRuntimeBootstrap {
       return
     }
 
+    let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
     _ = registry.prepareLocalTerminal(
       LocalTerminalLaunchRequest(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
         paneIndex: paneContent.displayIndex,
         requestedCWD: terminalCWD(for: paneContent, in: workspaceTabID),
-        environment: terminalEnvironment(for: paneContent, in: workspaceTabID),
-        profileID: paneContent.terminalContext?.terminalProfileID
+        environment: environment,
+        profileID: paneContent.terminalContext?.terminalProfileID,
+        effectiveConfiguration: configResolver?(paneContent, environment, configuration)
       )
     )
   }
@@ -227,7 +235,7 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
-  private func terminalEnvironment(
+  static func terminalEnvironment(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
   ) -> [String: String] {

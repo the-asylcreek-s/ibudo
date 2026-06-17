@@ -185,6 +185,34 @@ public final class TerminalRuntimeRegistry {
     record("terminal.lifecycle.resize", paneContentID: paneContentID)
   }
 
+  public func reloadConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    for paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource
+  ) -> TerminalConfigReloadResult {
+    guard isLive(paneContentID) else {
+      let result = TerminalConfigReloadResult.skipped(
+        paneContentID,
+        reason: "terminal_not_running"
+      )
+      recordReload(configuration, paneContentID: paneContentID, source: source, result: result)
+      return result
+    }
+    guard let adapter = adapter as? TerminalRuntimeConfigurationReloadingAdapter else {
+      let result = TerminalConfigReloadResult.failed(
+        TerminalConfigReloadFailure(
+          paneContentID: paneContentID,
+          diagnosticCode: "terminal_config_reload_unsupported",
+          message: "Terminal runtime does not support config reload."
+        ))
+      recordReload(configuration, paneContentID: paneContentID, source: source, result: result)
+      return result
+    }
+    let result = adapter.reloadConfiguration(configuration, for: paneContentID, source: source)
+    recordReload(configuration, paneContentID: paneContentID, source: source, result: result)
+    return result
+  }
+
   public func close(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
@@ -364,12 +392,18 @@ public final class TerminalRuntimeRegistry {
     guard let entry = entries[paneContentID] else {
       return adapter.debugSnapshot(for: paneContentID)
     }
+    let adapterSnapshot = adapter.debugSnapshot(for: paneContentID)
 
     return TerminalRuntimeDebugSnapshot(
       paneContentID: paneContentID,
       state: entry.state,
-      adapterState: adapter.debugSnapshot(for: paneContentID)?.state,
-      failureCode: entry.failureCode
+      adapterState: adapterSnapshot?.state,
+      failureCode: entry.failureCode,
+      requestedCWD: adapterSnapshot?.requestedCWD,
+      environmentKeys: adapterSnapshot?.environmentKeys ?? [],
+      configFingerprint: adapterSnapshot?.configFingerprint,
+      configLayerNames: adapterSnapshot?.configLayerNames ?? [],
+      configDiagnostics: adapterSnapshot?.configDiagnostics ?? []
     )
   }
 
@@ -498,6 +532,31 @@ public final class TerminalRuntimeRegistry {
         requestedCWD: entry.requestedCWD,
         state: entry.state,
         failureCode: entry.failureCode
+      )
+    )
+  }
+
+  private func recordReload(
+    _ configuration: EffectiveTerminalConfiguration,
+    paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource,
+    result: TerminalConfigReloadResult
+  ) {
+    guard let entry = entries[paneContentID] else {
+      return
+    }
+
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.config.reload",
+        workspaceTabID: entry.workspaceTabID,
+        paneContentID: paneContentID,
+        state: entry.state,
+        failureCode: entry.failureCode,
+        configFingerprint: configuration.fingerprint,
+        configLayerNames: configuration.layerNames,
+        reloadSource: source,
+        reloadFailureDiagnosticCode: result.failure?.diagnosticCode
       )
     )
   }

@@ -16,6 +16,9 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: paths.keymapURL.path))
     XCTAssertTrue(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains("background_opacity = 0.5"))
+    XCTAssertFalse(
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains("[terminal.profile.global]")
+    )
     XCTAssertTrue(
       try String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
         "\"cmd-p\": \"command_palette.open\""))
@@ -60,6 +63,7 @@ final class ConfigurationTemplateWriterTests: XCTestCase {
     XCTAssertTrue(template.contains("background_opacity = 0.42"))
     XCTAssertTrue(template.contains("background_glass = \"clear\""))
     XCTAssertFalse(template.contains("background_blur"))
+    XCTAssertFalse(template.contains("[terminal.profile.global]"))
     XCTAssertTrue(template.contains("keep_recent = 321"))
   }
 

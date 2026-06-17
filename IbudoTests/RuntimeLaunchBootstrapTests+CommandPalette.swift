@@ -87,6 +87,25 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.commandPaletteController.openedContext?.focusedWindowID, "window-1")
   }
 
+  func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() throws {
+    let runtime = try Self.runtime()
+
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("reload terminal config")
+
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
+      "terminal.reload_config"
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "terminal.reload_config"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
+  }
+
   func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
     let database = try Self.migratedDatabase()
     let shellActions = ShellActionHandlers(

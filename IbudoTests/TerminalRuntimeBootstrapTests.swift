@@ -124,6 +124,36 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1", "pane-2"])
   }
 
+  func testPreparePassesResolvedEffectiveTerminalConfiguration() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: "/Users/example",
+      configResolver: { _, environment, _ in
+        EffectiveTerminalConfiguration(
+          contents: "font-size = 18\n",
+          fingerprint: environment["IBUDO_PANE_ID"] ?? "missing",
+          layerNames: ["ibudo_toml"]
+        )
+      }
+    )
+
+    bootstrap.prepare(
+      PaneContentRecord(
+        id: "pane-1",
+        displayIndex: 1,
+        kind: .terminal,
+        fallbackTitle: "Terminal 1"
+      ),
+      in: "tab-1"
+    )
+
+    XCTAssertEqual(
+      adapter.prepareRequests.last?.effectiveConfiguration?.contents, "font-size = 18\n")
+    XCTAssertEqual(adapter.prepareRequests.last?.effectiveConfiguration?.fingerprint, "pane-1")
+  }
+
   func testObservedTerminalFocusDispatchesPaneFocusAction() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)

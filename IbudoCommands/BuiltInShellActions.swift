@@ -51,6 +51,36 @@ public struct ShellActionHandlers: Sendable {
   )
 }
 
+public struct TerminalConfigActionHandlers: Sendable {
+  public let reloadConfigAvailability: ActionAvailabilityEvaluator
+  public let reloadConfig: @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+
+  public init(
+    reloadConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    reloadConfig: @escaping @Sendable (ActionContextSnapshot) -> ActionDispatchResult
+  ) {
+    self.reloadConfigAvailability = reloadConfigAvailability
+    self.reloadConfig = reloadConfig
+  }
+
+  public static let unavailable = TerminalConfigActionHandlers(
+    reloadConfigAvailability: { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Terminal config reload is not available yet.",
+          diagnosticCode: "missing_terminal_config_reload_runtime"
+        ))
+    },
+    reloadConfig: { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Terminal config reload is not available.",
+          diagnosticCode: "missing_terminal_config_reload_runtime"
+        ))
+    }
+  )
+}
+
 public enum ShellActionContextFormatter {
   public static func format(_ context: ActionContextSnapshot) -> String {
     let lines = [

@@ -3,7 +3,9 @@ import CoreGraphics
 import IbudoCore
 
 @MainActor
-public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalRuntimeConfigurationReloadingAdapter
+{
   private var hosts: [PaneContentID: NSTextField] = [:]
   private var failures: [PaneContentID: TerminalRuntimeFailure] = [:]
 
@@ -34,6 +36,19 @@ public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter {
   public func blur(_ paneContentID: PaneContentID) {}
 
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  public func reloadConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    for paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource
+  ) -> TerminalConfigReloadResult {
+    .failed(
+      TerminalConfigReloadFailure(
+        paneContentID: paneContentID,
+        diagnosticCode: "terminal_config_reload_unsupported",
+        message: "Terminal runtime does not support config reload."
+      ))
+  }
 
   public func close(
     _ paneContentID: PaneContentID,

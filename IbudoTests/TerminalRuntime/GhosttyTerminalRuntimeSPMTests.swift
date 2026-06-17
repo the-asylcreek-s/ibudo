@@ -145,6 +145,118 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
     XCTAssertFalse(renderedConfig?.contains("TerminalLaunchEnvironmentScope") == true)
   }
 
+  func testGhosttySPMAdapterUsesEffectiveTerminalConfiguration() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-config")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["IBUDO_PANE_ID": "pane-config"],
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "font-size = 17\nbackground-opacity = 0\n",
+          fingerprint: "config-17",
+          layerNames: ["ibudo_toml", "runtime_overrides"]
+        )
+      )
+    )
+
+    XCTAssertTrue(
+      adapter.debugRenderedConfiguration(for: paneID)?.contains("font-size = 17") == true)
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "config-17")
+  }
+
+  func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: {
+        $0 == "/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh/.zshenv"
+      }
+    )
+    let paneID = PaneContentID("pane-config")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": "/bin/zsh"],
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "font-size = 17\n",
+          fingerprint: "config-17",
+          layerNames: ["ibudo_toml"]
+        )
+      )
+    )
+
+    let renderedConfig = adapter.debugRenderedConfiguration(for: paneID)
+    XCTAssertTrue(
+      renderedConfig?.contains(
+        "env = GHOSTTY_RESOURCES_DIR=/Applications/Ibudo.app/Contents/Resources") == true
+    )
+    XCTAssertTrue(
+      renderedConfig?.contains(
+        "env = ZDOTDIR=/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh")
+        == true
+    )
+  }
+
+  func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-invalid-config")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "not-a-real-ghostty-option = true\n",
+          fingerprint: "bad-config",
+          layerNames: ["imported_ghostty"]
+        )
+      )
+    )
+
+    XCTAssertNotEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "bad-config")
+    XCTAssertEqual(
+      adapter.debugSnapshot(for: paneID)?.configDiagnostics.map(\.diagnosticCode),
+      ["terminal_config_import_invalid"]
+    )
+  }
+
+  func testGhosttySPMAdapterReportsReloadUnchangedForMatchingFingerprint() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-config")
+    let configuration = EffectiveTerminalConfiguration(
+      contents: "font-size = 17\n",
+      fingerprint: "config-17",
+      layerNames: ["ibudo_toml"]
+    )
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        effectiveConfiguration: configuration
+      )
+    )
+
+    let result = adapter.reloadConfiguration(configuration, for: paneID, source: .explicitAction)
+
+    XCTAssertEqual(result, .unchanged(paneID, fingerprint: "config-17"))
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "config-17")
+  }
+
   func testGhosttyShellIntegrationEnvironmentRedirectsZshStartup() {
     let resourcesURL = URL(fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources")
 

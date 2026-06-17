@@ -1,0 +1,202 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+import IbudoTerminalRuntime
+
+@MainActor
+struct TerminalConfigReloadSummary: Equatable {
+  var appliedCount: Int = 0
+  var unchangedCount: Int = 0
+  var skippedCount: Int = 0
+  var failedCount: Int = 0
+  var failureDiagnosticCode: String?
+}
+
+@MainActor
+final class TerminalConfigReloadCoordinator {
+  private let store: WorkspaceTabStore
+  private let registry: TerminalRuntimeRegistry
+  private let bridge: TerminalConfigRuntimeBridge
+  private let activityEventStore: ActivityEventStore?
+
+  init(
+    store: WorkspaceTabStore,
+    registry: TerminalRuntimeRegistry,
+    bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
+    activityEventStore: ActivityEventStore? = nil
+  ) {
+    self.store = store
+    self.registry = registry
+    self.bridge = bridge
+    self.activityEventStore = activityEventStore
+  }
+
+  func reload(configuration: ConfigurationBootstrapResult?) -> TerminalConfigReloadSummary {
+    var summary = TerminalConfigReloadSummary()
+    for tab in store.tabs {
+      for pane in tab.paneContents where pane.kind == .terminal {
+        let environment = TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
+        let effective = bridge.resolve(
+          paneContent: pane,
+          environment: environment,
+          configuration: configuration
+        )
+        if let diagnostic = blockingReloadDiagnostic(in: effective) {
+          record(
+            .failed(
+              TerminalConfigReloadFailure(
+                paneContentID: pane.id,
+                diagnosticCode: diagnostic.diagnosticCode,
+                message: diagnostic.message
+              )),
+            summary: &summary
+          )
+          continue
+        }
+        let result = registry.reloadConfiguration(effective, for: pane.id, source: .explicitAction)
+        record(result, summary: &summary)
+      }
+    }
+    recordActivity(summary)
+    return summary
+  }
+
+  private func blockingReloadDiagnostic(
+    in configuration: EffectiveTerminalConfiguration
+  ) -> TerminalConfigDiagnostic? {
+    configuration.diagnostics.first {
+      Self.blockingReloadDiagnosticCodes.contains($0.diagnosticCode)
+    }
+  }
+
+  private static let blockingReloadDiagnosticCodes: Set<String> = [
+    "terminal_config_import_unreadable",
+    "terminal_config_import_invalid",
+  ]
+
+  private func record(
+    _ result: TerminalConfigReloadResult,
+    summary: inout TerminalConfigReloadSummary
+  ) {
+    switch result {
+    case .applied:
+      summary.appliedCount += 1
+    case .unchanged:
+      summary.unchangedCount += 1
+    case .skipped:
+      summary.skippedCount += 1
+    case .failed(let failure):
+      summary.failedCount += 1
+      if summary.failureDiagnosticCode == nil {
+        summary.failureDiagnosticCode = failure.diagnosticCode
+      }
+    }
+  }
+
+  private func recordActivity(_ summary: TerminalConfigReloadSummary) {
+    guard let activityEventStore else { return }
+    guard summary.failedCount > 0 || summary.appliedCount > 0 else { return }
+
+    let failed = summary.failedCount > 0
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .terminal,
+        eventType: "terminal.config.reload",
+        severity: failed ? .error : .info,
+        status: failed ? .failed : .succeeded,
+        summary: "Terminal config reload finished",
+        diagnosticCode: failed
+          ? summary.failureDiagnosticCode ?? "terminal_config_runtime_rejected"
+          : "terminal_config_reload_succeeded",
+        recovery: failed ? .needsUserAction : nil
+      )
+    )
+  }
+}
+
+@MainActor
+final class TerminalConfigReloadConfigurationProvider {
+  private var current: ConfigurationBootstrapResult?
+  private let bootstrapper: ConfigurationBootstrapper
+
+  init(
+    configuration: ConfigurationBootstrapResult?,
+    bootstrapper: ConfigurationBootstrapper? = nil
+  ) {
+    self.current = configuration
+    self.bootstrapper = bootstrapper ?? Self.bootstrapper(for: configuration)
+  }
+
+  func configurationForReload() -> ConfigurationBootstrapResult? {
+    guard let current else { return nil }
+
+    do {
+      let reloaded = try bootstrapper.reload(previousValid: current)
+      self.current = reloaded
+      return reloaded
+    } catch {
+      return current
+    }
+  }
+
+  private static func bootstrapper(
+    for configuration: ConfigurationBootstrapResult?
+  ) -> ConfigurationBootstrapper {
+    guard let configuration else {
+      return ConfigurationBootstrapper(pathResolver: .production())
+    }
+
+    return ConfigurationBootstrapper(
+      pathResolver: .testing(
+        configRootURL: configuration.paths.configURL.deletingLastPathComponent()
+      )
+    )
+  }
+}
+
+extension TerminalConfigActionHandlers {
+  @MainActor
+  static func reloadBacked(
+    _ coordinator: TerminalConfigReloadCoordinator,
+    configuration: ConfigurationBootstrapResult?
+  ) -> TerminalConfigActionHandlers {
+    reloadBacked(
+      coordinator,
+      configurationProvider: TerminalConfigReloadConfigurationProvider(
+        configuration: configuration
+      )
+    )
+  }
+
+  @MainActor
+  static func reloadBacked(
+    _ coordinator: TerminalConfigReloadCoordinator,
+    configurationProvider: TerminalConfigReloadConfigurationProvider
+  ) -> TerminalConfigActionHandlers {
+    TerminalConfigActionHandlers(
+      reloadConfig: { _ in
+        guard Thread.isMainThread else {
+          return .failed(
+            ActionDispatchFailure(
+              message: "Terminal config reload must run on the main actor.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: "terminal.reload_config",
+                domain: .terminal,
+                severity: .error,
+                recovery: .retryable,
+                message: "Terminal config reload must run on the main actor.",
+                diagnosticCode: "terminal_config_reload_off_main_thread"
+              )
+            ))
+        }
+        return MainActor.assumeIsolated {
+          _ = coordinator.reload(configuration: configurationProvider.configurationForReload())
+          return .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config"))
+        }
+      }
+    )
+  }
+}

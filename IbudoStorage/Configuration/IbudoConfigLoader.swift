@@ -6,10 +6,27 @@ public enum ConfigurationLoadState: String, Sendable {
   case defaulted
 }
 
+public struct ConfigurationSourcePresence: Equatable, Sendable {
+  private let keys: Set<String>
+
+  public init(_ keys: Set<String> = []) {
+    self.keys = keys
+  }
+
+  public func contains(_ key: String) -> Bool {
+    keys.contains(key)
+  }
+
+  public var allKeys: Set<String> {
+    keys
+  }
+}
+
 public struct IbudoConfigLoadResult: Equatable, Sendable {
   public let config: IbudoConfig
   public let state: ConfigurationLoadState
   public let diagnostics: [ConfigurationDiagnostic]
+  public let sourcePresence: ConfigurationSourcePresence
 }
 
 public struct IbudoConfigLoader {
@@ -22,7 +39,12 @@ public struct IbudoConfigLoader {
 
   public func loadConfig(from url: URL) -> IbudoConfigLoadResult {
     guard fileManager.fileExists(atPath: url.path) else {
-      return IbudoConfigLoadResult(config: .defaults, state: .defaulted, diagnostics: [])
+      return IbudoConfigLoadResult(
+        config: .defaults,
+        state: .defaulted,
+        diagnostics: [],
+        sourcePresence: .init()
+      )
     }
 
     do {
@@ -30,7 +52,12 @@ public struct IbudoConfigLoader {
       let values = try SimpleTomlParser().parse(source, including: Self.knownKeys)
       var config = IbudoConfig.defaults
       try apply(values: values, to: &config)
-      return IbudoConfigLoadResult(config: config, state: .loaded, diagnostics: [])
+      return IbudoConfigLoadResult(
+        config: config,
+        state: .loaded,
+        diagnostics: [],
+        sourcePresence: ConfigurationSourcePresence(Set(values.keys))
+      )
     } catch let error as ConfigValidationError {
       return failure(url: url, location: error.location, summary: error.summary)
     } catch {
@@ -51,7 +78,8 @@ public struct IbudoConfigLoader {
           location: location,
           summary: summary
         )
-      ]
+      ],
+      sourcePresence: .init()
     )
   }
 

@@ -56,7 +56,7 @@ Status values:
 | --- | --- | --- | --- | --- |
 | `terminal.01` | libghostty Integration Decision And Build Path | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-01-design.md` |
 | `terminal.02` | Local Terminal Pane Lifecycle | Terminal | Complete | `docs/specs/2026-06-13-ibudo-terminal-02-design.md`; `docs/plans/2026-06-13-ibudo-terminal-02.md`; `docs/specs/2026-06-13-ibudo-terminal-02-completion.md` |
-| `terminal.03` | Terminal Config Sandwich | Terminal | Not started |  |
+| `terminal.03` | Terminal Config Sandwich | Terminal | Complete | `docs/specs/2026-06-16-ibudo-terminal-03-design.md`; `docs/plans/2026-06-16-ibudo-terminal-03.md`; `docs/specs/2026-06-16-ibudo-terminal-03-completion.md` |
 | `terminal.04` | Terminal Key And Clipboard Behavior | Terminal | Not started |  |
 | `terminal.05` | Terminal Metadata Signals | Terminal | Not started |  |
 | `ssh.01` | SSH Architecture Boundary | SSH | Not started |  |

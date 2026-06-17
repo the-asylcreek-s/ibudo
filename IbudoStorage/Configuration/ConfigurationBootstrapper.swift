@@ -3,6 +3,7 @@ import IbudoCore
 
 public struct ConfigurationBootstrapResult: Equatable, Sendable {
   public let config: IbudoConfig
+  public let configSourcePresence: ConfigurationSourcePresence
   public let keymap: IbudoKeymap
   public let paths: ConfigurationPaths
   public let createdFiles: Set<ConfigurationTemplateFile>
@@ -12,6 +13,7 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
 
   public init(
     config: IbudoConfig,
+    configSourcePresence: ConfigurationSourcePresence = .init(),
     keymap: IbudoKeymap,
     paths: ConfigurationPaths,
     createdFiles: Set<ConfigurationTemplateFile>,
@@ -20,6 +22,7 @@ public struct ConfigurationBootstrapResult: Equatable, Sendable {
     diagnostics: [ConfigurationDiagnostic]
   ) {
     self.config = config
+    self.configSourcePresence = configSourcePresence
     self.keymap = keymap
     self.paths = paths
     self.createdFiles = createdFiles
@@ -70,6 +73,7 @@ public struct ConfigurationBootstrapper {
 
     return ConfigurationBootstrapResult(
       config: configResult.config,
+      configSourcePresence: configResult.sourcePresence,
       keymap: keymapResult.keymap,
       paths: paths,
       createdFiles: templateResult.createdFiles,
@@ -90,6 +94,12 @@ public struct ConfigurationBootstrapper {
       config: reloadValue(
         current: configResult.config,
         previous: previousValid.config,
+        state: configResult.state,
+        diagnostics: configResult.diagnostics
+      ),
+      configSourcePresence: reloadValue(
+        current: configResult.sourcePresence,
+        previous: previousValid.configSourcePresence,
         state: configResult.state,
         diagnostics: configResult.diagnostics
       ),

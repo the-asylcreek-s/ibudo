@@ -12,6 +12,7 @@ final class ConfigurationBootstrapperTests: XCTestCase {
     XCTAssertEqual(result.config, .defaults)
     XCTAssertEqual(result.keymap, .defaults)
     XCTAssertEqual(result.createdFiles, [.config, .keymap])
+    XCTAssertFalse(result.configSourcePresence.contains("terminal.profile.global.font_family"))
     XCTAssertTrue(result.diagnostics.isEmpty)
     XCTAssertTrue(FileManager.default.fileExists(atPath: result.paths.configURL.path))
     XCTAssertTrue(FileManager.default.fileExists(atPath: result.paths.keymapURL.path))
@@ -89,6 +90,7 @@ final class ConfigurationBootstrapperTests: XCTestCase {
     let reloaded = try bootstrapper.reload(previousValid: first)
 
     XCTAssertEqual(reloaded.config, first.config)
+    XCTAssertEqual(reloaded.configSourcePresence, first.configSourcePresence)
     XCTAssertEqual(reloaded.keymap, first.keymap)
     XCTAssertEqual(reloaded.diagnostics.count, 2)
   }
@@ -114,6 +116,7 @@ final class ConfigurationBootstrapperTests: XCTestCase {
     let reloaded = try bootstrapper.reload(previousValid: first)
 
     XCTAssertEqual(reloaded.config, .defaults)
+    XCTAssertTrue(reloaded.configSourcePresence.allKeys.isEmpty)
     XCTAssertEqual(reloaded.keymap, .defaults)
     XCTAssertTrue(reloaded.diagnostics.isEmpty)
   }
@@ -131,6 +134,7 @@ final class ConfigurationBootstrapperTests: XCTestCase {
     let reloaded = try bootstrapper.reload(previousValid: first)
 
     XCTAssertEqual(reloaded.config.appearance.backgroundOpacity, 0.5)
+    XCTAssertTrue(reloaded.configSourcePresence.contains("appearance.background_opacity"))
     XCTAssertTrue(reloaded.diagnostics.isEmpty)
   }
 

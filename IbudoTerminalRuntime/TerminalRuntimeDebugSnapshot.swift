@@ -7,6 +7,9 @@ public struct TerminalRuntimeDebugSnapshot: Equatable, Sendable {
   public var failureCode: TerminalRuntimeFailureCode?
   public var requestedCWD: String?
   public var environmentKeys: [String]
+  public var configFingerprint: String?
+  public var configLayerNames: [String]
+  public var configDiagnostics: [TerminalConfigDiagnostic]
 
   public init(
     paneContentID: PaneContentID,
@@ -14,7 +17,10 @@ public struct TerminalRuntimeDebugSnapshot: Equatable, Sendable {
     adapterState: TerminalRuntimeState? = nil,
     failureCode: TerminalRuntimeFailureCode? = nil,
     requestedCWD: String? = nil,
-    environmentKeys: [String] = []
+    environmentKeys: [String] = [],
+    configFingerprint: String? = nil,
+    configLayerNames: [String] = [],
+    configDiagnostics: [TerminalConfigDiagnostic] = []
   ) {
     self.paneContentID = paneContentID
     self.state = state
@@ -22,6 +28,9 @@ public struct TerminalRuntimeDebugSnapshot: Equatable, Sendable {
     self.failureCode = failureCode
     self.requestedCWD = requestedCWD
     self.environmentKeys = environmentKeys
+    self.configFingerprint = configFingerprint
+    self.configLayerNames = configLayerNames
+    self.configDiagnostics = configDiagnostics
   }
 }
 

@@ -3,7 +3,9 @@ import CoreGraphics
 import IbudoCore
 
 @MainActor
-public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalRuntimeConfigurationReloadingAdapter
+{
   private var handles: [PaneContentID: TerminalRuntimeState] = [:]
   private var hosts: [PaneContentID: NSView] = [:]
 
@@ -31,6 +33,18 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter {
 
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
     hostView(for: paneContentID).setFrameSize(size)
+  }
+
+  public func reloadConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    for paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource
+  ) -> TerminalConfigReloadResult {
+    guard handles[paneContentID] != nil else {
+      return .skipped(paneContentID, reason: "terminal_not_running")
+    }
+
+    return .applied(paneContentID, fingerprint: configuration.fingerprint)
   }
 
   public func close(

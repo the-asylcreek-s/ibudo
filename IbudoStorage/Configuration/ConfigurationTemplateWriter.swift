@@ -97,11 +97,6 @@ public struct ConfigurationTemplateWriter {
     config_path = \(tomlString(config.ghostty.configPath))
     read_user_config = \(config.ghostty.readUserConfig)
 
-    [terminal.profile.global]
-    font_family = \(tomlString(config.terminal.global.fontFamily))
-    font_size = \(number(config.terminal.global.fontSize))
-    shell_integration = \(config.terminal.global.shellIntegration)
-
     [terminal.profile.per_pane]
     enabled = \(config.terminal.perPane.enabled)
 

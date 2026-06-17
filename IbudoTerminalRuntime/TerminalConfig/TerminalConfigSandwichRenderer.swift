@@ -1,0 +1,131 @@
+import Foundation
+
+public struct TerminalConfigSandwichRenderer: Sendable {
+  public init() {}
+
+  public func render(_ request: TerminalConfigSandwichRequest) -> EffectiveTerminalConfiguration {
+    var sections: [(name: String, lines: [String])] = []
+    sections.append(("ibudo_defaults", ["# ibudo defaults", "cursor-style = block", "cursor-style-blink = true"]))
+
+    if request.shouldReadImportedGhosttyConfig, let path = request.importedGhosttyConfigPath, !path.isEmpty {
+      sections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))
+    }
+
+    let ibudoLines = request.explicitIbudoOverrides.map(render)
+    if !ibudoLines.isEmpty {
+      sections.append(("ibudo_toml", ibudoLines))
+    }
+
+    let paneLines = request.paneOverrides.map(render)
+    if !paneLines.isEmpty {
+      sections.append(("pane_overrides", paneLines))
+    }
+
+    sections.append(("runtime_overrides", runtimeOverrideLines(environment: request.runtimeEnvironment)))
+
+    let contents = sections
+      .flatMap { section in ["# \(section.name)"] + section.lines }
+      .joined(separator: "\n") + "\n"
+
+    return EffectiveTerminalConfiguration(
+      contents: contents,
+      fingerprint: stableFingerprint(contents),
+      layerNames: sections.map(\.name),
+      diagnostics: request.diagnostics
+    )
+  }
+
+  public func appendingRuntimeEnvironment(
+    _ environment: [String: String],
+    to configuration: EffectiveTerminalConfiguration,
+    layerName: String
+  ) -> EffectiveTerminalConfiguration {
+    guard !environment.isEmpty else {
+      return configuration
+    }
+
+    let lines = runtimeOverrideLines(environment: environment)
+    let contents =
+      configuration.contents.trimmingCharacters(in: .newlines)
+      + "\n# \(layerName)\n"
+      + lines.joined(separator: "\n")
+      + "\n"
+
+    return EffectiveTerminalConfiguration(
+      contents: contents,
+      fingerprint: stableFingerprint(contents),
+      layerNames: configuration.layerNames + [layerName],
+      diagnostics: configuration.diagnostics
+    )
+  }
+
+  public func replacingContents(
+    _ contents: String,
+    of configuration: EffectiveTerminalConfiguration,
+    layerName: String,
+    diagnostics: [TerminalConfigDiagnostic]
+  ) -> EffectiveTerminalConfiguration {
+    EffectiveTerminalConfiguration(
+      contents: contents,
+      fingerprint: stableFingerprint(contents),
+      layerNames: [layerName],
+      diagnostics: configuration.diagnostics + diagnostics
+    )
+  }
+
+  private func render(_ override: TerminalConfigOverride) -> String {
+    switch override {
+    case .fontFamily(let value):
+      #"font-family = "\#(escape(value))""#
+    case .fontSize(let value):
+      "font-size = \(format(value))"
+    case .shellIntegration(let enabled):
+      "shell-integration = \(enabled ? "detect" : "none")"
+    case .custom(let key, let value):
+      "\(key) = \(value)"
+    }
+  }
+
+  private func runtimeOverrideLines(environment: [String: String]) -> [String] {
+    var lines = [
+      "background-opacity = 0",
+      "background-blur = 0",
+    ]
+    for pair in environment.sorted(by: { $0.key < $1.key }) {
+      guard canRenderEnvKey(pair.key), canRenderEnvValue(pair.value) else {
+        continue
+      }
+      lines.append("env = \(pair.key)=\(pair.value)")
+    }
+    return lines
+  }
+
+  private func canRenderEnvKey(_ value: String) -> Bool {
+    canRenderEnvValue(value) && !value.isEmpty && !value.contains("=")
+  }
+
+  private func canRenderEnvValue(_ value: String) -> Bool {
+    !value.contains("\n") && !value.contains("\r") && !value.contains("\0")
+  }
+
+  private func escape(_ value: String) -> String {
+    value.replacingOccurrences(of: #"\"#, with: #"\\"#)
+      .replacingOccurrences(of: #"""#, with: #"\""#)
+      .replacingOccurrences(of: "\n", with: #"\n"#)
+      .replacingOccurrences(of: "\r", with: #"\r"#)
+      .replacingOccurrences(of: "\0", with: #"\0"#)
+  }
+
+  private func format(_ value: Double) -> String {
+    value.rounded() == value ? "\(Int(value))" : "\(value)"
+  }
+
+  private func stableFingerprint(_ contents: String) -> String {
+    var hash: UInt64 = 14_695_981_039_346_656_037
+    for byte in contents.utf8 {
+      hash ^= UInt64(byte)
+      hash &*= 1_099_511_628_211
+    }
+    return String(hash, radix: 16)
+  }
+}
