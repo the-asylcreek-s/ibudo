@@ -54,6 +54,28 @@ final class TerminalConfigSandwichRendererTests: XCTestCase {
       rendered.layerNames, ["ibudo_defaults", "ibudo_toml", "pane_overrides", "runtime_overrides"])
   }
 
+  func testSplitsRecursiveGhosttyImportFromIbudoOverrides() {
+    let rendered = TerminalConfigSandwichRenderer().render(
+      TerminalConfigSandwichRequest(
+        importedGhosttyConfigPath: "/Users/example/.config/ghostty/config",
+        shouldReadImportedGhosttyConfig: true,
+        explicitIbudoOverrides: [.fontSize(15)],
+        paneOverrides: [.custom("cursor-style", "bar")],
+        runtimeEnvironment: ["IBUDO_PANE_ID": "pane-1"]
+      ))
+
+    XCTAssertTrue(rendered.preRecursiveContents.contains("# ibudo_defaults"))
+    XCTAssertTrue(
+      rendered.preRecursiveContents.contains(
+        #"config-file = "/Users/example/.config/ghostty/config""#))
+    XCTAssertFalse(rendered.preRecursiveContents.contains("font-size = 15"))
+    XCTAssertFalse(rendered.preRecursiveContents.contains("background-opacity = 0"))
+    XCTAssertTrue(rendered.postRecursiveContents.contains("font-size = 15"))
+    XCTAssertTrue(rendered.postRecursiveContents.contains("cursor-style = bar"))
+    XCTAssertTrue(rendered.postRecursiveContents.contains("background-opacity = 0"))
+    XCTAssertTrue(rendered.postRecursiveContents.contains("env = IBUDO_PANE_ID=pane-1"))
+  }
+
   func testShellIntegrationBooleanRendersAsGhosttyEnumValue() {
     let enabled = TerminalConfigSandwichRenderer().render(
       TerminalConfigSandwichRequest(

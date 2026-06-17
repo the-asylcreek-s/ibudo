@@ -214,7 +214,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       launchEnvironment: launchEnvironment
     )
     let viewState = TerminalViewState(
-      configSource: .generated(effectiveConfiguration.contents)
+      configSource: configSource(for: effectiveConfiguration),
+      theme: TerminalTheme()
     )
     let acceptedConfiguration = acceptedInitialConfiguration(
       effectiveConfiguration,
@@ -322,9 +323,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .unchanged(paneContentID, fingerprint: reloadConfiguration.fingerprint)
     }
 
-    let didApply = handle.viewState.controller.updateConfigSource(
-      .generated(reloadConfiguration.contents)
-    )
+    let didApply = handle.viewState.controller.updateConfigSource(configSource(for: reloadConfiguration))
     guard didApply else {
       return .failed(
         TerminalConfigReloadFailure(
@@ -369,6 +368,18 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       ),
       to: configuration,
       layerName: "runtime_shell_integration"
+    )
+  }
+
+  private func configSource(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> TerminalController.ConfigSource {
+    guard configuration.usesRecursiveConfigSandwich else {
+      return .generated(configuration.contents)
+    }
+    return .generatedSandwich(
+      preRecursive: configuration.preRecursiveContents,
+      postRecursive: configuration.postRecursiveContents
     )
   }
 

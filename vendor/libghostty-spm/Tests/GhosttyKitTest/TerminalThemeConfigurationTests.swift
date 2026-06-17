@@ -1,5 +1,6 @@
 @testable import GhosttyTerminal
 import Combine
+import GhosttyKit
 import SwiftUI
 import Testing
 
@@ -217,4 +218,131 @@ struct TerminalThemeConfigurationTests {
         #expect(state.renderedConfig == previousRenderedConfig)
         #expect(state.terminalConfiguration == TerminalConfiguration().fontSize(14))
     }
+
+    @Test
+    func `generated config recursively loads config file entries`() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let importedConfig = directory.appendingPathComponent("ghostty.conf")
+        try """
+        background = #1d2021
+        foreground = #ebdbb2
+        """.write(to: importedConfig, atomically: true, encoding: .utf8)
+
+        let controller = TerminalController(
+            configSource: .generated("config-file = \"\(importedConfig.path)\"\n"),
+            theme: TerminalTheme()
+        )
+
+        #expect(configColor("background", in: controller.config) == "#1d2021")
+        #expect(configColor("foreground", in: controller.config) == "#ebdbb2")
+    }
+
+    @Test
+    func `generated sandwich applies post recursive overrides after imported config`() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let importedConfig = directory.appendingPathComponent("ghostty.conf")
+        try """
+        background-opacity = 0.82
+        background-blur = 40
+        """.write(to: importedConfig, atomically: true, encoding: .utf8)
+
+        let preRecursive = "config-file = \"\(importedConfig.path)\"\n"
+        let postRecursive = """
+        background-opacity = 0
+        background-blur = 0
+        """
+        let controller = TerminalController(
+            configSource: .generatedSandwich(
+                preRecursive: preRecursive,
+                postRecursive: postRecursive
+            ),
+            theme: TerminalTheme()
+        )
+
+        #expect(configFloat("background-opacity", in: controller.config) == 0)
+        #expect(configInt16("background-blur", in: controller.config) == 0)
+    }
+
+    @Test
+    func `generated sandwich preserves post recursive overrides after terminal mutation`() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let importedConfig = directory.appendingPathComponent("ghostty.conf")
+        try """
+        background-opacity = 0.82
+        background-blur = 40
+        """.write(to: importedConfig, atomically: true, encoding: .utf8)
+
+        let preRecursive = "config-file = \"\(importedConfig.path)\"\n"
+        let postRecursive = """
+        background-opacity = 0
+        background-blur = 0
+        """
+        let controller = TerminalController(
+            configSource: .generatedSandwich(
+                preRecursive: preRecursive,
+                postRecursive: postRecursive
+            ),
+            theme: TerminalTheme()
+        )
+
+        let didApply = controller.setTerminalConfiguration(TerminalConfiguration().fontSize(16))
+
+        #expect(didApply)
+        #expect(configFloat("background-opacity", in: controller.config) == 0)
+        #expect(configInt16("background-blur", in: controller.config) == 0)
+        #expect(controller.renderedConfig.contains("font-size = 16"))
+    }
+}
+
+private func configColor(
+    _ key: String,
+    in config: ghostty_config_t?
+) -> String? {
+    guard let config else { return nil }
+
+    var color = ghostty_config_color_s()
+    let didRead = key.withCString {
+        ghostty_config_get(config, &color, $0, UInt(key.utf8.count))
+    }
+    guard didRead else { return nil }
+
+    return String(format: "#%02x%02x%02x", color.r, color.g, color.b)
+}
+
+private func configFloat(
+    _ key: String,
+    in config: ghostty_config_t?
+) -> Double? {
+    guard let config else { return nil }
+
+    var value: Double = 0
+    let didRead = key.withCString {
+        ghostty_config_get(config, &value, $0, UInt(key.utf8.count))
+    }
+    return didRead ? value : nil
+}
+
+private func configInt16(
+    _ key: String,
+    in config: ghostty_config_t?
+) -> Int16? {
+    guard let config else { return nil }
+
+    var value: Int16 = 0
+    let didRead = key.withCString {
+        ghostty_config_get(config, &value, $0, UInt(key.utf8.count))
+    }
+    return didRead ? value : nil
 }

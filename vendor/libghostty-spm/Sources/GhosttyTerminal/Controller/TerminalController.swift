@@ -25,7 +25,7 @@ import GhosttyKit
 public final class TerminalController {
     struct PreparedConfig {
         let rawValue: ghostty_config_t
-        let managedConfigURL: URL?
+        let managedConfigURLs: [URL]
         let renderedContents: String
     }
 
@@ -41,6 +41,7 @@ public final class TerminalController {
         case none
         case file(String)
         case generated(String)
+        case generatedSandwich(preRecursive: String, postRecursive: String)
     }
 
     public static let shared = TerminalController()
@@ -52,7 +53,7 @@ public final class TerminalController {
     nonisolated(unsafe) var config: ghostty_config_t?
     var retainedBridges: [TerminalCallbackBridge] = []
     var configSource: ConfigSource
-    var managedConfigURL: URL?
+    var managedConfigURLs: [URL] = []
     var renderedConfigContents: String = TerminalController.defaultRenderedConfig
 
     public internal(set) var lastConfigurationIssue: String?
@@ -272,12 +273,42 @@ public final class TerminalController {
             return (baseConfigSource, baseConfigTemplate)
         }
 
+        if case let .generatedSandwich(preRecursive, postRecursive) = baseConfigSource {
+            let nextPostRecursive = GhosttyConfigRenderer.render(
+                baseContents: postRecursive,
+                configuration: nextTerminalConfiguration,
+                theme: themeConfig
+            )
+            let contents = Self.renderedSandwichContents(
+                preRecursive: preRecursive,
+                postRecursive: nextPostRecursive
+            )
+            return (
+                .generatedSandwich(
+                    preRecursive: preRecursive,
+                    postRecursive: nextPostRecursive
+                ),
+                contents
+            )
+        }
+
         let contents = GhosttyConfigRenderer.render(
             baseContents: baseConfigTemplate,
             configuration: nextTerminalConfiguration,
             theme: themeConfig
         )
         return (.generated(contents), contents)
+    }
+
+    static func renderedSandwichContents(
+        preRecursive: String,
+        postRecursive: String
+    ) -> String {
+        let sections = [preRecursive, postRecursive]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !sections.isEmpty else { return "" }
+        return sections.joined(separator: "\n") + "\n"
     }
 
     // MARK: - Tick
@@ -306,7 +337,7 @@ public final class TerminalController {
     deinit {
         if let app { ghostty_app_free(app) }
         if let config { ghostty_config_free(config) }
-        if let managedConfigURL {
+        for managedConfigURL in managedConfigURLs {
             try? FileManager.default.removeItem(at: managedConfigURL)
         }
     }

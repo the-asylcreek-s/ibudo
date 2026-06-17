@@ -54,7 +54,7 @@ extension TerminalController {
 
     private func applyPreparedConfigToRuntime(_ prepared: PreparedConfig, source: ConfigSource) {
         let previousConfig = config
-        let previousManagedConfigURL = managedConfigURL
+        let previousManagedConfigURLs = managedConfigURLs
         let nextConfig = prepared.rawValue
 
         if let app {
@@ -72,7 +72,8 @@ extension TerminalController {
             ghostty_config_free(previousConfig)
         }
 
-        if let previousManagedConfigURL, previousManagedConfigURL != managedConfigURL {
+        for previousManagedConfigURL in previousManagedConfigURLs
+        where !managedConfigURLs.contains(previousManagedConfigURL) {
             try? FileManager.default.removeItem(at: previousManagedConfigURL)
         }
     }
@@ -117,15 +118,17 @@ extension TerminalController {
     ) -> Result<PreparedConfig, ConfigurationIssue> {
         let resolvedContents: String
         let configPath: String
-        let managedConfigURL: URL?
+        let postRecursiveConfigPath: String?
+        let managedConfigURLs: [URL]
 
         switch source {
         case .none:
             resolvedContents = defaultRenderedConfig
             switch writeManagedConfig(contents: resolvedContents) {
             case let .success(url):
-                managedConfigURL = url
+                managedConfigURLs = [url]
                 configPath = url.path
+                postRecursiveConfigPath = nil
             case let .failure(issue):
                 return .failure(issue)
             }
@@ -134,8 +137,29 @@ extension TerminalController {
             resolvedContents = contents
             switch writeManagedConfig(contents: contents) {
             case let .success(url):
-                managedConfigURL = url
+                managedConfigURLs = [url]
                 configPath = url.path
+                postRecursiveConfigPath = nil
+            case let .failure(issue):
+                return .failure(issue)
+            }
+
+        case let .generatedSandwich(preRecursive, postRecursive):
+            resolvedContents = Self.renderedSandwichContents(
+                preRecursive: preRecursive,
+                postRecursive: postRecursive
+            )
+            switch writeManagedConfig(contents: preRecursive) {
+            case let .success(preRecursiveURL):
+                switch writeManagedConfig(contents: postRecursive) {
+                case let .success(postRecursiveURL):
+                    managedConfigURLs = [preRecursiveURL, postRecursiveURL]
+                    configPath = preRecursiveURL.path
+                    postRecursiveConfigPath = postRecursiveURL.path
+                case let .failure(issue):
+                    try? FileManager.default.removeItem(at: preRecursiveURL)
+                    return .failure(issue)
+                }
             case let .failure(issue):
                 return .failure(issue)
             }
@@ -146,26 +170,27 @@ extension TerminalController {
             } catch {
                 return .failure(ConfigurationIssue("failed to load ghostty config template: \(error)"))
             }
-            managedConfigURL = nil
+            managedConfigURLs = []
             configPath = path
+            postRecursiveConfigPath = nil
         }
 
         guard let rawValue = ghostty_config_new() else {
-            if let managedConfigURL {
-                try? FileManager.default.removeItem(at: managedConfigURL)
-            }
+            removeManagedConfigURLs(managedConfigURLs)
             return .failure(ConfigurationIssue("ghostty_config_new returned nil"))
         }
 
         ghostty_config_load_file(rawValue, configPath)
+        ghostty_config_load_recursive_files(rawValue)
+        if let postRecursiveConfigPath {
+            ghostty_config_load_file(rawValue, postRecursiveConfigPath)
+        }
         ghostty_config_finalize(rawValue)
 
         let diagnostics = configDiagnostics(from: rawValue)
         guard diagnostics.isEmpty else {
             ghostty_config_free(rawValue)
-            if let managedConfigURL {
-                try? FileManager.default.removeItem(at: managedConfigURL)
-            }
+            removeManagedConfigURLs(managedConfigURLs)
             return .failure(
                 ConfigurationIssue("ghostty config diagnostics: \(diagnostics.joined(separator: " | "))")
             )
@@ -174,7 +199,7 @@ extension TerminalController {
         return .success(
             PreparedConfig(
                 rawValue: rawValue,
-                managedConfigURL: managedConfigURL,
+                managedConfigURLs: managedConfigURLs,
                 renderedContents: resolvedContents
             )
         )
@@ -190,6 +215,12 @@ extension TerminalController {
             return .success(url)
         } catch {
             return .failure(ConfigurationIssue("failed to write generated ghostty config: \(error)"))
+        }
+    }
+
+    private static func removeManagedConfigURLs(_ urls: [URL]) {
+        for url in urls {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
@@ -210,7 +241,7 @@ extension TerminalController {
 
     private func applyPreparedConfig(_ prepared: PreparedConfig, source: ConfigSource) {
         config = prepared.rawValue
-        managedConfigURL = prepared.managedConfigURL
+        managedConfigURLs = prepared.managedConfigURLs
         renderedConfigContents = prepared.renderedContents
         configSource = source
         lastConfigurationIssue = nil

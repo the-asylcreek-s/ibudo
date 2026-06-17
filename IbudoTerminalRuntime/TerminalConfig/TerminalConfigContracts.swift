@@ -44,6 +44,11 @@ public struct TerminalConfigSandwichRequest: Equatable, Sendable {
 
 public struct EffectiveTerminalConfiguration: Equatable, Sendable {
   public var contents: String
+  public var preRecursiveContents: String
+  public var postRecursiveContents: String
+  public var usesRecursiveConfigSandwich: Bool {
+    preRecursiveContents != contents || !postRecursiveContents.isEmpty
+  }
   public var fingerprint: String
   public var layerNames: [String]
   public var diagnostics: [TerminalConfigDiagnostic]
@@ -52,9 +57,13 @@ public struct EffectiveTerminalConfiguration: Equatable, Sendable {
     contents: String,
     fingerprint: String,
     layerNames: [String],
+    preRecursiveContents: String? = nil,
+    postRecursiveContents: String? = nil,
     diagnostics: [TerminalConfigDiagnostic] = []
   ) {
     self.contents = contents
+    self.preRecursiveContents = preRecursiveContents ?? contents
+    self.postRecursiveContents = postRecursiveContents ?? ""
     self.fingerprint = fingerprint
     self.layerNames = layerNames
     self.diagnostics = diagnostics

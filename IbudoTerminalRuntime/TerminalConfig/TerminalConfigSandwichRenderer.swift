@@ -4,33 +4,38 @@ public struct TerminalConfigSandwichRenderer: Sendable {
   public init() {}
 
   public func render(_ request: TerminalConfigSandwichRequest) -> EffectiveTerminalConfiguration {
-    var sections: [(name: String, lines: [String])] = []
-    sections.append(("ibudo_defaults", ["# ibudo defaults", "cursor-style = block", "cursor-style-blink = true"]))
+    var preRecursiveSections: [(name: String, lines: [String])] = []
+    var postRecursiveSections: [(name: String, lines: [String])] = []
+    preRecursiveSections.append(
+      ("ibudo_defaults", ["# ibudo defaults", "cursor-style = block", "cursor-style-blink = true"]))
 
     if request.shouldReadImportedGhosttyConfig, let path = request.importedGhosttyConfigPath, !path.isEmpty {
-      sections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))
+      preRecursiveSections.append(("imported_ghostty", [#"config-file = "\#(escape(path))""#]))
     }
 
     let ibudoLines = request.explicitIbudoOverrides.map(render)
     if !ibudoLines.isEmpty {
-      sections.append(("ibudo_toml", ibudoLines))
+      postRecursiveSections.append(("ibudo_toml", ibudoLines))
     }
 
     let paneLines = request.paneOverrides.map(render)
     if !paneLines.isEmpty {
-      sections.append(("pane_overrides", paneLines))
+      postRecursiveSections.append(("pane_overrides", paneLines))
     }
 
-    sections.append(("runtime_overrides", runtimeOverrideLines(environment: request.runtimeEnvironment)))
+    postRecursiveSections.append(("runtime_overrides", runtimeOverrideLines(environment: request.runtimeEnvironment)))
 
-    let contents = sections
-      .flatMap { section in ["# \(section.name)"] + section.lines }
-      .joined(separator: "\n") + "\n"
+    let sections = preRecursiveSections + postRecursiveSections
+    let preRecursiveContents = renderSections(preRecursiveSections)
+    let postRecursiveContents = renderSections(postRecursiveSections)
+    let contents = renderSections(sections)
 
     return EffectiveTerminalConfiguration(
       contents: contents,
       fingerprint: stableFingerprint(contents),
       layerNames: sections.map(\.name),
+      preRecursiveContents: preRecursiveContents,
+      postRecursiveContents: postRecursiveContents,
       diagnostics: request.diagnostics
     )
   }
@@ -45,16 +50,19 @@ public struct TerminalConfigSandwichRenderer: Sendable {
     }
 
     let lines = runtimeOverrideLines(environment: environment)
-    let contents =
-      configuration.contents.trimmingCharacters(in: .newlines)
-      + "\n# \(layerName)\n"
-      + lines.joined(separator: "\n")
-      + "\n"
+    let contents = appendingSection(layerName: layerName, lines: lines, to: configuration.contents)
+    let postRecursiveContents =
+      configuration.usesRecursiveConfigSandwich
+      ? appendingSection(layerName: layerName, lines: lines, to: configuration.postRecursiveContents)
+      : nil
 
     return EffectiveTerminalConfiguration(
       contents: contents,
       fingerprint: stableFingerprint(contents),
       layerNames: configuration.layerNames + [layerName],
+      preRecursiveContents: configuration.usesRecursiveConfigSandwich
+        ? configuration.preRecursiveContents : nil,
+      postRecursiveContents: postRecursiveContents,
       diagnostics: configuration.diagnostics
     )
   }
@@ -84,6 +92,24 @@ public struct TerminalConfigSandwichRenderer: Sendable {
     case .custom(let key, let value):
       "\(key) = \(value)"
     }
+  }
+
+  private func renderSections(_ sections: [(name: String, lines: [String])]) -> String {
+    guard !sections.isEmpty else {
+      return ""
+    }
+    return sections
+      .flatMap { section in ["# \(section.name)"] + section.lines }
+      .joined(separator: "\n") + "\n"
+  }
+
+  private func appendingSection(layerName: String, lines: [String], to contents: String) -> String {
+    let section = renderSections([(layerName, lines)])
+    let trimmed = contents.trimmingCharacters(in: .newlines)
+    guard !trimmed.isEmpty else {
+      return section
+    }
+    return trimmed + "\n" + section
   }
 
   private func runtimeOverrideLines(environment: [String: String]) -> [String] {

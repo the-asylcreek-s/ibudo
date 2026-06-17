@@ -169,6 +169,59 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "config-17")
   }
 
+  func testGhosttySPMAdapterDoesNotAppendDefaultThemeOverGeneratedConfig() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-theme")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "theme = gruvbox\n",
+          fingerprint: "theme-gruvbox",
+          layerNames: ["imported_ghostty"]
+        )
+      )
+    )
+
+    let renderedConfig = adapter.debugRenderedConfiguration(for: paneID)
+    XCTAssertTrue(renderedConfig?.contains("theme = gruvbox") == true)
+    XCTAssertFalse(renderedConfig?.contains("background = 212121") == true)
+    XCTAssertFalse(renderedConfig?.contains("foreground = D0D0D0") == true)
+    XCTAssertFalse(renderedConfig?.contains("background = F7F7F7") == true)
+    XCTAssertFalse(renderedConfig?.contains("foreground = 000000") == true)
+  }
+
+  func testGhosttySPMAdapterUsesSandwichSlicesAsExecutableConfig() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-sandwich")
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "font-size = 17\nbackground-opacity = 0\nbackground-blur = 0\n",
+          fingerprint: "sandwich-config",
+          layerNames: ["ibudo_defaults", "runtime_overrides"],
+          preRecursiveContents: "font-size = 17\n",
+          postRecursiveContents: "background-opacity = 0\nbackground-blur = 0\n"
+        )
+      )
+    )
+
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "sandwich-config")
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configDiagnostics, [])
+    XCTAssertTrue(adapter.debugRenderedConfiguration(for: paneID)?.contains("font-size = 17") == true)
+    XCTAssertTrue(
+      adapter.debugRenderedConfiguration(for: paneID)?.contains("background-opacity = 0") == true)
+  }
+
   func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(
       shellIntegrationResourcesURL: URL(
