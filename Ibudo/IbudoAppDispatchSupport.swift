@@ -11,8 +11,9 @@ enum IbudoCommandMenu: Equatable {
 }
 
 enum IbudoCommandMenuDescriptor {
+  static let newTabMenu = IbudoCommandMenu.view
   static let commandPaletteMenu = IbudoCommandMenu.view
-  static let commandPaletteViewPlacement = CommandGroupPlacement.toolbar
+  static let primaryViewCommandPlacement = CommandGroupPlacement.toolbar
 }
 
 struct UserDispatchOutcomeSinks {
