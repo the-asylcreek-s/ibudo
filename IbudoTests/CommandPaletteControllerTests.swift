@@ -42,6 +42,7 @@ final class CommandPaletteControllerTests: XCTestCase {
 
   func testRunSelectedDispatchesWithCapturedContextAndRecordsSuccess() {
     var dispatchedContext: ActionContextSnapshot?
+    var restoredContexts: [ActionContextSnapshot] = []
     var recorded: [ActionID] = []
     let row = Self.row()
     let controller = CommandPaletteController(
@@ -50,6 +51,7 @@ final class CommandPaletteControllerTests: XCTestCase {
         dispatchedContext = context
         return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
       },
+      restoreFocus: { restoredContexts.append($0) },
       recordUsage: { recorded.append($0) }
     )
 
@@ -59,6 +61,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertFalse(controller.isOpen)
     XCTAssertEqual(dispatchedContext?.focusedWindowID, "window-1")
     XCTAssertEqual(recorded, ["diagnostics.copy_action_context"])
+    XCTAssertEqual(restoredContexts.map(\.focusedWindowID), ["window-1"])
   }
 
   func testRunSelectedClosesBeforeDispatchingSuccess() {
@@ -76,6 +79,59 @@ final class CommandPaletteControllerTests: XCTestCase {
     controller.runSelected()
 
     XCTAssertFalse(controller.isOpen)
+  }
+
+  func testUnavailableSelectedActionDoesNotRestoreFocusWhilePaletteReopens() {
+    var restoredContexts: [ActionContextSnapshot] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [Self.row()])] },
+      dispatch: { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action context copying is not available yet.",
+            diagnosticCode: "missing_action_context_copy"
+          ))
+      },
+      restoreFocus: { restoredContexts.append($0) },
+      recordUsage: { _ in XCTFail("Unavailable action should not record usage.") }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.feedback, "Action context copying is not available yet.")
+    XCTAssertTrue(restoredContexts.isEmpty)
+  }
+
+  func testFailedSelectedActionDoesNotRestoreFocusWhilePaletteReopens() {
+    var restoredContexts: [ActionContextSnapshot] = []
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [Self.row()])] },
+      dispatch: { _, _ in
+        .failed(
+          ActionDispatchFailure(
+            message: "Copy failed.",
+            diagnostic: ActionDispatchDiagnostic(
+              actionID: "diagnostics.copy_action_context",
+              domain: .system,
+              severity: .error,
+              recovery: .retryable,
+              message: "Copy failed.",
+              diagnosticCode: "copy_failed"
+            )
+          ))
+      },
+      restoreFocus: { restoredContexts.append($0) },
+      recordUsage: { _ in XCTFail("Failed action should not record usage.") }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    controller.runSelected()
+
+    XCTAssertTrue(controller.isOpen)
+    XCTAssertEqual(controller.feedback, "Copy failed.")
+    XCTAssertTrue(restoredContexts.isEmpty)
   }
 
   func testCommandKDoesNotDispatchSelectedRow() {
@@ -130,6 +186,7 @@ final class CommandPaletteControllerTests: XCTestCase {
 
   func testConfirmationRequiredCanRetrySelectedAction() {
     var confirmations: [ActionDispatchConfirmation] = []
+    var restoredContexts: [ActionContextSnapshot] = []
     var recorded: [ActionID] = []
     let row = Self.row(actionID: "pane.close")
     let controller = CommandPaletteController(
@@ -166,6 +223,7 @@ final class CommandPaletteControllerTests: XCTestCase {
         XCTAssertEqual(prompt.id, "close-pane-1")
         return true
       },
+      restoreFocus: { restoredContexts.append($0) },
       recordUsage: { recorded.append($0) }
     )
 
@@ -175,6 +233,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertFalse(controller.isOpen)
     XCTAssertEqual(confirmations, [.none, .confirmed("close-pane-1")])
     XCTAssertEqual(recorded, ["pane.close"])
+    XCTAssertEqual(restoredContexts.map(\.focusedWindowID), ["window-1"])
   }
 
   func testAcceptedClosePaneConfirmationLeavesPaletteClosedWhenRetryIsUnavailable() {

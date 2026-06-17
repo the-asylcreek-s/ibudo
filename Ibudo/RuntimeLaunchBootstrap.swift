@@ -242,6 +242,7 @@ enum RuntimeLaunchBootstrap {
         controllerBox: controllerBox,
         usageScoreCache: usageScoreCache,
         recorder: recorder,
+        restoreFocus: terminalRuntimeRegistry.restoreCommandPaletteFocus,
         traceDependencies: CommandPaletteTraceDependencies(
           commandRoutingRuntime: commandRoutingRuntime,
           activityEventStore: activityEventStore,
@@ -356,6 +357,7 @@ enum RuntimeLaunchBootstrap {
     controllerBox: CommandPaletteControllerBox,
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
+    restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void,
     traceDependencies: CommandPaletteTraceDependencies
   ) -> CommandPaletteController {
     let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability =
@@ -445,6 +447,7 @@ enum RuntimeLaunchBootstrap {
       confirmAction: { prompt, _, _ in
         confirmAction(prompt)
       },
+      restoreFocus: restoreFocus,
       recordUsage: { actionID in
         usageScoreCache.record(actionID)
       }
@@ -615,6 +618,19 @@ enum RuntimeLaunchBootstrap {
         "diagnostic.code": .string("requires_confirmation"),
       ]
     }
+  }
+}
+
+extension TerminalRuntimeRegistry {
+  fileprivate func restoreCommandPaletteFocus(_ context: ActionContextSnapshot) {
+    guard
+      let focusedPane = context.focusedPane,
+      focusedPane.kind.isTerminalLike
+    else {
+      return
+    }
+
+    focus(focusedPane.id)
   }
 }
 
