@@ -67,9 +67,11 @@ targets:
           - Assets.xcassets
           - Info.plist
           - shell-integration
-    resources:
-      - Ibudo/Assets.xcassets
-      - Ibudo/shell-integration
+      - path: Ibudo/Assets.xcassets
+        buildPhase: resources
+      - path: Ibudo/shell-integration
+        type: folder
+        buildPhase: resources
     info:
       path: Ibudo/Info.plist
       properties:
@@ -124,9 +126,11 @@ targets:
           - Assets.xcassets
           - Info.plist
           - shell-integration
-    resources:
-      - Ibudo/Assets.xcassets
-      - Ibudo/shell-integration
+      - path: Ibudo/Assets.xcassets
+        buildPhase: resources
+      - path: Ibudo/shell-integration
+        type: folder
+        buildPhase: resources
     info:
       path: Ibudo/Info.plist
       properties:
