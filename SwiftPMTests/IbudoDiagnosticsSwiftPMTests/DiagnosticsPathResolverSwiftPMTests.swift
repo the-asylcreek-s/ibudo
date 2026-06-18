@@ -1,0 +1,13 @@
+import Foundation
+import IbudoDiagnostics
+import Testing
+
+@Suite("DiagnosticsPathResolverSwiftPMTests")
+struct DiagnosticsPathResolverSwiftPMTests {
+  @Test
+  func defaultTracePathLivesUnderLibraryLogsIbudo() {
+    let resolver = DiagnosticsPathResolver(homeDirectory: URL(fileURLWithPath: "/Users/example"))
+
+    #expect(resolver.runtimeTraceURL.path == "/Users/example/Library/Logs/Ibudo/runtime.trace.ndjson")
+  }
+}

@@ -1,0 +1,97 @@
+// swift-tools-version: 6.0
+
+import PackageDescription
+
+let package = Package(
+  name: "Ibudo",
+  platforms: [
+    .macOS(.v14)
+  ],
+  products: [
+    .library(
+      name: "IbudoCore",
+      targets: ["IbudoCore"]),
+    .library(
+      name: "IbudoDiagnostics",
+      targets: ["IbudoDiagnostics"]),
+    .library(
+      name: "IbudoPaneRuntime",
+      targets: ["IbudoPaneRuntime"]),
+    .library(
+      name: "IbudoStorage",
+      targets: ["IbudoStorage"]),
+    .library(
+      name: "IbudoCommands",
+      targets: ["IbudoCommands"]),
+    .library(
+      name: "IbudoTerminalRuntime",
+      targets: ["IbudoTerminalRuntime"]),
+  ],
+  dependencies: [
+    .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
+    .package(path: "vendor/libghostty-spm"),
+  ],
+  targets: [
+    .target(
+      name: "IbudoCore",
+      path: "IbudoCore"),
+    .target(
+      name: "IbudoDiagnostics",
+      dependencies: ["IbudoCore"],
+      path: "IbudoDiagnostics"),
+    .target(
+      name: "IbudoPaneRuntime",
+      dependencies: ["IbudoCore"],
+      path: "IbudoPaneRuntime"),
+    .target(
+      name: "IbudoStorage",
+      dependencies: [
+        "IbudoCore",
+        .product(name: "GRDB", package: "GRDB.swift"),
+      ],
+      path: "IbudoStorage"),
+    .target(
+      name: "IbudoCommands",
+      dependencies: ["IbudoCore"],
+      path: "IbudoCommands"),
+    .target(
+      name: "IbudoTerminalRuntime",
+      dependencies: [
+        "IbudoCore",
+        .product(name: "GhosttyTerminal", package: "libghostty-spm"),
+      ],
+      path: "IbudoTerminalRuntime"),
+    .testTarget(
+      name: "IbudoCoreSwiftPMTests",
+      dependencies: ["IbudoCore"],
+      path: "SwiftPMTests/IbudoCoreSwiftPMTests"),
+    .testTarget(
+      name: "IbudoDiagnosticsSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoDiagnostics"],
+      path: "SwiftPMTests/IbudoDiagnosticsSwiftPMTests"),
+    .testTarget(
+      name: "IbudoPaneRuntimeSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoPaneRuntime"],
+      path: "SwiftPMTests/IbudoPaneRuntimeSwiftPMTests"),
+    .testTarget(
+      name: "IbudoStorageSwiftPMTests",
+      dependencies: [
+        "IbudoCore",
+        "IbudoStorage",
+        .product(name: "GRDB", package: "GRDB.swift"),
+      ],
+      path: "SwiftPMTests/IbudoStorageSwiftPMTests"),
+    .testTarget(
+      name: "IbudoConfigurationSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoStorage"],
+      path: "SwiftPMTests/IbudoConfigurationSwiftPMTests"),
+    .testTarget(
+      name: "IbudoCommandsSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoStorage", "IbudoCommands"],
+      path: "SwiftPMTests/IbudoCommandsSwiftPMTests"),
+    .testTarget(
+      name: "IbudoTerminalRuntimeSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoTerminalRuntime"],
+      path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
+  ]
+)

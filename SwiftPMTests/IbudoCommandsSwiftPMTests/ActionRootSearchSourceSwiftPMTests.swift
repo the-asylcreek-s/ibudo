@@ -1,0 +1,226 @@
+import IbudoCommands
+import IbudoCore
+import Testing
+
+struct ActionRootSearchSourceSwiftPMTests {
+  @Test
+  func availableActionsBecomeCommandRows() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        availability: { _, _ in .available })
+    ])
+    let source = ActionRootSearchSource(
+      registry: registry,
+      shortcutLabels: ["diagnostics.copy_action_context": "cmd-shift-c"]
+    )
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    expectEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
+    expectEqual(rows.first?.kind, .action)
+    expectEqual(rows.first?.typeLabel, "Command")
+    expectEqual(rows.first?.context, .workspace)
+    expectEqual(rows.first?.shortcutLabel, "cmd-shift-c")
+    expectEqual(rows.first?.primaryAction.actionID, "diagnostics.copy_action_context")
+  }
+
+  @Test
+  func unavailableAndHiddenActionsAreExcluded() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "pane.close",
+        title: "Close Pane",
+        availability: { _, _ in
+          .unavailable(ActionUnavailable(reason: "No pane.", diagnosticCode: "missing_pane"))
+        }
+      ),
+      Self.descriptor(
+        id: "internal.hidden",
+        title: "Hidden",
+        availability: { _, _ in
+          .hidden(ActionUnavailable(reason: "Hidden.", diagnosticCode: "hidden"))
+        }
+      ),
+    ])
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    expectTrue(source.rows(context: RootSearchContext.empty).isEmpty)
+  }
+
+  @Test
+  func actionRowsUseSharedAvailability() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "pane.close",
+        title: "Close Pane"
+      )
+    ])
+    let source = ActionRootSearchSource(
+      registry: registry,
+      shortcutLabels: [:],
+      availability: { request, _ in
+        request.id == "pane.close"
+          ? .unavailable(ActionUnavailable(reason: "No pane.", diagnosticCode: "missing_pane"))
+          : .available
+      }
+    )
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    expectTrue(rows.isEmpty)
+  }
+
+  @Test
+  func availablePaneDragDropActionsWithRequiredPayloadAreStillExcluded() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: availablePaneHandlers())
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(context: RootSearchContext.empty)
+    let actionIDs = Set(rows.compactMap(\.actionID).map(\.rawValue))
+
+    expectFalse(actionIDs.contains("pane.reorder_in_slot"))
+    expectFalse(actionIDs.contains("pane.move_to_slot"))
+    expectFalse(actionIDs.contains("pane.split_with_pane"))
+    expectFalse(actionIDs.contains("workspace_tab.goto"))
+  }
+
+  @Test
+  func openPaletteActionIsExcludedWhenPaletteIsOpen() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "command_palette.open",
+        title: "Open Command Palette",
+        availability: { _, _ in .available })
+    ])
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    expectTrue(
+      source.rows(
+        context: RootSearchContext(
+          capturedActionContext: ActionContextSnapshot(),
+          activeContexts: [.commandPalette],
+          paletteOpen: true
+        )
+      ).isEmpty)
+  }
+
+  @Test
+  func actionsOutsideActiveContextsAreExcluded() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "terminal.clear",
+        title: "Clear Terminal",
+        context: .terminalPane,
+        availability: { _, _ in .available }),
+      Self.descriptor(
+        id: "diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        context: .workspace,
+        availability: { _, _ in .available }),
+    ])
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(),
+        activeContexts: [.workspace],
+        paletteOpen: false
+      ))
+
+    expectEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
+  }
+
+  @Test
+  func workspaceTabCreateIsTheOnlyVisibleWorkspaceTabActionWithUnavailablePaneRuntime() throws {
+    let registry = try ActionRegistry.builtIns()
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let workspaceTabRows = source.rows(context: RootSearchContext.empty).filter {
+      $0.actionID?.rawValue.hasPrefix("workspace_tab.") == true
+    }
+
+    expectNotNil(registry.descriptor(for: "workspace_tab.goto"))
+    expectNil(registry.descriptor(for: "workspace_tab.first"))
+    expectNil(registry.descriptor(for: "workspace_tab.last"))
+    expectEqual(workspaceTabRows.map(\.id), ["action:workspace_tab.create"])
+    let firstRow = try #require(workspaceTabRows.first)
+    expectEqual(firstRow.title, "New Tab")
+    expectEqual(firstRow.subtitle, "Tab")
+  }
+
+  private static func descriptor(
+    id: ActionID,
+    title: String,
+    context: ActionContext = .workspace,
+    availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available }
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: title,
+      category: .diagnostics,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: availability,
+      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
+    )
+  }
+}
+
+private func availablePaneHandlers() -> PaneActionHandlers {
+  PaneActionHandlers(
+    splitRightAvailability: { _, _ in .available },
+    splitRight: actionRootSearchPaneUnavailableHandler,
+    splitDownAvailability: { _, _ in .available },
+    splitDown: actionRootSearchPaneUnavailableHandler,
+    closeAvailability: { _, _ in .available },
+    close: actionRootSearchPaneUnavailableHandler,
+    focusAvailability: { _, _ in .available },
+    focus: actionRootSearchPaneUnavailableHandler,
+    focusLeftAvailability: { _, _ in .available },
+    focusLeft: actionRootSearchPaneUnavailableHandler,
+    focusRightAvailability: { _, _ in .available },
+    focusRight: actionRootSearchPaneUnavailableHandler,
+    focusUpAvailability: { _, _ in .available },
+    focusUp: actionRootSearchPaneUnavailableHandler,
+    focusDownAvailability: { _, _ in .available },
+    focusDown: actionRootSearchPaneUnavailableHandler,
+    moveLeftAvailability: { _, _ in .available },
+    moveLeft: actionRootSearchPaneUnavailableHandler,
+    moveRightAvailability: { _, _ in .available },
+    moveRight: actionRootSearchPaneUnavailableHandler,
+    moveUpAvailability: { _, _ in .available },
+    moveUp: actionRootSearchPaneUnavailableHandler,
+    moveDownAvailability: { _, _ in .available },
+    moveDown: actionRootSearchPaneUnavailableHandler,
+    reorderInSlotAvailability: { _, _ in .available },
+    reorderInSlot: actionRootSearchPaneUnavailableHandler,
+    moveToSlotAvailability: { _, _ in .available },
+    moveToSlot: actionRootSearchPaneUnavailableHandler,
+    splitWithPaneAvailability: { _, _ in .available },
+    splitWithPane: actionRootSearchPaneUnavailableHandler,
+    renameAvailability: { _, _ in .available },
+    rename: actionRootSearchPaneUnavailableHandler,
+    clearTitleAvailability: { _, _ in .available },
+    clearTitle: actionRootSearchPaneUnavailableHandler,
+    toggleMaximizeAvailability: { _, _ in .available },
+    toggleMaximize: actionRootSearchPaneUnavailableHandler,
+    tabNextAvailability: { _, _ in .available },
+    tabNext: actionRootSearchPaneUnavailableHandler,
+    tabPreviousAvailability: { _, _ in .available },
+    tabPrevious: actionRootSearchPaneUnavailableHandler,
+    tabGotoAvailability: { _, _ in .available },
+    tabGoto: actionRootSearchPaneUnavailableHandler
+  )
+}
+
+private let actionRootSearchPaneUnavailableHandler: ActionHandler = { _, _, _ in
+  .unavailable(
+    ActionUnavailable(
+      reason: "Pane action not configured for this test.", diagnosticCode: "pane_action_missing")
+  )
+}

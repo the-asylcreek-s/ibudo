@@ -1,10 +1,20 @@
 - Tests tend to take at least 2 minutes to run
 - Use -enableCodeCoverage NO when running any test
+- Use the shared DerivedData path from `justfile` for Xcode workflows. Do not put reusable build state in `/private/tmp`.
+- Pure module tests live in SwiftPM:
+  - Add pure unit tests under `SwiftPMTests/<TargetName>SwiftPMTests/`.
+  - Run them with `just swiftpm-test` or `swift test --filter <TargetName>SwiftPMTests`.
+  - `Package.swift` owns SwiftPM test target membership.
+- Keep XCTest/Xcode for tests that need Xcode target behavior, AppKit/runtime hosting, or the app host.
 - Keep the Xcode test split intact:
-  - `just unit-test` runs unhosted, pure unit tests.
-  - `just component-test` runs unhosted app-support/runtime tests that must not require the app host.
-  - `just integration-test` runs hosted tests against `IbudoDebug.app`.
+  - `just unit-test` runs remaining Xcode-only unhosted unit tests.
+  - `just component-test` runs app-support/runtime tests that must not require the app host.
+  - `just integration-test` runs behavior that requires `IbudoDebug.app`.
   - Keep these recipes serial with `-parallel-testing-enabled NO`; parallel test workers have been unreliable for this project.
+- For Xcode reruns without source changes, prefer `just build-for-testing` once, then `just test-without-building`. Pass a scheme name when iterating outside `IbudoUnitTests`.
+- For focused Xcode checks, use `just focused-test <scheme> <test-selector>` so the shared DerivedData and serial flags stay consistent.
+- Before optimizing Xcode test infrastructure, run `just slow-test-audit <scheme>`, open the xcresult, sort by slow tests, and address the top offenders.
+- When a hosted test is slow, first ask whether it can be expressed against a store, service, or adapter. If yes, move it down to SwiftPM, unit, or component coverage.
 - Do not leave large build/test artifacts in `/private/tmp`.
 - If you create temporary build directories, especially `/private/tmp/ibudo-*`, remove them after verification unless the user explicitly asks to preserve them.
 - Prefer project-local or stable cache paths for reusable build state; use `/private/tmp` only for disposable work.

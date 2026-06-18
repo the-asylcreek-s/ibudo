@@ -1,0 +1,201 @@
+import IbudoCore
+import IbudoPaneRuntime
+import Foundation
+import Testing
+
+extension WorkspaceTabStoreSwiftPMTests {
+  @Test func testDefaultStoreCreatesOneSelectedWorkspaceTab() {
+    let store = WorkspaceTabStore()
+
+    expectEqual(store.tabs.count, 1)
+    expectEqual(store.selectedTabID, store.tabs[0].id)
+    expectEqual(store.tabs[0].displayIndex, 1)
+    expectEqual(store.tabs[0].effectiveTitle, "Tab 1")
+    expectEqual(store.tabs[0].paneContents.count, 1)
+    expectEqual(store.tabs[0].paneContents[0].kind, .terminal)
+  }
+
+  @Test func testCreateTabAllocatesStableIDAndSelectsNewTab() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    let result = store.createTab()
+
+    expectEqual(result, .created(WorkspaceTabID("tab-2")))
+    expectEqual(store.tabs.map(\.displayIndex), [1, 2])
+    expectEqual(store.selectedTabID, "tab-2")
+  }
+
+  @Test func testPaneContentIndexesAreScopedToWorkspaceTabs() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    _ = store.createTab()
+    let secondTabPlaceholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "split-1",
+            axis: .horizontal,
+            ratio: 0.5,
+            first: .leaf(slotID: "slot-2"),
+            second: .leaf(slotID: secondTabPlaceholder.slotID)
+          )
+        ),
+        selectedSlotID: secondTabPlaceholder.slotID,
+        slotRecords: [
+          PaneSlotRecord(
+            id: "slot-2",
+            contentIDs: ["pane-2"],
+            selectedContentID: "pane-2",
+            createdAt: Date(timeIntervalSince1970: 1),
+            updatedAt: Date(timeIntervalSince1970: 1)
+          ),
+          PaneSlotRecord(
+            id: secondTabPlaceholder.slotID,
+            contentIDs: [secondTabPlaceholder.paneContent.id],
+            selectedContentID: secondTabPlaceholder.paneContent.id,
+            createdAt: Date(timeIntervalSince1970: 2),
+            updatedAt: Date(timeIntervalSince1970: 2)
+          ),
+        ]
+      ),
+      appendingPaneContent: secondTabPlaceholder.paneContent
+    )
+    _ = store.selectTab("tab-1")
+    let firstTabPlaceholder = store.reservePlaceholderPaneIdentity()
+
+    expectEqual(store.tabs[0].paneContents[0].displayIndex, 1)
+    expectEqual(store.tabs[0].paneContents[0].effectiveTitle, "Terminal 1")
+    expectEqual(store.tabs[1].paneContents.map(\.displayIndex), [1, 2])
+    expectEqual(store.tabs[1].paneContents.map(\.effectiveTitle), ["Terminal 1", "Terminal 2"])
+    expectEqual(firstTabPlaceholder.paneContent.id, "pane-4")
+    expectEqual(firstTabPlaceholder.paneContent.displayIndex, 2)
+    expectEqual(firstTabPlaceholder.paneContent.effectiveTitle, "Terminal 2")
+  }
+
+  @Test func testSelectTabRestoresIndependentSidebarState() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    store.updateSidebarMode(.git, for: "tab-2")
+    _ = store.selectTab("tab-1")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .files)
+
+    _ = store.selectTab("tab-2")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .git)
+  }
+
+  @Test func testSelectUnknownTabKeepsCurrentSelection() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    expectEqual(store.selectTab("missing-tab"), .notFound("missing-tab"))
+    expectEqual(store.selectedTabID, "tab-1")
+  }
+
+  @Test func testRenameRejectsEmptyTitles() {
+    let store = WorkspaceTabStore()
+
+    expectEqual(store.renameTab(store.selectedTabID, title: "   "), .invalidTitle)
+    expectEqual(store.selectedTab?.effectiveTitle, "Tab 1")
+  }
+
+  @Test func testRenameTrimsValidTitles() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    expectEqual(store.renameTab("tab-1", title: "  API  "), .renamed("tab-1"))
+    expectEqual(store.selectedTab?.effectiveTitle, "API")
+  }
+
+  @Test func testWorkspaceTabMutationsEmitTraceEventsWhenRecorderExists() {
+    let recorder = RecordingWorkspaceTabLifecycleRecorder()
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      lifecycleRecorder: recorder
+    )
+
+    _ = store.createTab()
+    _ = store.renameTab("tab-2", title: "API")
+    _ = store.selectTab("tab-1")
+    _ = store.closeTab("tab-2")
+
+    expectEqual(
+      recorder.eventNames,
+      ["create", "rename", "select", "close"]
+    )
+    expectEqual(
+      recorder.tabIDs,
+      ["tab-2", "tab-2", "tab-1", "tab-2"]
+    )
+  }
+
+  @Test func testCloseSelectedTabSelectsNearestSurvivor() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.createTab()
+
+    expectEqual(store.selectedTabID, "tab-3")
+    expectEqual(store.closeTab("tab-3"), .closed(selectedTabID: "tab-2"))
+    expectEqual(store.selectedTabID, "tab-2")
+  }
+
+  @Test func testCloseTabReindexesSurvivors() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.createTab()
+
+    expectEqual(store.closeTab("tab-2"), .closed(selectedTabID: "tab-3"))
+    expectEqual(store.tabs.map(\.id), ["tab-1", "tab-3"])
+    expectEqual(store.tabs.map(\.displayIndex), [1, 2])
+    expectEqual(store.tabs.map(\.effectiveTitle), ["Tab 1", "Tab 2"])
+  }
+
+  @Test func testCreateAfterClosingMiddleTabUsesUniquePaneAndSlotIdentities() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.createTab()
+
+    let preClosePaneIDTab2 = store.tabs.first { $0.id == "tab-2" }!.paneContents[0].id
+    let preCloseSlotIDTab2 = store.tabs.first { $0.id == "tab-2" }!.layoutState.root.leafSlotID
+    let preClosePaneIDTab3 = store.tabs.first { $0.id == "tab-3" }!.paneContents[0].id
+    let preCloseSlotIDTab3 = store.tabs.first { $0.id == "tab-3" }!.layoutState.root.leafSlotID
+
+    expectEqual(store.closeTab("tab-2"), .closed(selectedTabID: "tab-3"))
+    let createResult = store.createTab()
+
+    expectEqual(createResult, .created("tab-4"))
+    let newTab = store.tabs.first { $0.id == "tab-4" }!
+    let newPaneID = newTab.paneContents[0].id
+    let newSlotID = newTab.layoutState.root.leafSlotID
+
+    expectEqual(store.tabs.map(\.displayIndex), [1, 2, 3])
+    expectEqual(store.tabs.map(\.effectiveTitle), ["Tab 1", "Tab 2", "Tab 3"])
+    expectNotEqual(newPaneID, preClosePaneIDTab2)
+    expectNotEqual(newPaneID, preClosePaneIDTab3)
+    expectNotEqual(newSlotID, preCloseSlotIDTab2)
+    expectNotEqual(newSlotID, preCloseSlotIDTab3)
+
+    let paneIDs = Set(store.tabs.flatMap { $0.paneContents.map { $0.id.rawValue } })
+    let slotIDs = Set(store.tabs.compactMap { $0.layoutState.root.leafSlotID?.rawValue })
+    expectEqual(paneIDs.count, store.tabs.count)
+    expectEqual(slotIDs.count, store.tabs.count)
+  }
+
+  @Test func testReservePlaceholderPaneIdentityUsesNextPaneAndSlotIndexes() {
+    let store = WorkspaceTabStore()
+
+    let placeholder = store.reservePlaceholderPaneIdentity()
+
+    expectEqual(placeholder.slotID, "slot-2")
+    expectEqual(placeholder.paneContent.id, "pane-2")
+    expectEqual(placeholder.paneContent.displayIndex, 2)
+    expectEqual(placeholder.paneContent.kind, .terminal)
+  }
+
+  @Test func testCloseLastTabIsRejected() {
+    let store = WorkspaceTabStore()
+
+    expectEqual(store.closeTab(store.selectedTabID), .lastTabRejected)
+    expectEqual(store.tabs.count, 1)
+  }
+}
