@@ -348,6 +348,16 @@ extension IbudoApp {
     return nativeMenuShortcutDescriptor(for: shortcut)
   }
 
+  static func nativeMenuShortcutDescriptor(
+    for request: ActionRequest,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> NativeMenuShortcutDescriptor? {
+    guard let shortcut = shortcutMap?.primaryShortcut(for: request)?.shortcut else {
+      return nil
+    }
+    return nativeMenuShortcutDescriptor(for: shortcut)
+  }
+
   static func nativeMenuShortcutDescriptor(for shortcut: Shortcut)
     -> NativeMenuShortcutDescriptor?
   {
@@ -436,7 +446,7 @@ extension IbudoApp {
       if index > 0 {
         Divider()
       }
-      ForEach(section.items, id: \.actionID) { item in
+      ForEach(section.items) { item in
         viewMenuCommandButton(item, availabilityRevision: availabilityRevision)
       }
     }
@@ -448,19 +458,19 @@ extension IbudoApp {
     availabilityRevision: Int
   ) -> some View {
     let descriptor = Self.nativeMenuShortcutDescriptor(
-      for: item.actionID,
+      for: item.request,
       shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
     )
     let button = Button(
       viewMenuTitle(for: item),
       action: {
-        dispatchViewMenuAction(item.actionID)
+        dispatchViewMenuAction(item)
       })
     let buttonWithShortcut = Self.applyNativeMenuShortcut(button, descriptor: descriptor)
 
     buttonWithShortcut.disabled(
       !isViewMenuActionAvailable(
-        item.actionID,
+        item,
         availabilityRevision: availabilityRevision
       )
     )
@@ -546,7 +556,7 @@ extension IbudoApp {
 
   fileprivate func viewMenuTitle(for item: AppShellViewMenuDescriptor.Item) -> String {
     let shortcutMap = runtime?.commandRoutingRuntime.shortcutMap
-    return Self.menuTitle(item.title, for: item.actionID, shortcutMap: shortcutMap)
+    return Self.menuTitle(item.title, for: item.request, shortcutMap: shortcutMap)
   }
 
   fileprivate func dispatchViewMenuAction(_ actionID: ActionID) {
@@ -568,6 +578,36 @@ extension IbudoApp {
       request = renameRequest
     } else {
       request = Self.viewMenuActionRequest(for: actionID, context: context)
+    }
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+    )
+    runtime.postDispatchObserver?(request, result)
+  }
+
+  fileprivate func dispatchViewMenuAction(_ item: AppShellViewMenuDescriptor.Item) {
+    if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
+      return
+    }
+    if dispatchKeyboardMenuShortcutIfPresent() {
+      return
+    }
+    guard let runtime else {
+      return
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    let request: ActionRequest
+    if item.actionID == "pane.rename" {
+      guard let renameRequest = paneRenameRequest(context: context) else {
+        return
+      }
+      request = renameRequest
+    } else {
+      request = Self.viewMenuActionRequest(for: item, context: context)
     }
     let result = RuntimeLaunchBootstrap.dispatchWithTrace(
       request,
@@ -610,7 +650,7 @@ extension IbudoApp {
   }
 
   fileprivate func isViewMenuActionAvailable(
-    _ actionID: ActionID,
+    _ item: AppShellViewMenuDescriptor.Item,
     availabilityRevision: Int
   ) -> Bool {
     _ = availabilityRevision
@@ -618,8 +658,18 @@ extension IbudoApp {
       return false
     }
     let context = AppShellRouteContextProvider.currentActionContext()
-    let request = Self.viewMenuActionRequest(for: actionID, context: context)
+    let request = Self.viewMenuActionRequest(for: item, context: context)
     return runtime.actionDispatcher.canDispatch(request, context: context)
+  }
+
+  static func viewMenuActionRequest(
+    for item: AppShellViewMenuDescriptor.Item,
+    context: ActionContextSnapshot
+  ) -> ActionRequest {
+    guard item.payload.isEmpty else {
+      return item.request
+    }
+    return viewMenuActionRequest(for: item.actionID, context: context)
   }
 
   static func viewMenuActionRequest(
@@ -685,9 +735,30 @@ extension IbudoApp {
     return displayLabel(for: shortcut)
   }
 
+  static func menuShortcutSuffix(
+    for request: ActionRequest,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> String? {
+    guard let shortcutMap else {
+      return nil
+    }
+    guard let shortcut = shortcutMap.primaryShortcut(for: request)?.shortcut else {
+      return nil
+    }
+    return displayLabel(for: shortcut)
+  }
+
   static func menuTitle(
     _ title: String,
     for actionID: ActionID,
+    shortcutMap: EffectiveShortcutMap?
+  ) -> String {
+    title
+  }
+
+  static func menuTitle(
+    _ title: String,
+    for request: ActionRequest,
     shortcutMap: EffectiveShortcutMap?
   ) -> String {
     title

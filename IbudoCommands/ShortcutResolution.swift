@@ -181,8 +181,18 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
     allBindings().filter { $0.actionID == actionID }
   }
 
+  public func shortcuts(for request: ActionRequest) -> [ResolvedShortcut] {
+    allBindings().filter { binding in
+      binding.actionID == request.id && binding.payload == request.payload
+    }
+  }
+
   public func primaryShortcut(for actionID: ActionID) -> ResolvedShortcut? {
     shortcuts(for: actionID).first
+  }
+
+  public func primaryShortcut(for request: ActionRequest) -> ResolvedShortcut? {
+    shortcuts(for: request).first
   }
 
   public func binding(for shortcut: Shortcut, in context: KeymapContext) -> ResolvedShortcut? {

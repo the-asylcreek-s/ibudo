@@ -77,10 +77,8 @@ extension PaneActionHandlers {
       tabNext: tabNavigationHandler(runtime, offset: 1, navigation: "next"),
       tabPreviousAvailability: tabNavigationAvailability(runtime, direction: -1),
       tabPrevious: tabNavigationHandler(runtime, offset: -1, navigation: "previous"),
-      tabFirstAvailability: tabEdgeAvailability(runtime),
-      tabFirst: tabFirstHandler(runtime),
-      tabLastAvailability: tabEdgeAvailability(runtime),
-      tabLast: tabLastHandler(runtime)
+      tabGotoAvailability: tabGotoAvailability(runtime),
+      tabGoto: tabGotoHandler(runtime)
     )
   }
 
@@ -146,18 +144,17 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func tabEdgeAvailability(
+  private static func tabGotoAvailability(
     _ runtime: PaneActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
-    { _, _ in
+    { request, _ in
       MainActor.assumeIsolated {
-        !runtime.store.tabs.isEmpty
-          ? .available
-          : .unavailable(
-            ActionUnavailable(
-              reason: "No workspace tab is available.",
-              diagnosticCode: "missing_workspace_tab"
-            ))
+        switch WorkspaceTabGotoTarget.resolve(request: request, tabs: runtime.store.tabs) {
+        case .success:
+          .available
+        case .failure(let unavailable):
+          .unavailable(unavailable)
+        }
       }
     }
   }
@@ -398,7 +395,7 @@ extension PaneActionHandlers {
     offset: Int,
     navigation: String
   ) -> ActionHandler {
-    tracedWorkspaceTabHandler(runtime, navigation: navigation) { context, runtime in
+    tracedWorkspaceTabHandler(runtime, navigation: navigation) { _, context, runtime in
       selectAdjacentTab(
         store: runtime.store,
         context: context,
@@ -408,48 +405,48 @@ extension PaneActionHandlers {
     }
   }
 
-  private static func tabFirstHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedWorkspaceTabHandler(runtime, navigation: "first") { _, runtime in
-      guard let firstTabID = runtime.store.tabs.first?.id else {
-        return paneUnavailable(
-          reason: "No workspace tab is available.",
-          diagnosticCode: "missing_workspace_tab"
+  private static func tabGotoHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedWorkspaceTabHandler(
+      runtime,
+      navigation: "goto",
+      additionalAttributes: tabGotoTraceAttributes,
+      operation: { request, _, runtime in
+        selectIndexedTab(
+          store: runtime.store,
+          request: request,
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
         )
       }
-      _ = runtime.store.selectTab(firstTabID)
-      focusCurrentRuntimeTerminalIfNeeded(
-        tabID: firstTabID,
-        store: runtime.store,
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
-      )
-      return succeeded("workspace_tab.first")
-    }
+    )
   }
 
-  private static func tabLastHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedWorkspaceTabHandler(runtime, navigation: "last") { _, runtime in
-      guard let lastTabID = runtime.store.tabs.last?.id else {
-        return paneUnavailable(
-          reason: "No workspace tab is available.",
-          diagnosticCode: "missing_workspace_tab"
-        )
-      }
-      _ = runtime.store.selectTab(lastTabID)
-      focusCurrentRuntimeTerminalIfNeeded(
-        tabID: lastTabID,
-        store: runtime.store,
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
-      )
-      return succeeded("workspace_tab.last")
+  private static func tabGotoTraceAttributes(
+    request: ActionRequest,
+    runtime: PaneActionRuntimeContext
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [:]
+    if case .number(let requestedIndex)? = request.payload["index"] {
+      attributes["workspace_tab.index"] = .number(requestedIndex)
     }
+    if case .success(let tab) = WorkspaceTabGotoTarget.resolve(
+      request: request,
+      tabs: runtime.store.tabs
+    ) {
+      attributes["workspace_tab.resolved_id"] = .string(tab.id.rawValue)
+    }
+    return attributes
   }
 
   private static func tracedWorkspaceTabHandler(
     _ runtime: PaneActionRuntimeContext,
     navigation: String,
+    additionalAttributes:
+      @escaping @MainActor (
+        ActionRequest, PaneActionRuntimeContext
+      ) -> [String: RuntimeTraceAttributeValue] = { _, _ in [:] },
     operation:
       @escaping @MainActor (
-        ActionContextSnapshot, PaneActionRuntimeContext
+        ActionRequest, ActionContextSnapshot, PaneActionRuntimeContext
       ) -> ActionDispatchResult
   ) -> ActionHandler {
     { request, context, _ in
@@ -457,14 +454,18 @@ extension PaneActionHandlers {
         return paneOffMainThreadFailure(actionID: request.id)
       }
       return MainActor.assumeIsolated {
-        traceWorkspaceTabOperation(
+        var traceAttributes = [
+          "workspace_tab.navigation": RuntimeTraceAttributeValue.string(navigation)
+        ]
+        traceAttributes.merge(additionalAttributes(request, runtime)) { _, new in new }
+        return traceWorkspaceTabOperation(
           runtimeTraceRecorder: runtime.runtimeTraceRecorder,
           spanName: "workspace_tab.operation.navigate",
           actionID: request.id,
           context: context,
-          additionalAttributes: ["workspace_tab.navigation": .string(navigation)]
+          additionalAttributes: traceAttributes
         ) {
-          operation(context, runtime)
+          operation(request, context, runtime)
         }
       }
     }

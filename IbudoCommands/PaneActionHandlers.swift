@@ -52,10 +52,8 @@ public struct PaneActionHandlers: Sendable {
   public let tabNext: ActionHandler
   public let tabPreviousAvailability: ActionAvailabilityEvaluator
   public let tabPrevious: ActionHandler
-  public let tabFirstAvailability: ActionAvailabilityEvaluator
-  public let tabFirst: ActionHandler
-  public let tabLastAvailability: ActionAvailabilityEvaluator
-  public let tabLast: ActionHandler
+  public let tabGotoAvailability: ActionAvailabilityEvaluator
+  public let tabGoto: ActionHandler
 
   public init(
     splitRightAvailability: @escaping ActionAvailabilityEvaluator,
@@ -98,10 +96,8 @@ public struct PaneActionHandlers: Sendable {
     tabNext: @escaping ActionHandler,
     tabPreviousAvailability: @escaping ActionAvailabilityEvaluator,
     tabPrevious: @escaping ActionHandler,
-    tabFirstAvailability: @escaping ActionAvailabilityEvaluator,
-    tabFirst: @escaping ActionHandler,
-    tabLastAvailability: @escaping ActionAvailabilityEvaluator,
-    tabLast: @escaping ActionHandler
+    tabGotoAvailability: @escaping ActionAvailabilityEvaluator,
+    tabGoto: @escaping ActionHandler
   ) {
     self.splitRightAvailability = splitRightAvailability
     self.splitRight = splitRight
@@ -143,10 +139,8 @@ public struct PaneActionHandlers: Sendable {
     self.tabNext = tabNext
     self.tabPreviousAvailability = tabPreviousAvailability
     self.tabPrevious = tabPrevious
-    self.tabFirstAvailability = tabFirstAvailability
-    self.tabFirst = tabFirst
-    self.tabLastAvailability = tabLastAvailability
-    self.tabLast = tabLast
+    self.tabGotoAvailability = tabGotoAvailability
+    self.tabGoto = tabGoto
   }
 
   public init(handler: @escaping ActionHandler) {
@@ -191,10 +185,8 @@ public struct PaneActionHandlers: Sendable {
       tabNext: handler,
       tabPreviousAvailability: { _, _ in .available },
       tabPrevious: handler,
-      tabFirstAvailability: { _, _ in .available },
-      tabFirst: handler,
-      tabLastAvailability: { _, _ in .available },
-      tabLast: handler)
+      tabGotoAvailability: { _, _ in .available },
+      tabGoto: handler)
   }
 
   public static let unavailable = PaneActionHandlers(
@@ -238,8 +230,6 @@ public struct PaneActionHandlers: Sendable {
     tabNext: paneOperationUnavailableHandler,
     tabPreviousAvailability: paneOperationUnavailableEvaluator,
     tabPrevious: paneOperationUnavailableHandler,
-    tabFirstAvailability: paneOperationUnavailableEvaluator,
-    tabFirst: paneOperationUnavailableHandler,
-    tabLastAvailability: paneOperationUnavailableEvaluator,
-    tabLast: paneOperationUnavailableHandler)
+    tabGotoAvailability: paneOperationUnavailableEvaluator,
+    tabGoto: paneOperationUnavailableHandler)
 }

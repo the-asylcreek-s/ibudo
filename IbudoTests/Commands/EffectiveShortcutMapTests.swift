@@ -46,6 +46,43 @@ final class EffectiveShortcutMapTests: XCTestCase {
     )
   }
 
+  func testDefaultKeymapResolvesWorkspaceTabGotoShortcuts() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertEqual(result.diagnostics, [])
+    XCTAssertEqual(result.conflictDiagnostics, [])
+
+    let expectedIndexes: [(String, Double)] = [
+      ("cmd-1", 1),
+      ("cmd-2", 2),
+      ("cmd-3", 3),
+      ("cmd-4", 4),
+      ("cmd-5", 5),
+      ("cmd-6", 6),
+      ("cmd-7", 7),
+      ("cmd-8", 8),
+      ("cmd-9", 9),
+      ("cmd-0", 0),
+    ]
+
+    for expected in expectedIndexes {
+      let shortcut = Shortcut(expected.0)
+      XCTAssertEqual(
+        result.map.binding(for: shortcut, in: .workspace),
+        ResolvedShortcut(
+          context: .workspace,
+          shortcut: shortcut,
+          actionID: "workspace_tab.goto",
+          payload: ["index": .number(expected.1)]
+        ),
+        expected.0
+      )
+    }
+  }
+
   func testUnknownActionRejectsBinding() throws {
     let shortcut = Shortcut("cmd-x")
     let result = EffectiveShortcutMap.build(
@@ -165,6 +202,42 @@ final class EffectiveShortcutMapTests: XCTestCase {
     XCTAssertEqual(
       result.map.primaryShortcut(for: "pane.move_left")?.shortcut,
       Shortcut("ctrl-option-left")
+    )
+  }
+
+  func testActionRequestShortcutLookupMatchesPayload() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .workspace,
+          shortcut: Shortcut("cmd-1"),
+          value: .action("workspace_tab.goto", payload: ["index": .number(1)])
+        ),
+        KeymapBinding(
+          context: .workspace,
+          shortcut: Shortcut("cmd-0"),
+          value: .action("workspace_tab.goto", payload: ["index": .number(0)])
+        ),
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    XCTAssertEqual(
+      result.map.primaryShortcut(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
+      )?.shortcut,
+      Shortcut("cmd-1")
+    )
+    XCTAssertEqual(
+      result.map.primaryShortcut(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)])
+      )?.shortcut,
+      Shortcut("cmd-0")
+    )
+    XCTAssertNil(
+      result.map.primaryShortcut(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)])
+      )
     )
   }
 

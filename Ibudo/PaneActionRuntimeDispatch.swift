@@ -670,4 +670,23 @@ extension PaneActionHandlers {
     return succeeded(offset > 0 ? "workspace_tab.next" : "workspace_tab.previous")
   }
 
+  static func selectIndexedTab(
+    store: WorkspaceTabStore,
+    request: ActionRequest,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) -> ActionDispatchResult {
+    switch WorkspaceTabGotoTarget.resolve(request: request, tabs: store.tabs) {
+    case .success(let targetTab):
+      _ = store.selectTab(targetTab.id)
+      focusCurrentRuntimeTerminalIfNeeded(
+        tabID: targetTab.id,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
+      return succeeded("workspace_tab.goto")
+    case .failure(let unavailable):
+      return .unavailable(unavailable)
+    }
+  }
+
 }

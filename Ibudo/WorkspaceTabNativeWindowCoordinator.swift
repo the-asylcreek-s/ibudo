@@ -172,8 +172,7 @@ final class WorkspaceTabNativeWindowCoordinator {
     case "workspace_tab.select",
       "workspace_tab.next",
       "workspace_tab.previous",
-      "workspace_tab.first",
-      "workspace_tab.last":
+      "workspace_tab.goto":
       true
     default:
       false

@@ -79,6 +79,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
     XCTAssertFalse(actionIDs.contains("pane.reorder_in_slot"))
     XCTAssertFalse(actionIDs.contains("pane.move_to_slot"))
     XCTAssertFalse(actionIDs.contains("pane.split_with_pane"))
+    XCTAssertFalse(actionIDs.contains("workspace_tab.goto"))
   }
 
   func testOpenPaletteActionIsExcludedWhenPaletteIsOpen() throws {
@@ -125,7 +126,7 @@ final class ActionRootSearchSourceTests: XCTestCase {
     XCTAssertEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
   }
 
-  func testWorkspaceTabCreateIsTheOnlyWorkspaceTabActionWithoutPayload() throws {
+  func testWorkspaceTabCreateIsTheOnlyVisibleWorkspaceTabActionWithUnavailablePaneRuntime() throws {
     let registry = try ActionRegistry.builtIns()
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -133,6 +134,9 @@ final class ActionRootSearchSourceTests: XCTestCase {
       $0.actionID?.rawValue.hasPrefix("workspace_tab.") == true
     }
 
+    XCTAssertNotNil(registry.descriptor(for: "workspace_tab.goto"))
+    XCTAssertNil(registry.descriptor(for: "workspace_tab.first"))
+    XCTAssertNil(registry.descriptor(for: "workspace_tab.last"))
     XCTAssertEqual(workspaceTabRows.map(\.id), ["action:workspace_tab.create"])
     let firstRow = try XCTUnwrap(workspaceTabRows.first)
     XCTAssertEqual(firstRow.title, "New Tab")
@@ -202,10 +206,8 @@ private func availablePaneHandlers() -> PaneActionHandlers {
     tabNext: actionRootSearchPaneUnavailableHandler,
     tabPreviousAvailability: { _, _ in .available },
     tabPrevious: actionRootSearchPaneUnavailableHandler,
-    tabFirstAvailability: { _, _ in .available },
-    tabFirst: actionRootSearchPaneUnavailableHandler,
-    tabLastAvailability: { _, _ in .available },
-    tabLast: actionRootSearchPaneUnavailableHandler
+    tabGotoAvailability: { _, _ in .available },
+    tabGoto: actionRootSearchPaneUnavailableHandler
   )
 }
 

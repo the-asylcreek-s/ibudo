@@ -112,6 +112,175 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
   }
 
+  func testWorkspaceTabGotoSelectsExactExistingIndex() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let request = ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)])
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let availability = runtime.actionDispatcher.availability(request, context: context)
+    let result = runtime.actionDispatcher.dispatch(request, context: context)
+
+    XCTAssertEqual(availability, .available)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
+  }
+
+  func testWorkspaceTabGotoZeroSelectsLastTab() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-3")
+  }
+
+  func testWorkspaceTabGotoRejectsMissingPositiveIndex() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let request = ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)])
+    let expected = ActionUnavailable(
+      reason: "Workspace tab index is not available.",
+      diagnosticCode: "workspace_tab_index_not_found"
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let availability = runtime.actionDispatcher.availability(request, context: context)
+    let result = runtime.actionDispatcher.dispatch(request, context: context)
+
+    XCTAssertEqual(availability, .unavailable(expected))
+    XCTAssertEqual(result, .unavailable(expected))
+  }
+
+  func testWorkspaceTabGotoRejectsIndexAboveNine() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let availability = runtime.actionDispatcher.availability(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(10)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      availability,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab index is invalid.",
+          diagnosticCode: "invalid_workspace_tab_index"
+        ))
+    )
+  }
+
+  func testWorkspaceTabGotoRejectsNonFiniteIndex() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let availability = runtime.actionDispatcher.availability(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(.infinity)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      availability,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab index is invalid.",
+          diagnosticCode: "invalid_workspace_tab_index"
+        ))
+    )
+  }
+
+  func testWorkspaceTabGotoEmitsNavigationSpanWithRequestedIndex() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+
+    let record = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "workspace_tab.operation.navigate"
+    )
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "succeeded")
+    XCTAssertEqual(attributes["action.id"] as? String, "workspace_tab.goto")
+    XCTAssertEqual(attributes["workspace_tab.navigation"] as? String, "goto")
+    XCTAssertEqual(attributes["workspace_tab.index"] as? Double, 0)
+    XCTAssertEqual(attributes["workspace_tab.resolved_id"] as? String, "tab-2")
+  }
+
   func testWorkspaceTabPreviousUsesContextTabWhenStoreSelectionIsStale() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(

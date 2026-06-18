@@ -147,6 +147,30 @@ final class IbudoKeymapLoaderTests: XCTestCase {
     XCTAssertEqual(result.keymap.bindings.first?.value.payload["force"], .bool(false))
   }
 
+  func testParameterizedBindingParsesZeroAndOnePayloadsAsNumbers() throws {
+    let url = try writeKeymap(
+      """
+      [
+        {
+          "context": "Workspace",
+          "bindings": {
+            "cmd-1": ["workspace_tab.goto", { "index": 1 }],
+            "cmd-0": ["workspace_tab.goto", { "index": 0 }],
+            "cmd-b": ["test.boolean", { "enabled": false }]
+          }
+        }
+      ]
+      """)
+
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
+
+    XCTAssertEqual(result.state, .loaded)
+    XCTAssertTrue(result.diagnostics.isEmpty)
+    XCTAssertEqual(result.keymap.bindings[0].value.payload["index"], .number(1))
+    XCTAssertEqual(result.keymap.bindings[1].value.payload["index"], .number(0))
+    XCTAssertEqual(result.keymap.bindings[2].value.payload["enabled"], .bool(false))
+  }
+
   func testEscapedActionIDUsesJSONStringDecoding() throws {
     let url = try writeKeymap(
       """
