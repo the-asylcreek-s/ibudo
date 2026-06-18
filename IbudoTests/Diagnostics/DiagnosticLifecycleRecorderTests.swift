@@ -44,6 +44,30 @@ final class AppDiagnosticsBootstrapTests: XCTestCase {
     XCTAssertNotNil(runtime.traceRecorder)
   }
 
+  func testRuntimeTraceURLUsesBundleStorageNamespace() throws {
+    let testBundle = try makeBundle(storageNamespace: "IbudoDebug")
+    defer {
+      try? FileManager.default.removeItem(at: testBundle.root)
+    }
+
+    let traceURL = AppDiagnosticsBootstrap.runtimeTraceURL(bundle: testBundle.bundle)
+
+    XCTAssertEqual(traceURL.deletingLastPathComponent().lastPathComponent, "IbudoDebug")
+  }
+
+  func testDatabasePathResolverUsesBundleStorageNamespace() throws {
+    let testBundle = try makeBundle(storageNamespace: "IbudoDebug")
+    defer {
+      try? FileManager.default.removeItem(at: testBundle.root)
+    }
+
+    let databaseURL = try AppDiagnosticsBootstrap.databasePathResolver(
+      bundle: testBundle.bundle
+    ).databaseURL()
+
+    XCTAssertEqual(databaseURL.deletingLastPathComponent().lastPathComponent, "IbudoDebug")
+  }
+
   func testBootstrapSpanHelpersEmitExpectedSpans() throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ibudo-bootstrap-test-\(UUID().uuidString)", isDirectory: true)
@@ -150,6 +174,31 @@ private func createTraceFile(root: URL, filename: String, old: Bool) {
       ofItemAtPath: url.path
     )
   }
+}
+
+private struct TestBundle {
+  let bundle: Bundle
+  let root: URL
+}
+
+private func makeBundle(storageNamespace: String) throws -> TestBundle {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("ibudo-test-\(UUID().uuidString).bundle", isDirectory: true)
+  let contents = root.appendingPathComponent("Contents", isDirectory: true)
+  let infoURL = contents.appendingPathComponent("Info.plist")
+  let plist: [String: Any] = [
+    "CFBundleIdentifier": "com.ibudo.test.bundle",
+    "CFBundleName": "IbudoTestBundle",
+    "CFBundlePackageType": "BNDL",
+    "CFBundleVersion": "1",
+    "IbudoStorageNamespace": storageNamespace,
+  ]
+
+  try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+  let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+  try data.write(to: infoURL)
+
+  return TestBundle(bundle: try XCTUnwrap(Bundle(url: root)), root: root)
 }
 
 private final class InMemoryTraceLineSink: @unchecked Sendable {

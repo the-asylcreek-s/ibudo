@@ -4,7 +4,7 @@ import IbudoStorage
 
 enum StorageLaunchBootstrap {
   static func bootstrap(
-    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(),
+    bootstrapper: DatabaseBootstrapper,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared
   ) -> DatabaseBootstrapResult {
     do {

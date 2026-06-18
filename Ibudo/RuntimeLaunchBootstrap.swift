@@ -283,8 +283,10 @@ enum RuntimeLaunchBootstrap {
   }
 
   private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {
-    RuntimeTraceRecorder(
-      writer: RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL))
+    return RuntimeTraceRecorder(
+      writer: RuntimeTraceFileWriter(
+        traceURL: AppDiagnosticsBootstrap.runtimeTraceURL()
+      ))
   }
 
   private static func recordTerminalCWDWarning(

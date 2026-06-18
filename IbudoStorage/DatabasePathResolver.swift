@@ -3,16 +3,28 @@ import Foundation
 public struct DatabasePathResolver {
   private let explicitDatabaseURL: URL?
   private let fileManager: FileManager
+  private let storageNamespace: String
 
-  public static func production(fileManager: FileManager = .default) -> DatabasePathResolver {
-    DatabasePathResolver(explicitDatabaseURL: nil, fileManager: fileManager)
+  public static func production(
+    fileManager: FileManager = .default,
+    storageNamespace: String = "Ibudo"
+  ) -> DatabasePathResolver {
+    DatabasePathResolver(
+      explicitDatabaseURL: nil,
+      fileManager: fileManager,
+      storageNamespace: storageNamespace
+    )
   }
 
   public static func testing(
     databaseURL: URL,
     fileManager: FileManager = .default
   ) -> DatabasePathResolver {
-    DatabasePathResolver(explicitDatabaseURL: databaseURL, fileManager: fileManager)
+    DatabasePathResolver(
+      explicitDatabaseURL: databaseURL,
+      fileManager: fileManager,
+      storageNamespace: "Ibudo"
+    )
   }
 
   public func databaseURL() throws -> URL {
@@ -29,7 +41,7 @@ public struct DatabasePathResolver {
 
     return
       applicationSupportURL
-      .appendingPathComponent("Ibudo", isDirectory: true)
+      .appendingPathComponent(storageNamespace, isDirectory: true)
       .appendingPathComponent("ibudo.sqlite", isDirectory: false)
   }
 

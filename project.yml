@@ -76,6 +76,7 @@ targets:
       path: Ibudo/Info.plist
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
         NSPrincipalClass: NSApplication
@@ -92,11 +93,13 @@ targets:
       groups:
         - app_settings
       base:
+        IBUDO_STORAGE_NAMESPACE: Ibudo
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app
         PRODUCT_DISPLAY_NAME: Ibudo
         PRODUCT_NAME: Ibudo
       configs:
         Debug:
+          IBUDO_STORAGE_NAMESPACE: IbudoDebug
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
@@ -135,6 +138,7 @@ targets:
       path: Ibudo/Info.plist
       properties:
         CFBundleDisplayName: "$(PRODUCT_DISPLAY_NAME)"
+        IbudoStorageNamespace: "$(IBUDO_STORAGE_NAMESPACE)"
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: ""
         NSPrincipalClass: NSApplication
@@ -151,6 +155,7 @@ targets:
       groups:
         - app_settings
       base:
+        IBUDO_STORAGE_NAMESPACE: IbudoDebug
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.debug
         PRODUCT_DISPLAY_NAME: Ibudo Debug
         PRODUCT_NAME: IbudoDebug

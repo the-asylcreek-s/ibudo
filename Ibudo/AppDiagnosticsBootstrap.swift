@@ -1,5 +1,6 @@
 import Foundation
 import IbudoAppShell
+import IbudoCore
 import IbudoDiagnostics
 import IbudoStorage
 
@@ -32,7 +33,9 @@ enum AppDiagnosticsBootstrap {
 
     let resolvedWriter =
       writer
-      ?? RuntimeTraceFileWriter(traceURL: DiagnosticsPathResolver().runtimeTraceURL)
+      ?? RuntimeTraceFileWriter(
+        traceURL: runtimeTraceURL()
+      )
 
     return AppDiagnosticsRuntime(
       traceRecorder: RuntimeTraceRecorder(writer: resolvedWriter),
@@ -77,7 +80,9 @@ enum AppDiagnosticsBootstrap {
   }
 
   static func bootstrapStorage(
-    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(),
+    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(
+      pathResolver: databasePathResolver()
+    ),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
   ) -> DatabaseBootstrapResult {
@@ -89,7 +94,9 @@ enum AppDiagnosticsBootstrap {
   }
 
   static func bootstrapStorageWithTrace(
-    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(),
+    bootstrapper: DatabaseBootstrapper = DatabaseBootstrapper(
+      pathResolver: databasePathResolver()
+    ),
     recorder: AppLifecycleRecording,
     runtimeTraceRecorder: RuntimeTraceRecorder
   ) -> TracedStorageBootstrap {
@@ -114,5 +121,17 @@ enum AppDiagnosticsBootstrap {
   static func isRunningUnderXCTest(environment: [String: String]) -> Bool {
     environment["XCTestConfigurationFilePath"] != nil
       || environment["XCTestSessionIdentifier"] != nil
+  }
+
+  static func runtimeTraceURL(bundle: Bundle = .main) -> URL {
+    DiagnosticsPathResolver(storageNamespace: storageNamespace(bundle: bundle)).runtimeTraceURL
+  }
+
+  static func databasePathResolver(bundle: Bundle = .main) -> DatabasePathResolver {
+    .production(storageNamespace: storageNamespace(bundle: bundle))
+  }
+
+  private static func storageNamespace(bundle: Bundle = .main) -> String {
+    AppStorageNamespace.resolve(from: bundle.infoDictionary)
   }
 }
