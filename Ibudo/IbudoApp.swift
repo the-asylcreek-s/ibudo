@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyTerminal
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
@@ -187,6 +188,17 @@ struct IbudoApp: App {
         }
         AppShellRouteContextProvider.currentActionContext = currentActionContext
         AppShellRouteContextProvider.actionContextForWindow = { _ in currentActionContext() }
+        AppTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { event in
+          guard let runtime else {
+            return CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+              event: event)
+          }
+          return CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+            event: event,
+            runtime: runtime.commandRoutingRuntime,
+            routeContext: AppShellRouteContextProvider.routeContext(for: event)
+          )
+        }
         NativeShortcutBridge.install { event in
           guard let runtime else {
             return false
@@ -250,11 +262,8 @@ struct IbudoApp: App {
     }
     .defaultSize(width: 1200, height: 800)
     .commands {
-      CommandGroup(replacing: .printItem) {}
-      CommandGroup(replacing: .newItem) {
+      CommandGroup(after: IbudoCommandMenuDescriptor.primaryViewCommandPlacement) {
         newTabMenuButton
-      }
-      CommandGroup(after: IbudoCommandMenuDescriptor.commandPaletteViewPlacement) {
         commandPaletteMenuButton
         Divider()
         viewMenuCommands

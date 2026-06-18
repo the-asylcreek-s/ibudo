@@ -9,7 +9,32 @@
     import AppKit
     import GhosttyKit
 
+    @MainActor
+    public struct TerminalHostKeyEquivalentPolicy {
+        public static let terminalFirst = TerminalHostKeyEquivalentPolicy { _ in false }
+
+        private let shouldDefer: @MainActor (NSEvent) -> Bool
+
+        public init(shouldDeferToHost: @escaping @MainActor (NSEvent) -> Bool) {
+            shouldDefer = shouldDeferToHost
+        }
+
+        public func shouldDeferToHost(_ event: NSEvent) -> Bool {
+            shouldDefer(event)
+        }
+    }
+
+    @MainActor
+    private enum TerminalHostKeyEquivalentPolicyStorage {
+        static var current = TerminalHostKeyEquivalentPolicy.terminalFirst
+    }
+
     extension AppTerminalView {
+        public static var hostKeyEquivalentPolicy: TerminalHostKeyEquivalentPolicy {
+            get { TerminalHostKeyEquivalentPolicyStorage.current }
+            set { TerminalHostKeyEquivalentPolicyStorage.current = newValue }
+        }
+
         override open func keyDown(with event: NSEvent) {
             inputHandler?.handleKeyDown(with: event)
         }
@@ -17,11 +42,12 @@
         override open func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard event.type == .keyDown else { return false }
             guard window?.firstResponder === self else { return false }
-            guard let surface else { return false }
 
-            if Self.shouldDeferAppKeyEquivalent(event) {
+            if Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) {
                 return false
             }
+
+            guard let surface else { return false }
 
             if keyIsBinding(event, on: surface) {
                 keyDown(with: event)
@@ -85,17 +111,6 @@
 
             keyDown(with: translatedEvent)
             return true
-        }
-
-        static func shouldDeferAppKeyEquivalent(_ event: NSEvent) -> Bool {
-            let shortcutFlags = event.modifierFlags.intersection([
-                .shift,
-                .control,
-                .option,
-                .command,
-            ])
-            return shortcutFlags == .command
-                && event.charactersIgnoringModifiers?.lowercased() == "q"
         }
 
         override open func keyUp(with event: NSEvent) {

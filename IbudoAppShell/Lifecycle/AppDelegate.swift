@@ -5,6 +5,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private let recorder: AppLifecycleRecording
   private let shouldActivateApplication: () -> Bool
   private let activateApplication: () -> Void
+  private let configureMainMenu: @MainActor () -> Void
 
   public override convenience init() {
     self.init(recorder: AppLifecycleLogger.shared)
@@ -13,16 +14,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   init(
     recorder: AppLifecycleRecording,
     shouldActivateApplication: @escaping () -> Bool = { !AppRuntimeEnvironment.isRunningTests },
-    activateApplication: @escaping () -> Void = { NSApp.setActivationPolicy(.regular) }
+    activateApplication: @escaping () -> Void = { NSApp.setActivationPolicy(.regular) },
+    configureMainMenu: @MainActor @escaping () -> Void = { NativeMainMenuPolicy.removeFileMenu() }
   ) {
     self.recorder = recorder
     self.shouldActivateApplication = shouldActivateApplication
     self.activateApplication = activateApplication
+    self.configureMainMenu = configureMainMenu
     super.init()
   }
 
   public func applicationDidFinishLaunching(_ notification: Notification) {
     recorder.record(.appDidFinishLaunching)
+    configureMainMenu()
+    Task { @MainActor [configureMainMenu] in
+      configureMainMenu()
+    }
     if shouldActivateApplication() {
       activateApplication()
     }
@@ -85,6 +92,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     window.makeKeyAndOrderFront(nil)
+    return true
+  }
+}
+
+enum NativeMainMenuPolicy {
+  @MainActor
+  @discardableResult
+  static func removeFileMenu(from menu: NSMenu? = NSApp.mainMenu) -> Bool {
+    guard
+      let menu,
+      let item = menu.items.first(where: { $0.title == "File" })
+    else {
+      return false
+    }
+
+    menu.removeItem(item)
     return true
   }
 }
