@@ -144,40 +144,104 @@ public struct TerminalProcessExitReport: Equatable, Sendable {
   }
 }
 
+public struct TerminalCommandFinishedReport: Equatable, Sendable {
+  public var exitCode: Int?
+  public var durationNanos: UInt64
+
+  public init(exitCode: Int?, durationNanos: UInt64) {
+    self.exitCode = exitCode
+    self.durationNanos = durationNanos
+  }
+}
+
+public struct TerminalDesktopNotificationReport: Equatable, Sendable {
+  public var title: String
+  public var body: String
+
+  public init(title: String, body: String) {
+    self.title = title
+    self.body = body
+  }
+}
+
+public enum TerminalMetadataSignal: Equatable, Sendable {
+  case workingDirectory(String)
+  case title(String)
+  case progress(TerminalProgressMetadata)
+  case desktopNotification(TerminalDesktopNotificationReport)
+  case commandFinished(TerminalCommandFinishedReport)
+  case shellIntegrationStatus(TerminalShellIntegrationStatus)
+
+  public var traceName: String {
+    switch self {
+    case .workingDirectory:
+      "working_directory"
+    case .title:
+      "title"
+    case .progress:
+      "progress"
+    case .desktopNotification:
+      "desktop_notification"
+    case .commandFinished:
+      "command_finished"
+    case .shellIntegrationStatus:
+      "shell_integration_status"
+    }
+  }
+
+  public var isPrepareScoped: Bool {
+    switch self {
+    case .shellIntegrationStatus:
+      true
+    case .workingDirectory, .title, .progress, .desktopNotification, .commandFinished:
+      false
+    }
+  }
+}
+
 public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
   public var name: String
   public var workspaceTabID: WorkspaceTabID?
   public var paneContentID: PaneContentID
   public var requestedCWD: String?
+  public var reportedCWD: String?
+  public var effectiveCWD: String?
   public var state: TerminalRuntimeState
   public var failureCode: TerminalRuntimeFailureCode?
   public var configFingerprint: String?
   public var configLayerNames: [String]
   public var reloadSource: TerminalConfigReloadSource?
   public var reloadFailureDiagnosticCode: String?
+  public var metadataAttributes: [String: String]
 
   public init(
     name: String,
     workspaceTabID: WorkspaceTabID? = nil,
     paneContentID: PaneContentID,
     requestedCWD: String? = nil,
+    reportedCWD: String? = nil,
+    effectiveCWD: String? = nil,
     state: TerminalRuntimeState,
     failureCode: TerminalRuntimeFailureCode? = nil,
     configFingerprint: String? = nil,
     configLayerNames: [String] = [],
     reloadSource: TerminalConfigReloadSource? = nil,
-    reloadFailureDiagnosticCode: String? = nil
+    reloadFailureDiagnosticCode: String? = nil,
+    metadataAttributes: [String: String] = [:]
   ) {
     self.name = name
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.requestedCWD = requestedCWD
+    self.reportedCWD = reportedCWD
+    self.effectiveCWD = effectiveCWD
     self.state = state
     self.failureCode = failureCode
     self.configFingerprint = configFingerprint
     self.configLayerNames = configLayerNames
     self.reloadSource = reloadSource
     self.reloadFailureDiagnosticCode = reloadFailureDiagnosticCode
+    self.metadataAttributes = metadataAttributes
   }
 
   public var attributes: [String: String] {
@@ -190,6 +254,12 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     }
     if let requestedCWD {
       attributes["requested_cwd"] = requestedCWD
+    }
+    if let reportedCWD {
+      attributes["reported_cwd"] = reportedCWD
+    }
+    if let effectiveCWD {
+      attributes["effective_cwd"] = effectiveCWD
     }
     if let reloadFailureDiagnosticCode {
       attributes["diagnostic.code"] = reloadFailureDiagnosticCode
@@ -205,6 +275,9 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
     if let reloadSource {
       attributes["terminal_config_reload_source"] = reloadSource.rawValue
     }
+    for (key, value) in metadataAttributes {
+      attributes[key] = value
+    }
     return attributes
   }
 }
@@ -212,6 +285,8 @@ public struct TerminalRuntimeTraceEvent: Equatable, Sendable {
 public typealias TerminalRuntimeTraceRecorder = @MainActor (TerminalRuntimeTraceEvent) -> Void
 public typealias TerminalObservedFocusHandler = @MainActor (PaneContentID, Bool) -> Void
 public typealias TerminalWorkingDirectoryHandler = @MainActor (PaneContentID, String) -> Void
+public typealias TerminalMetadataHandler =
+  @MainActor (PaneContentID, TerminalMetadataSignal) -> Void
 
 public protocol TerminalRuntimeAdapter: AnyObject {
   @MainActor func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult
@@ -251,6 +326,11 @@ public protocol TerminalLifecycleReportingAdapter: AnyObject {
 @MainActor
 public protocol TerminalWorkingDirectoryReportingAdapter: AnyObject {
   var workingDirectoryHandler: TerminalWorkingDirectoryHandler? { get set }
+}
+
+@MainActor
+public protocol TerminalMetadataReportingAdapter: AnyObject {
+  var metadataHandler: TerminalMetadataHandler? { get set }
 }
 
 @MainActor

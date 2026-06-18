@@ -56,6 +56,71 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(recorder.events, [])
   }
 
+  func testAppManagedTabsAccessoryWidthFitsFullTabTitle() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let title = "Production Cluster Observability"
+    let tabs = [
+      WorkspaceTabStripItem(
+        id: "tab-1",
+        index: 1,
+        title: title,
+        isSelected: true
+      ),
+      WorkspaceTabStripItem(
+        id: "tab-2",
+        index: 2,
+        title: "API",
+        isSelected: false
+      )
+    ]
+    let titleWidth = (title as NSString).size(
+      withAttributes: [
+        .font: IbudoTheme.uiFont(
+          size: AppChromeStyle.workspaceTabTitleFontSize,
+          weight: .medium
+        )
+      ]
+    ).width
+    let expectedTabWidth = max(
+      AppChromeStyle.workspaceTabMinimumWidth,
+      ceil(titleWidth + 52)
+    )
+    let expectedAccessoryWidth =
+      expectedTabWidth
+      + AppChromeStyle.workspaceTabMinimumWidth
+      + AppChromeStyle.workspaceTabAddButtonWidth
+
+    controller.apply(
+      .default,
+      to: window,
+      workspaceTabStripModel: {
+        WorkspaceTabStripModel(tabs: tabs, selectedTabID: "tab-1")
+      }
+    )
+
+    XCTAssertGreaterThan(expectedAccessoryWidth, 252)
+    let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.first)
+
+    XCTAssertEqual(
+      accessory.view.frame.width,
+      expectedAccessoryWidth,
+      accuracy: 0.5
+    )
+    XCTAssertEqual(
+      accessory.preferredContentSize.width,
+      expectedAccessoryWidth,
+      accuracy: 0.5
+    )
+    XCTAssertEqual(recorder.events, [])
+  }
+
   func testAppManagedTabsAccessoryWidthCapsAtNinetyFivePercentOfWindowWidth() {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)

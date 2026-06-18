@@ -24,6 +24,13 @@ public struct SensitiveDataRedaction: Sendable {
     return truncate(redacted, to: maxLength)
   }
 
+  public func sanitizeNotificationText(_ string: String, maxLength: Int? = nil) -> String {
+    var redacted = sanitizeAuthorizationSubstrings(string)
+    redacted = sanitizeSensitiveKeyValuePairs(redacted)
+    guard let maxLength else { return redacted }
+    return truncate(redacted, to: maxLength)
+  }
+
   public static func normalize(_ key: String) -> String {
     return key.lowercased().filter { !$0.isWhitespace && $0 != "_" && $0 != "-" && $0 != "." }
   }
@@ -56,6 +63,17 @@ public struct SensitiveDataRedaction: Sendable {
     )
   }
 
+  private func sanitizeSensitiveKeyValuePairs(_ string: String) -> String {
+    guard let regex = Self.sensitiveKeyValueRegex else { return string }
+    let range = NSRange(string.startIndex..., in: string)
+    return regex.stringByReplacingMatches(
+      in: string,
+      options: [],
+      range: range,
+      withTemplate: "$1$2\(replacement)"
+    )
+  }
+
   private static let authorizationHeaderRegex: NSRegularExpression? = {
     let pattern = #"(?i)(authorization:\s*)(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+"#
     return try? NSRegularExpression(pattern: pattern, options: [])
@@ -68,6 +86,12 @@ public struct SensitiveDataRedaction: Sendable {
 
   private static let authorizationTokenRegex: NSRegularExpression? = {
     let pattern = #"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]+"#
+    return try? NSRegularExpression(pattern: pattern, options: [])
+  }()
+
+  private static let sensitiveKeyValueRegex: NSRegularExpression? = {
+    let pattern =
+      #"(?i)\b([A-Za-z0-9_.-]*(?:password|passwd|token|secret|api[\s_-]?key|apikey)[A-Za-z0-9_.-]*)(\s*[:=]\s*)[^\s,;&]+"#
     return try? NSRegularExpression(pattern: pattern, options: [])
   }()
 

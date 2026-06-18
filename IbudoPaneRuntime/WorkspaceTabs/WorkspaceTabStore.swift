@@ -252,20 +252,60 @@ public final class WorkspaceTabStore {
     _ cwd: String,
     for paneContentID: PaneContentID
   ) -> Bool {
-    guard
-      let tabIndex = tabs.firstIndex(where: { tab in
-        tab.paneContents.contains { $0.id == paneContentID }
-      }),
-      let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID }),
-      tabs[tabIndex].paneContents[paneIndex].kind == .terminal,
-      var context = tabs[tabIndex].paneContents[paneIndex].terminalContext
-    else {
-      return false
+    updateTerminalContext(for: paneContentID) { context in
+      context.reportedCWD = cwd
+    }
+  }
+
+  @discardableResult
+  public func recordTerminalProgramTitle(
+    _ title: String,
+    for paneContentID: PaneContentID,
+    acceptedAt: Date = Date()
+  ) -> Bool {
+    updateTerminalContext(for: paneContentID) { context in
+      context.titleMetadata = TerminalTitleMetadata(
+        programTitle: title,
+        lastReportedTitle: title,
+        lastAcceptedAt: acceptedAt
+      )
+    }
+  }
+
+  @discardableResult
+  public func recordTerminalShellIntegrationStatus(
+    _ status: TerminalShellIntegrationStatus,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    updateTerminalContext(for: paneContentID) { context in
+      context.shellIntegrationStatus = status
+    }
+  }
+
+  public func terminalMetadataSnapshot(
+    for paneContentID: PaneContentID
+  ) -> TerminalMetadataSnapshot? {
+    terminalPane(for: paneContentID)?.pane.terminalContext?.metadataSnapshot
+  }
+
+  public func terminalPaneLocation(for paneContentID: PaneContentID) -> TerminalPaneLocation? {
+    guard let match = terminalPane(for: paneContentID), let context = match.pane.terminalContext else {
+      return nil
     }
 
-    context.reportedCWD = cwd
-    tabs[tabIndex].paneContents[paneIndex].terminalContext = context
-    return true
+    return TerminalPaneLocation(
+      workspaceTabID: match.tab.id,
+      paneContentID: match.pane.id,
+      paneIndex: match.pane.displayIndex,
+      paneTitle: match.pane.effectiveTitle,
+      titleSource: titleSource(for: match.pane),
+      hasUserTitleOverride: match.pane.titleOverride != nil,
+      requestedCWD: context.requestedCWD,
+      reportedCWD: context.reportedCWD,
+      effectiveCWD: context.effectiveCWD,
+      isFocused: match.tab.id == selectedTabID
+        && match.tab.focusState.focusedPaneContentID == match.pane.id
+    )
   }
 
   @discardableResult
@@ -704,6 +744,52 @@ public final class WorkspaceTabStore {
         return candidate
       }
     }
+  }
+
+  private func updateTerminalContext(
+    for paneContentID: PaneContentID,
+    mutate: (inout TerminalPaneContext) -> Void
+  ) -> Bool {
+    guard
+      let tabIndex = tabs.firstIndex(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      }),
+      let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID }),
+      tabs[tabIndex].paneContents[paneIndex].kind == .terminal,
+      var context = tabs[tabIndex].paneContents[paneIndex].terminalContext
+    else {
+      return false
+    }
+
+    mutate(&context)
+    tabs[tabIndex].paneContents[paneIndex].terminalContext = context
+    return true
+  }
+
+  private func terminalPane(
+    for paneContentID: PaneContentID
+  ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
+    for tab in tabs {
+      guard let pane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
+        continue
+      }
+      guard pane.kind == .terminal else {
+        return nil
+      }
+      return (tab, pane)
+    }
+
+    return nil
+  }
+
+  private func titleSource(for pane: PaneContentRecord) -> TerminalTitleSource {
+    if pane.titleOverride != nil {
+      return .userOverride
+    }
+    if pane.terminalContext?.titleMetadata.programTitle != nil {
+      return .program
+    }
+    return .fallback
   }
 
   private func containsPaneContentID(

@@ -126,6 +126,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalCloseCancellationAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
+  TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
@@ -135,6 +136,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     )?
   public var observedFocusHandler: TerminalObservedFocusHandler?
   public var workingDirectoryHandler: TerminalWorkingDirectoryHandler?
+  public var metadataHandler: TerminalMetadataHandler?
   private let closeConfirmationPredicate: @MainActor (PaneContentID, TerminalView) -> Bool
   private let surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy
   private let shellIntegrationResourcesURL: URL?
@@ -194,15 +196,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .prepared(request.paneContentID, state: handle.state)
     }
 
+    let shellIntegrationStatus = shellIntegrationStatus(for: request)
     let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
-    let launchEnvironment = GhosttyLaunchEnvironment.sanitized(
-      Self.environmentWithGhosttyShellIntegration(
-        base: request.environment,
-        resourcesURL: shellIntegrationResourcesURL,
-        processEnvironment: shellIntegrationProcessEnvironment,
-        fileExists: shellIntegrationFileExists
+    let launchEnvironment =
+      shellIntegrationStatus == .injected
+      ? GhosttyLaunchEnvironment.sanitized(
+        Self.environmentWithGhosttyShellIntegration(
+          base: request.environment,
+          resourcesURL: shellIntegrationResourcesURL,
+          processEnvironment: shellIntegrationProcessEnvironment,
+          fileExists: shellIntegrationFileExists
+        )
       )
-    )
+      : baseEnvironment
     let options = TerminalSurfaceOptions(
       backend: .exec,
       workingDirectory: request.requestedCWD,
@@ -252,6 +258,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handles[request.paneContentID] = handle
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
+    emitMetadata(request.paneContentID, .shellIntegrationStatus(shellIntegrationStatus))
 
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
@@ -296,6 +303,50 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   func terminalDidChangeWorkingDirectory(_ paneContentID: PaneContentID, path: String) {
     workingDirectoryHandler?(paneContentID, path)
+    emitMetadata(paneContentID, .workingDirectory(path))
+  }
+
+  func terminalDidChangeTitle(_ paneContentID: PaneContentID, title: String) {
+    emitMetadata(paneContentID, .title(title))
+  }
+
+  func terminalDidReportProgress(
+    _ paneContentID: PaneContentID,
+    state: TerminalProgressState,
+    percent: Int?
+  ) {
+    emitMetadata(
+      paneContentID,
+      .progress(TerminalProgressMetadata(state: state.ibudoMetadataState, percent: percent))
+    )
+  }
+
+  func terminalDidRequestDesktopNotification(
+    _ paneContentID: PaneContentID,
+    title: String,
+    body: String
+  ) {
+    emitMetadata(
+      paneContentID,
+      .desktopNotification(TerminalDesktopNotificationReport(title: title, body: body))
+    )
+  }
+
+  func terminalDidFinishCommand(
+    _ paneContentID: PaneContentID,
+    exitCode: Int?,
+    durationNanos: UInt64
+  ) {
+    emitMetadata(
+      paneContentID,
+      .commandFinished(
+        TerminalCommandFinishedReport(exitCode: exitCode, durationNanos: durationNanos)
+      )
+    )
+  }
+
+  public func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
+    metadataHandler?(paneContentID, signal)
   }
 
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
@@ -355,6 +406,24 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       to: configuration,
       layerName: "runtime_shell_integration"
     )
+  }
+
+  private func shellIntegrationStatus(
+    for request: LocalTerminalLaunchRequest
+  ) -> TerminalShellIntegrationStatus {
+    if let configuredStatus = request.effectiveConfiguration.flatMap({
+      TerminalShellIntegrationConfigScanner.explicitStatus(in: $0)
+    }), configuredStatus == .disabled {
+      return .disabled
+    }
+
+    let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
+      base: request.environment,
+      resourcesURL: shellIntegrationResourcesURL,
+      processEnvironment: shellIntegrationProcessEnvironment,
+      fileExists: shellIntegrationFileExists
+    )
+    return launchEnvironment == request.environment ? .unavailable : .injected
   }
 
   private func configurationWithAdapterEnvironment(
@@ -980,6 +1049,23 @@ private final class IbudoGhosttyTerminalView: TerminalView {
   }
 }
 
+private extension TerminalProgressState {
+  var ibudoMetadataState: TerminalMetadataProgressState {
+    switch self {
+    case .remove:
+      .none
+    case .set:
+      .set
+    case .error:
+      .error
+    case .indeterminate:
+      .indeterminate
+    case .pause:
+      .paused
+    }
+  }
+}
+
 @MainActor
 private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   TerminalSurfaceGridResizeDelegate,
@@ -987,6 +1073,7 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   TerminalSurfaceCloseDelegate,
   TerminalSurfaceChildExitDelegate,
   TerminalSurfaceBellDelegate,
+  TerminalSurfaceProgressReportDelegate,
   TerminalSurfaceCommandFinishedDelegate,
   TerminalSurfaceDesktopNotificationDelegate,
   TerminalSurfacePwdDelegate,
@@ -1007,8 +1094,9 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 
   func terminalDidChangeTitle(_ title: String) {
-    guard isCurrent else { return }
+    guard let handle, isCurrent else { return }
     viewState?.terminalDidChangeTitle(title)
+    adapter?.terminalDidChangeTitle(handle.paneContentID, title: title)
   }
 
   func terminalDidResize(_ size: TerminalGridMetrics) {
@@ -1035,8 +1123,13 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 
   func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
-    guard isCurrent else { return }
+    guard let handle, isCurrent else { return }
     viewState?.terminalDidFinishCommand(exitCode: exitCode, durationNanos: durationNanos)
+    adapter?.terminalDidFinishCommand(
+      handle.paneContentID,
+      exitCode: exitCode,
+      durationNanos: durationNanos
+    )
   }
 
   func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
@@ -1055,8 +1148,18 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
   }
 
   func terminalDidRequestDesktopNotification(title: String, body: String) {
-    guard isCurrent else { return }
+    guard let handle, isCurrent else { return }
     viewState?.terminalDidRequestDesktopNotification(title: title, body: body)
+    adapter?.terminalDidRequestDesktopNotification(
+      handle.paneContentID,
+      title: title,
+      body: body
+    )
+  }
+
+  func terminalDidReportProgress(state: TerminalProgressState, percent: Int?) {
+    guard let handle, isCurrent else { return }
+    adapter?.terminalDidReportProgress(handle.paneContentID, state: state, percent: percent)
   }
 
   func terminalDidChangeWorkingDirectory(_ path: String) {

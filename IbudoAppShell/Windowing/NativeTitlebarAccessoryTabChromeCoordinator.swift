@@ -163,9 +163,14 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     model: WorkspaceTabStripModel
   ) -> NSSize {
     let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
-    let contentWidth =
-      CGFloat(model.tabs.count) * AppChromeStyle.workspaceTabMinimumWidth
-      + AppChromeStyle.workspaceTabAddButtonWidth
+    let reservesCloseSlot = model.tabs.count > 1
+    let tabWidth = model.tabs.reduce(CGFloat(0)) { width, tab in
+      width + AppChromeStyle.workspaceTabButtonWidth(
+        title: tab.title,
+        reservesCloseSlot: reservesCloseSlot
+      )
+    }
+    let contentWidth = tabWidth + AppChromeStyle.workspaceTabAddButtonWidth
 
     return NSSize(
       width: min(contentWidth, maximumWidth),

@@ -68,4 +68,37 @@ final class RuntimeLaunchBootstrapProjectionTests: XCTestCase {
     XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
     XCTAssertEqual(projection?.model.tabs.count, 2)
   }
+
+  func testRuntimeRefreshesWorkspaceTabProjectionAfterTerminalTitleMetadata() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let scheduler = TerminalMetadataTestScheduler()
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      terminalMetadataScheduler: scheduler,
+      terminalMetadataProjectionInvalidationObserver: {
+        projection?.refresh()
+      },
+      terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
+        projection?.bonsplitSurface(for: workspaceTabID)?.updatePaneContent(paneContent)
+      }
+    )
+    projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let surface = try XCTUnwrap(projection?.selectedBonsplitSurface())
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+
+    adapter.emitMetadata("pane-1", .title("vim"))
+    scheduler.run()
+
+    XCTAssertEqual(projection?.model.tabs.first?.title, "vim")
+    XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
+    XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
+  }
 }

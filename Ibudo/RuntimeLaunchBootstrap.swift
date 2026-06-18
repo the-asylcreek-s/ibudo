@@ -28,6 +28,7 @@ final class IbudoRuntime {
   let workspaceTabStore: WorkspaceTabStore
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap
+  let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let actionDispatcher: ActionDispatcher
@@ -45,6 +46,7 @@ final class IbudoRuntime {
     workspaceTabStore: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
+    terminalMetadataCoordinator: TerminalMetadataCoordinator,
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     actionDispatcher: ActionDispatcher,
@@ -61,6 +63,7 @@ final class IbudoRuntime {
     self.workspaceTabStore = workspaceTabStore
     self.terminalRuntimeRegistry = terminalRuntimeRegistry
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.terminalMetadataCoordinator = terminalMetadataCoordinator
     self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.actionDispatcher = actionDispatcher
@@ -113,7 +116,11 @@ enum RuntimeLaunchBootstrap {
         return HeadlessTerminalRuntimeAdapter()
       }
       return GhosttyTerminalRuntimeAdapter()
-    }
+    },
+    terminalMetadataScheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
+    terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
+    terminalMetadataVisiblePaneSync:
+      (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -163,8 +170,28 @@ enum RuntimeLaunchBootstrap {
         configuration: configuration,
         configResolver: TerminalConfigRuntimeBridge().resolve
       )
-      terminalRuntimeRegistry.bindWorkingDirectoryHandler { paneContentID, cwd in
-        workspaceTabStore.recordTerminalReportedCWD(cwd, for: paneContentID)
+      let terminalMetadataCoordinator = TerminalMetadataCoordinator(
+        workspaceTabStore: workspaceTabStore,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        traceRecorder: { event in
+          TerminalRuntimeBootstrap.recordTraceEvent(
+            event,
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            activityEventStore: activityEventStore
+          )
+        },
+        activityEventStore: activityEventStore,
+        scheduler: terminalMetadataScheduler,
+        onProjectionInvalidated: {
+          terminalMetadataProjectionInvalidationObserver?()
+        },
+        syncVisiblePaneContent: { workspaceTabID, paneContent in
+          terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
+        }
+      )
+      terminalRuntimeRegistry.bindMetadataHandler {
+        [weak terminalMetadataCoordinator] paneContentID, signal in
+        terminalMetadataCoordinator?.handle(signal, for: paneContentID)
       }
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
       let terminalExitRouter = TerminalExitRouter(
@@ -266,6 +293,7 @@ enum RuntimeLaunchBootstrap {
         workspaceTabStore: workspaceTabStore,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        terminalMetadataCoordinator: terminalMetadataCoordinator,
         terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         actionDispatcher: actionDispatcher,

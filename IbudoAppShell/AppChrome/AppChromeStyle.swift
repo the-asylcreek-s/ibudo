@@ -58,6 +58,20 @@ enum AppChromeStyle {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
   }
 
+  static func workspaceTabButtonWidth(title: String, reservesCloseSlot: Bool) -> CGFloat {
+    let titleWidth = (title as NSString).size(
+      withAttributes: [
+        .font: IbudoTheme.uiFont(
+          size: workspaceTabTitleFontSize,
+          weight: .medium
+        )
+      ]
+    ).width
+    let horizontalPadding: CGFloat = reservesCloseSlot ? 52 : 16
+
+    return max(workspaceTabMinimumWidth, ceil(titleWidth + horizontalPadding))
+  }
+
   @MainActor
   static func workspaceTabLeadingInset(for window: NSWindow?) -> CGFloat {
     guard

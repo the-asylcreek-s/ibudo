@@ -217,6 +217,15 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return
     }
     contentByID[paneContentID]?.titleOverride = titleOverride
+    updateControllerTabTitle(for: paneContentID)
+  }
+
+  public func updatePaneContent(_ paneContent: PaneContentRecord) {
+    guard contentByID[paneContent.id] != nil else {
+      return
+    }
+    contentByID[paneContent.id] = paneContent
+    updateControllerTabTitle(for: paneContent.id)
   }
 
   public func replacePaneContent(
@@ -230,7 +239,21 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     tabIDMap[tabID] = paneContent.id
     contentByID[oldPaneContentID] = nil
     contentByID[paneContent.id] = paneContent
+    updateControllerTabTitle(for: paneContent.id)
     return true
+  }
+
+  private func updateControllerTabTitle(for paneContentID: PaneContentID) {
+    guard let tabID = tabID(for: paneContentID),
+      let paneContent = contentByID[paneContentID]
+    else {
+      return
+    }
+    controller.updateTab(
+      tabID,
+      title: paneContent.effectiveTitle,
+      hasCustomTitle: paneContent.titleOverride != nil
+    )
   }
 
   private func placeholderContentRenderer() -> PaneContentRenderer {

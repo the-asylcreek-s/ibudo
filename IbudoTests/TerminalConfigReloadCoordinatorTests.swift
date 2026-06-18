@@ -203,6 +203,38 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
 
     XCTAssertEqual(try harness.activityEventStore?.recent(limit: 10), [])
   }
+
+  func testReloadPreservesTerminalMetadataAndHandle() throws {
+    let harness = try TerminalConfigReloadHarness.make()
+    harness.registry.updateMetadataSnapshot(for: "pane-1") { snapshot in
+      snapshot.reportedCWD = "/tmp/reported"
+      snapshot.titleMetadata = TerminalTitleMetadata(programTitle: "vim")
+      snapshot.titleSource = .program
+      snapshot.shellIntegrationStatus = .injected
+    }
+    harness.registry.updateRuntimeMetadataSnapshot(for: "pane-1") { snapshot in
+      snapshot.progressMetadata = TerminalProgressMetadata(state: .set, percent: 42)
+    }
+    let prepareCallCount = harness.adapter.prepareCallCount
+
+    let result = harness.coordinator.reload(configuration: harness.configuration)
+
+    XCTAssertEqual(result.appliedCount, 1)
+    XCTAssertEqual(harness.adapter.prepareCallCount, prepareCallCount)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.state, .running)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.reportedCWD, "/tmp/reported")
+    XCTAssertEqual(
+      harness.registry.debugSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "vim"
+    )
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.titleSource, .program)
+    XCTAssertEqual(
+      harness.registry.debugSnapshot(for: "pane-1")?.shellIntegrationStatus,
+      .injected
+    )
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.state, .set)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent, 42)
+  }
 }
 
 private func temporaryDirectory() -> URL {
@@ -248,6 +280,7 @@ private func terminalPane(
 private struct TerminalConfigReloadHarness {
   let configuration: ConfigurationBootstrapResult?
   let adapter: RecordingReloadingTerminalRuntimeAdapter
+  let registry: TerminalRuntimeRegistry
   let coordinator: TerminalConfigReloadCoordinator
   let activityEventStore: ActivityEventStore?
 
@@ -279,6 +312,7 @@ private struct TerminalConfigReloadHarness {
     return Self(
       configuration: configuration,
       adapter: adapter,
+      registry: registry,
       coordinator: TerminalConfigReloadCoordinator(
         store: store,
         registry: registry,
@@ -296,6 +330,7 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
   private let reloadResult: TerminalConfigReloadResult?
   private var handles: Set<PaneContentID> = []
   private var hostViews: [PaneContentID: NSView] = [:]
+  private(set) var prepareCallCount = 0
   private(set) var reloadCallCount = 0
   private(set) var lastAcceptedContents: String?
 
@@ -304,6 +339,7 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareCallCount += 1
     handles.insert(request.paneContentID)
     lastAcceptedContents = request.effectiveConfiguration?.contents
     return .running(request.paneContentID)

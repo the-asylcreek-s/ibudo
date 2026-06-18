@@ -82,6 +82,120 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(context.workspaceTab?.index, 2)
   }
 
+  func testRuntimeWiresTerminalMetadataSignalsIntoWorkspaceTabStore() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+
+    XCTAssertEqual(
+      runtime.workspaceTabStore.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD,
+      directory.path
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.metadataSnapshot(for: "pane-1")?.reportedCWD,
+      directory.path
+    )
+  }
+
+  func testRuntimeRoutesPrepareTimeShellIntegrationMetadataIntoStoreRegistryAndActivityEvents()
+    throws
+  {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    adapter.metadataSignalsDuringPrepare = [.shellIntegrationStatus(.unavailable)]
+    let activityEventStore = ActivityEventStore(database: try Self.migratedDatabase())
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    XCTAssertEqual(
+      runtime.workspaceTabStore.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus,
+      .unavailable
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus,
+      .unavailable
+    )
+    XCTAssertEqual(
+      try activityEventStore.recent(limit: 1).first?.draft.eventType,
+      "terminal.shell_integration.unavailable"
+    )
+  }
+
+  func testActionContextReflectsReportedTerminalCWD() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertEqual(context.focusedPane?.localCWD, directory.path)
+    XCTAssertEqual(context.lastTerminalLikePane?.localCWD, directory.path)
+  }
+
+  func testObservedFocusStillRoutesThroughPaneFocus() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
+        onObservedFocus: { paneContentID in
+          let request = ActionRequest(
+            id: "pane.focus",
+            payload: [
+              "workspace_tab_id": .string("tab-1"),
+              "pane_id": .string(paneContentID.rawValue),
+            ]
+          )
+          _ = runtime.actionDispatcher.dispatch(
+            request,
+            context: runtime.currentActionContext(focusedWindowID: "window-1")
+          )
+        }
+      )
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    adapter.emitObservedFocus("pane-2", focused: true)
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID,
+      "pane-2"
+    )
+  }
+
   func testDuplicateShortcutActionBindingsDoNotCrashRuntimeBootstrap() throws {
     let database = try Self.migratedDatabase()
     let configuration = ConfigurationBootstrapResult(

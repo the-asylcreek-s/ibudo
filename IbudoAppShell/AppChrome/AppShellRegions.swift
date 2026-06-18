@@ -115,6 +115,10 @@ private struct WorkspaceTabButton: View {
       isHovered: isHovered,
       isOnlyTab: isOnlyTab
     )
+    let width = AppChromeStyle.workspaceTabButtonWidth(
+      title: tab.title,
+      reservesCloseSlot: closeChrome.reservesSlot
+    )
 
     ZStack(alignment: .leading) {
       Button(action: selectTab) {
@@ -130,7 +134,6 @@ private struct WorkspaceTabButton: View {
               : AppChromeStyle.secondaryText
           )
           .lineLimit(1)
-          .truncationMode(.tail)
           .padding(.horizontal, closeChrome.reservesSlot ? 26 : 8)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
       }
@@ -157,7 +160,7 @@ private struct WorkspaceTabButton: View {
       }
     }
     .frame(
-      minWidth: AppChromeStyle.workspaceTabMinimumWidth
+      width: width
     )
     .frame(height: AppChromeStyle.tabStripHeight)
     .background(

@@ -19,6 +19,35 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context?.title, "API")
   }
 
+  func testWorkspaceTabProjectionAPIsUseFocusedPaneTerminalTitleWithoutTabOverride() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    XCTAssertTrue(store.recordTerminalProgramTitle("vim", for: "pane-1"))
+
+    let explicitContext = store.workspaceTabContext(for: "tab-1")
+    let selectedContext = store.selectedWorkspaceTabContext()
+    let stripModel = store.workspaceTabStripModel()
+
+    XCTAssertEqual(explicitContext?.title, "vim")
+    XCTAssertEqual(selectedContext?.title, "vim")
+    XCTAssertEqual(stripModel.tabs.first?.title, "vim")
+  }
+
+  func testWorkspaceTabProjectionAPIsPreferTabOverrideOverFocusedPaneTerminalTitle() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    XCTAssertTrue(store.recordTerminalProgramTitle("vim", for: "pane-1"))
+    XCTAssertEqual(store.renameTab("tab-1", title: "API"), .renamed("tab-1"))
+
+    let explicitContext = store.workspaceTabContext(for: "tab-1")
+    let selectedContext = store.selectedWorkspaceTabContext()
+    let stripModel = store.workspaceTabStripModel()
+
+    XCTAssertEqual(explicitContext?.title, "API")
+    XCTAssertEqual(selectedContext?.title, "API")
+    XCTAssertEqual(stripModel.tabs.first?.title, "API")
+  }
+
   func testActionContextIncludesWindowWorkspaceTabAndActivePanelMode() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
@@ -28,7 +57,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
 
     XCTAssertEqual(context.focusedWindowID, "window-1")
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
-    XCTAssertEqual(context.workspaceTab?.title, "Tab 1")
+    XCTAssertEqual(context.workspaceTab?.title, "Terminal 1")
     XCTAssertEqual(context.activePanelMode, .git)
     XCTAssertEqual(context.focusedPane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")

@@ -118,32 +118,6 @@ final class PaneContentRendererTests: XCTestCase {
     XCTAssertEqual(requests, [])
   }
 
-  func testAppShellDoesNotImportTerminalRuntimeModules() throws {
-    let appShellRoot = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()
-      .deletingLastPathComponent()
-      .appendingPathComponent("IbudoAppShell")
-    let forbiddenImports = [
-      "import IbudoTerminalRuntime",
-      "import GhosttyKit",
-      "import GhosttyTerminal",
-    ]
-    let swiftFiles = try FileManager.default.subpathsOfDirectory(atPath: appShellRoot.path)
-      .filter { $0.hasSuffix(".swift") }
-
-    for swiftFile in swiftFiles {
-      let contents = try String(
-        contentsOf: appShellRoot.appendingPathComponent(swiftFile),
-        encoding: .utf8
-      )
-      for forbiddenImport in forbiddenImports {
-        XCTAssertFalse(
-          contents.contains(forbiddenImport),
-          "\(swiftFile) must not contain \(forbiddenImport)"
-        )
-      }
-    }
-  }
 }
 
 @MainActor

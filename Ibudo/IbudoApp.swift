@@ -65,7 +65,14 @@ struct IbudoApp: App {
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         recorder: lifecycleRecorder,
-        defaultTerminalCWD: terminalDefaultCWDResolver.defaultLocalCWD()
+        defaultTerminalCWD: terminalDefaultCWDResolver.defaultLocalCWD(),
+        terminalMetadataProjectionInvalidationObserver: {
+          workspaceTabActionContextProjection?.refresh()
+        },
+        terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
+          workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)?
+            .updatePaneContent(paneContent)
+        }
       )
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
         workspaceTabStore: initializedRuntime.workspaceTabStore,

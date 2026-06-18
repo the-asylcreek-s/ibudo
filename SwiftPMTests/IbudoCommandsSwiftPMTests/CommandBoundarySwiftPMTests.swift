@@ -66,6 +66,21 @@ struct CommandBoundarySwiftPMTests {
   }
 
   @Test
+  func appShellDoesNotImportTerminalRuntimeModules() throws {
+    let root = repositoryRoot().appendingPathComponent("IbudoAppShell")
+    let files = try swiftFiles(in: root)
+    let forbiddenModules = Set(["IbudoTerminalRuntime", "GhosttyKit", "GhosttyTerminal"])
+
+    expectFalse(files.isEmpty)
+    for file in files {
+      let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+      expectFalse(
+        forbiddenImport(in: source, modules: forbiddenModules),
+        "\(file) must not import \(forbiddenModules.sorted())")
+    }
+  }
+
+  @Test
   func forbiddenImportScannerMatchesTypedImportsAndIgnoresCommentsAndStrings() {
     let source = """
       // import SwiftUI
@@ -239,6 +254,7 @@ struct CommandBoundarySwiftPMTests {
 
   private func allowsGhosttyImport(_ path: String) -> Bool {
     path.hasPrefix("IbudoTerminalRuntime/")
+      || path.hasPrefix("SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests/")
       || path == "Ibudo/IbudoApp.swift"
   }
 }

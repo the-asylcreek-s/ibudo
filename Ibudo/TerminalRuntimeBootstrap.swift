@@ -163,23 +163,35 @@ public final class TerminalRuntimeBootstrap {
   ) -> TerminalRuntimeRegistry {
     let adapter = adapterFactory(configuration, runtimeTraceRecorder, activityEventStore)
     return TerminalRuntimeRegistry(adapter: adapter) { event in
-      let attributes = event.attributes.reduce(
-        into: [String: RuntimeTraceAttributeValue]()
-      ) { result, pair in
-        result[pair.key] = .string(pair.value)
-      }
-      let span = runtimeTraceRecorder.startSpan(
-        name: event.name,
-        category: .paneLifecycle,
-        attributes: attributes
-      )
-      recordActivityEventIfNeeded(
-        for: event,
-        spanContext: span.context,
+      recordTraceEvent(
+        event,
+        runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore
       )
-      span.finish(status: runtimeTraceStatus(for: event))
     }
+  }
+
+  static func recordTraceEvent(
+    _ event: TerminalRuntimeTraceEvent,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) {
+    let attributes = event.attributes.reduce(
+      into: [String: RuntimeTraceAttributeValue]()
+    ) { result, pair in
+      result[pair.key] = .string(pair.value)
+    }
+    let span = runtimeTraceRecorder.startSpan(
+      name: event.name,
+      category: .paneLifecycle,
+      attributes: attributes
+    )
+    recordActivityEventIfNeeded(
+      for: event,
+      spanContext: span.context,
+      activityEventStore: activityEventStore
+    )
+    span.finish(status: runtimeTraceStatus(for: event))
   }
 
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus

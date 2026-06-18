@@ -69,7 +69,7 @@ extension WorkspaceTabStore {
     return WorkspaceTabContext(
       id: tab.id,
       index: tab.displayIndex,
-      title: tab.effectiveTitle
+      title: tab.projectedTitle
     )
   }
 
@@ -81,7 +81,7 @@ extension WorkspaceTabStore {
     return WorkspaceTabContext(
       id: selectedTab.id,
       index: selectedTab.displayIndex,
-      title: selectedTab.effectiveTitle
+      title: selectedTab.projectedTitle
     )
   }
 
@@ -116,7 +116,7 @@ extension WorkspaceTabStore {
         WorkspaceTabStripItem(
           id: $0.id,
           index: $0.displayIndex,
-          title: $0.effectiveTitle,
+          title: $0.projectedTitle,
           isSelected: $0.id == selectedTabID
         )
       },

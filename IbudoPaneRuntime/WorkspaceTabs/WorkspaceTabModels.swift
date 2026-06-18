@@ -19,6 +19,12 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     userTitleOverride ?? fallbackTitle
   }
 
+  public var projectedTitle: String {
+    userTitleOverride
+      ?? paneContents.first { $0.id == focusState.focusedPaneContentID }?.effectiveTitle
+      ?? fallbackTitle
+  }
+
   public init(
     id: WorkspaceTabID,
     displayIndex: Int,
@@ -57,7 +63,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var fallbackTitle: String
 
   public var effectiveTitle: String {
-    titleOverride ?? fallbackTitle
+    titleOverride ?? terminalContext?.titleMetadata.programTitle ?? fallbackTitle
   }
 
   public init(
@@ -138,6 +144,43 @@ public enum WorkspaceTabCloseResult: Equatable, Sendable {
   case closed(selectedTabID: WorkspaceTabID)
   case lastTabRejected
   case notFound(WorkspaceTabID)
+}
+
+public struct TerminalPaneLocation: Equatable, Sendable {
+  public var workspaceTabID: WorkspaceTabID
+  public var paneContentID: PaneContentID
+  public var paneIndex: Int
+  public var paneTitle: String
+  public var titleSource: TerminalTitleSource
+  public var hasUserTitleOverride: Bool
+  public var requestedCWD: String
+  public var reportedCWD: String?
+  public var effectiveCWD: String
+  public var isFocused: Bool
+
+  public init(
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    paneIndex: Int,
+    paneTitle: String,
+    titleSource: TerminalTitleSource,
+    hasUserTitleOverride: Bool,
+    requestedCWD: String,
+    reportedCWD: String?,
+    effectiveCWD: String,
+    isFocused: Bool
+  ) {
+    self.workspaceTabID = workspaceTabID
+    self.paneContentID = paneContentID
+    self.paneIndex = paneIndex
+    self.paneTitle = paneTitle
+    self.titleSource = titleSource
+    self.hasUserTitleOverride = hasUserTitleOverride
+    self.requestedCWD = requestedCWD
+    self.reportedCWD = reportedCWD
+    self.effectiveCWD = effectiveCWD
+    self.isFocused = isFocused
+  }
 }
 
 public struct WorkspaceTabIDGenerator: Sendable {

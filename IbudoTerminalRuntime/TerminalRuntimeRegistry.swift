@@ -9,6 +9,7 @@ public final class TerminalRuntimeRegistry {
   private var hostViews: [PaneContentID: NSView] = [:]
   private var focusedPaneContentID: PaneContentID?
   private var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
+  private var metadataHandler: TerminalMetadataHandler?
   private var isApplyingProgrammaticFocus = false
 
   public init(
@@ -18,7 +19,7 @@ public final class TerminalRuntimeRegistry {
     self.adapter = adapter
     self.traceRecorder = traceRecorder
     bindProcessExitHandler { [weak self] paneContentID, report in
-      self?.processExited(paneContentID, status: report.status)
+      self?.processExited(paneContentID, report: report)
     }
     bindLifecycleHandler { [weak self] paneContentID, state, failureCode in
       self?.surfaceLifecycleChanged(
@@ -28,6 +29,7 @@ public final class TerminalRuntimeRegistry {
       )
     }
     bindAdapterObservedFocusHandler()
+    bindAdapterMetadataHandler()
   }
 
   public func bindProcessExitHandler(
@@ -63,6 +65,52 @@ public final class TerminalRuntimeRegistry {
     workingDirectoryAdapter.workingDirectoryHandler = handler
   }
 
+  public func bindMetadataHandler(_ handler: TerminalMetadataHandler?) {
+    metadataHandler = handler
+  }
+
+  public func metadataSnapshot(for paneContentID: PaneContentID) -> TerminalMetadataSnapshot? {
+    entries[paneContentID]?.metadataSnapshot
+  }
+
+  public func updateMetadataSnapshot(
+    for paneContentID: PaneContentID,
+    _ update: (inout TerminalMetadataSnapshot) -> Void
+  ) {
+    guard var entry = entries[paneContentID] else {
+      return
+    }
+
+    update(&entry.metadataSnapshot)
+    entries[paneContentID] = entry
+  }
+
+  public func updateRuntimeMetadataSnapshot(
+    for paneContentID: PaneContentID,
+    _ update: (inout TerminalRuntimeMetadataSnapshot) -> Void
+  ) {
+    guard var entry = entries[paneContentID] else {
+      return
+    }
+
+    update(&entry.runtimeMetadataSnapshot)
+    entries[paneContentID] = entry
+  }
+
+  public func updatePanePresentation(
+    for paneContentID: PaneContentID,
+    titleSource: TerminalTitleSource,
+    hasUserTitleOverride: Bool
+  ) {
+    guard var entry = entries[paneContentID] else {
+      return
+    }
+
+    entry.titleSourceOverride = titleSource
+    entry.hasUserTitleOverride = hasUserTitleOverride
+    entries[paneContentID] = entry
+  }
+
   public func prepareLocalTerminal(_ request: LocalTerminalLaunchRequest) -> TerminalPrepareResult {
     if let entry = entries[request.paneContentID] {
       return entry.prepareResult
@@ -72,10 +120,17 @@ public final class TerminalRuntimeRegistry {
       paneContentID: request.paneContentID,
       state: .recorded,
       workspaceTabID: request.workspaceTabID,
-      requestedCWD: request.requestedCWD
+      requestedCWD: request.requestedCWD,
+      metadataSnapshot: TerminalMetadataSnapshot(requestedCWD: request.requestedCWD)
     )
 
     let adapterResult = adapter.prepare(request)
+    var metadataSnapshot =
+      entries[request.paneContentID]?.metadataSnapshot
+      ?? TerminalMetadataSnapshot(requestedCWD: request.requestedCWD)
+    if metadataSnapshot.requestedCWD.isEmpty {
+      metadataSnapshot.requestedCWD = request.requestedCWD
+    }
     let prepareResult: TerminalPrepareResult
 
     switch adapterResult {
@@ -110,7 +165,8 @@ public final class TerminalRuntimeRegistry {
       workspaceTabID: request.workspaceTabID,
       requestedCWD: request.requestedCWD,
       failureCode: prepareResult.failureCode,
-      prepareResult: prepareResult
+      prepareResult: prepareResult,
+      metadataSnapshot: metadataSnapshot
     )
     record("terminal.lifecycle.prepare", paneContentID: request.paneContentID)
     recordSurfaceLifecycle(for: request.paneContentID)
@@ -319,6 +375,13 @@ public final class TerminalRuntimeRegistry {
     _ paneContentID: PaneContentID,
     status: TerminalProcessExitStatus
   ) {
+    processExited(paneContentID, report: .statusOnly(status))
+  }
+
+  public func processExited(
+    _ paneContentID: PaneContentID,
+    report: TerminalProcessExitReport
+  ) {
     guard var entry = entries[paneContentID] else {
       record(
         "terminal.lifecycle.process_exit_stale", paneContentID: paneContentID, state: .destroyed)
@@ -335,6 +398,9 @@ public final class TerminalRuntimeRegistry {
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
     entry.state = .destroyed
+    entry.lastProcessExitSource = report.source
+    entry.lastProcessExitStatus = report.status
+    entry.lastProcessExitRuntimeDurationNanos = report.runtimeDurationNanos
     entry.prepareResult = TerminalPrepareResult(
       handleID: paneContentID,
       paneContentID: paneContentID,
@@ -399,7 +465,24 @@ public final class TerminalRuntimeRegistry {
       state: entry.state,
       adapterState: adapterSnapshot?.state,
       failureCode: entry.failureCode,
-      requestedCWD: adapterSnapshot?.requestedCWD,
+      requestedCWD: entry.metadataSnapshot.requestedCWD.isEmpty
+        ? adapterSnapshot?.requestedCWD
+        : entry.metadataSnapshot.requestedCWD,
+      reportedCWD: entry.metadataSnapshot.reportedCWD ?? adapterSnapshot?.reportedCWD,
+      effectiveCWD: entry.metadataSnapshot.effectiveCWD.isEmpty
+        ? adapterSnapshot?.effectiveCWD
+        : entry.metadataSnapshot.effectiveCWD,
+      titleMetadata: entry.metadataSnapshot.titleMetadata,
+      titleSource: entry.titleSourceOverride ?? entry.metadataSnapshot.titleSource,
+      hasUserTitleOverride: entry.hasUserTitleOverride,
+      isFocused: focusedPaneContentID == paneContentID,
+      shellIntegrationStatus: entry.metadataSnapshot.shellIntegrationStatus,
+      progressMetadata: entry.runtimeMetadataSnapshot.progressMetadata,
+      notificationMetadata: entry.runtimeMetadataSnapshot.notificationMetadata,
+      lastProcessExitSource: entry.lastProcessExitSource ?? adapterSnapshot?.lastProcessExitSource,
+      lastProcessExitStatus: entry.lastProcessExitStatus ?? adapterSnapshot?.lastProcessExitStatus,
+      lastProcessExitRuntimeDurationNanos: entry.lastProcessExitRuntimeDurationNanos
+        ?? adapterSnapshot?.lastProcessExitRuntimeDurationNanos,
       environmentKeys: adapterSnapshot?.environmentKeys ?? [],
       configFingerprint: adapterSnapshot?.configFingerprint,
       configLayerNames: adapterSnapshot?.configLayerNames ?? [],
@@ -407,7 +490,7 @@ public final class TerminalRuntimeRegistry {
     )
   }
 
-  private func isLive(_ paneContentID: PaneContentID) -> Bool {
+  public func isLive(_ paneContentID: PaneContentID) -> Bool {
     entries[paneContentID]?.isLive == true
   }
 
@@ -418,6 +501,16 @@ public final class TerminalRuntimeRegistry {
 
     adapter.observedFocusHandler = { [weak self] paneContentID, focused in
       self?.adapterObservedFocusChanged(paneContentID, focused: focused)
+    }
+  }
+
+  private func bindAdapterMetadataHandler() {
+    guard let adapter = adapter as? TerminalMetadataReportingAdapter else {
+      return
+    }
+
+    adapter.metadataHandler = { [weak self] paneContentID, signal in
+      self?.adapterMetadataChanged(paneContentID, signal: signal)
     }
   }
 
@@ -443,6 +536,52 @@ public final class TerminalRuntimeRegistry {
 
     focusedPaneContentID = paneContentID
     observedFocusHandler?(paneContentID)
+  }
+
+  private func adapterMetadataChanged(
+    _ paneContentID: PaneContentID,
+    signal: TerminalMetadataSignal
+  ) {
+    guard var entry = entries[paneContentID] else {
+      record(
+        "terminal.metadata.stale",
+        paneContentID: paneContentID,
+        state: .destroyed,
+        metadataAttributes: ["terminal_metadata_signal": signal.traceName]
+      )
+      return
+    }
+
+    let canDeliverMetadata =
+      entry.state == .recorded
+      ? signal.isPrepareScoped
+      : entry.isLive
+    guard canDeliverMetadata else {
+      record(
+        "terminal.metadata.stale",
+        entry: entry,
+        metadataAttributes: ["terminal_metadata_signal": signal.traceName]
+      )
+      return
+    }
+
+    if applyRegistryOwnedMetadata(signal, to: &entry.metadataSnapshot) {
+      entries[paneContentID] = entry
+    }
+    metadataHandler?(paneContentID, signal)
+  }
+
+  private func applyRegistryOwnedMetadata(
+    _ signal: TerminalMetadataSignal,
+    to snapshot: inout TerminalMetadataSnapshot
+  ) -> Bool {
+    switch signal {
+    case .shellIntegrationStatus(let status):
+      snapshot.shellIntegrationStatus = status
+      return true
+    case .workingDirectory, .title, .progress, .desktopNotification, .commandFinished:
+      return false
+    }
   }
 
   private func blurFocusedPaneContent(replacingWith paneContentID: PaneContentID) {
@@ -508,7 +647,8 @@ public final class TerminalRuntimeRegistry {
   private func record(
     _ name: String,
     paneContentID: PaneContentID,
-    state: TerminalRuntimeState
+    state: TerminalRuntimeState,
+    metadataAttributes: [String: String] = [:]
   ) {
     let entry = entries[paneContentID]
     traceRecorder?(
@@ -517,21 +657,31 @@ public final class TerminalRuntimeRegistry {
         workspaceTabID: entry?.workspaceTabID,
         paneContentID: paneContentID,
         requestedCWD: entry?.requestedCWD,
+        reportedCWD: entry?.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry?.metadataSnapshot.effectiveCWD,
         state: state,
-        failureCode: entry?.failureCode
+        failureCode: entry?.failureCode,
+        metadataAttributes: metadataAttributes
       )
     )
   }
 
-  private func record(_ name: String, entry: Entry) {
+  private func record(
+    _ name: String,
+    entry: Entry,
+    metadataAttributes: [String: String] = [:]
+  ) {
     traceRecorder?(
       TerminalRuntimeTraceEvent(
         name: name,
         workspaceTabID: entry.workspaceTabID,
         paneContentID: entry.paneContentID,
         requestedCWD: entry.requestedCWD,
+        reportedCWD: entry.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry.metadataSnapshot.effectiveCWD,
         state: entry.state,
-        failureCode: entry.failureCode
+        failureCode: entry.failureCode,
+        metadataAttributes: metadataAttributes
       )
     )
   }
@@ -551,6 +701,9 @@ public final class TerminalRuntimeRegistry {
         name: "terminal.config.reload",
         workspaceTabID: entry.workspaceTabID,
         paneContentID: paneContentID,
+        requestedCWD: entry.requestedCWD,
+        reportedCWD: entry.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry.metadataSnapshot.effectiveCWD,
         state: entry.state,
         failureCode: entry.failureCode,
         configFingerprint: configuration.fingerprint,
@@ -645,6 +798,13 @@ private struct Entry {
   var pendingConfirmationPrompt: ActionConfirmationPrompt?
   var stateBeforeClose: TerminalRuntimeState?
   var prepareResult: TerminalPrepareResult
+  var metadataSnapshot: TerminalMetadataSnapshot
+  var runtimeMetadataSnapshot: TerminalRuntimeMetadataSnapshot
+  var titleSourceOverride: TerminalTitleSource?
+  var hasUserTitleOverride: Bool
+  var lastProcessExitSource: TerminalProcessExitReportSource?
+  var lastProcessExitStatus: TerminalProcessExitStatus?
+  var lastProcessExitRuntimeDurationNanos: UInt64?
 
   init(
     paneContentID: PaneContentID,
@@ -655,7 +815,14 @@ private struct Entry {
     closeResult: TerminalClosePolicyResult? = nil,
     pendingConfirmationPrompt: ActionConfirmationPrompt? = nil,
     stateBeforeClose: TerminalRuntimeState? = nil,
-    prepareResult: TerminalPrepareResult? = nil
+    prepareResult: TerminalPrepareResult? = nil,
+    metadataSnapshot: TerminalMetadataSnapshot = TerminalMetadataSnapshot(),
+    runtimeMetadataSnapshot: TerminalRuntimeMetadataSnapshot = TerminalRuntimeMetadataSnapshot(),
+    titleSourceOverride: TerminalTitleSource? = nil,
+    hasUserTitleOverride: Bool = false,
+    lastProcessExitSource: TerminalProcessExitReportSource? = nil,
+    lastProcessExitStatus: TerminalProcessExitStatus? = nil,
+    lastProcessExitRuntimeDurationNanos: UInt64? = nil
   ) {
     self.paneContentID = paneContentID
     self.state = state
@@ -665,6 +832,16 @@ private struct Entry {
     self.closeResult = closeResult
     self.pendingConfirmationPrompt = pendingConfirmationPrompt
     self.stateBeforeClose = stateBeforeClose
+    self.metadataSnapshot = metadataSnapshot
+    if self.metadataSnapshot.requestedCWD.isEmpty, let requestedCWD {
+      self.metadataSnapshot.requestedCWD = requestedCWD
+    }
+    self.runtimeMetadataSnapshot = runtimeMetadataSnapshot
+    self.titleSourceOverride = titleSourceOverride
+    self.hasUserTitleOverride = hasUserTitleOverride
+    self.lastProcessExitSource = lastProcessExitSource
+    self.lastProcessExitStatus = lastProcessExitStatus
+    self.lastProcessExitRuntimeDurationNanos = lastProcessExitRuntimeDurationNanos
     self.prepareResult =
       prepareResult
       ?? TerminalPrepareResult(

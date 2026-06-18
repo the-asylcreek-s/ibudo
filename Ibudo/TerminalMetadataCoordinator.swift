@@ -1,0 +1,393 @@
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoStorage
+import IbudoTerminalRuntime
+
+@MainActor
+final class TerminalMetadataScheduledTask {
+  private let operation: @MainActor () -> Void
+  private var isCancelled = false
+  private var hasRun = false
+
+  init(_ operation: @escaping @MainActor () -> Void) {
+    self.operation = operation
+  }
+
+  func cancel() {
+    isCancelled = true
+  }
+
+  func runIfNeeded() {
+    guard !isCancelled, !hasRun else {
+      return
+    }
+    hasRun = true
+    operation()
+  }
+}
+
+@MainActor
+protocol TerminalMetadataScheduling {
+  @discardableResult
+  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
+    -> TerminalMetadataScheduledTask
+}
+
+@MainActor
+final class TerminalMetadataDispatchScheduler: TerminalMetadataScheduling {
+  @discardableResult
+  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
+    -> TerminalMetadataScheduledTask
+  {
+    let task = TerminalMetadataScheduledTask(operation)
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+      Task { @MainActor in
+        task.runIfNeeded()
+      }
+    }
+    return task
+  }
+}
+
+@MainActor
+final class TerminalMetadataCoordinator {
+  private let workspaceTabStore: WorkspaceTabStore
+  private let terminalRuntimeRegistry: TerminalRuntimeRegistry
+  private let traceRecorder: TerminalRuntimeTraceRecorder?
+  private let activityEventStore: ActivityEventStore?
+  private let policy: TerminalMetadataPolicy
+  private let scheduler: TerminalMetadataScheduling
+  private let onProjectionInvalidated: () -> Void
+  private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
+  private var pendingTitles: [PaneContentID: PendingTitle] = [:]
+  private var unreadNotificationCounts: [PaneContentID: Int] = [:]
+  private var progressStates: [PaneContentID: TerminalMetadataProgressState] = [:]
+  private var shellIntegrationUnavailableEventIsOpen: Set<PaneContentID> = []
+
+  init(
+    workspaceTabStore: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry,
+    traceRecorder: TerminalRuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
+    policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
+    scheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
+    onProjectionInvalidated: @escaping () -> Void = {},
+    syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
+  ) {
+    self.workspaceTabStore = workspaceTabStore
+    self.terminalRuntimeRegistry = terminalRuntimeRegistry
+    self.traceRecorder = traceRecorder
+    self.activityEventStore = activityEventStore
+    self.policy = policy
+    self.scheduler = scheduler
+    self.onProjectionInvalidated = onProjectionInvalidated
+    self.syncVisiblePaneContent = syncVisiblePaneContent
+  }
+
+  func handle(_ signal: TerminalMetadataSignal, for paneContentID: PaneContentID) {
+    switch signal {
+    case .workingDirectory(let cwd):
+      handleWorkingDirectory(cwd, for: paneContentID)
+    case .title(let title):
+      handleTitle(title, for: paneContentID)
+    case .progress(let progress):
+      handleProgress(progress, for: paneContentID)
+    case .desktopNotification(let report):
+      handleNotification(report, for: paneContentID)
+    case .commandFinished(let report):
+      handleCommandFinished(report, for: paneContentID)
+    case .shellIntegrationStatus(let status):
+      handleShellIntegrationStatus(status, for: paneContentID)
+    }
+  }
+
+  func unreadNotificationCount(for paneContentID: PaneContentID) -> Int {
+    unreadNotificationCounts[paneContentID, default: 0]
+  }
+
+  private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
+    switch policy.acceptWorkingDirectory(cwd) {
+    case .accepted(let acceptedCWD):
+      _ = workspaceTabStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
+      terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
+        snapshot.reportedCWD = acceptedCWD
+      }
+      recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
+    case .ignored(let reason):
+      recordTrace(
+        "terminal.metadata.cwd_ignored",
+        paneContentID: paneContentID,
+        metadataAttributes: ["terminal_metadata_ignore_reason": reason]
+      )
+    }
+  }
+
+  private func handleTitle(_ title: String, for paneContentID: PaneContentID) {
+    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    let context = TerminalTitlePolicyContext(
+      requestedCWD: location?.requestedCWD,
+      reportedCWD: location?.reportedCWD,
+      currentProgramTitle: workspaceTabStore.terminalMetadataSnapshot(for: paneContentID)?
+        .titleMetadata.programTitle
+    )
+
+    switch policy.acceptTitle(title, context: context) {
+    case .accepted(let acceptedTitle):
+      pendingTitles[paneContentID]?.task.cancel()
+      let task = scheduler.schedule(after: 0.03) { [weak self] in
+        self?.flushTitle(for: paneContentID)
+      }
+      pendingTitles[paneContentID] = PendingTitle(title: acceptedTitle, task: task)
+    case .ignored(let reason):
+      recordTrace(
+        "terminal.metadata.title_ignored",
+        paneContentID: paneContentID,
+        metadataAttributes: ["terminal_metadata_ignore_reason": reason]
+      )
+    }
+  }
+
+  private func flushTitle(for paneContentID: PaneContentID) {
+    guard let pending = pendingTitles.removeValue(forKey: paneContentID) else {
+      return
+    }
+    guard let location = workspaceTabStore.terminalPaneLocation(for: paneContentID),
+      terminalRuntimeRegistry.isLive(paneContentID)
+    else {
+      return
+    }
+
+    let acceptedAt = Date()
+    _ = workspaceTabStore.recordTerminalProgramTitle(
+      pending.title,
+      for: paneContentID,
+      acceptedAt: acceptedAt
+    )
+    terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
+      snapshot.titleMetadata = TerminalTitleMetadata(
+        programTitle: pending.title,
+        lastReportedTitle: pending.title,
+        lastAcceptedAt: acceptedAt
+      )
+      snapshot.titleSource = .program
+    }
+    let updatedLocation = workspaceTabStore.terminalPaneLocation(for: paneContentID) ?? location
+    let paneContent = terminalPaneRecord(for: paneContentID)
+    terminalRuntimeRegistry.updatePanePresentation(
+      for: paneContentID,
+      titleSource: updatedLocation.titleSource,
+      hasUserTitleOverride: updatedLocation.hasUserTitleOverride
+    )
+    if let paneContent {
+      syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
+    }
+    onProjectionInvalidated()
+    recordTrace("terminal.metadata.title_changed", paneContentID: paneContentID)
+  }
+
+  private func handleProgress(
+    _ progress: TerminalProgressMetadata,
+    for paneContentID: PaneContentID
+  ) {
+    let normalized = policy.normalizeProgress(
+      state: progress.state,
+      percent: progress.percent,
+      updatedAt: progress.updatedAt ?? Date()
+    )
+    terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneContentID) { snapshot in
+      snapshot.progressMetadata = normalized
+    }
+
+    guard progressStates[paneContentID] != normalized.state else {
+      return
+    }
+
+    progressStates[paneContentID] = normalized.state
+    recordTrace(
+      "terminal.metadata.progress",
+      paneContentID: paneContentID,
+      metadataAttributes: [
+        "terminal_progress_state": normalized.state.rawValue,
+        "terminal_progress_percent": normalized.percent.map(String.init) ?? "",
+      ]
+    )
+  }
+
+  private func handleNotification(
+    _ report: TerminalDesktopNotificationReport,
+    for paneContentID: PaneContentID
+  ) {
+    let title = policy.sanitizeNotificationText(report.title)
+    let body = policy.sanitizeNotificationText(report.body)
+    let deliveredAt = Date()
+    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    var unreadCount =
+      terminalRuntimeRegistry.debugSnapshot(for: paneContentID)?.notificationMetadata.unreadCount
+      ?? unreadNotificationCounts[paneContentID, default: 0]
+    if location?.isFocused != true {
+      unreadCount += 1
+    }
+    unreadNotificationCounts[paneContentID] = unreadCount
+    terminalRuntimeRegistry.updateRuntimeMetadataSnapshot(for: paneContentID) { snapshot in
+      snapshot.notificationMetadata = TerminalNotificationMetadata(
+        title: title,
+        body: body,
+        deliveredAt: deliveredAt,
+        unreadCount: unreadCount
+      )
+    }
+    recordTrace(
+      "terminal.metadata.notification",
+      paneContentID: paneContentID,
+      metadataAttributes: ["terminal_notification_unread_count": String(unreadCount)]
+    )
+    recordNotificationActivity(title: title, body: body, location: location)
+  }
+
+  private func handleCommandFinished(
+    _ report: TerminalCommandFinishedReport,
+    for paneContentID: PaneContentID
+  ) {
+    var attributes = [
+      "terminal_command_duration_ms": String(report.durationNanos / 1_000_000)
+    ]
+    if let exitCode = report.exitCode {
+      attributes["terminal_command_exit_code"] = String(exitCode)
+    }
+    recordTrace(
+      "terminal.metadata.command_finished",
+      paneContentID: paneContentID,
+      metadataAttributes: attributes
+    )
+  }
+
+  private func handleShellIntegrationStatus(
+    _ status: TerminalShellIntegrationStatus,
+    for paneContentID: PaneContentID
+  ) {
+    _ = workspaceTabStore.recordTerminalShellIntegrationStatus(status, for: paneContentID)
+    terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
+      snapshot.shellIntegrationStatus = status
+    }
+    recordTrace(
+      "terminal.metadata.shell_integration",
+      paneContentID: paneContentID,
+      metadataAttributes: ["terminal_shell_integration_status": status.rawValue]
+    )
+
+    if status == .unavailable {
+      guard !shellIntegrationUnavailableEventIsOpen.contains(paneContentID) else {
+        return
+      }
+      shellIntegrationUnavailableEventIsOpen.insert(paneContentID)
+      recordShellIntegrationUnavailableActivity(
+        location: workspaceTabStore.terminalPaneLocation(for: paneContentID)
+      )
+    } else {
+      shellIntegrationUnavailableEventIsOpen.remove(paneContentID)
+    }
+  }
+
+  private func recordTrace(
+    _ name: String,
+    paneContentID: PaneContentID,
+    metadataAttributes: [String: String] = [:]
+  ) {
+    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    let debugSnapshot = terminalRuntimeRegistry.debugSnapshot(for: paneContentID)
+    var attributes = metadataAttributes
+    if let location {
+      attributes["terminal_title_source"] = location.titleSource.rawValue
+      attributes["terminal_has_user_title_override"] = String(location.hasUserTitleOverride)
+      attributes["terminal_focused"] = String(location.isFocused)
+    }
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: location?.workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: location?.requestedCWD ?? debugSnapshot?.requestedCWD,
+        reportedCWD: location?.reportedCWD ?? debugSnapshot?.reportedCWD,
+        effectiveCWD: location?.effectiveCWD ?? debugSnapshot?.effectiveCWD,
+        state: debugSnapshot?.state ?? .destroyed,
+        failureCode: debugSnapshot?.failureCode,
+        metadataAttributes: attributes
+      )
+    )
+  }
+
+  private func recordNotificationActivity(
+    title: String,
+    body: String,
+    location: TerminalPaneLocation?
+  ) {
+    guard let activityEventStore else {
+      return
+    }
+    let summary = title.isEmpty ? "Terminal notification" : title
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .terminal,
+        eventType: "terminal.notification",
+        severity: .info,
+        status: .succeeded,
+        summary: summary,
+        message: body.isEmpty ? nil : body,
+        attentionState: location?.isFocused == true ? .none : .unread,
+        context: activityContext(from: location),
+        metadata: [
+          "terminal_notification_title": .string(title),
+          "terminal_notification_body": .string(body),
+        ]
+      )
+    )
+  }
+
+  private func recordShellIntegrationUnavailableActivity(location: TerminalPaneLocation?) {
+    guard let activityEventStore else {
+      return
+    }
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .terminal,
+        eventType: "terminal.shell_integration.unavailable",
+        severity: .warning,
+        status: .failed,
+        summary: "Terminal shell integration unavailable",
+        diagnosticCode: "terminal_shell_integration_unavailable",
+        recovery: .needsUserAction,
+        context: activityContext(from: location)
+      )
+    )
+  }
+
+  private func activityContext(from location: TerminalPaneLocation?) -> ActivityEventContext {
+    ActivityEventContext(
+      workspaceTabID: location?.workspaceTabID,
+      paneID: location?.paneContentID,
+      paneIndexAtCreation: location?.paneIndex,
+      paneKind: .terminal,
+      paneTitle: location?.paneTitle,
+      cwd: location?.effectiveCWD,
+      scopeType: .pane,
+      scopeID: location?.paneContentID.rawValue
+    )
+  }
+
+  private func terminalPaneRecord(
+    for paneContentID: PaneContentID
+  ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
+    for tab in workspaceTabStore.tabs {
+      if let pane = tab.paneContents.first(where: { $0.id == paneContentID }) {
+        return (tab, pane)
+      }
+    }
+    return nil
+  }
+}
+
+private struct PendingTitle {
+  var title: String
+  var task: TerminalMetadataScheduledTask
+}

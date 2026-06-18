@@ -306,6 +306,7 @@ extension PaneActionHandlers {
           request: request,
           target: target,
           store: runtime.store,
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -317,6 +318,7 @@ extension PaneActionHandlers {
       dispatchClearTitle(
         target: target,
         store: runtime.store,
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
         surfaceForTab: runtime.surfaceForTab
       )
     }

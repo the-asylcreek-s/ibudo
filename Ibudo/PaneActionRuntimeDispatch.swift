@@ -526,6 +526,7 @@ extension PaneActionHandlers {
     request: ActionRequest,
     target: PaneActionTarget,
     store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -550,6 +551,11 @@ extension PaneActionHandlers {
     switch store.renamePaneContent(paneID, in: tabID, title: title) {
     case .renamed, .cleared:
       surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: title)
+      refreshPanePresentation(
+        paneID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.rename")
     case .invalidTitle:
       return paneUnavailable(
@@ -565,6 +571,7 @@ extension PaneActionHandlers {
   static func dispatchClearTitle(
     target: PaneActionTarget,
     store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -579,6 +586,11 @@ extension PaneActionHandlers {
     switch store.clearPaneContentTitle(paneID, in: tabID) {
     case .cleared, .renamed:
       surfaceForTab(tabID)?.updatePaneContentTitle(paneContentID: paneID, titleOverride: nil)
+      refreshPanePresentation(
+        paneID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.clear_title")
     case .invalidTitle:
       return paneUnavailable(
@@ -589,6 +601,21 @@ extension PaneActionHandlers {
     case .paneNotFound:
       return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
     }
+  }
+
+  private static func refreshPanePresentation(
+    _ paneID: PaneContentID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) {
+    guard let location = store.terminalPaneLocation(for: paneID) else {
+      return
+    }
+    terminalRuntimeRegistry?.updatePanePresentation(
+      for: paneID,
+      titleSource: location.titleSource,
+      hasUserTitleOverride: location.hasUserTitleOverride
+    )
   }
 
   static func dispatchToggleMaximize(

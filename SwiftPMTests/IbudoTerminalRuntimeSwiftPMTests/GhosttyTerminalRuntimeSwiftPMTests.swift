@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyTerminal
 import IbudoCore
 import Testing
 
@@ -222,7 +223,7 @@ struct GhosttyTerminalRuntimeSPMTests {
       adapter.debugRenderedConfiguration(for: paneID)?.contains("background-opacity = 0") == true)
   }
 
-   @Test func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
+  @Test func testGhosttySPMAdapterAddsShellIntegrationEnvironmentToEffectiveConfiguration() {
     let adapter = GhosttyTerminalRuntimeAdapter(
       shellIntegrationResourcesURL: URL(
         fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
@@ -258,6 +259,130 @@ struct GhosttyTerminalRuntimeSPMTests {
         "env = ZDOTDIR=/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh")
         == true
     )
+  }
+
+   @Test func testGhosttySPMAdapterReportsInjectedShellIntegrationDuringPrepare() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: {
+        $0 == "/Applications/Ibudo.app/Contents/Resources/shell-integration/zsh/.zshenv"
+      }
+    )
+    let paneID = PaneContentID("pane-shell-injected")
+    var signals: [TerminalMetadataSignal] = []
+    adapter.metadataHandler = { _, signal in
+      signals.append(signal)
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": "/bin/zsh"]
+      )
+    )
+
+    #expect(signals == [.shellIntegrationStatus(.injected)])
+    XCTAssertEqual(
+      adapter.debugSnapshot(for: paneID)?.environmentKeys,
+      ["GHOSTTY_RESOURCES_DIR", "SHELL", "ZDOTDIR"]
+    )
+  }
+
+   @Test func testGhosttySPMAdapterReportsUnavailableShellIntegrationWhenBootstrapIsMissing() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { _ in false }
+    )
+    var signals: [TerminalMetadataSignal] = []
+    adapter.metadataHandler = { _, signal in
+      signals.append(signal)
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: "pane-shell-unavailable",
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": "/bin/zsh"]
+      )
+    )
+
+    #expect(signals == [.shellIntegrationStatus(.unavailable)])
+  }
+
+   @Test func testGhosttySPMAdapterReportsDisabledShellIntegrationAndDoesNotInjectEnvironment() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") }
+    )
+    let paneID = PaneContentID("pane-shell-disabled")
+    var signals: [TerminalMetadataSignal] = []
+    adapter.metadataHandler = { _, signal in
+      signals.append(signal)
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": "/bin/zsh"],
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: "font-size = 17\nshell-integration = none\n",
+          fingerprint: "shell-disabled",
+          layerNames: ["ibudo_toml"]
+        )
+      )
+    )
+
+    #expect(signals == [.shellIntegrationStatus(.disabled)])
+    #expect(adapter.debugSnapshot(for: paneID)?.environmentKeys == ["SHELL"])
+    let renderedConfig = adapter.debugRenderedConfiguration(for: paneID)
+    #expect(renderedConfig?.contains("env = GHOSTTY_RESOURCES_DIR=") != true)
+    #expect(renderedConfig?.contains("env = ZDOTDIR=") != true)
+  }
+
+   @Test func testGhosttySPMAdapterDoesNotFollowImportedConfigForShellIntegrationStatus() {
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      shellIntegrationResourcesURL: URL(
+        fileURLWithPath: "/Applications/Ibudo.app/Contents/Resources"),
+      shellIntegrationProcessEnvironment: [:],
+      shellIntegrationFileExists: { $0.hasSuffix("/shell-integration/zsh/.zshenv") }
+    )
+    var signals: [TerminalMetadataSignal] = []
+    adapter.metadataHandler = { _, signal in
+      signals.append(signal)
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: "pane-shell-import",
+        paneIndex: 1,
+        requestedCWD: "/tmp",
+        environment: ["SHELL": "/bin/zsh"],
+        effectiveConfiguration: EffectiveTerminalConfiguration(
+          contents: #"config-file = "/Users/example/.config/ghostty/config""#,
+          fingerprint: "import-only",
+          layerNames: ["imported_ghostty"],
+          preRecursiveContents: #"config-file = "/Users/example/.config/ghostty/config""#,
+          postRecursiveContents: ""
+        )
+      )
+    )
+
+    #expect(signals == [.shellIntegrationStatus(.injected)])
   }
 
    @Test func testGhosttySPMAdapterDoesNotStoreRejectedInitialEffectiveConfiguration() {
@@ -785,7 +910,7 @@ struct GhosttyTerminalRuntimeSPMTests {
     #expect(reports.first == .unknown(source: .ghosttyCloseWithoutExitMetadata))
   }
 
-   @Test func testGhosttySPMAdapterDoesNotReportExitWhenCloseSaysProcessStillAlive() {
+  @Test func testGhosttySPMAdapterDoesNotReportExitWhenCloseSaysProcessStillAlive() {
     let adapter = GhosttyTerminalRuntimeAdapter()
     let paneID = PaneContentID("pane-ghostty-exit")
     var reports: [TerminalProcessExitReport] = []
@@ -807,5 +932,53 @@ struct GhosttyTerminalRuntimeSPMTests {
 
     #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
     #expect(reports == [])
+  }
+
+   @Test func testGhosttyDelegateRoutesMetadataSignalsThroughAdapter() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-ghostty-metadata")
+    var signals: [(PaneContentID, TerminalMetadataSignal)] = []
+    adapter.metadataHandler = { paneContentID, signal in
+      signals.append((paneContentID, signal))
+    }
+
+    _ = adapter.prepare(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ghostty-cwd",
+        environment: ["SHELL": "/bin/bash"]
+      )
+    )
+
+    let terminalView = try #require(adapter.hostView(for: paneID) as? TerminalView)
+    let titleDelegate = try #require(terminalView.delegate as? any TerminalSurfaceTitleDelegate)
+    let progressDelegate = try #require(
+      terminalView.delegate as? any TerminalSurfaceProgressReportDelegate)
+    let notificationDelegate = try #require(
+      terminalView.delegate as? any TerminalSurfaceDesktopNotificationDelegate)
+    let commandDelegate = try #require(
+      terminalView.delegate as? any TerminalSurfaceCommandFinishedDelegate)
+    signals.removeAll()
+
+    titleDelegate.terminalDidChangeTitle("zsh")
+    progressDelegate.terminalDidReportProgress(state: .set, percent: 42)
+    notificationDelegate.terminalDidRequestDesktopNotification(title: "Build", body: "Done")
+    commandDelegate.terminalDidFinishCommand(exitCode: 0, durationNanos: 99)
+
+    XCTAssertEqual(
+      signals.map(\.0),
+      [paneID, paneID, paneID, paneID]
+    )
+    XCTAssertEqual(
+      signals.map(\.1),
+      [
+        .title("zsh"),
+        .progress(TerminalProgressMetadata(state: .set, percent: 42)),
+        .desktopNotification(TerminalDesktopNotificationReport(title: "Build", body: "Done")),
+        .commandFinished(TerminalCommandFinishedReport(exitCode: 0, durationNanos: 99)),
+      ]
+    )
   }
 }

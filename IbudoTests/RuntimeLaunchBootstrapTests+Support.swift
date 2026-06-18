@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -169,4 +171,77 @@ extension RuntimeLaunchBootstrapTests {
       return value
     }
   }
+}
+
+@MainActor
+final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter
+{
+  var metadataHandler: TerminalMetadataHandler?
+  var observedFocusHandler: TerminalObservedFocusHandler?
+  var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
+  private var handles: Set<PaneContentID> = []
+  private var hostViews: [PaneContentID: NSView] = [:]
+  private(set) var prepareCallCount = 0
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareCallCount += 1
+    handles.insert(request.paneContentID)
+    for signal in metadataSignalsDuringPrepare {
+      metadataHandler?(request.paneContentID, signal)
+    }
+    return .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    handles.remove(paneContentID)
+    return .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    handles.remove(paneContentID)
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard handles.contains(paneContentID) else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
+  }
+
+  func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
+    metadataHandler?(paneContentID, signal)
+  }
+
+  func emitObservedFocus(_ paneContentID: PaneContentID, focused: Bool) {
+    observedFocusHandler?(paneContentID, focused)
+  }
+}
+
+func runtimeTemporaryDirectory() throws -> URL {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent(
+      "ibudo-runtime-launch-bootstrap-\(UUID().uuidString)",
+      isDirectory: true
+    )
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  return directory
 }

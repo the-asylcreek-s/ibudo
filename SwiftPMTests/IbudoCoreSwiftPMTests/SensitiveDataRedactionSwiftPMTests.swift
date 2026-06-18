@@ -33,4 +33,30 @@ struct SensitiveDataRedactionSwiftPMTests {
     #expect(redaction.sanitize("Authorization: Bearer abc") == "Authorization: [REDACTED]")
     #expect(redaction.sanitize("Bearer secret") == "[REDACTED]")
   }
+
+  @Test
+  func redactsNotificationAPIKeyValueWithWhitespace() {
+    let redaction = SensitiveDataRedaction()
+
+    let sanitized = redaction.sanitizeNotificationText("api key=abc123")
+
+    #expect(sanitized == "api key=[redacted]")
+  }
+
+  @Test
+  func redactsNotificationSensitiveKeyValuesWithColonSeparators() {
+    let redaction = SensitiveDataRedaction()
+
+    #expect(redaction.sanitizeNotificationText("api_key: abc123") == "api_key: [redacted]")
+    #expect(redaction.sanitizeNotificationText("token: abc123") == "token: [redacted]")
+    #expect(redaction.sanitizeNotificationText("password: abc123") == "password: [redacted]")
+  }
+
+  @Test
+  func redactsNotificationSensitiveKeyValuesWithCommonPrefixes() {
+    let redaction = SensitiveDataRedaction()
+
+    #expect(redaction.sanitizeNotificationText("GITHUB_TOKEN=abc123") == "GITHUB_TOKEN=[redacted]")
+    #expect(redaction.sanitizeNotificationText("OPENAI_API_KEY=abc123") == "OPENAI_API_KEY=[redacted]")
+  }
 }

@@ -4,8 +4,12 @@ import IbudoCore
 
 @MainActor
 public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalRuntimeConfigurationReloadingAdapter
+  TerminalRuntimeConfigurationReloadingAdapter,
+  TerminalMetadataReportingAdapter
 {
+  public var metadataHandler: TerminalMetadataHandler?
+  public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
+
   private var handles: [PaneContentID: TerminalRuntimeState] = [:]
   private var hosts: [PaneContentID: NSView] = [:]
 
@@ -13,7 +17,14 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     handles[request.paneContentID] = .pendingSurface
+    for signal in metadataSignalsDuringPrepare {
+      emitMetadata(request.paneContentID, signal)
+    }
     return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  public func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
+    metadataHandler?(paneContentID, signal)
   }
 
   public func hostView(for paneContentID: PaneContentID) -> NSView {

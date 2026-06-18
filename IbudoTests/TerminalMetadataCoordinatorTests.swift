@@ -1,0 +1,497 @@
+import AppKit
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+import IbudoTerminalRuntime
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class TerminalMetadataCoordinatorTests: XCTestCase {
+  func testAcceptedCWDUpdatesStoreRegistryAndTrace() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
+
+    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_changed")
+  }
+
+  func testInvalidCWDDoesNotClearPreviousReportedCWDAndTracesIgnored() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
+    harness.coordinator.handle(.workingDirectory("relative/path"), for: "pane-1")
+
+    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_ignored")
+  }
+
+  func testTitleDebounceAppliesLatestAcceptedTitleOnlyAfterSchedulerRun() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.title("first"), for: "pane-1")
+    harness.coordinator.handle(.title("second"), for: "pane-1")
+
+    XCTAssertNil(harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+
+    harness.scheduler.run()
+
+    XCTAssertEqual(
+      harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "second"
+    )
+    XCTAssertEqual(
+      harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "second"
+    )
+    XCTAssertEqual(harness.traceEvents.filter { $0.name == "terminal.metadata.title_changed" }.count, 1)
+  }
+
+  func testTitleDebounceUsesThirtyMilliseconds() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+
+    XCTAssertEqual(harness.scheduler.delays, [0.03])
+  }
+
+  func testDebouncedTitleUpdatesDebugSnapshotPresentationSourceWithoutUserOverride() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    harness.scheduler.run()
+
+    let snapshot = try XCTUnwrap(harness.registry.debugSnapshot(for: "pane-1"))
+    XCTAssertEqual(snapshot.titleMetadata.programTitle, "program")
+    XCTAssertEqual(snapshot.titleSource, .program)
+    XCTAssertEqual(snapshot.hasUserTitleOverride, false)
+  }
+
+  func testDebouncedTitleFlushesForPendingSurfaceRuntime() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(preparedState: .pendingSurface)
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    harness.scheduler.run()
+
+    XCTAssertEqual(
+      harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "program"
+    )
+    XCTAssertEqual(
+      harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "program"
+    )
+    let snapshot = try XCTUnwrap(harness.registry.debugSnapshot(for: "pane-1"))
+    XCTAssertEqual(snapshot.titleMetadata.programTitle, "program")
+    XCTAssertEqual(snapshot.titleSource, .program)
+  }
+
+  func testDebouncedTitleDoesNotFlushAfterPaneIsClosed() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let tabID = try harness.addSecondTerminalPane()
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    _ = harness.store.closePaneContent("pane-1", in: tabID)
+    harness.scheduler.run()
+
+    XCTAssertNil(harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertEqual(harness.invalidationCount, 0)
+    XCTAssertFalse(harness.traceEvents.contains { $0.name == "terminal.metadata.title_changed" })
+  }
+
+  func testDebouncedTitleDoesNotFlushAfterRegistryDestroy() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    harness.registry.destroy("pane-1")
+    harness.scheduler.run()
+
+    XCTAssertNil(harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertEqual(harness.invalidationCount, 0)
+    XCTAssertFalse(harness.traceEvents.contains { $0.name == "terminal.metadata.title_changed" })
+  }
+
+  func testTitlePolicyPreservesUserTitleOverrideWhileStoringProgramTitle() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+    _ = harness.store.renamePaneContent("pane-1", in: "tab-1", title: "Pinned")
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    harness.scheduler.run()
+
+    let pane = try XCTUnwrap(harness.store.tabs.first?.paneContents.first)
+    XCTAssertEqual(pane.effectiveTitle, "Pinned")
+    XCTAssertEqual(pane.terminalContext?.titleMetadata.programTitle, "program")
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.titleSource, .userOverride)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride, true)
+  }
+
+  func testTitleChangeInvalidatesWorkspaceTabProjection() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(.title("program"), for: "pane-1")
+    harness.scheduler.run()
+
+    XCTAssertEqual(harness.invalidationCount, 1)
+  }
+
+  func testDesktopNotificationRecordsUnreadOnlyWhenOriginPaneIsNotAppVisibleFocused() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(
+      .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Visible")),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 0)
+
+    _ = harness.store.createTab()
+    harness.coordinator.handle(
+      .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Hidden")),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 1)
+  }
+
+  func testProgressMetadataSurvivesPersistentSnapshotSync() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 42)),
+      for: "pane-1"
+    )
+    harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
+
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.state, .set)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent, 42)
+  }
+
+  func testProgressUsesPolicyNormalization() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 142)),
+      for: "pane-1"
+    )
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .paused, percent: 50)),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.state, .paused)
+    XCTAssertNil(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent)
+  }
+
+  func testProgressTraceOnlyEmitsOnStateBoundaryNotPercentOnlyUpdates() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 10)),
+      for: "pane-1"
+    )
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .set, percent: 20)),
+      for: "pane-1"
+    )
+    harness.coordinator.handle(
+      .progress(TerminalProgressMetadata(state: .paused, percent: 20)),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(harness.traceEvents.filter { $0.name == "terminal.metadata.progress" }.count, 2)
+  }
+
+  func testNotificationUnreadCountAccumulatesAcrossNotifications() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+    _ = harness.store.createTab()
+
+    harness.coordinator.handle(
+      .desktopNotification(TerminalDesktopNotificationReport(title: "One", body: "A")),
+      for: "pane-1"
+    )
+    harness.coordinator.handle(
+      .desktopNotification(TerminalDesktopNotificationReport(title: "Two", body: "B")),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 2)
+    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 2)
+
+    let notificationTrace = try XCTUnwrap(
+      harness.traceEvents.last { $0.name == "terminal.metadata.notification" }
+    )
+    XCTAssertEqual(notificationTrace.metadataAttributes["terminal_notification_unread_count"], "2")
+  }
+
+  func testNotificationMetadataIsRedactedBeforeSnapshotAndActivityEvent() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+
+    harness.coordinator.handle(
+      .desktopNotification(
+        TerminalDesktopNotificationReport(
+          title: "token=secret-value",
+          body: "Authorization: Bearer abcdef123456"
+        )),
+      for: "pane-1"
+    )
+
+    let snapshot = harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata
+    XCTAssertEqual(snapshot?.title, "token=[redacted]")
+    XCTAssertEqual(snapshot?.body, "Authorization: [redacted]")
+
+    let event = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
+    XCTAssertEqual(event.eventType, "terminal.notification")
+    XCTAssertEqual(event.summary, "token=[redacted]")
+    XCTAssertEqual(event.message, "Authorization: [redacted]")
+  }
+
+  func testWhitespaceNotificationTitleUsesActivitySummaryFallback() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+
+    harness.coordinator.handle(
+      .desktopNotification(TerminalDesktopNotificationReport(title: "   \t\n", body: "Build finished")),
+      for: "pane-1"
+    )
+
+    let snapshot = harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata
+    XCTAssertEqual(snapshot?.title, "")
+    XCTAssertEqual(snapshot?.body, "Build finished")
+
+    let event = try XCTUnwrap(harness.activityEventStore?.recent(limit: 1).first?.draft)
+    XCTAssertEqual(event.eventType, "terminal.notification")
+    XCTAssertEqual(event.summary, "Terminal notification")
+    XCTAssertEqual(event.message, "Build finished")
+    XCTAssertEqual(event.metadata["terminal_notification_title"], .string(""))
+    XCTAssertEqual(event.metadata["terminal_notification_body"], .string("Build finished"))
+  }
+
+  func testUnavailableShellIntegrationRecordsOneActivityEventPerUnavailableRun() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+
+    harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
+    harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
+    harness.coordinator.handle(.shellIntegrationStatus(.injected), for: "pane-1")
+    harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
+
+    let events = try XCTUnwrap(harness.activityEventStore?.recent(limit: 10).map(\.draft))
+    XCTAssertEqual(events.filter { $0.eventType == "terminal.shell_integration.unavailable" }.count, 2)
+    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
+    XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
+  }
+
+  func testCommandFinishedTracesDiagnosticsWithoutCommandText() throws {
+    let harness = try TerminalMetadataCoordinatorHarness.make()
+
+    harness.coordinator.handle(
+      .commandFinished(TerminalCommandFinishedReport(exitCode: 7, durationNanos: 2_000_000)),
+      for: "pane-1"
+    )
+
+    let event = try XCTUnwrap(harness.traceEvents.last)
+    XCTAssertEqual(event.name, "terminal.metadata.command_finished")
+    XCTAssertEqual(event.metadataAttributes["terminal_command_exit_code"], "7")
+    XCTAssertEqual(event.metadataAttributes["terminal_command_duration_ms"], "2")
+    XCTAssertNil(event.metadataAttributes["terminal_command"])
+  }
+}
+
+@MainActor
+private final class TerminalMetadataCoordinatorHarness {
+  let store: WorkspaceTabStore
+  let registry: TerminalRuntimeRegistry
+  let scheduler: TerminalMetadataTestScheduler
+  let coordinator: TerminalMetadataCoordinator
+  let activityEventStore: ActivityEventStore?
+  private let traceCollector = TerminalMetadataTraceCollector()
+  private let invalidationCollector = TerminalMetadataInvalidationCollector()
+
+  var traceEvents: [TerminalRuntimeTraceEvent] {
+    traceCollector.events
+  }
+
+  var invalidationCount: Int {
+    invalidationCollector.count
+  }
+
+  static func make(
+    includeActivityStore: Bool = false,
+    preparedState: TerminalRuntimeState = .running
+  ) throws -> TerminalMetadataCoordinatorHarness {
+    try TerminalMetadataCoordinatorHarness(
+      includeActivityStore: includeActivityStore,
+      preparedState: preparedState
+    )
+  }
+
+  init(includeActivityStore: Bool, preparedState: TerminalRuntimeState) throws {
+    store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-metadata"
+    )
+    let adapter = RecordingMetadataTerminalRuntimeAdapter(preparedState: preparedState)
+    registry = TerminalRuntimeRegistry(adapter: adapter)
+    scheduler = TerminalMetadataTestScheduler()
+    activityEventStore =
+      includeActivityStore
+      ? ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+      : nil
+    let tab = try XCTUnwrap(store.tabs.first)
+    let pane = try XCTUnwrap(tab.paneContents.first)
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: tab.id,
+        paneContentID: pane.id,
+        paneIndex: pane.displayIndex,
+        requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp/ibudo-metadata"
+      )
+    )
+    coordinator = TerminalMetadataCoordinator(
+      workspaceTabStore: store,
+      terminalRuntimeRegistry: registry,
+      traceRecorder: { [traceCollector] event in traceCollector.append(event) },
+      activityEventStore: activityEventStore,
+      scheduler: scheduler,
+      onProjectionInvalidated: { [invalidationCollector] in
+        invalidationCollector.append()
+      }
+    )
+  }
+
+  func addSecondTerminalPane() throws -> WorkspaceTabID {
+    let tabID = try XCTUnwrap(store.tabs.first?.id)
+    let now = Date()
+    let secondPane = PaneContentRecord(
+      id: "pane-2",
+      displayIndex: 2,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(requestedCWD: "/tmp/ibudo-metadata"),
+      fallbackTitle: "Terminal"
+    )
+    _ = store.applyBonsplitLayoutSnapshot(
+      WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "split-1",
+            axis: .horizontal,
+            ratio: 0.5,
+            first: .leaf(slotID: "slot-1"),
+            second: .leaf(slotID: "slot-2")
+          )),
+        selectedSlotID: "slot-2",
+        slotRecords: [
+          PaneSlotRecord(
+            id: "slot-1",
+            contentIDs: ["pane-1"],
+            selectedContentID: "pane-1",
+            createdAt: now,
+            updatedAt: now
+          ),
+          PaneSlotRecord(
+            id: "slot-2",
+            contentIDs: ["pane-2"],
+            selectedContentID: "pane-2",
+            createdAt: now,
+            updatedAt: now
+          ),
+        ]
+      ),
+      to: tabID,
+      appendingPaneContent: secondPane,
+      now: now
+    )
+    return tabID
+  }
+}
+
+@MainActor
+private final class TerminalMetadataTraceCollector {
+  private(set) var events: [TerminalRuntimeTraceEvent] = []
+
+  func append(_ event: TerminalRuntimeTraceEvent) {
+    events.append(event)
+  }
+}
+
+@MainActor
+private final class TerminalMetadataInvalidationCollector {
+  private(set) var count = 0
+
+  func append() {
+    count += 1
+  }
+}
+
+@MainActor
+private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+  private let preparedState: TerminalRuntimeState
+  private var handles: Set<PaneContentID> = []
+  private var hostViews: [PaneContentID: NSView] = [:]
+
+  init(preparedState: TerminalRuntimeState = .running) {
+    self.preparedState = preparedState
+  }
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    handles.insert(request.paneContentID)
+    guard preparedState != .running else {
+      return .running(request.paneContentID)
+    }
+    return .prepared(request.paneContentID, state: preparedState)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    handles.remove(paneContentID)
+    return .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    handles.remove(paneContentID)
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard handles.contains(paneContentID) else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
+  }
+}
+
+private func temporaryDirectory() throws -> URL {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("ibudo-terminal-metadata-\(UUID().uuidString)", isDirectory: true)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  return directory
+}

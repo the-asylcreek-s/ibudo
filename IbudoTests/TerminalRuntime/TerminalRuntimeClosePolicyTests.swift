@@ -516,6 +516,121 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(event.metadata["replacement_pane_id"], .string("pane-2"))
   }
 
+  func testProcessExitActivityIncludesEffectiveCWDAndExitSource() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    let reportedCWD = try Self.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: reportedCWD) }
+
+    adapter.emitMetadata("pane-1", .workingDirectory(reportedCWD.path))
+    runtime.terminalProcessDidExit(
+      "pane-1",
+      report: .ghosttyChildExited(code: 7, runtimeMilliseconds: 250)
+    )
+
+    XCTAssertEqual(Self.surfacePaneContentIDs(surface), ["pane-2"])
+    XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
+
+    let event = try Self.terminalEvent(
+      "terminal.process_exit.replaced_pane",
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.context.cwd, reportedCWD.path)
+    XCTAssertEqual(event.metadata["requested_cwd"], .string("/tmp/ibudo-close-policy"))
+    XCTAssertEqual(event.metadata["reported_cwd"], .string(reportedCWD.path))
+    XCTAssertEqual(event.metadata["effective_cwd"], .string(reportedCWD.path))
+    XCTAssertEqual(event.metadata["exit_status_source"], .string("ghostty.child_exited"))
+    XCTAssertEqual(event.metadata["exit_code"], .number(7))
+    XCTAssertEqual(event.metadata["exit_runtime_ms"], .number(250))
+  }
+
+  func testProcessExitCWDAndReportMetadataIsRecordedForEveryOutcome() throws {
+    try Self.assertProcessExitMetadataForOutcome(
+      "terminal.process_exit.closed_pane",
+      report: .ghosttyChildExited(code: 3, runtimeMilliseconds: 12),
+      trigger: { runtime, _ in
+        let surface = try Self.selectedSurface(runtime)
+        XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+        runtime.terminalProcessDidExit(
+          "pane-1",
+          report: .ghosttyChildExited(code: 3, runtimeMilliseconds: 12)
+        )
+      },
+      assertReportMetadata: { event in
+        XCTAssertEqual(event.metadata["exit_kind"], .string("exited"))
+        XCTAssertEqual(event.metadata["exit_code"], .number(3))
+        XCTAssertEqual(event.metadata["exit_runtime_ms"], .number(12))
+      }
+    )
+
+    try Self.assertProcessExitMetadataForOutcome(
+      "terminal.process_exit.closed_workspace_tab",
+      report: TerminalProcessExitReport(
+        status: .signaled(signal: 15),
+        runtimeDurationNanos: 34_000_000,
+        source: .ghosttyChildExited
+      ),
+      lastPaneExitPolicy: .closeWorkspaceTab,
+      trigger: { runtime, _ in
+        _ = runtime.actionDispatcher.dispatch(
+          ActionRequest(id: "workspace_tab.create"),
+          context: runtime.currentActionContext(focusedWindowID: "window-1")
+        )
+        runtime.terminalProcessDidExit(
+          "pane-1",
+          report: TerminalProcessExitReport(
+            status: .signaled(signal: 15),
+            runtimeDurationNanos: 34_000_000,
+            source: .ghosttyChildExited
+          )
+        )
+      },
+      assertReportMetadata: { event in
+        XCTAssertEqual(event.metadata["exit_kind"], .string("signaled"))
+        XCTAssertEqual(event.metadata["exit_signal"], .number(15))
+        XCTAssertEqual(event.metadata["exit_runtime_ms"], .number(34))
+      }
+    )
+
+    try Self.assertProcessExitMetadataForOutcome(
+      "terminal.process_exit.preserved_last_workspace_tab",
+      report: .unknown(source: .ghosttyCloseWithoutExitMetadata),
+      lastPaneExitPolicy: .closeWorkspaceTab,
+      trigger: { runtime, _ in
+        runtime.terminalProcessDidExit(
+          "pane-1",
+          report: .unknown(source: .ghosttyCloseWithoutExitMetadata)
+        )
+      },
+      assertReportMetadata: { event in
+        XCTAssertEqual(event.metadata["exit_kind"], .string("unknown"))
+        XCTAssertNil(event.metadata["exit_code"])
+        XCTAssertNil(event.metadata["exit_signal"])
+        XCTAssertNil(event.metadata["exit_runtime_ms"])
+      }
+    )
+
+    try Self.assertProcessExitMetadataForOutcome(
+      "terminal.surface_sync.failed",
+      report: .ghosttyChildExited(code: 9, runtimeMilliseconds: 5),
+      trigger: { runtime, _ in
+        let surface = try Self.selectedSurface(runtime)
+        XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+        runtime.bonsplitWorkspaceTabSurfaceRegistry.unregisterMissing(activeTabIDs: [])
+        runtime.terminalProcessDidExit(
+          "pane-1",
+          report: .ghosttyChildExited(code: 9, runtimeMilliseconds: 5)
+        )
+      },
+      assertReportMetadata: { event in
+        XCTAssertEqual(event.metadata["exit_kind"], .string("exited"))
+        XCTAssertEqual(event.metadata["exit_code"], .number(9))
+        XCTAssertEqual(event.metadata["exit_runtime_ms"], .number(5))
+      }
+    )
+  }
+
   func testShellExitReplacesLastPaneBeforeDestroyingExitedHost() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -696,7 +811,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
-    XCTAssertTrue(lines.lines.contains { $0.contains("\"name\":\"last_workspace_tab_preserved\"") })
+    let preservedTrace = try Self.traceAttributes(
+      from: lines.lines,
+      named: "last_workspace_tab_preserved"
+    )
+    XCTAssertEqual(preservedTrace["requested_cwd"] as? String, "/tmp/ibudo-close-policy")
+    XCTAssertEqual(preservedTrace["effective_cwd"] as? String, "/tmp/ibudo-close-policy")
+    XCTAssertEqual(preservedTrace["exit_status_source"] as? String, "runtime.status_only")
+    XCTAssertEqual(preservedTrace["exit_code"] as? Int, 0)
 
     let event = try Self.terminalEvent(
       "terminal.process_exit.preserved_last_workspace_tab",
@@ -795,6 +917,69 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     )
   }
 
+  private static func assertProcessExitMetadataForOutcome(
+    _ eventType: String,
+    report: TerminalProcessExitReport,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .newTerminal,
+    paneContentID: PaneContentID = "pane-1",
+    trigger: (IbudoRuntime, URL) throws -> Void,
+    assertReportMetadata: (ActivityEventDraft) -> Void,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter, lastPaneExitPolicy: lastPaneExitPolicy)
+    let reportedCWD = try Self.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: reportedCWD) }
+
+    adapter.emitMetadata(paneContentID, .workingDirectory(reportedCWD.path))
+    try trigger(runtime, reportedCWD)
+
+    let event = try Self.terminalEvent(eventType, in: runtime.activityEventStore, file: file, line: line)
+    XCTAssertEqual(event.context.cwd, reportedCWD.path, file: file, line: line)
+    XCTAssertEqual(
+      event.metadata["requested_cwd"],
+      .string("/tmp/ibudo-close-policy"),
+      file: file,
+      line: line
+    )
+    XCTAssertEqual(event.metadata["reported_cwd"], .string(reportedCWD.path), file: file, line: line)
+    XCTAssertEqual(event.metadata["effective_cwd"], .string(reportedCWD.path), file: file, line: line)
+    XCTAssertEqual(
+      event.metadata["exit_status_source"],
+      .string(report.source.rawValue),
+      file: file,
+      line: line
+    )
+    assertReportMetadata(event)
+  }
+
+  private static func temporaryDirectory() throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-close-policy-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+  }
+
+  private static func traceAttributes(
+    from lines: [String],
+    named name: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) throws -> [String: Any] {
+    let traceLine = try XCTUnwrap(
+      lines.first { $0.contains("\"name\":\"\(name)\"") },
+      file: file,
+      line: line
+    )
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(traceLine.utf8)) as? [String: Any],
+      file: file,
+      line: line
+    )
+    return try XCTUnwrap(object["attributes"] as? [String: Any], file: file, line: line)
+  }
+
   private static func closePaneOneRequest() -> ActionRequest {
     ActionRequest(
       id: "pane.close",
@@ -836,11 +1021,12 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
 @MainActor
 private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalProcessExitReportingAdapter
+  TerminalProcessExitReportingAdapter, TerminalMetadataReportingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
+  var metadataHandler: TerminalMetadataHandler?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
@@ -854,6 +1040,10 @@ private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeA
 
   func emitProcessExit(_ paneContentID: PaneContentID, report: TerminalProcessExitReport) {
     processExitHandler?(paneContentID, report)
+  }
+
+  func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
+    metadataHandler?(paneContentID, signal)
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
