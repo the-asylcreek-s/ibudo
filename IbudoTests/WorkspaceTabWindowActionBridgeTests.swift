@@ -108,8 +108,8 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     coordinator.register(firstWindow, tabID: "tab-1")
     coordinator.register(secondWindow, tabID: "tab-2")
     coordinator.syncSelection(
-      after: ActionRequest(id: "workspace_tab.last"),
-      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.last")),
+      after: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")),
       model: model
     )
 

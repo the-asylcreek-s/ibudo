@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -12,7 +13,7 @@ extension CommandRoutingLaunchBootstrapTests {
     let menu = AppShellViewMenuDescriptor.paneOperations
 
     XCTAssertEqual(
-      menu.map(\.actionID.rawValue),
+      menu.map(\.id),
       [
         "pane.focus_left",
         "pane.focus_right",
@@ -28,8 +29,16 @@ extension CommandRoutingLaunchBootstrapTests {
         "pane.rename",
         "pane.clear_title",
         "pane.close",
-        "workspace_tab.first",
-        "workspace_tab.last",
+        "workspace_tab.goto.1",
+        "workspace_tab.goto.2",
+        "workspace_tab.goto.3",
+        "workspace_tab.goto.4",
+        "workspace_tab.goto.5",
+        "workspace_tab.goto.6",
+        "workspace_tab.goto.7",
+        "workspace_tab.goto.8",
+        "workspace_tab.goto.9",
+        "workspace_tab.goto.last",
       ]
     )
   }
@@ -83,6 +92,26 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(request.payload.isEmpty)
   }
 
+  func testViewMenuWorkspaceTabGotoItemsCarryPayloads() throws {
+    let section = try XCTUnwrap(
+      AppShellViewMenuDescriptor.sections.first { $0.title == "Workspace Tab" }
+    )
+
+    XCTAssertEqual(section.items.count, 10)
+    XCTAssertEqual(
+      section.items[0].request,
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
+    )
+    XCTAssertEqual(
+      section.items[8].request,
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(9)])
+    )
+    XCTAssertEqual(
+      section.items[9].request,
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)])
+    )
+  }
+
   func testNativeMenuShortcutDescriptorForNewTabUsesCommandT() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults)
@@ -94,6 +123,27 @@ extension CommandRoutingLaunchBootstrapTests {
         shortcutMap: runtime.shortcutMap
       ),
       IbudoApp.NativeMenuShortcutDescriptor(key: .character("t"), modifiers: .command)
+    )
+  }
+
+  func testNativeMenuShortcutDescriptorUsesActionRequestPayload() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(3)]),
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("3"), modifiers: .command)
+    )
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)]),
+        shortcutMap: runtime.shortcutMap
+      ),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("0"), modifiers: .command)
     )
   }
 
@@ -128,6 +178,57 @@ extension CommandRoutingLaunchBootstrapTests {
 
     XCTAssertEqual(request.payload["title"], .string("server"))
     XCTAssertTrue(dispatcher.canDispatch(request, context: context))
+  }
+
+  @MainActor
+  func testViewMenuWorkspaceTabGotoMissingPositiveIndexIsUnavailable() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let registry = try ActionRegistry.builtIns(
+      paneActions: .storeBacked(
+        store: store,
+        surfaceForTab: { _ in nil }
+      )
+    )
+    let dispatcher = ActionDispatcher(registry: registry)
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-1", index: 1, kind: .terminal, title: "server")
+    )
+    let item = AppShellViewMenuDescriptor.Item(
+      id: "workspace_tab.goto.2",
+      title: "Go to Tab 2",
+      actionID: "workspace_tab.goto",
+      payload: ["index": .number(2)]
+    )
+
+    let request = IbudoApp.viewMenuActionRequest(for: item, context: context)
+
+    XCTAssertEqual(request, item.request)
+    XCTAssertFalse(dispatcher.canDispatch(request, context: context))
+    XCTAssertEqual(
+      dispatcher.availability(request, context: context),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab index is not available.",
+          diagnosticCode: "workspace_tab_index_not_found"
+        )
+      )
+    )
+  }
+
+  func testViewMenuWorkspaceTabGotoRequestPreservesPayload() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+    let item = AppShellViewMenuDescriptor.Item(
+      id: "workspace_tab.goto.3",
+      title: "Go to Tab 3",
+      actionID: "workspace_tab.goto",
+      payload: ["index": .number(3)]
+    )
+
+    XCTAssertEqual(IbudoApp.viewMenuActionRequest(for: item, context: context), item.request)
   }
 
   func testViewMenuShortcutSuffixUsesEffectiveKeymap() throws {
@@ -427,9 +528,17 @@ extension CommandRoutingLaunchBootstrapTests {
   }
 
   func testMovePaneCommandsHaveDefaultShortcuts() {
+    let moveActionIDs = Set([
+      "pane.move_left",
+      "pane.move_right",
+      "pane.move_up",
+      "pane.move_down",
+    ])
     let defaults = Dictionary(
       uniqueKeysWithValues: IbudoKeymap.defaults.bindings.compactMap { binding in
-        binding.value.actionID.map { ($0, binding.shortcut) }
+        binding.value.actionID.flatMap { actionID in
+          moveActionIDs.contains(actionID.rawValue) ? (actionID, binding.shortcut) : nil
+        }
       })
 
     XCTAssertEqual(defaults["pane.move_left"], Shortcut("ctrl-option-left"))

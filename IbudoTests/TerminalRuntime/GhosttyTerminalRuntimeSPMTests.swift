@@ -217,7 +217,8 @@ final class GhosttyTerminalRuntimeSPMTests: XCTestCase {
 
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configFingerprint, "sandwich-config")
     XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.configDiagnostics, [])
-    XCTAssertTrue(adapter.debugRenderedConfiguration(for: paneID)?.contains("font-size = 17") == true)
+    XCTAssertTrue(
+      adapter.debugRenderedConfiguration(for: paneID)?.contains("font-size = 17") == true)
     XCTAssertTrue(
       adapter.debugRenderedConfiguration(for: paneID)?.contains("background-opacity = 0") == true)
   }

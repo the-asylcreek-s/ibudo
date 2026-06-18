@@ -139,12 +139,30 @@ struct CenterShellView: View {
 }
 
 public struct AppShellViewMenuDescriptor: Equatable, Sendable {
-  public struct Item: Equatable, Hashable, Sendable {
+  public struct Item: Equatable, Identifiable, Sendable {
+    public let id: String
     public let title: String
     public let actionID: ActionID
+    public let payload: [String: ActionPayload]
+
+    public var request: ActionRequest {
+      ActionRequest(id: actionID, payload: payload)
+    }
+
+    public init(
+      id: String? = nil,
+      title: String,
+      actionID: ActionID,
+      payload: [String: ActionPayload] = [:]
+    ) {
+      self.id = id ?? actionID.rawValue
+      self.title = title
+      self.actionID = actionID
+      self.payload = payload
+    }
   }
 
-  public struct Section: Equatable, Hashable, Sendable {
+  public struct Section: Equatable, Sendable {
     public let title: String
     public let items: [Item]
   }
@@ -190,13 +208,26 @@ public struct AppShellViewMenuDescriptor: Equatable, Sendable {
       ]),
     Section(
       title: "Workspace Tab",
-      items: [
-        Item(title: "First Tab", actionID: "workspace_tab.first"),
-        Item(title: "Last Tab", actionID: "workspace_tab.last"),
+      items: numberedWorkspaceTabItems + [
+        Item(
+          id: "workspace_tab.goto.last",
+          title: "Go to Last Tab",
+          actionID: "workspace_tab.goto",
+          payload: ["index": .number(0)]
+        )
       ]),
   ]
 
   public static var paneOperations: [Item] {
     sections.flatMap(\.items)
+  }
+
+  private static let numberedWorkspaceTabItems = (1...9).map { index in
+    Item(
+      id: "workspace_tab.goto.\(index)",
+      title: "Go to Tab \(index)",
+      actionID: "workspace_tab.goto",
+      payload: ["index": .number(Double(index))]
+    )
   }
 }

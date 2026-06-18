@@ -185,6 +185,10 @@ public enum BuiltInActions {
     "edge": ActionPayloadField(.string),
   ])
 
+  private static let workspaceTabGotoPayloadSchema = ActionPayloadSchema(fields: [
+    "index": ActionPayloadField(.number)
+  ])
+
   private static func paneActionDescriptors(
     actions: PaneActionHandlers
   ) -> [ActionDescriptor] {
@@ -647,22 +651,14 @@ extension BuiltInActions {
         handler: actions.tabPrevious
       ),
       descriptor(
-        id: "workspace_tab.first",
-        title: "First Workspace Tab",
+        id: "workspace_tab.goto",
+        title: "Go to Workspace Tab",
         category: .workspaceTab,
         context: .workspaceTab,
+        payloadSchema: workspaceTabGotoPayloadSchema,
         sideEffects: [.mutatesSession],
-        availability: actions.tabFirstAvailability,
-        handler: actions.tabFirst
-      ),
-      descriptor(
-        id: "workspace_tab.last",
-        title: "Last Workspace Tab",
-        category: .workspaceTab,
-        context: .workspaceTab,
-        sideEffects: [.mutatesSession],
-        availability: actions.tabLastAvailability,
-        handler: actions.tabLast
+        availability: actions.tabGotoAvailability,
+        handler: actions.tabGoto
       ),
     ]
   }

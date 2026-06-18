@@ -45,13 +45,28 @@ final class PaneActionTests: XCTestCase {
       "pane.toggle_maximize",
       "workspace_tab.next",
       "workspace_tab.previous",
-      "workspace_tab.first",
-      "workspace_tab.last",
+      "workspace_tab.goto",
     ]
 
     for actionID in expected {
       XCTAssertNotNil(registry.descriptor(for: actionID), actionID.rawValue)
     }
+
+    XCTAssertNil(registry.descriptor(for: "workspace_tab.first"))
+    XCTAssertNil(registry.descriptor(for: "workspace_tab.last"))
+  }
+
+  func testWorkspaceTabGotoRequiresNumericIndexPayload() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
+    let descriptor = try XCTUnwrap(registry.descriptor(for: "workspace_tab.goto"))
+
+    XCTAssertEqual(descriptor.title, "Go to Workspace Tab")
+    XCTAssertEqual(descriptor.category, .workspaceTab)
+    XCTAssertEqual(descriptor.context, .workspaceTab)
+    XCTAssertEqual(descriptor.payloadSchema.fields.keys.sorted(), ["index"])
+    XCTAssertEqual(descriptor.payloadSchema.fields["index"]?.valueType, .number)
+    XCTAssertEqual(descriptor.payloadSchema.fields["index"]?.isRequired, true)
+    XCTAssertEqual(descriptor.sideEffects.contains(.mutatesSession), true)
   }
 
   func testCustomPaneActionHandlersAreDispatchedPerAction() throws {
@@ -137,8 +152,7 @@ private func paneActionHandlers(
   toggleMaximize: @escaping ActionHandler = testPaneUnavailableHandler,
   tabNext: @escaping ActionHandler = testPaneUnavailableHandler,
   tabPrevious: @escaping ActionHandler = testPaneUnavailableHandler,
-  tabFirst: @escaping ActionHandler = testPaneUnavailableHandler,
-  tabLast: @escaping ActionHandler = testPaneUnavailableHandler
+  tabGoto: @escaping ActionHandler = testPaneUnavailableHandler
 ) -> PaneActionHandlers {
   PaneActionHandlers(
     splitRightAvailability: { _, _ in .available },
@@ -181,10 +195,8 @@ private func paneActionHandlers(
     tabNext: tabNext,
     tabPreviousAvailability: { _, _ in .available },
     tabPrevious: tabPrevious,
-    tabFirstAvailability: { _, _ in .available },
-    tabFirst: tabFirst,
-    tabLastAvailability: { _, _ in .available },
-    tabLast: tabLast
+    tabGotoAvailability: { _, _ in .available },
+    tabGoto: tabGoto
   )
 }
 

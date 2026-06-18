@@ -146,10 +146,12 @@ public struct IbudoKeymapLoader {
       switch value {
       case let string as String:
         payload[key] = .string(string)
+      case let number as NSNumber where !Self.isBooleanNumber(number):
+        payload[key] = .number(number.doubleValue)
       case let bool as Bool:
         payload[key] = .bool(bool)
       case let number as NSNumber:
-        payload[key] = .number(number.doubleValue)
+        payload[key] = .bool(number.boolValue)
       case _ as NSNull:
         payload[key] = .null
       default:
@@ -158,6 +160,10 @@ public struct IbudoKeymapLoader {
     }
 
     return payload
+  }
+
+  private static func isBooleanNumber(_ number: NSNumber) -> Bool {
+    CFGetTypeID(number) == CFBooleanGetTypeID()
   }
 
   private func failure(url: URL, location: String?, summary: String) -> IbudoKeymapLoadResult {
