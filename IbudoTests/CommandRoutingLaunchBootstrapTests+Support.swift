@@ -71,6 +71,23 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
+  final class ConfirmationRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var confirmations: [ActionDispatchConfirmation] = []
+
+    func append(_ confirmation: ActionDispatchConfirmation) {
+      lock.lock()
+      defer { lock.unlock() }
+      confirmations.append(confirmation)
+    }
+
+    func values() -> [ActionDispatchConfirmation] {
+      lock.lock()
+      defer { lock.unlock() }
+      return confirmations
+    }
+  }
+
   final class FakeCommandRoutingMonitor: CommandRoutingMonitoring {
     private(set) var installCallCount = 0
     private let route: (NSEvent, ShortcutKeyEvent) -> ShortcutRouteDecision
@@ -201,6 +218,62 @@ extension CommandRoutingLaunchBootstrapTests {
     let registry = try ActionRegistry(descriptors: [
       actionDescriptor(id: actionID, counter: counter, context: context)
     ])
+    let configuration = bootstrapResult(keymap: keymap)
+    return CommandRoutingLaunchBootstrap.runtime(configuration: configuration, registry: registry)
+  }
+
+  func confirmationRetryRuntime(
+    actionID: ActionID,
+    shortcut: Shortcut?,
+    context: KeymapContext,
+    prompt: ActionConfirmationPrompt,
+    recorder: ConfirmationRecorder
+  ) throws -> CommandRoutingRuntime {
+    let keymap = IbudoKeymap(
+      bindings: shortcut.map {
+        [
+          KeymapBinding(
+            context: context,
+            shortcut: $0,
+            value: .action(actionID, payload: [:])
+          )
+        ]
+      } ?? []
+    )
+    let descriptor = ActionDescriptor(
+      id: actionID,
+      title: actionID.rawValue,
+      category: .pane,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: .mutatesSession,
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      handler: { request, _, confirmation in
+        recorder.append(confirmation)
+        switch confirmation {
+        case .none:
+          return .requiresConfirmation(prompt)
+        case .confirmed(let id) where id == prompt.id:
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        case .confirmed:
+          return .failed(
+            ActionDispatchFailure(
+              message: "Wrong confirmation.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: request.id,
+                domain: .system,
+                severity: .error,
+                recovery: .retryable,
+                message: "Wrong confirmation.",
+                diagnosticCode: "wrong_confirmation"
+              )
+            ))
+        }
+      }
+    )
+    let registry = try ActionRegistry(descriptors: [descriptor])
     let configuration = bootstrapResult(keymap: keymap)
     return CommandRoutingLaunchBootstrap.runtime(configuration: configuration, registry: registry)
   }

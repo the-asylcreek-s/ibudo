@@ -222,6 +222,9 @@ struct IbudoApp: App {
                 recorder: lifecycleRecorder
               )
             },
+            confirmAction: { prompt, _, _ in
+              RuntimeLaunchBootstrap.confirmAction(prompt)
+            },
             postDispatchObserver: runtime.postDispatchObserver
           )
         }
@@ -244,6 +247,9 @@ struct IbudoApp: App {
               runtimeTraceRecorder: runtime.runtimeTraceRecorder,
               recorder: lifecycleRecorder
             )
+          },
+          confirmAction: { prompt, _, _ in
+            RuntimeLaunchBootstrap.confirmAction(prompt)
           },
           postDispatchObserver: runtime?.postDispatchObserver
         )
@@ -539,6 +545,9 @@ extension IbudoApp {
           recorder: lifecycleRecorder
         )
       },
+      confirmAction: { prompt, _, _ in
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      },
       postDispatchObserver: runtime.postDispatchObserver
     )
 
@@ -579,14 +588,17 @@ extension IbudoApp {
     } else {
       request = Self.viewMenuActionRequest(for: actionID, context: context)
     }
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+    _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request,
       context: context,
       runtime: runtime.commandRoutingRuntime,
       source: "menu",
-      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+      confirmAction: { prompt, _, _ in
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      },
+      postDispatchObserver: runtime.postDispatchObserver
     )
-    runtime.postDispatchObserver?(request, result)
   }
 
   fileprivate func dispatchViewMenuAction(_ item: AppShellViewMenuDescriptor.Item) {
@@ -609,14 +621,17 @@ extension IbudoApp {
     } else {
       request = Self.viewMenuActionRequest(for: item, context: context)
     }
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+    _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request,
       context: context,
       runtime: runtime.commandRoutingRuntime,
       source: "menu",
-      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+      confirmAction: { prompt, _, _ in
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      },
+      postDispatchObserver: runtime.postDispatchObserver
     )
-    runtime.postDispatchObserver?(request, result)
   }
 
   private static func nativeMenuShortcutKey(for key: String) -> NativeMenuShortcutDescriptor.Key? {

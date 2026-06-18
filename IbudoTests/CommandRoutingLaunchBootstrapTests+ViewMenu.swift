@@ -180,6 +180,53 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(dispatcher.canDispatch(request, context: context))
   }
 
+  func testMenuDispatchConfirmsAndRetriesConfirmationPrompt() throws {
+    let prompt = ActionConfirmationPrompt(
+      id: "close-pane-1",
+      title: "Close Terminal?",
+      message: "This terminal is still running.",
+      destructive: true
+    )
+    let confirmations = ConfirmationRecorder()
+    let runtime = try confirmationRetryRuntime(
+      actionID: "pane.close",
+      shortcut: nil,
+      context: .workspace,
+      prompt: prompt,
+      recorder: confirmations
+    )
+    let request = ActionRequest(id: "pane.close")
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
+      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+    )
+    var observedResults: [ActionDispatchResult] = []
+
+    let result = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      request,
+      context: context,
+      runtime: runtime,
+      source: "menu",
+      confirmAction: { receivedPrompt, receivedRequest, receivedContext in
+        XCTAssertEqual(receivedPrompt, prompt)
+        XCTAssertEqual(receivedRequest, request)
+        XCTAssertEqual(receivedContext, context)
+        return true
+      },
+      postDispatchObserver: { _, result in observedResults.append(result) }
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(confirmations.values(), [.none, .confirmed("close-pane-1")])
+    XCTAssertEqual(
+      observedResults,
+      [
+        .requiresConfirmation(prompt),
+        .succeeded(ActionDispatchReceipt(actionID: "pane.close")),
+      ]
+    )
+  }
+
   @MainActor
   func testViewMenuWorkspaceTabGotoMissingPositiveIndexIsUnavailable() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))

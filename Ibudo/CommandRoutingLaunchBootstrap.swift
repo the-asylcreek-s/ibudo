@@ -12,6 +12,8 @@ typealias CommandRoutingActivityAppender = (
   _ context: ActionContextSnapshot,
   _ traceContext: RuntimeTraceContext?
 ) -> Error?
+typealias CommandRoutingConfirmationRequester =
+  @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
 
 @MainActor
 protocol CommandRoutingMonitoring: AnyObject {
@@ -202,6 +204,7 @@ enum CommandRoutingLaunchBootstrap {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
     appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) {
     guard let runtime else {
@@ -228,6 +231,7 @@ enum CommandRoutingLaunchBootstrap {
           recorder: recorder,
           recordActivity: recordActivity,
           appendActivity: appendActivity,
+          confirmAction: confirmAction,
           postDispatchObserver: postDispatchObserver
         )
       },
@@ -265,6 +269,7 @@ enum CommandRoutingLaunchBootstrap {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
     appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> Bool {
     var actionContext = routeContext.actionContext
@@ -296,6 +301,7 @@ enum CommandRoutingLaunchBootstrap {
       recorder: recorder,
       recordActivity: recordActivity,
       appendActivity: appendActivity,
+      confirmAction: confirmAction,
       postDispatchObserver: postDispatchObserver
     )
 
@@ -370,6 +376,7 @@ enum CommandRoutingLaunchBootstrap {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
     appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> Bool {
     guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
@@ -385,6 +392,7 @@ enum CommandRoutingLaunchBootstrap {
       recorder: recorder,
       recordActivity: recordActivity,
       appendActivity: appendActivity,
+      confirmAction: confirmAction,
       postDispatchObserver: postDispatchObserver
     )
   }
@@ -405,6 +413,7 @@ enum CommandRoutingLaunchBootstrap {
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
     appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ShortcutRouteDecision {
     let decision = runtime.router.route(keyEvent, context: routeContext)
@@ -416,7 +425,7 @@ enum CommandRoutingLaunchBootstrap {
       return decision
     }
 
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+    _ = dispatchUserActionWithConfirmation(
       request,
       context: context,
       runtime: runtime,
@@ -435,12 +444,52 @@ enum CommandRoutingLaunchBootstrap {
           )
           return appendActivity(result, request, context, traceContext)
         }
-      )
+      ),
+      confirmAction: confirmAction,
+      postDispatchObserver: postDispatchObserver
     )
-    postDispatchObserver?(request, result)
 
     keyboardMenuFallbackSuppressor.recordHandled(event)
     return decision
+  }
+
+  @discardableResult
+  static func dispatchUserActionWithConfirmation(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: CommandRoutingRuntime,
+    source: String,
+    tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
+    confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
+  ) -> ActionDispatchResult {
+    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime,
+      source: source,
+      tracing: tracing
+    )
+    postDispatchObserver?(request, result)
+
+    guard case .requiresConfirmation(let prompt) = result else {
+      return result
+    }
+
+    guard confirmAction(prompt, request, context) else {
+      return result
+    }
+
+    let confirmedResult = RuntimeLaunchBootstrap.dispatchWithTrace(
+      request,
+      context: context,
+      runtime: runtime,
+      source: source,
+      confirmation: .confirmed(prompt.id),
+      tracing: tracing
+    )
+    postDispatchObserver?(request, confirmedResult)
+    return confirmedResult
   }
 
   @MainActor

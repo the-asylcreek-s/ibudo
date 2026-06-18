@@ -126,6 +126,52 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(observedResult, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
   }
 
+  func testShortcutDispatchConfirmsAndRetriesConfirmationPrompt() throws {
+    let prompt = ActionConfirmationPrompt(
+      id: "close-pane-1",
+      title: "Close Terminal?",
+      message: "This terminal is still running.",
+      destructive: true
+    )
+    let confirmations = ConfirmationRecorder()
+    let runtime = try confirmationRetryRuntime(
+      actionID: "pane.close",
+      shortcut: Shortcut("cmd-w"),
+      context: .workspace,
+      prompt: prompt,
+      recorder: confirmations
+    )
+    let event = keyEvent(
+      characters: "w",
+      modifierFlags: [.command],
+      keyCode: 13,
+      timestamp: 32.0
+    )
+    var observedResults: [ActionDispatchResult] = []
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: event,
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-w"), isTextInput: false),
+      runtime: runtime,
+      routeContext: AppShellRouteContextProvider.routeContext(for: event),
+      confirmAction: { receivedPrompt, request, _ in
+        XCTAssertEqual(receivedPrompt, prompt)
+        XCTAssertEqual(request.id, "pane.close")
+        return true
+      },
+      postDispatchObserver: { _, result in observedResults.append(result) }
+    )
+
+    XCTAssertEqual(confirmations.values(), [.none, .confirmed("close-pane-1")])
+    XCTAssertEqual(
+      observedResults,
+      [
+        .requiresConfirmation(prompt),
+        .succeeded(ActionDispatchReceipt(actionID: "pane.close")),
+      ]
+    )
+  }
+
   func testDeduplicatedShortcutDoesNotInvokePostDispatchObserverAgain() throws {
     let counter = DispatchCounter()
     let runtime = try runtimeWithCountingAction(
