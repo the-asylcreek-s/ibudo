@@ -12,6 +12,36 @@ extension IbudoKeymap {
       context: .workspace, shortcut: Shortcut("cmd-,"),
       value: .action("settings.open", payload: [:])),
     KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-1"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(1)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-2"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(2)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-3"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(3)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-4"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(4)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-5"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(5)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-6"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(6)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-7"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(7)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-8"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(8)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-9"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(9)])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("cmd-0"),
+      value: .action("workspace_tab.goto", payload: ["index": .number(0)])),
+    KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),
     KeymapBinding(
@@ -50,36 +80,6 @@ extension IbudoKeymap {
     KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-w"),
       value: .action("pane.close", payload: [:])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-1"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(1)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-2"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(2)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-3"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(3)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-4"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(4)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-5"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(5)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-6"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(6)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-7"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(7)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-8"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(8)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-9"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(9)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("cmd-0"),
-      value: .action("workspace_tab.goto", payload: ["index": .number(0)])),
     KeymapBinding(
       context: .workspaceTab, shortcut: Shortcut("ctrl-tab"),
       value: .action("workspace_tab.next", payload: [:])),
