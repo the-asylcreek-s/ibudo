@@ -3,3 +3,4 @@ xcuserdata/
 Ibudo.xcodeproj/
 default.profraw
 AGENTS.md
+.build/

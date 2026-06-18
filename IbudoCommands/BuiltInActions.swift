@@ -636,7 +636,7 @@ extension BuiltInActions {
         id: "workspace_tab.next",
         title: "Next Workspace Tab",
         category: .workspaceTab,
-        context: .workspaceTab,
+        context: .workspace,
         sideEffects: [.mutatesSession],
         availability: actions.tabNextAvailability,
         handler: actions.tabNext
@@ -645,7 +645,7 @@ extension BuiltInActions {
         id: "workspace_tab.previous",
         title: "Previous Workspace Tab",
         category: .workspaceTab,
-        context: .workspaceTab,
+        context: .workspace,
         sideEffects: [.mutatesSession],
         availability: actions.tabPreviousAvailability,
         handler: actions.tabPrevious
