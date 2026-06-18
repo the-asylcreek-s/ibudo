@@ -714,7 +714,7 @@ Exit criteria / evidence:
 
 ```text
 Cmd-C copies selection when selection exists.
-Cmd-C sends interrupt when no selection exists.
+Ctrl-C sends interrupt.
 Cmd-V pastes into focused terminal.
 Unclaimed keybindings reach the terminal.
 Manual verification covers terminal focus and text input focus.
