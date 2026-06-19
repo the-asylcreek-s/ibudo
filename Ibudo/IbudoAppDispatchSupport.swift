@@ -75,14 +75,22 @@ func recordUserDispatchOutcome(
 func makeWorkspaceTabDispatchObserver(
   projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?
 ) -> ActionPostDispatchObserver {
-  { request, _ in
+  { request, result in
     #if !IBUDO_COMPONENT_TESTS
       if IbudoApp.shouldRefreshViewMenuAvailability(after: request.id) {
         projectionProvider()?.refreshViewMenuAvailability()
       }
     #endif
 
-    guard request.id.rawValue.hasPrefix("workspace_tab.") else {
+    let dispatchedWorkspaceTabAction = request.id.rawValue.hasPrefix("workspace_tab.")
+    let completedWorkspaceTabClose: Bool
+    if case .succeeded(let receipt) = result {
+      completedWorkspaceTabClose = receipt.actionID.rawValue == "workspace_tab.close"
+    } else {
+      completedWorkspaceTabClose = false
+    }
+
+    guard dispatchedWorkspaceTabAction || completedWorkspaceTabClose else {
       return
     }
 

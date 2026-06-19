@@ -16,6 +16,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
   let activityEventStore: ActivityEventStore?
+  let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
 }
 
@@ -26,6 +27,7 @@ extension PaneActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
@@ -33,6 +35,7 @@ extension PaneActionHandlers {
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
+      lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab
     )
 
@@ -97,7 +100,12 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
-        closeAvailability(request: request, context: context, store: runtime.store)
+        closeAvailability(
+          request: request,
+          context: context,
+          store: runtime.store,
+          lastPaneExitPolicy: runtime.lastPaneExitPolicy
+        )
       }
     }
   }
@@ -190,6 +198,7 @@ extension PaneActionHandlers {
         terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
         runtimeTraceRecorder: runtime.runtimeTraceRecorder,
         activityEventStore: runtime.activityEventStore,
+        lastPaneExitPolicy: runtime.lastPaneExitPolicy,
         confirmation: confirmation,
         surfaceForTab: runtime.surfaceForTab
       )

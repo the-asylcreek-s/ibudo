@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -53,7 +55,7 @@ extension RuntimeLaunchBootstrapTests {
   func testPaneCloseLastPaneReturnsUnavailable() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
+      configuration: Self.configuration(lastPaneExitPolicy: .newTerminal),
       database: database,
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
@@ -79,6 +81,179 @@ extension RuntimeLaunchBootstrapTests {
           diagnosticCode: "last_pane_rejected"
         ))
     )
+  }
+
+  func testPaneCloseAvailabilityIsAvailableForSolePaneInNonLastWorkspaceTabWhenPolicyClosesWorkspaceTab()
+    throws
+  {
+    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let availability = runtime.actionDispatcher.availability(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(availability, .available)
+  }
+
+  func testPaneCloseLastWorkspaceTabReturnsUnavailableWhenPolicyClosesWorkspaceTab() throws {
+    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    _ = projection.selectedBonsplitSurface()
+
+    let availability = runtime.actionDispatcher.availability(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      availability,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    )
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    )
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+  }
+
+  func testPaneCloseLastPaneInNonLastWorkspaceTabClosesWorkspaceTab() throws {
+    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), ["pane-2"])
+    XCTAssertEqual(adapter.closeRequests.map(\.reason), [.userRequested])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
+  }
+
+  func testPaneCloseWorkspaceTabReceiptRefreshesProjectionModel() throws {
+    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let observer = makeWorkspaceTabDispatchObserver { projection }
+    projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    _ = projection?.selectedBonsplitSurface()
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    projection?.refresh()
+
+    let request = ActionRequest(id: "pane.close")
+    let result = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(projection?.model.tabs.map(\.id), ["tab-1", "tab-2"])
+    observer(request, result)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertEqual(projection?.model.tabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
+  }
+
+  func testPaneCloseLastPaneInNonLastWorkspaceTabRequiresConfirmationBeforeClosingTab() throws {
+    let adapter = PaneCloseWorkspaceTabTerminalAdapter()
+    adapter.closeResults["pane-2"] = .requiresConfirmation(
+      Self.paneClosePrompt(id: "close-pane-2"))
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(lastPaneExitPolicy: .closeWorkspaceTab),
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let firstResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let retryResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.close"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      confirmation: .confirmed("close-pane-2")
+    )
+
+    XCTAssertEqual(firstResult, .requiresConfirmation(Self.paneClosePrompt(id: "close-pane-2")))
+    XCTAssertEqual(
+      retryResult,
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.reason),
+      [.userRequested, .userConfirmed("close-pane-2")]
+    )
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
   }
 
   func testPaneFocusLeftReturnsUnavailableAtBoundaryAndKeepsFocus() throws {
@@ -425,5 +600,82 @@ extension RuntimeLaunchBootstrapTests {
       runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-1")?.hasUserTitleOverride,
       false
     )
+  }
+
+  private static func paneClosePrompt(
+    id: ActionConfirmationID
+  ) -> ActionConfirmationPrompt {
+    ActionConfirmationPrompt(
+      id: id,
+      title: "Close Terminal?",
+      message: "The terminal is still running.",
+      destructive: true
+    )
+  }
+
+  private static func configuration(
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  ) -> ConfigurationBootstrapResult {
+    var config = IbudoConfig.defaults
+    config.terminal.whenLastPaneExits = lastPaneExitPolicy
+    return ConfigurationBootstrapResult(
+      config: config,
+      keymap: .defaults,
+      paths: ConfigurationPaths(
+        configURL: URL(fileURLWithPath: "/tmp/ibudo-runtime-pane-actions-config/config.toml"),
+        keymapURL: URL(fileURLWithPath: "/tmp/ibudo-runtime-pane-actions-config/keymap.toml")
+      ),
+      createdFiles: [],
+      configState: .loaded,
+      keymapState: .loaded,
+      diagnostics: []
+    )
+  }
+}
+
+@MainActor
+private final class PaneCloseWorkspaceTabTerminalAdapter: TerminalRuntimeAdapter {
+  private var hostViews: [PaneContentID: NSView] = [:]
+  var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
+  private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
+    []
+  private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeRequests.append((paneContentID, reason))
+    if case .userConfirmed = reason {
+      return .closed(paneContentID)
+    }
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    destroyedPaneContentIDs.append(paneContentID)
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
   }
 }

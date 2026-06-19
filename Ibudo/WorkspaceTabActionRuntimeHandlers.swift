@@ -142,23 +142,35 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        let terminalPaneIDs = terminalPaneIDs(in: WorkspaceTabID(id), store: store)
-        switch store.closeTab(WorkspaceTabID(id)) {
-        case .closed:
-          for paneID in terminalPaneIDs {
-            terminalRuntimeRegistry?.destroy(paneID)
-          }
-          return succeeded("workspace_tab.close")
-        case .lastTabRejected:
-          return .unavailable(
-            ActionUnavailable(
-              reason: "Cannot close the last workspace tab.",
-              diagnosticCode: "last_workspace_tab"
-            ))
-        case .notFound:
-          return workspaceTabNotFound()
-        }
+        closeWorkspaceTab(
+          WorkspaceTabID(id),
+          store: store,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        )
       }
+    }
+  }
+
+  static func closeWorkspaceTab(
+    _ tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) -> ActionDispatchResult {
+    let terminalPaneIDs = terminalPaneIDs(in: tabID, store: store)
+    switch store.closeTab(tabID) {
+    case .closed:
+      for paneID in terminalPaneIDs {
+        terminalRuntimeRegistry?.destroy(paneID)
+      }
+      return succeeded("workspace_tab.close")
+    case .lastTabRejected:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last workspace tab.",
+          diagnosticCode: "last_workspace_tab"
+        ))
+    case .notFound:
+      return workspaceTabNotFound()
     }
   }
 

@@ -78,6 +78,7 @@ extension PaneActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     confirmation: ActionDispatchConfirmation,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
@@ -88,6 +89,24 @@ extension PaneActionHandlers {
     guard let paneID = target.paneID else {
       return paneUnavailable(
         reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    if let tab = tabRecord(tabID, store: store),
+      canCloseSolePaneByClosingWorkspaceTab(
+        paneID: paneID,
+        in: tab,
+        store: store,
+        lastPaneExitPolicy: lastPaneExitPolicy
+      )
+    {
+      return dispatchCloseSolePaneWorkspaceTab(
+        tabID: tabID,
+        paneID: paneID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        confirmation: confirmation
+      )
     }
     guard let surface = surfaceForTab(tabID) else {
       return paneUnavailable(
@@ -181,6 +200,66 @@ extension PaneActionHandlers {
     }
   }
 
+  private static func dispatchCloseSolePaneWorkspaceTab(
+    tabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    runtimeTraceRecorder: RuntimeTraceRecorder?,
+    activityEventStore: ActivityEventStore?,
+    confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
+    guard let closingPane = paneRecord(paneID, in: tabID, store: store) else {
+      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+    }
+
+    let terminalCloseBegan: Bool
+    if let terminalRuntimeRegistry, closingPane.kind == .terminal {
+      switch terminalRuntimeRegistry.close(paneID, reason: closeReason(for: confirmation)) {
+      case .closed, .notRunning:
+        terminalCloseBegan = true
+      case .requiresConfirmation(let prompt):
+        if let activityEventStore {
+          TerminalActivityEventRecorder.recordCloseConfirmationRequired(
+            prompt,
+            workspaceTabID: tabID,
+            paneContentID: paneID,
+            requestedCWD: closingPane.terminalContext?.effectiveCWD,
+            activityEventStore: activityEventStore,
+            runtimeTraceRecorder: runtimeTraceRecorder
+          )
+        }
+        return .requiresConfirmation(prompt)
+      case .failed(let failure):
+        return .failed(
+          ActionDispatchFailure(
+            message: "Terminal close failed.",
+            diagnostic: ActionDispatchDiagnostic(
+              actionID: "pane.close",
+              domain: .system,
+              severity: .error,
+              recovery: .retryable,
+              message: "Terminal close failed.",
+              diagnosticCode: failure.code.rawValue
+            )
+          )
+        )
+      }
+    } else {
+      terminalCloseBegan = false
+    }
+
+    let result = WorkspaceTabActionHandlers.closeWorkspaceTab(
+      tabID,
+      store: store,
+      terminalRuntimeRegistry: terminalRuntimeRegistry
+    )
+    if terminalCloseBegan, case .unavailable = result {
+      terminalRuntimeRegistry?.cancelClose(paneID)
+    }
+    return result
+  }
+
   private static func closeSurfacePreflightFailure(
     _ result: PaneSurfaceOperationResult
   ) -> ActionDispatchResult? {
@@ -249,6 +328,13 @@ extension PaneActionHandlers {
       .first { $0.id == tabID }?
       .paneContents
       .first { $0.id == paneID }
+  }
+
+  private static func tabRecord(
+    _ tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> WorkspaceTabRecord? {
+    store.tabs.first { $0.id == tabID }
   }
 
   private static func focusRuntimeTerminalIfNeeded(

@@ -229,6 +229,7 @@ enum RuntimeLaunchBootstrap {
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
+          lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
         terminalConfigActions: terminalConfigActions

@@ -3,6 +3,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoTerminalRuntime
 
 struct PaneActionTarget {
   let tabID: WorkspaceTabID?
@@ -39,7 +40,8 @@ extension PaneActionHandlers {
   static func closeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,
-    store: WorkspaceTabStore
+    store: WorkspaceTabStore,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default
   ) -> ActionAvailability {
     guard let selectedTab = targetTab(request: request, context: context, store: store) else {
       return .unavailable(
@@ -54,21 +56,13 @@ extension PaneActionHandlers {
     ) {
       return .unavailable(unavailable)
     }
-    guard selectedTab.paneContents.count > 1 else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "Cannot close the last pane.",
-          diagnosticCode: "last_pane_rejected"
-        ))
-    }
-
     guard
-      targetPaneID(
+      let targetPaneID = targetPaneID(
         request: request,
         context: context,
         store: store,
         tab: selectedTab
-      ) != nil
+      )
     else {
       return .unavailable(
         ActionUnavailable(
@@ -76,7 +70,39 @@ extension PaneActionHandlers {
           diagnosticCode: "missing_focused_pane"
         ))
     }
+
+    guard selectedTab.paneContents.count > 1 else {
+      if canCloseSolePaneByClosingWorkspaceTab(
+        paneID: targetPaneID,
+        in: selectedTab,
+        store: store,
+        lastPaneExitPolicy: lastPaneExitPolicy
+      ) {
+        return .available
+      }
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    }
+
     return .available
+  }
+
+  static func canCloseSolePaneByClosingWorkspaceTab(
+    paneID: PaneContentID,
+    in tab: WorkspaceTabRecord,
+    store: WorkspaceTabStore,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  ) -> Bool {
+    guard case .closeWorkspaceTab = lastPaneExitPolicy else {
+      return false
+    }
+    guard store.tabs.count > 1, tab.paneContents.count == 1 else {
+      return false
+    }
+    return tab.paneContents.first?.id == paneID
   }
 
   static func focusedPaneAvailability(
