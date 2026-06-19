@@ -33,7 +33,7 @@ enum IbudoTheme {
   static let codeFontName = "Maple Mono"
   static let translucentSidebarEnabled = true
   static let contrastReference = 60
-  static let backgroundOpacity = 0.5
+  static let backgroundOpacity = 0.35
   static let backgroundGlass = WindowGlassStyle.regular
 
   static let accent = Color(hex: accentHex)
