@@ -17,7 +17,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
 
     harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
 
-    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(
+      harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_changed")
   }
@@ -30,7 +31,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
     harness.coordinator.handle(.workingDirectory("relative/path"), for: "pane-1")
 
-    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(
+      harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_ignored")
   }
@@ -53,7 +55,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
       "second"
     )
-    XCTAssertEqual(harness.traceEvents.filter { $0.name == "terminal.metadata.title_changed" }.count, 1)
+    XCTAssertEqual(
+      harness.traceEvents.filter { $0.name == "terminal.metadata.title_changed" }.count, 1)
   }
 
   func testTitleDebounceUsesThirtyMilliseconds() throws {
@@ -154,7 +157,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 0)
-    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 0)
+    XCTAssertEqual(
+      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 0)
 
     _ = harness.store.createTab()
     harness.coordinator.handle(
@@ -163,7 +167,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 1)
-    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 1)
+    XCTAssertEqual(
+      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 1)
   }
 
   func testProgressMetadataSurvivesPersistentSnapshotSync() throws {
@@ -230,7 +235,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(harness.coordinator.unreadNotificationCount(for: "pane-1"), 2)
-    XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 2)
+    XCTAssertEqual(
+      harness.registry.debugSnapshot(for: "pane-1")?.notificationMetadata.unreadCount, 2)
 
     let notificationTrace = try XCTUnwrap(
       harness.traceEvents.last { $0.name == "terminal.metadata.notification" }
@@ -264,7 +270,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
 
     harness.coordinator.handle(
-      .desktopNotification(TerminalDesktopNotificationReport(title: "   \t\n", body: "Build finished")),
+      .desktopNotification(
+        TerminalDesktopNotificationReport(title: "   \t\n", body: "Build finished")),
       for: "pane-1"
     )
 
@@ -289,9 +296,12 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
 
     let events = try XCTUnwrap(harness.activityEventStore?.recent(limit: 10).map(\.draft))
-    XCTAssertEqual(events.filter { $0.eventType == "terminal.shell_integration.unavailable" }.count, 2)
-    XCTAssertEqual(harness.store.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
-    XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
+    XCTAssertEqual(
+      events.filter { $0.eventType == "terminal.shell_integration.unavailable" }.count, 2)
+    XCTAssertEqual(
+      harness.store.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
+    XCTAssertEqual(
+      harness.registry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
   }
 
   func testCommandFinishedTracesDiagnosticsWithoutCommandText() throws {

@@ -78,7 +78,7 @@ final class WindowAppearancePlanTests: XCTestCase {
         index: 2,
         title: "API",
         isSelected: false
-      )
+      ),
     ]
     let titleWidth = (title as NSString).size(
       withAttributes: [

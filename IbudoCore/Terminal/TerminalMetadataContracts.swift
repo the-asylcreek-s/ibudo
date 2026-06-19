@@ -39,7 +39,8 @@ public struct TerminalTitleMetadata: Sendable, Codable, Equatable {
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    self.programTitle = Self.capped(try container.decodeIfPresent(String.self, forKey: .programTitle))
+    self.programTitle = Self.capped(
+      try container.decodeIfPresent(String.self, forKey: .programTitle))
     self.lastReportedTitle = Self.capped(
       try container.decodeIfPresent(String.self, forKey: .lastReportedTitle)
     )

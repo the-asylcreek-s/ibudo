@@ -935,7 +935,8 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     adapter.emitMetadata(paneContentID, .workingDirectory(reportedCWD.path))
     try trigger(runtime, reportedCWD)
 
-    let event = try Self.terminalEvent(eventType, in: runtime.activityEventStore, file: file, line: line)
+    let event = try Self.terminalEvent(
+      eventType, in: runtime.activityEventStore, file: file, line: line)
     XCTAssertEqual(event.context.cwd, reportedCWD.path, file: file, line: line)
     XCTAssertEqual(
       event.metadata["requested_cwd"],
@@ -943,8 +944,10 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       file: file,
       line: line
     )
-    XCTAssertEqual(event.metadata["reported_cwd"], .string(reportedCWD.path), file: file, line: line)
-    XCTAssertEqual(event.metadata["effective_cwd"], .string(reportedCWD.path), file: file, line: line)
+    XCTAssertEqual(
+      event.metadata["reported_cwd"], .string(reportedCWD.path), file: file, line: line)
+    XCTAssertEqual(
+      event.metadata["effective_cwd"], .string(reportedCWD.path), file: file, line: line)
     XCTAssertEqual(
       event.metadata["exit_status_source"],
       .string(report.source.rawValue),

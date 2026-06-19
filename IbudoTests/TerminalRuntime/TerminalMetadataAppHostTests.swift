@@ -34,7 +34,8 @@ final class TerminalMetadataAppHostTests: XCTestCase {
     XCTAssertEqual(snapshot.effectiveCWD, directory.path)
     XCTAssertEqual(snapshot.titleMetadata.programTitle, "zsh")
     XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, directory.path)
-    XCTAssertTrue(lines.lines.contains { $0.contains("\"name\":\"terminal.metadata.cwd_changed\"") })
+    XCTAssertTrue(
+      lines.lines.contains { $0.contains("\"name\":\"terminal.metadata.cwd_changed\"") })
   }
 
   private static func temporaryDirectory() throws -> URL {
