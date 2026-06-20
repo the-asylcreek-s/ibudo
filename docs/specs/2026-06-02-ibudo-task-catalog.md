@@ -724,6 +724,36 @@ Unblocks: terminal.06, composer.03
 
 Reference notes: Muxy terminal docs specify copy/paste behavior expected in terminal-first apps.
 
+### settings-keymaps.05: Leader Key Shortcut Sequences
+
+Track: Settings and Keymaps
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Add bounded leader-key shortcut sequences to the existing JSONC keymap and shortcut routing system.
+
+Explicit prerequisites: Config/keymap loading, key routing, terminal key passthrough behavior.
+
+Depends on: settings-keymaps.01, command-system.02, terminal.04
+
+Exit criteria / evidence:
+
+```text
+Keymap JSONC accepts regular shortcuts and leader bindings in the same bindings object.
+Leader bindings support one or two keys after <leader> and reject longer sequences.
+Leader routing dispatches unambiguous matches immediately and waits only for incomplete or ambiguous matches.
+Timeout, escape, focus change, modal state, palette state, native input, and context change cancel pending leader state correctly.
+Leader conflicts are validated across overlapping contexts, including exact duplicate and prefix-overlap cases.
+Terminal panes receive unclaimed keys, and canceled leader sequences are not replayed into Ghostty.
+Shortcut labels, menu suffixes, command palette rows, and hint surfaces can display leader sequences.
+Tests cover parsing, effective-map resolution, route decisions, timeout behavior, terminal focus, text input, and display labels.
+```
+
+Unblocks: none
+
+Reference notes: ADR 25 defines the v1 model: bounded Vim-like leader sequences, not tmux key tables and not QMK timer-only capture. Full Vim-style arbitrary sequences, remapping, `<nowait>`, `localleader`, and non-leader sequences remain out of scope.
+
 ### terminal.05: Terminal Metadata Signals
 
 Track: Terminal
