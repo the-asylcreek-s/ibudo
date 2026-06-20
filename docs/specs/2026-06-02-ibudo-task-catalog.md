@@ -587,6 +587,61 @@ Unblocks: storage-restore.03, terminal.06, browser.03, file-preview.03
 
 Reference notes: Muxy has rename, pin, color, close, split, maximize, focus, and drag behavior. Ibudo can stage these by dependency.
 
+### workspace.01: Workspace Runtime Model
+
+Track: Panes and Layout
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Add a real workspace runtime layer above `WorkspaceTabStore` while preserving existing tab, pane, terminal, composer, and sidebar ownership.
+
+Explicit prerequisites: Workspace tab model, pane operations, action registry.
+
+Depends on: panes-layout.01, panes-layout.04, command-system.01
+
+Exit criteria / evidence:
+
+```text
+WorkspaceStore owns workspace list, selected workspace, indexes, and default workspace invariants.
+base always exists, has index 1, and cannot be renamed or deleted.
+Each workspace owns its own WorkspaceTabStore.
+Existing tab, pane, and terminal actions operate inside the selected workspace.
+Deleting a non-default workspace closes owned tab/pane/runtime state through existing lifecycle paths.
+```
+
+Unblocks: workspace.02, workspace.03
+
+Reference notes: ADR 26 defines workspace as the tmux-session equivalent and workspace tab as the tmux-window equivalent. The runtime layer should sit above `WorkspaceTabStore`, not turn `WorkspaceTabStore` into the whole app state model.
+
+### workspace.02: Workspace Actions And Header Switcher
+
+Track: App Shell
+Size: L
+Technical risk: medium
+UX risk: high
+
+Purpose: Expose workspace create/select/rename/delete/next/previous through stable actions and a compact title/header switcher.
+
+Explicit prerequisites: Workspace runtime model, main window chrome, command palette foundation.
+
+Depends on: workspace.01, app-shell.02, command-system.03
+
+Exit criteria / evidence:
+
+```text
+workspace.create, workspace.rename, workspace.select, workspace.delete, workspace.next, and workspace.previous route through ActionRegistry.
+ActionContextSnapshot includes workspace ID, index, and name.
+base supports only selection in the switcher and rejects rename/delete availability.
+The header switcher appears beside the traffic lights and before workspace tabs.
+Create Workspace appears at the bottom of the switcher list.
+Selecting a workspace swaps the visible workspace-tab strip to that workspace's tabs.
+```
+
+Unblocks: workspace.03, command-system.04
+
+Reference notes: The switcher should use the local Thelm macOS SwiftUI popover pattern and dispatch actions instead of mutating state directly. `workspace.goto` and default workspace shortcuts are deferred.
+
 ## Layer 4: Core Interactive Surfaces
 
 ### terminal.01: libghostty Integration Decision And Build Path
@@ -1065,6 +1120,33 @@ Reset session restore clears only session tables.
 Unblocks: storage-restore.03, storage-restore.04, panes-layout.04
 
 Reference notes: cmux and muxy use snapshots. Ibudo stores snapshots in SQLite.
+
+### workspace.03: Workspace Session Persistence
+
+Track: Storage and Restore
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Extend structural session persistence from the single-workspace `storage-restore.02` shape to user-managed workspaces with selected workspace and per-workspace selected tab state.
+
+Explicit prerequisites: Workspace runtime model and structural session persistence.
+
+Depends on: workspace.01, storage-restore.02
+
+Exit criteria / evidence:
+
+```text
+Session persistence stores workspace list, order, names, default flag, selected workspace, and each workspace's selected tab.
+Existing workspaceID = "default" session data migrates into base.
+Restore planning returns selectedWorkspaceID and workspace restore records instead of a flat selectedTabID/tabs shape.
+Invalid or missing base recovers to a usable base workspace with one tab and one local terminal pane.
+Session restore reset clears workspace session rows with other resettable session state.
+```
+
+Unblocks: storage-restore.03, hardening.01
+
+Reference notes: `storage-restore.02` has no `session_workspaces` table and keeps `workspaceID` as payload-only metadata. Workspace persistence should add a real workspace row/list instead of leaning harder on payload-only IDs.
 
 ### storage-restore.03: Terminal And Pane Restore
 

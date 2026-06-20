@@ -51,6 +51,8 @@ Status values:
 | `panes-layout.02` | Split Tree Runtime | Panes and Layout | Complete | `docs/specs/2026-06-06-ibudo-panes-layout-02-design.md`; `docs/plans/2026-06-06-ibudo-panes-layout-02.md`; `docs/specs/2026-06-06-ibudo-panes-layout-02-completion.md` |
 | `panes-layout.03` | Pane Focus And Lifecycle | Panes and Layout | Complete | `docs/specs/2026-06-11-ibudo-panes-layout-03-design.md`; `docs/plans/2026-06-11-ibudo-panes-layout-03.md`; `docs/specs/2026-06-11-ibudo-panes-layout-03-completion.md` |
 | `panes-layout.04` | Pane Operations | Panes and Layout | Complete | `docs/specs/2026-06-11-ibudo-panes-layout-04-design.md`; `docs/plans/2026-06-11-ibudo-panes-layout-04.md`; `docs/specs/2026-06-11-ibudo-panes-layout-04-completion.md`; `docs/plans/2026-06-12-ibudo-menu-shortcut-source-of-truth.md`; `docs/plans/2026-06-12-ibudo-native-menu-shortcut-routing.md`; `docs/plans/2026-06-12-native-shortcut-bridge.md`; `docs/plans/2026-06-12-native-view-menu-availability-refresh.md`; `docs/plans/2026-06-12-shared-request-aware-availability.md` |
+| `workspace.01` | Workspace Runtime Model | Panes and Layout | Not started |  |
+| `workspace.02` | Workspace Actions And Header Switcher | App Shell | Not started |  |
 
 ## Layer 4: Core Interactive Surfaces
 
@@ -79,6 +81,7 @@ Status values:
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `storage-restore.02` | Structural Session Persistence | Storage and Restore | Complete | `docs/specs/2026-06-19-ibudo-storage-restore-02-design.md`; `docs/plans/2026-06-19-ibudo-storage-restore-02.md`; `docs/specs/2026-06-19-ibudo-storage-restore-02-completion.md` |
+| `workspace.03` | Workspace Session Persistence | Storage and Restore | Not started |  |
 | `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Not started |  |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
