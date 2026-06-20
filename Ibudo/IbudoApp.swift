@@ -57,6 +57,16 @@ struct IbudoApp: App {
         projectionProvider: { workspaceTabActionContextProjection }
       )
       let terminalDefaultCWDResolver = TerminalDefaultCWDResolver()
+      let defaultTerminalCWD = terminalDefaultCWDResolver.defaultLocalCWD()
+      let restorePlan = try AppSessionRestoreBootstrap.plan(
+        sessionStore: SessionStore(database: storage.database),
+        configuration: configuration,
+        defaultTerminalCWD: defaultTerminalCWD,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityStore,
+        recorder: lifecycleRecorder
+      )
+      let windowMetadataCache = SessionWindowMetadataCache()
       let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
         configuration: configuration,
         database: storage.database,
@@ -64,8 +74,16 @@ struct IbudoApp: App {
         activityEventStore: activityStore,
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
+        restorePlan: restorePlan,
+        windowMetadataProvider: {
+          SessionPersistenceWindowSnapshotContext(
+            metadata: windowMetadataCache.snapshot {
+              SessionWindowMetadata(nsWindow: NSApp.mainWindow ?? NSApp.keyWindow)
+            }
+          )
+        },
         recorder: lifecycleRecorder,
-        defaultTerminalCWD: terminalDefaultCWDResolver.defaultLocalCWD(),
+        defaultTerminalCWD: defaultTerminalCWD,
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
         },
@@ -96,16 +114,23 @@ struct IbudoApp: App {
               ]
             )
             let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
-            let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-              request,
-              context: context,
-              runtime: initializedRuntime.commandRoutingRuntime,
-              source: "terminal_focus",
-              confirmation: .none,
-              tracing: appActionTraceContext(
-                runtime: initializedRuntime, recorder: lifecycleRecorder)
+            let result = initializedRuntime.commandRoutingRuntime
+              .dispatchSuppressingActionMediatedObservations(request) {
+                RuntimeLaunchBootstrap.dispatchWithTrace(
+                  request,
+                  context: context,
+                  runtime: initializedRuntime.commandRoutingRuntime,
+                  source: "terminal_focus",
+                  confirmation: .none,
+                  tracing: appActionTraceContext(
+                    runtime: initializedRuntime, recorder: lifecycleRecorder)
+                )
+              }
+            observeRuntimePostDispatch(
+              runtime: initializedRuntime,
+              request: request,
+              result: result
             )
-            observeWorkspaceTabDispatch(request, result)
             workspaceTabActionContextProjection?.refresh()
           }
         ),
@@ -113,22 +138,45 @@ struct IbudoApp: App {
         confirmAction: { prompt, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
+        onSessionLayoutChanged: {
+          initializedRuntime.sessionPersistenceCoordinator?
+            .recordObservedLayoutMutation(reason: "pane.layout.geometry")
+        },
+        onSessionFocusChanged: {
+          initializedRuntime.sessionPersistenceCoordinator?
+            .recordObservedFocusMutation(reason: "pane.focus")
+        },
         dispatchAction: { request, confirmation in
           let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
-          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: initializedRuntime.commandRoutingRuntime,
-            source: "pane_surface",
-            confirmation: confirmation,
-            tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder)
+          let result = initializedRuntime.commandRoutingRuntime
+            .dispatchSuppressingActionMediatedObservations(request) {
+              RuntimeLaunchBootstrap.dispatchWithTrace(
+                request,
+                context: context,
+                runtime: initializedRuntime.commandRoutingRuntime,
+                source: "pane_surface",
+                confirmation: confirmation,
+                tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder)
+              )
+            }
+          observeRuntimePostDispatch(
+            runtime: initializedRuntime,
+            request: request,
+            result: result
           )
-          observeWorkspaceTabDispatch(request, result)
           workspaceTabActionContextProjection?.refresh()
           return result
         }
       )
       runtime = initializedRuntime
+      appDelegate.onApplicationWillTerminate = {
+        initializedRuntime.sessionPersistenceCoordinator?.flushForAppTermination()
+      }
+      appDelegate.onMainWindowMetadataChanged = { window in
+        windowMetadataCache.recordObservedWindow(window)
+        initializedRuntime.sessionPersistenceCoordinator?
+          .scheduleDebouncedWrite(reason: "window.metadata")
+      }
       _workspaceTabActionContextProjection = State(
         initialValue: workspaceTabActionContextProjection
       )
@@ -144,9 +192,6 @@ struct IbudoApp: App {
 
   var body: some Scene {
     WindowGroup {
-      let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
-        projectionProvider: { workspaceTabActionContextProjection }
-      )
       let currentActionContext = {
         workspaceTabActionContextProjection?.actionContext(
           focusedWindowID: "main-window"
@@ -170,14 +215,17 @@ struct IbudoApp: App {
             )
           }
           let context = currentActionContext()
-          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: runtime.commandRoutingRuntime,
-            source: "workspace_tab_strip",
-            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
-          )
-          observeWorkspaceTabDispatch(request, result)
+          let result = runtime.commandRoutingRuntime
+            .dispatchSuppressingActionMediatedObservations(request) {
+              RuntimeLaunchBootstrap.dispatchWithTrace(
+                request,
+                context: context,
+                runtime: runtime.commandRoutingRuntime,
+                source: "workspace_tab_strip",
+                tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+              )
+            }
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
 
@@ -502,27 +550,29 @@ extension IbudoApp {
     }
     let context = AppShellRouteContextProvider.currentActionContext()
     let request = ActionRequest(id: "command_palette.open")
-    _ = RuntimeLaunchBootstrap.dispatchWithTrace(
-      request,
-      context: context,
-      runtime: runtime.commandRoutingRuntime,
-      source: "menu",
-      tracing: ActionDispatchTraceContext(
-        runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-        recorder: lifecycleRecorder,
-        appendActivity: { result, request, context, traceContext in
-          ActivityLaunchRecorder.record(
-            result,
-            request: request,
-            context: context,
-            store: runtime.activityEventStore,
-            traceContext: traceContext,
-            runtimeTraceRecorder: runtime.runtimeTraceRecorder,
-            recorder: lifecycleRecorder
-          )
-        }
+    _ = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(request) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime.commandRoutingRuntime,
+        source: "menu",
+        tracing: ActionDispatchTraceContext(
+          runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+          recorder: lifecycleRecorder,
+          appendActivity: { result, request, context, traceContext in
+            ActivityLaunchRecorder.record(
+              result,
+              request: request,
+              context: context,
+              store: runtime.activityEventStore,
+              traceContext: traceContext,
+              runtimeTraceRecorder: runtime.runtimeTraceRecorder,
+              recorder: lifecycleRecorder
+            )
+          }
+        )
       )
-    )
+    }
   }
 
   fileprivate func dispatchKeyboardMenuShortcutIfPresent() -> Bool {

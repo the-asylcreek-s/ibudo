@@ -15,6 +15,17 @@ typealias WorkspaceTabStoreMutationObserver =
 struct WorkspaceTabStoreMutationNotification {
   let workspaceTabAction: ActionRequest
   let result: ActionDispatchResult
+  let persistsSession: Bool
+
+  init(
+    workspaceTabAction: ActionRequest,
+    result: ActionDispatchResult,
+    persistsSession: Bool = true
+  ) {
+    self.workspaceTabAction = workspaceTabAction
+    self.result = result
+    self.persistsSession = persistsSession
+  }
 }
 
 @MainActor
@@ -34,6 +45,7 @@ final class IbudoRuntime {
   let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
+  let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let postDispatchObserver: ActionPostDispatchObserver?
 
   init(
@@ -52,6 +64,7 @@ final class IbudoRuntime {
     actionDispatcher: ActionDispatcher,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
+    sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     postDispatchObserver: ActionPostDispatchObserver?
   ) {
     self.configuration = configuration
@@ -69,6 +82,7 @@ final class IbudoRuntime {
     self.actionDispatcher = actionDispatcher
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
+    self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.postDispatchObserver = postDispatchObserver
   }
 
@@ -105,6 +119,11 @@ enum RuntimeLaunchBootstrap {
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
+    restorePlan: SessionRestorePlan? = nil,
+    windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
+      SessionPersistenceWindowSnapshotContext()
+    },
+    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil,
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
@@ -134,6 +153,7 @@ enum RuntimeLaunchBootstrap {
         usageScores: usageScores
       )
       let controllerBox = CommandPaletteControllerBox()
+      let sessionPersistenceCoordinatorBox = SessionPersistenceCoordinatorBox()
       let shellActions =
         shellActions
         ?? defaultShellActions(
@@ -170,6 +190,7 @@ enum RuntimeLaunchBootstrap {
         configuration: configuration,
         configResolver: TerminalConfigRuntimeBridge().resolve
       )
+      var sessionPersistenceCoordinator: SessionPersistenceCoordinator?
       let terminalMetadataCoordinator = TerminalMetadataCoordinator(
         workspaceTabStore: workspaceTabStore,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
@@ -182,6 +203,9 @@ enum RuntimeLaunchBootstrap {
         },
         activityEventStore: activityEventStore,
         scheduler: terminalMetadataScheduler,
+        onSessionMetadataChanged: {
+          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "terminal.metadata")
+        },
         onProjectionInvalidated: {
           terminalMetadataProjectionInvalidationObserver?()
         },
@@ -194,20 +218,6 @@ enum RuntimeLaunchBootstrap {
         terminalMetadataCoordinator?.handle(signal, for: paneContentID)
       }
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
-      let terminalExitRouter = TerminalExitRouter(
-        store: workspaceTabStore,
-        registry: terminalRuntimeRegistry,
-        bootstrap: terminalRuntimeBootstrap,
-        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
-        lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
-        runtimeTraceRecorder: runtimeTraceRecorder,
-        activityEventStore: activityEventStore,
-        workspaceTabMutationObserver: workspaceTabMutationObserver
-      )
-      terminalRuntimeRegistry.bindProcessExitHandler {
-        [weak terminalExitRouter] paneContentID, report in
-        terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
-      }
       let terminalConfigReloadCoordinator = TerminalConfigReloadCoordinator(
         store: workspaceTabStore,
         registry: terminalRuntimeRegistry,
@@ -232,9 +242,71 @@ enum RuntimeLaunchBootstrap {
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
-        terminalConfigActions: terminalConfigActions
+        terminalConfigActions: terminalConfigActions,
+        sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
+          resetSessionRestore: { request, context, confirmation in
+            guard Thread.isMainThread else {
+              return RuntimeLaunchBootstrap.sessionRestoreResetFailure(
+                actionID: request.id,
+                message: "Session restore reset must run on the main thread.",
+                diagnosticCode: "session_restore_reset_off_main_thread"
+              )
+            }
+            return MainActor.assumeIsolated {
+              guard let coordinator = sessionPersistenceCoordinatorBox.coordinator else {
+                return RuntimeLaunchBootstrap.sessionRestoreResetFailure(
+                  actionID: request.id,
+                  message: "Session restore diagnostics are not available yet.",
+                  diagnosticCode: "missing_session_restore_diagnostics"
+                )
+              }
+              return SessionRestoreDiagnosticActionHandlers.coordinatorBacked(coordinator)
+                .resetSessionRestore(request, context, confirmation)
+            }
+          }
+        )
       )
-      terminalRuntimeBootstrap.prepareExistingTerminals(in: workspaceTabStore)
+      let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
+        sessionStore: SessionStore(database: database),
+        workspaceTabStore: workspaceTabStore,
+        actionRegistry: registry,
+        windowMetadataProvider: windowMetadataProvider,
+        scheduler: sessionPersistenceScheduler,
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+      sessionPersistenceCoordinator = initializedSessionPersistenceCoordinator
+      sessionPersistenceCoordinatorBox.coordinator = initializedSessionPersistenceCoordinator
+      if restorePlan?.preservesExistingRowsOnFreshStartup == true {
+        initializedSessionPersistenceCoordinator.beginStartupPreservingSavedSessionRows()
+      }
+      let effectivePostDispatchObserver = composeActionPostDispatchObservers(
+        postDispatchObserver,
+        { request, result in
+          initializedSessionPersistenceCoordinator.recordDispatch(request: request, result: result)
+        }
+      )
+      let effectiveWorkspaceTabMutationObserver = composeWorkspaceTabStoreMutationObservers(
+        workspaceTabMutationObserver,
+        { notification in
+          initializedSessionPersistenceCoordinator.recordWorkspaceTabStoreMutation(notification)
+        }
+      )
+      let terminalExitRouter = TerminalExitRouter(
+        store: workspaceTabStore,
+        registry: terminalRuntimeRegistry,
+        bootstrap: terminalRuntimeBootstrap,
+        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver
+      )
+      terminalRuntimeRegistry.bindProcessExitHandler {
+        [weak terminalExitRouter] paneContentID, report in
+        terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
+      }
+      terminalRuntimeBootstrap.prepareExistingTerminals(in: workspaceTabStore, launchMode: .freshRuntime)
       let actionDispatcher = ActionDispatcher(
         registry: registry,
         availabilityRejectionObserver: { request, context, unavailable in
@@ -260,7 +332,13 @@ enum RuntimeLaunchBootstrap {
         let runtime = CommandRoutingLaunchBootstrap.runtime(
           configuration: configuration,
           registry: registry,
-          dispatcher: actionDispatcher
+          dispatcher: actionDispatcher,
+          actionObservationSuppressor: { request, perform in
+            initializedSessionPersistenceCoordinator.withActionMediatedObservationSuppression(
+              for: request,
+              perform: perform
+            )
+          }
         )
         CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(runtime, recorder: recorder)
         return runtime
@@ -275,7 +353,7 @@ enum RuntimeLaunchBootstrap {
           commandRoutingRuntime: commandRoutingRuntime,
           activityEventStore: activityEventStore,
           runtimeTraceRecorder: runtimeTraceRecorder,
-          postDispatchObserver: postDispatchObserver
+          postDispatchObserver: effectivePostDispatchObserver
         )
       )
       controllerBox.controller = controller
@@ -300,7 +378,8 @@ enum RuntimeLaunchBootstrap {
         actionDispatcher: actionDispatcher,
         commandUsageStore: usageStore,
         commandPaletteController: controller,
-        postDispatchObserver: postDispatchObserver
+        sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
+        postDispatchObserver: effectivePostDispatchObserver
       )
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()
@@ -315,6 +394,25 @@ enum RuntimeLaunchBootstrap {
     return RuntimeTraceRecorder(
       writer: RuntimeTraceFileWriter(
         traceURL: AppDiagnosticsBootstrap.runtimeTraceURL()
+      ))
+  }
+
+  nonisolated private static func sessionRestoreResetFailure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .storage,
+          severity: .error,
+          recovery: .retryable,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
       ))
   }
 
@@ -460,14 +558,17 @@ enum RuntimeLaunchBootstrap {
           }
         )
 
-        let result = dispatchWithTrace(
-          request,
-          context: context,
-          runtime: traceDependencies.commandRoutingRuntime,
-          source: "command_palette",
-          confirmation: confirmation,
-          tracing: traceContext
-        )
+        let result = traceDependencies.commandRoutingRuntime
+          .dispatchSuppressingActionMediatedObservations(request) {
+            dispatchWithTrace(
+              request,
+              context: context,
+              runtime: traceDependencies.commandRoutingRuntime,
+              source: "command_palette",
+              confirmation: confirmation,
+              tracing: traceContext
+            )
+          }
         traceDependencies.postDispatchObserver?(request, result)
         selectionSpan.finish(
           status: traceStatus(for: result),
@@ -720,4 +821,9 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
 @MainActor
 private final class CommandPaletteControllerBox {
   weak var controller: CommandPaletteController?
+}
+
+@MainActor
+private final class SessionPersistenceCoordinatorBox: @unchecked Sendable {
+  weak var coordinator: SessionPersistenceCoordinator?
 }

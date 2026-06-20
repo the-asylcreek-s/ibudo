@@ -214,4 +214,8 @@ public struct WorkspaceTabIDGenerator: Sendable {
     nextIndex += 1
     return id
   }
+
+  public mutating func advance(toNextIndex minimumNextIndex: Int) {
+    nextIndex = max(nextIndex, minimumNextIndex)
+  }
 }

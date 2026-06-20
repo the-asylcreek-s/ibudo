@@ -83,6 +83,17 @@ test-without-building test_scheme="IbudoUnitTests":
 focused-test test_scheme test_selector: generate
     xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:{{test_selector}}
 
+session-restore-sqlite-inspection-test db_path="$HOME/Library/Caches/ibudo-session-restore-inspection.sqlite": generate
+    #!/usr/bin/env sh
+    set -eu
+    db_path="{{db_path}}"
+    marker_path="$HOME/Library/Caches/ibudo-session-restore-inspection-db-path.txt"
+    rm -f "$db_path" "$db_path-shm" "$db_path-wal"
+    printf '%s\n' "$db_path" > "$marker_path"
+    trap 'rm -f "$marker_path"' EXIT
+    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoComponentTests/SessionPersistenceCoordinatorTests/testSQLiteInspectionHarnessPersistsProductionDispatchSnapshot
+    sqlite3 "$db_path" "select 'session_windows', count(*) from session_windows union all select 'session_workspace_tabs', count(*) from session_workspace_tabs union all select 'session_pane_tabs', count(*) from session_pane_tabs union all select 'session_layout_snapshots', count(*) from session_layout_snapshots; select workspace_tab_id, layout_version, substr(payload, 1, 200) from session_layout_snapshots order by workspace_tab_id;"
+
 slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop/ibudo-tests.xcresult": generate
     rm -rf "{{result_bundle}}"
     xcodebuild test -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -resultBundlePath "{{result_bundle}}"

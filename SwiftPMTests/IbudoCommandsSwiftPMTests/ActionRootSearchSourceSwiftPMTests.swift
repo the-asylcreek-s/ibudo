@@ -150,6 +150,23 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectEqual(firstRow.subtitle, "Tab")
   }
 
+  @Test
+  func resetSessionRestoreIsExcludedFromRootSearchRows() throws {
+    let registry = try ActionRegistry.builtIns(
+      sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
+        resetSessionRestore: { request, _, _ in
+          .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      )
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    expectNotNil(registry.descriptor(for: "diagnostics.reset_session_restore"))
+    expectFalse(rows.contains { $0.id == "action:diagnostics.reset_session_restore" })
+  }
+
   private static func descriptor(
     id: ActionID,
     title: String,

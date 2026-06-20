@@ -15,6 +15,12 @@ typealias TerminalRuntimeAdapterFactory =
   ) -> TerminalRuntimeAdapter
 
 @MainActor
+enum ExistingTerminalLaunchMode {
+  case freshRuntime
+  case deferRestoredSession
+}
+
+@MainActor
 struct TerminalDefaultCWDResolver {
   func defaultLocalCWD() -> String {
     NSHomeDirectory()
@@ -106,7 +112,13 @@ public final class TerminalRuntimeBootstrap {
       )
   }
 
-  func prepareExistingTerminals(in store: WorkspaceTabStore) {
+  func prepareExistingTerminals(
+    in store: WorkspaceTabStore,
+    launchMode: ExistingTerminalLaunchMode = .freshRuntime
+  ) {
+    guard launchMode == .freshRuntime else {
+      return
+    }
     for tab in store.tabs {
       for paneContent in tab.paneContents where paneContent.kind == .terminal {
         prepare(paneContent, in: tab.id)

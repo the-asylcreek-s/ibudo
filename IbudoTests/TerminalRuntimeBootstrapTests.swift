@@ -579,7 +579,8 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
 @MainActor
 private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalObservedFocusReportingAdapter,
-  TerminalWorkingDirectoryReportingAdapter
+  TerminalWorkingDirectoryReportingAdapter,
+  TerminalMetadataReportingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
@@ -589,6 +590,7 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
   var prepareResult: TerminalAdapterPrepareResult?
   var observedFocusHandler: TerminalObservedFocusHandler?
   var workingDirectoryHandler: (@MainActor (PaneContentID, String) -> Void)?
+  var metadataHandler: TerminalMetadataHandler?
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
@@ -635,7 +637,7 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
   }
 
   func emitWorkingDirectory(_ paneContentID: PaneContentID, cwd: String) {
-    workingDirectoryHandler?(paneContentID, cwd)
+    metadataHandler?(paneContentID, .workingDirectory(cwd))
   }
 }
 

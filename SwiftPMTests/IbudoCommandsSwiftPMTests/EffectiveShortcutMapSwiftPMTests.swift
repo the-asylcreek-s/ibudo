@@ -108,6 +108,36 @@ struct EffectiveShortcutMapSwiftPMTests {
   }
 
   @Test
+  func resetSessionRestoreBindingIsRejectedForShortcutRouting() throws {
+    let shortcut = Shortcut("cmd-shift-r")
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .workspace,
+          shortcut: shortcut,
+          value: .action("diagnostics.reset_session_restore", payload: [:])
+        )
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectNil(result.map.binding(for: shortcut, in: .workspace))
+    expectNil(result.map.primaryShortcut(for: "diagnostics.reset_session_restore"))
+    expectFalse(
+      result.map.allBindings().contains { $0.actionID == "diagnostics.reset_session_restore" })
+    expectEqual(
+      result.diagnostics,
+      [
+        .ineligibleActionID(
+          actionID: "diagnostics.reset_session_restore",
+          context: .workspace,
+          shortcut: shortcut
+        )
+      ]
+    )
+  }
+
+  @Test
   func invalidPayloadRejectsBindingAndUsesCanonicalActionID() throws {
     let shortcut = Shortcut("backspace")
     let result = EffectiveShortcutMap.build(

@@ -26,6 +26,7 @@ public struct ResolvedShortcut: Equatable, Sendable {
 
 public enum ShortcutResolutionDiagnostic: Equatable, Sendable {
   case unknownActionID(actionID: ActionID, context: KeymapContext, shortcut: Shortcut)
+  case ineligibleActionID(actionID: ActionID, context: KeymapContext, shortcut: Shortcut)
   case invalidPayload(
     actionID: ActionID,
     context: KeymapContext,
@@ -42,6 +43,8 @@ public enum ShortcutResolutionDiagnostic: Equatable, Sendable {
   public var actionID: ActionID {
     switch self {
     case .unknownActionID(let actionID, _, _):
+      actionID
+    case .ineligibleActionID(let actionID, _, _):
       actionID
     case .invalidPayload(let actionID, _, _, _):
       actionID
@@ -125,6 +128,15 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       let validation = registry.validate(ActionRequest(id: actionID, payload: payload))
       switch validation {
       case .valid(let success):
+        guard ShortcutKeymapEligibility.allows(success.canonicalID) else {
+          diagnostics.append(
+            .ineligibleActionID(
+              actionID: success.canonicalID,
+              context: binding.context,
+              shortcut: binding.shortcut
+            ))
+          continue
+        }
         let resolvedBinding = ResolvedShortcut(
           context: binding.context,
           shortcut: binding.shortcut,
@@ -291,6 +303,16 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       )
     }
   }
+}
+
+private enum ShortcutKeymapEligibility {
+  static func allows(_ actionID: ActionID) -> Bool {
+    !ineligibleActionIDs.contains(actionID)
+  }
+
+  private static let ineligibleActionIDs: Set<ActionID> = [
+    "diagnostics.reset_session_restore"
+  ]
 }
 
 private struct BindingKey: Hashable {

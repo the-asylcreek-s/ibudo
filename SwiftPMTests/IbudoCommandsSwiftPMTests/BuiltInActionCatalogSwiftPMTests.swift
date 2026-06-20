@@ -240,6 +240,72 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
+  func resetSessionRestoreRequiresDestructiveConfirmationAndMutatesSession() throws {
+    let descriptor = try #require(
+      try ActionRegistry.builtIns().descriptor(for: "diagnostics.reset_session_restore"))
+
+    expectEqual(descriptor.title, "Reset Session Restore")
+    expectEqual(descriptor.category, .diagnostics)
+    expectEqual(descriptor.context, .workspace)
+    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
+    expectTrue(descriptor.requiresConfirmation)
+    expectEqual(
+      descriptor.confirmationPrompt,
+      ActionConfirmationPrompt(
+        id: "reset-session-restore",
+        title: "Reset Session Restore",
+        message: "Clear saved session restore state?",
+        destructive: true
+      )
+    )
+  }
+
+  @Test
+  func resetSessionRestoreHasNoDefaultKeymapBinding() throws {
+    let keymapActionIDs = Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
+
+    expectFalse(keymapActionIDs.contains("diagnostics.reset_session_restore"))
+  }
+
+  @Test
+  func resetSessionRestoreIsDispatchableByID() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
+          resetSessionRestore: { request, _, confirmation in
+            guard confirmation == .confirmed("reset-session-restore") else {
+              return .failed(
+                ActionDispatchFailure(
+                  message: "Wrong confirmation.",
+                  diagnostic: ActionDispatchDiagnostic(
+                    actionID: request.id,
+                    domain: .system,
+                    severity: .error,
+                    recovery: .needsUserAction,
+                    message: "Wrong confirmation.",
+                    diagnosticCode: "wrong_confirmation"
+                  )
+                ))
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: request.id))
+          }
+        )
+      )
+    )
+
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "diagnostics.reset_session_restore"),
+      context: ActionContextSnapshot(),
+      confirmation: .confirmed("reset-session-restore")
+    )
+
+    expectEqual(
+      result,
+      ActionDispatchResult.succeeded(
+        ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
+  }
+
+  @Test
   func descriptorsDoNotExposeShortcutBindings() throws {
     let descriptor = try #require(
       try ActionRegistry.builtIns().descriptor(for: "command_palette.open"))

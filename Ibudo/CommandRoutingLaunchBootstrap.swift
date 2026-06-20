@@ -14,6 +14,8 @@ typealias CommandRoutingActivityAppender = (
 ) -> Error?
 typealias CommandRoutingConfirmationRequester =
   @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
+typealias ActionObservationSuppressor =
+  @MainActor (ActionRequest, () -> ActionDispatchResult) -> ActionDispatchResult
 
 @MainActor
 protocol CommandRoutingMonitoring: AnyObject {
@@ -128,12 +130,49 @@ final class ShortcutKeyboardDispatchDeduplicator: @unchecked Sendable {
 }
 
 struct CommandRoutingRuntime {
+  private let registry: ActionRegistry
   let shortcutMap: EffectiveShortcutMap
   let router: ShortcutRouter
   let dispatcher: ActionDispatcher
   let keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator
   let diagnostics: [ShortcutResolutionDiagnostic]
   let conflictDiagnostics: [ShortcutConflictDiagnostic]
+  private let actionObservationSuppressor: ActionObservationSuppressor?
+
+  init(
+    registry: ActionRegistry,
+    shortcutMap: EffectiveShortcutMap,
+    router: ShortcutRouter,
+    dispatcher: ActionDispatcher,
+    keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator,
+    diagnostics: [ShortcutResolutionDiagnostic],
+    conflictDiagnostics: [ShortcutConflictDiagnostic],
+    actionObservationSuppressor: ActionObservationSuppressor? = nil
+  ) {
+    self.registry = registry
+    self.shortcutMap = shortcutMap
+    self.router = router
+    self.dispatcher = dispatcher
+    self.keyboardDispatchDeduplicator = keyboardDispatchDeduplicator
+    self.diagnostics = diagnostics
+    self.conflictDiagnostics = conflictDiagnostics
+    self.actionObservationSuppressor = actionObservationSuppressor
+  }
+
+  func descriptor(for id: ActionID) -> ActionDescriptor? {
+    registry.descriptor(for: id)
+  }
+
+  @MainActor
+  func dispatchSuppressingActionMediatedObservations(
+    _ request: ActionRequest,
+    perform: () -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    guard let actionObservationSuppressor else {
+      return perform()
+    }
+    return actionObservationSuppressor(request, perform)
+  }
 }
 
 @MainActor
@@ -154,7 +193,8 @@ enum CommandRoutingLaunchBootstrap {
   static func runtime(
     configuration: ConfigurationBootstrapResult?,
     registry: ActionRegistry,
-    dispatcher: ActionDispatcher? = nil
+    dispatcher: ActionDispatcher? = nil,
+    actionObservationSuppressor: ActionObservationSuppressor? = nil
   ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
       keymap: configuration?.keymap ?? .defaults,
@@ -162,12 +202,14 @@ enum CommandRoutingLaunchBootstrap {
     )
 
     return CommandRoutingRuntime(
+      registry: registry,
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: dispatcher ?? ActionDispatcher(registry: registry),
       keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator(),
       diagnostics: buildResult.diagnostics,
-      conflictDiagnostics: buildResult.conflictDiagnostics
+      conflictDiagnostics: buildResult.conflictDiagnostics,
+      actionObservationSuppressor: actionObservationSuppressor
     )
   }
 
@@ -463,13 +505,15 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ActionDispatchResult {
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-      request,
-      context: context,
-      runtime: runtime,
-      source: source,
-      tracing: tracing
-    )
+    let result = runtime.dispatchSuppressingActionMediatedObservations(request) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime,
+        source: source,
+        tracing: tracing
+      )
+    }
     postDispatchObserver?(request, result)
 
     guard case .requiresConfirmation(let prompt) = result else {
@@ -480,14 +524,16 @@ enum CommandRoutingLaunchBootstrap {
       return result
     }
 
-    let confirmedResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      request,
-      context: context,
-      runtime: runtime,
-      source: source,
-      confirmation: .confirmed(prompt.id),
-      tracing: tracing
-    )
+    let confirmedResult = runtime.dispatchSuppressingActionMediatedObservations(request) {
+      RuntimeLaunchBootstrap.dispatchWithTrace(
+        request,
+        context: context,
+        runtime: runtime,
+        source: source,
+        confirmation: .confirmed(prompt.id),
+        tracing: tracing
+      )
+    }
     postDispatchObserver?(request, confirmedResult)
     return confirmedResult
   }
@@ -595,6 +641,13 @@ enum CommandRoutingLaunchBootstrap {
         context: context,
         shortcut: shortcut,
         diagnosticCode: shortcutDiagnosticCode(for: failure)
+      )
+    case .ineligibleActionID(let actionID, let context, let shortcut):
+      return shortcutDiagnosticMessage(
+        actionID: actionID,
+        context: context,
+        shortcut: shortcut,
+        diagnosticCode: "ineligible_action_id"
       )
     case .deprecatedAlias(let alias, let canonicalID, let context, let shortcut):
       return "command_routing.shortcut.invalid action_id=\(canonicalID.rawValue) "

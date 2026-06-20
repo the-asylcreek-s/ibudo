@@ -43,6 +43,41 @@ public final class WorkspaceTabStore {
     self.selectedTabID = tab.id
   }
 
+  public init(
+    restoredTabs: [WorkspaceTabRecord],
+    selectedTabID: WorkspaceTabID,
+    idGenerator: WorkspaceTabIDGenerator = .uuid(),
+    defaultTerminalCWD: String = NSHomeDirectory(),
+    now _: Date = Date(),
+    lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
+    paneLifecycleRecorder: PaneContentLifecycleRecording? = nil
+  ) {
+    precondition(!restoredTabs.isEmpty, "restoredTabs must not be empty")
+    var generator = idGenerator
+    generator.advance(
+      toNextIndex: Self.nextNumericSuffix(
+        after: restoredTabs.map(\.id.rawValue),
+        prefix: "tab-"
+      )
+    )
+    let validSelectedTabID =
+      restoredTabs.contains { $0.id == selectedTabID } ? selectedTabID : restoredTabs[0].id
+    self.idGenerator = generator
+    self.nextPaneSlotIndex = Self.nextNumericSuffix(
+      after: restoredTabs.flatMap { $0.layoutState.slotRecords.map(\.id.rawValue) },
+      prefix: "slot-"
+    )
+    self.nextPaneContentIndex = Self.nextNumericSuffix(
+      after: restoredTabs.flatMap { $0.paneContents.map(\.id.rawValue) },
+      prefix: "pane-"
+    )
+    self.defaultTerminalCWD = defaultTerminalCWD
+    self.lifecycleRecorder = lifecycleRecorder
+    self.paneLifecycleRecorder = paneLifecycleRecorder
+    self.tabs = restoredTabs
+    self.selectedTabID = validSelectedTabID
+  }
+
   public func createTab(now: Date = Date()) -> WorkspaceTabCreateResult {
     let displayIndex = tabs.count + 1
     let paneSlotIndex = nextPaneSlotIndex
@@ -50,7 +85,7 @@ public final class WorkspaceTabStore {
     nextPaneSlotIndex += 1
     let terminalCWD = selectedTab.map { self.terminalCWD(in: $0) } ?? defaultTerminalCWD
     let tab = Self.makeTab(
-      id: idGenerator.nextID(),
+      id: nextFreshWorkspaceTabID(),
       displayIndex: displayIndex,
       paneID: paneContentID,
       slotID: PaneSlotID("slot-\(paneSlotIndex)"),
@@ -698,6 +733,14 @@ public final class WorkspaceTabStore {
     )
   }
 
+  private static func nextNumericSuffix(after ids: [String], prefix: String) -> Int {
+    let maxSuffix = ids.compactMap { id -> Int? in
+      guard id.hasPrefix(prefix) else { return nil }
+      return Int(id.dropFirst(prefix.count))
+    }.max() ?? 0
+    return maxSuffix + 1
+  }
+
   private func nextPaneDisplayIndex(for tabID: WorkspaceTabID) -> Int {
     guard let tab = tabs.first(where: { $0.id == tabID }) else {
       return 1
@@ -731,6 +774,21 @@ public final class WorkspaceTabStore {
     return defaultTerminalCWD
   }
 
+  private func nextFreshWorkspaceTabID() -> WorkspaceTabID {
+    let usedIDs = Set(tabs.map(\.id))
+    for _ in 0..<128 {
+      let candidate = idGenerator.nextID()
+      if !usedIDs.contains(candidate) {
+        return candidate
+      }
+    }
+    var fallback = WorkspaceTabID(UUID().uuidString)
+    while usedIDs.contains(fallback) {
+      fallback = WorkspaceTabID(UUID().uuidString)
+    }
+    return fallback
+  }
+
   private func nextFreshPaneContentID() -> PaneContentID {
     let usedPaneIDs = Set(
       tabs.flatMap { tab in
@@ -761,7 +819,11 @@ public final class WorkspaceTabStore {
       return false
     }
 
+    let previousContext = context
     mutate(&context)
+    guard context != previousContext else {
+      return false
+    }
     tabs[tabIndex].paneContents[paneIndex].terminalContext = context
     return true
   }

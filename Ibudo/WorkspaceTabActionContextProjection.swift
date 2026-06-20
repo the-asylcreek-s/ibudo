@@ -171,6 +171,8 @@ public final class WorkspaceTabActionContextProjection {
   private let paneContentRenderer: PaneContentRenderer?
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   private let confirmAction: ActionConfirmationRequester?
+  private let onSessionLayoutChanged: (() -> Void)?
+  private let onSessionFocusChanged: (() -> Void)?
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
@@ -180,6 +182,8 @@ public final class WorkspaceTabActionContextProjection {
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
+    onSessionLayoutChanged: (() -> Void)? = nil,
+    onSessionFocusChanged: (() -> Void)? = nil,
     dispatchAction:
       @escaping @MainActor (
         ActionRequest, ActionDispatchConfirmation
@@ -195,6 +199,8 @@ public final class WorkspaceTabActionContextProjection {
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.confirmAction = confirmAction
+    self.onSessionLayoutChanged = onSessionLayoutChanged
+    self.onSessionFocusChanged = onSessionFocusChanged
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -260,7 +266,12 @@ public final class WorkspaceTabActionContextProjection {
         )
       },
       applySnapshot: {
-        [workspaceTabStore, terminalRuntimeBootstrap, weak bonsplitSurfaceRegistry]
+        [
+          workspaceTabStore,
+          terminalRuntimeBootstrap,
+          onSessionLayoutChanged,
+          weak bonsplitSurfaceRegistry,
+        ]
         snapshot,
         paneContent in
         let result = workspaceTabStore.applyBonsplitLayoutSnapshot(
@@ -273,13 +284,16 @@ public final class WorkspaceTabActionContextProjection {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+          onSessionLayoutChanged?()
         }
         return result
       },
-      focusPaneContent: { [workspaceTabStore, weak bonsplitSurfaceRegistry] paneID in
+      focusPaneContent: {
+        [workspaceTabStore, onSessionFocusChanged, weak bonsplitSurfaceRegistry] paneID in
         let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
         if case .focused = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+          onSessionFocusChanged?()
         }
         if case .unchanged = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
@@ -295,6 +309,9 @@ public final class WorkspaceTabActionContextProjection {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
         }
         return result
+      },
+      recordDirectCloseMutation: { [onSessionLayoutChanged] in
+        onSessionLayoutChanged?()
       },
       recordIgnoredFocusCallback: { [workspaceTabStore] paneID, selectedSlotID in
         workspaceTabStore.recordIgnoredPaneFocusCallback(

@@ -6,6 +6,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private let shouldActivateApplication: () -> Bool
   private let activateApplication: () -> Void
   private let configureMainMenu: @MainActor () -> Void
+  private var mainWindowObservationTokens: [NSObjectProtocol] = []
+  public var onApplicationWillTerminate: (() -> Void)?
+  public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
 
   public override convenience init() {
     self.init(recorder: AppLifecycleLogger.shared)
@@ -37,6 +40,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
   public func applicationWillTerminate(_ notification: Notification) {
     recorder.record(.appWillTerminate)
+    onApplicationWillTerminate?()
   }
 
   public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -72,13 +76,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   }
 
   public func observeMainWindow(_ window: NSWindow) {
+    removeMainWindowObservers()
     window.delegate = self
+    let names: [Notification.Name] = [
+      NSWindow.didMoveNotification,
+      NSWindow.didResizeNotification,
+      NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification,
+      NSWindow.didEnterFullScreenNotification,
+      NSWindow.didExitFullScreenNotification,
+    ]
+    mainWindowObservationTokens = names.map { name in
+      NotificationCenter.default.addObserver(
+        forName: name,
+        object: window,
+        queue: .main
+      ) { [weak self] notification in
+        guard let window = notification.object as? NSWindow else {
+          return
+        }
+        MainActor.assumeIsolated {
+          self?.onMainWindowMetadataChanged?(window)
+        }
+      }
+    }
   }
 
   public func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
     recorder.record(.mainWindowDidClose)
     return false
+  }
+
+  private func removeMainWindowObservers() {
+    mainWindowObservationTokens.forEach(NotificationCenter.default.removeObserver)
+    mainWindowObservationTokens = []
   }
 
   @discardableResult

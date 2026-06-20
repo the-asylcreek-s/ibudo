@@ -85,7 +85,9 @@ extension BonsplitWorkspaceTabSurface {
     if selectedTabID != tabID {
       controller.selectTab(tabID)
     }
+    isApplyingProgrammaticFocus = true
     controller.focusPane(paneID)
+    isApplyingProgrammaticFocus = false
     switch focusPaneContent(paneContentID) {
     case .focused, .unchanged:
       let reconcileResult = reconcile()
@@ -121,7 +123,9 @@ extension BonsplitWorkspaceTabSurface {
     guard let targetContentID = focusedPaneContentID else {
       return .unavailable("pane_not_found")
     }
+    isApplyingProgrammaticFocus = true
     controller.focusPane(targetPaneID)
+    isApplyingProgrammaticFocus = false
     switch focusPaneContent(targetContentID) {
     case .focused, .unchanged:
       switch reconcile() {
@@ -178,7 +182,9 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("workspace_tab_not_found")
     }
 
+    isApplyingProgrammaticFocus = true
     controller.focusPane(targetPaneID)
+    isApplyingProgrammaticFocus = false
     let targetPaneContentID = selectedPaneContentID(for: targetPaneID)
     if let targetPaneContentID {
       _ = focusPaneContent(targetPaneContentID)
@@ -226,7 +232,9 @@ extension BonsplitWorkspaceTabSurface {
     let targetContentID = selectedPaneContentID(for: targetPaneID)
     if let targetContentID {
       _ = focusPaneContent(targetContentID)
+      isApplyingProgrammaticFocus = true
       controller.focusPane(targetPaneID)
+      isApplyingProgrammaticFocus = false
     }
     return .succeeded
   }

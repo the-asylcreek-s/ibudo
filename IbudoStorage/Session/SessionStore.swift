@@ -1,0 +1,220 @@
+import Foundation
+import GRDB
+
+public struct SessionStore: Sendable {
+  private let database: AppDatabase
+
+  public init(database: AppDatabase) {
+    self.database = database
+  }
+
+  public func replaceCurrentSession(
+    _ snapshot: SessionRowSnapshot,
+    updatedAt: Date
+  ) throws {
+    let normalized = snapshot.withUpdatedAt(updatedAt)
+    try database.queue.inTransaction { db in
+      try Self.deleteSessionRows(in: db)
+      try Self.insert(normalized, in: db)
+      return .commit
+    }
+  }
+
+  public func currentSessionRows() throws -> SessionRowSnapshot {
+    try database.queue.read { db in
+      let windows = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT id, payload, updated_at
+          FROM session_windows
+          ORDER BY id ASC
+          """
+      ).map(Self.windowRow(from:))
+      let workspaceTabs = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT id, window_id, position, payload, updated_at
+          FROM session_workspace_tabs
+          ORDER BY window_id ASC, position ASC, id ASC
+          """
+      ).map(Self.workspaceTabRow(from:))
+      let paneTabs = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT id, workspace_tab_id, position, kind, payload, updated_at
+          FROM session_pane_tabs
+          ORDER BY workspace_tab_id ASC, position ASC, id ASC
+          """
+      ).map(Self.paneTabRow(from:))
+      let layoutSnapshots = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT workspace_tab_id, layout_version, payload, updated_at
+          FROM session_layout_snapshots
+          ORDER BY workspace_tab_id ASC
+          """
+      ).map(Self.layoutSnapshotRow(from:))
+
+      return SessionRowSnapshot(
+        windows: windows,
+        workspaceTabs: workspaceTabs,
+        paneTabs: paneTabs,
+        layoutSnapshots: layoutSnapshots,
+        updatedAt: Self.maxUpdatedAt(
+          windows: windows,
+          workspaceTabs: workspaceTabs,
+          paneTabs: paneTabs,
+          layoutSnapshots: layoutSnapshots
+        )
+      )
+    }
+  }
+
+  public func resetSessionRestore() throws {
+    try database.queue.inTransaction { db in
+      try Self.deleteSessionRows(in: db)
+      return .commit
+    }
+  }
+
+  private static func deleteSessionRows(in db: Database) throws {
+    try db.execute(sql: "DELETE FROM session_layout_snapshots")
+    try db.execute(sql: "DELETE FROM session_pane_tabs")
+    try db.execute(sql: "DELETE FROM session_workspace_tabs")
+    try db.execute(sql: "DELETE FROM session_windows")
+  }
+
+  private static func insert(_ snapshot: SessionRowSnapshot, in db: Database) throws {
+    for window in snapshot.windows {
+      try db.execute(
+        sql: "INSERT INTO session_windows (id, payload, updated_at) VALUES (?, ?, ?)",
+        arguments: [window.id, window.payload, timestamp(window.updatedAt)]
+      )
+    }
+
+    for workspaceTab in snapshot.workspaceTabs {
+      try db.execute(
+        sql: """
+          INSERT INTO session_workspace_tabs (
+            id, window_id, position, payload, updated_at
+          ) VALUES (?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          workspaceTab.id,
+          workspaceTab.windowID,
+          workspaceTab.position,
+          workspaceTab.payload,
+          timestamp(workspaceTab.updatedAt),
+        ]
+      )
+    }
+
+    for paneTab in snapshot.paneTabs {
+      try db.execute(
+        sql: """
+          INSERT INTO session_pane_tabs (
+            id, workspace_tab_id, position, kind, payload, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          paneTab.id,
+          paneTab.workspaceTabID,
+          paneTab.position,
+          paneTab.kind,
+          paneTab.payload,
+          timestamp(paneTab.updatedAt),
+        ]
+      )
+    }
+
+    for layoutSnapshot in snapshot.layoutSnapshots {
+      try db.execute(
+        sql: """
+          INSERT INTO session_layout_snapshots (
+            workspace_tab_id, layout_version, payload, updated_at
+          ) VALUES (?, ?, ?, ?)
+          """,
+        arguments: [
+          layoutSnapshot.workspaceTabID,
+          layoutSnapshot.layoutVersion,
+          layoutSnapshot.payload,
+          timestamp(layoutSnapshot.updatedAt),
+        ]
+      )
+    }
+  }
+
+  private static func windowRow(from row: Row) -> SessionWindowRow {
+    SessionWindowRow(
+      id: row["id"],
+      payload: row["payload"],
+      updatedAt: date(from: row["updated_at"])
+    )
+  }
+
+  private static func workspaceTabRow(from row: Row) -> SessionWorkspaceTabRow {
+    SessionWorkspaceTabRow(
+      id: row["id"],
+      windowID: row["window_id"],
+      position: row["position"],
+      payload: row["payload"],
+      updatedAt: date(from: row["updated_at"])
+    )
+  }
+
+  private static func paneTabRow(from row: Row) -> SessionPaneTabRow {
+    SessionPaneTabRow(
+      id: row["id"],
+      workspaceTabID: row["workspace_tab_id"],
+      position: row["position"],
+      kind: row["kind"],
+      payload: row["payload"],
+      updatedAt: date(from: row["updated_at"])
+    )
+  }
+
+  private static func layoutSnapshotRow(from row: Row) -> SessionLayoutSnapshotRow {
+    SessionLayoutSnapshotRow(
+      workspaceTabID: row["workspace_tab_id"],
+      layoutVersion: row["layout_version"],
+      payload: row["payload"],
+      updatedAt: date(from: row["updated_at"])
+    )
+  }
+
+  private static func maxUpdatedAt(
+    windows: [SessionWindowRow],
+    workspaceTabs: [SessionWorkspaceTabRow],
+    paneTabs: [SessionPaneTabRow],
+    layoutSnapshots: [SessionLayoutSnapshotRow]
+  ) -> Date {
+    let dates =
+      windows.map(\.updatedAt)
+      + workspaceTabs.map(\.updatedAt)
+      + paneTabs.map(\.updatedAt)
+      + layoutSnapshots.map(\.updatedAt)
+    return dates.max() ?? Date(timeIntervalSince1970: 0)
+  }
+
+  private static func timestamp(_ date: Date) -> String {
+    timestampFormatter().string(from: date)
+  }
+
+  private static func date(from rawTimestamp: String) -> Date {
+    timestampFormatter().date(from: rawTimestamp)
+      ?? timestampFormatterWithoutFractionalSeconds().date(from: rawTimestamp)
+      ?? Date(timeIntervalSince1970: 0)
+  }
+
+  private static func timestampFormatter() -> ISO8601DateFormatter {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }
+
+  private static func timestampFormatterWithoutFractionalSeconds() -> ISO8601DateFormatter {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+  }
+}

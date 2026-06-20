@@ -12,6 +12,7 @@ extension CommandRoutingLaunchBootstrapTests {
   func testViewMenuPaneCommandsAreOrdered() {
     let menu = AppShellViewMenuDescriptor.paneOperations
 
+    XCTAssertFalse(menu.map(\.actionID).contains("diagnostics.reset_session_restore"))
     XCTAssertEqual(
       menu.map(\.id),
       [

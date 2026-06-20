@@ -1,0 +1,266 @@
+import Foundation
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoStorage
+
+enum SessionRestoreFixture {
+  static let now = Date(timeIntervalSince1970: 1_700_000_000)
+  static let workspaceID = WorkspaceID("workspace-main")
+  static let windowID = "window-main"
+
+  static func validTwoTabRows(
+    tabPositions: [Int] = [1, 2],
+    panePositions: [Int] = [1, 2],
+    reportedCWD: String = "/repo"
+  ) throws -> SessionRowSnapshot {
+    let tabA = WorkspaceTabID("tab-a")
+    let tabB = WorkspaceTabID("tab-b")
+    let paneA = PaneContentID("pane-a")
+    let paneB = PaneContentID("pane-b")
+    let paneC = PaneContentID("pane-c")
+
+    return try rows(
+      selectedTabID: tabA,
+      tabs: [
+        tabPayload(
+          id: tabA,
+          generatedTitle: "Tab 10",
+          focusedPaneID: paneA,
+          lastFocusedTerminalLikePaneID: paneB,
+          focusHistory: [paneA, paneB],
+          sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false, modeWidths: [.git: 320])
+        ),
+        tabPayload(id: tabB, generatedTitle: "Tab 20", focusedPaneID: paneC),
+      ],
+      tabPositions: tabPositions,
+      panes: [
+        panePayload(
+          id: paneA,
+          tabID: tabA,
+          generatedTitle: "Terminal 7",
+          terminalContext: terminalContext(requestedCWD: "/old", reportedCWD: reportedCWD)
+        ),
+        panePayload(
+          id: paneB,
+          tabID: tabA,
+          generatedTitle: "Terminal 9",
+          terminalContext: terminalContext(requestedCWD: "/other", reportedCWD: "/other")
+        ),
+        panePayload(id: paneC, tabID: tabB, generatedTitle: "Terminal 3"),
+      ],
+      panePositions: [paneA.rawValue: panePositions[0], paneB.rawValue: panePositions[1], paneC.rawValue: 1],
+      layouts: [
+        layoutPayload(tabID: tabA, paneIDs: [paneA, paneB], slotIDs: ["stable-slot-a", "stable-slot-b"]),
+        layoutPayload(tabID: tabB, paneIDs: [paneC], slotIDs: ["stable-slot-c"]),
+      ]
+    )
+  }
+
+  static func rowsWithMissingPaneRecord() throws -> SessionRowSnapshot {
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-a")
+    let missingPaneID = PaneContentID("pane-missing")
+
+    return try rows(
+      selectedTabID: tabID,
+      tabs: [tabPayload(id: tabID, focusedPaneID: paneID, focusHistory: [paneID, missingPaneID])],
+      panes: [panePayload(id: paneID, tabID: tabID)],
+      layouts: [
+        layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID, missingPaneID],
+          slotIDs: ["slot-valid", "slot-missing"]
+        )
+      ]
+    )
+  }
+
+  static func rows(
+    selectedTabID: WorkspaceTabID? = WorkspaceTabID("tab-a"),
+    tabs: [SessionWorkspaceTabPayloadV1],
+    tabPositions: [Int]? = nil,
+    panes: [SessionPanePayloadV1],
+    panePositions: [String: Int] = [:],
+    layouts: [SessionLayoutPayloadV1] = []
+  ) throws -> SessionRowSnapshot {
+    let window = SessionWindowRow(
+      id: windowID,
+      payload: try json(
+        SessionWindowPayloadV1(
+          workspaceID: workspaceID.rawValue,
+          selectedWorkspaceTabID: selectedTabID?.rawValue,
+          windowFrame: SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 700),
+          isMiniaturized: false,
+          isFullscreen: true,
+          updatedAt: now
+        )
+      ),
+      updatedAt: now
+    )
+
+    let tabRows = try tabs.enumerated().map { index, payload in
+      SessionWorkspaceTabRow(
+        id: payload.workspaceTabID,
+        windowID: windowID,
+        position: tabPositions?[index] ?? index + 1,
+        payload: try json(payload),
+        updatedAt: now
+      )
+    }
+
+    let paneRows = try panes.enumerated().map { index, payload in
+      SessionPaneTabRow(
+        id: payload.paneContentID,
+        workspaceTabID: payload.workspaceTabID,
+        position: panePositions[payload.paneContentID] ?? index + 1,
+        kind: payload.kind,
+        payload: try json(payload),
+        updatedAt: now
+      )
+    }
+
+    let layoutRows = try layouts.map { payload in
+      SessionLayoutSnapshotRow(
+        workspaceTabID: payload.workspaceTabID,
+        layoutVersion: payload.version,
+        payload: try json(payload),
+        updatedAt: now
+      )
+    }
+
+    return SessionRowSnapshot(
+      windows: [window],
+      workspaceTabs: tabRows,
+      paneTabs: paneRows,
+      layoutSnapshots: layoutRows,
+      updatedAt: now
+    )
+  }
+
+  static func tabPayload(
+    id: WorkspaceTabID,
+    generatedTitle: String = "Tab 1",
+    lastProgramTitle: String? = nil,
+    focusedPaneID: PaneContentID? = nil,
+    lastFocusedTerminalLikePaneID: PaneContentID? = nil,
+    focusHistory: [PaneContentID] = [],
+    sidebarState: RightSidebarTabState = RightSidebarTabState(),
+    version: Int = 1
+  ) -> SessionWorkspaceTabPayloadV1 {
+    SessionWorkspaceTabPayloadV1(
+      version: version,
+      workspaceID: workspaceID.rawValue,
+      workspaceTabID: id.rawValue,
+      generatedTitle: generatedTitle,
+      lastProgramTitle: lastProgramTitle,
+      focusedPaneContentID: focusedPaneID?.rawValue,
+      lastFocusedTerminalLikePaneContentID: lastFocusedTerminalLikePaneID?.rawValue,
+      focusHistory: focusHistory.map(\.rawValue),
+      sidebarState: SessionRightSidebarPayloadV1(sidebarState),
+      createdAt: now,
+      updatedAt: now
+    )
+  }
+
+  static func panePayload(
+    id: PaneContentID,
+    tabID: WorkspaceTabID,
+    kind: PaneKind = .terminal,
+    generatedTitle: String = "Terminal 1",
+    lastProgramTitle: String? = nil,
+    terminalContext: TerminalPaneContext? = terminalContext(),
+    sanitizedEnvironmentOverrides: [String: String] = [:],
+    version: Int = 1
+  ) -> SessionPanePayloadV1 {
+    SessionPanePayloadV1(
+      version: version,
+      workspaceTabID: tabID.rawValue,
+      paneContentID: id.rawValue,
+      kind: kind.rawValue,
+      generatedTitle: generatedTitle,
+      lastProgramTitle: lastProgramTitle,
+      terminalContext: terminalContext,
+      sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
+      browserContext: nil,
+      filePreviewContext: nil,
+      changesContext: nil,
+      capturedPanelContext: nil,
+      createdAt: now,
+      updatedAt: now
+    )
+  }
+
+  static func layoutPayload(
+    tabID: WorkspaceTabID,
+    paneIDs: [PaneContentID],
+    slotIDs: [String],
+    version: Int = 1,
+    layoutVersion: Int = 1
+  ) -> SessionLayoutPayloadV1 {
+    SessionLayoutPayloadV1(
+      version: version,
+      workspaceTabID: tabID.rawValue,
+      layoutState: layoutState(paneIDs: paneIDs, slotIDs: slotIDs, version: layoutVersion)
+    )
+  }
+
+  static func layoutState(
+    paneIDs: [PaneContentID],
+    slotIDs: [String],
+    version: Int = 1
+  ) -> WorkspaceTabLayoutState {
+    let slots = zip(paneIDs, slotIDs).map { paneID, slotID in
+      PaneSlotRecord(
+        id: PaneSlotID(slotID),
+        contentIDs: [paneID],
+        selectedContentID: paneID,
+        createdAt: now,
+        updatedAt: now
+      )
+    }
+
+    let root: SerializedSplitLayoutNode
+    if slotIDs.count == 1 {
+      root = .leaf(slotID: PaneSlotID(slotIDs[0]))
+    } else {
+      root = slotIDs.dropFirst().reduce(.leaf(slotID: PaneSlotID(slotIDs[0]))) { partial, slotID in
+        .split(
+          SerializedSplitLayoutBranch(
+            id: "branch-\(slotID)",
+            axis: .horizontal,
+            ratio: 0.5,
+            first: partial,
+            second: .leaf(slotID: PaneSlotID(slotID))
+          )
+        )
+      }
+    }
+
+    return WorkspaceTabLayoutState(
+      version: version,
+      root: root,
+      selectedSlotID: slotIDs.first.map { PaneSlotID($0) },
+      slotRecords: slots
+    )
+  }
+
+  static func terminalContext(
+    requestedCWD: String = "/repo",
+    reportedCWD: String? = nil,
+    environmentOverrides: [String: String] = [:],
+    programTitle: String? = nil
+  ) -> TerminalPaneContext {
+    TerminalPaneContext(
+      requestedCWD: requestedCWD,
+      reportedCWD: reportedCWD,
+      titleMetadata: TerminalTitleMetadata(programTitle: programTitle),
+      shellIntegrationStatus: .injected,
+      environmentOverrides: environmentOverrides
+    )
+  }
+
+  static func json<T: Encodable>(_ value: T) throws -> String {
+    let data = try JSONEncoder().encode(value)
+    return String(decoding: data, as: UTF8.self)
+  }
+}

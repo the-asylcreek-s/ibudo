@@ -1,0 +1,304 @@
+import XCTest
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoStorage
+
+@MainActor
+final class SessionSnapshotProjectionTests: XCTestCase {
+  func testProjectionWritesOnlyLayoutReferencedPanes() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    XCTAssertEqual(snapshot.windows.map(\.id), ["main-window"])
+    XCTAssertEqual(snapshot.workspaceTabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(snapshot.paneTabs.map(\.id), ["pane-1"])
+    XCTAssertEqual(snapshot.layoutSnapshots.map(\.workspaceTabID), ["tab-1"])
+    XCTAssertEqual(snapshot.layoutSnapshots.first?.layoutVersion, 1)
+  }
+
+  func testProjectionDoesNotPersistComposerDraftOrMaximizedPane() throws {
+    let store = WorkspaceTabStore.restoredFixtureWithComposerDraftAndMaximizedPane()
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("draft"))
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("maximizedPaneContentID"))
+  }
+
+  func testProjectionPersistsBestEffortWindowMetadata() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      windowMetadata: SessionWindowMetadata(
+        frame: SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 600),
+        isMiniaturized: false,
+        isFullscreen: true
+      ),
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    XCTAssertTrue(snapshot.windows[0].payload.contains(#""windowFrame""#))
+    XCTAssertTrue(snapshot.windows[0].payload.contains(#""isFullscreen":true"#))
+  }
+
+  func testProjectionPersistsPanePositionsFromLayoutTreeOrder() throws {
+    let store = WorkspaceTabStore.restoredFixtureWithPaneContentsOrderDifferentFromLayoutOrder()
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    XCTAssertEqual(snapshot.paneTabs.map(\.id), ["pane-layout-first", "pane-layout-second"])
+    XCTAssertEqual(snapshot.paneTabs.map(\.position), [0, 1])
+  }
+
+  func testProjectionOmitsDeniedEnvironmentKeysFromSQLitePayload() throws {
+    let denied = [
+      "PATH": "/custom",
+      "HOME": "/Users/example",
+      "SHELL": "/bin/zsh",
+      "TOKEN": "token",
+      "SECRET": "secret",
+      "PASSWORD": "password",
+      "KEY": "key",
+      "CREDENTIAL": "credential",
+      "API_TOKEN": "api-token",
+      "DB_SECRET": "db-secret",
+      "SSH_PASSWORD": "ssh-password",
+      "PRIVATE_KEY": "private-key",
+      "CREDENTIAL_FILE": "credential-file",
+      "IBUDO_WORKSPACE_ID": "workspace-main",
+      "IBUDO_WORKSPACE_TAB_ID": "tab-a",
+      "IBUDO_PANE_ID": "pane-a",
+      "IBUDO_PANE_INDEX": "1",
+      "IBUDO_SOCKET_PATH": "/tmp/socket",
+      "CUSTOM_VALUE": "custom",
+    ]
+    let store = WorkspaceTabStore.restoredFixture(environmentOverrides: denied)
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    for key in denied.keys {
+      XCTAssertFalse(snapshot.paneTabs[0].payload.contains(key), key)
+    }
+  }
+
+  func testProjectedTerminalEnvironmentOverridesDoNotRestoreAsLiveOverrides() throws {
+    let store = WorkspaceTabStore.restoredFixture(
+      environmentOverrides: [
+        "PATH": "/custom",
+        "IBUDO_PANE_ID": "pane-a",
+        "CUSTOM_VALUE": "custom",
+      ],
+      shellIntegrationStatus: .injected
+    )
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: snapshot,
+      restoreOnStartup: .lastSession
+    )
+
+    XCTAssertEqual(plan.tabs[0].paneContents[0].terminalContext?.environmentOverrides, [:])
+    XCTAssertEqual(plan.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
+  }
+
+  func testProjectedLayoutPayloadDecodesIntoRuntimeLayoutState() throws {
+    let store = WorkspaceTabStore.restoredFixtureWithPaneContentsOrderDifferentFromLayoutOrder()
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let payload = try projectionDecoder().decode(
+      SessionLayoutPayloadV1.self,
+      from: Data(try XCTUnwrap(snapshot.layoutSnapshots.first?.payload).utf8)
+    )
+
+    XCTAssertEqual(payload.layoutState.validationResult(contentIDs: ["pane-layout-first", "pane-layout-second"]), .valid)
+    XCTAssertEqual(payload.layoutState.root.leafSlotIDs.map(\.rawValue), ["slot-layout-first", "slot-layout-second"])
+  }
+
+  func testProjectionPrunesStaleLayoutSlotsBeforePlannerRestore() throws {
+    let store = WorkspaceTabStore.restoredFixtureWithPaneContentsOrderDifferentFromLayoutOrder()
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let layoutPayload = try XCTUnwrap(snapshot.layoutSnapshots.first?.payload)
+    XCTAssertFalse(layoutPayload.contains("slot-unreferenced"))
+    XCTAssertFalse(layoutPayload.contains("pane-unreferenced"))
+
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/repo").plan(
+      from: snapshot,
+      restoreOnStartup: .lastSession
+    )
+
+    XCTAssertFalse(plan.warnings.contains { $0.code == "layout_missing_panes" })
+    XCTAssertEqual(plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue), [
+      "slot-layout-first", "slot-layout-second",
+    ])
+    XCTAssertEqual(plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-layout-first", "pane-layout-second"])
+  }
+}
+
+private func projectionDecoder() -> JSONDecoder {
+  let decoder = JSONDecoder()
+  decoder.dateDecodingStrategy = .iso8601
+  return decoder
+}
+
+extension WorkspaceTabStore {
+  static func restoredFixtureWithPaneContentsOrderDifferentFromLayoutOrder() -> WorkspaceTabStore {
+    restoredFixture(
+      paneContents: [
+        pane(id: "pane-unreferenced", displayIndex: 3),
+        pane(id: "pane-layout-second", displayIndex: 2),
+        pane(id: "pane-layout-first", displayIndex: 1),
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "branch-layout",
+            axis: .horizontal,
+            ratio: 0.5,
+            first: .leaf(slotID: "slot-layout-first"),
+            second: .leaf(slotID: "slot-layout-second")
+          )
+        ),
+        selectedSlotID: "slot-layout-second",
+        slotRecords: [
+          slot(id: "slot-layout-second", contentIDs: ["pane-layout-second"]),
+          slot(id: "slot-unreferenced", contentIDs: ["pane-unreferenced"]),
+          slot(id: "slot-layout-first", contentIDs: ["pane-layout-first"]),
+        ]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-layout-first",
+        lastFocusedTerminalLikePaneContentID: "pane-layout-first",
+        focusHistory: ["pane-layout-first", "pane-layout-second"]
+      )
+    )
+  }
+
+  static func restoredFixtureWithComposerDraftAndMaximizedPane() -> WorkspaceTabStore {
+    restoredFixture(
+      composerState: ComposerTabState(draft: "draft should not persist", isExpanded: true),
+      maximizedPaneContentID: "pane-a"
+    )
+  }
+
+  static func restoredFixture(
+    environmentOverrides: [String: String] = [:],
+    shellIntegrationStatus: TerminalShellIntegrationStatus = .requested
+  ) -> WorkspaceTabStore {
+    restoredFixture(
+      paneContents: [
+        pane(id: "pane-a", terminalContext: terminalContext(
+          environmentOverrides: environmentOverrides,
+          shellIntegrationStatus: shellIntegrationStatus
+        ))
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-a"),
+        selectedSlotID: "slot-a",
+        slotRecords: [slot(id: "slot-a", contentIDs: ["pane-a"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-a",
+        lastFocusedTerminalLikePaneContentID: "pane-a",
+        focusHistory: ["pane-a"]
+      )
+    )
+  }
+
+  private static func restoredFixture(
+    paneContents: [PaneContentRecord] = [pane(id: "pane-a")],
+    layoutState: WorkspaceTabLayoutState = WorkspaceTabLayoutState(
+      root: .leaf(slotID: "slot-a"),
+      selectedSlotID: "slot-a",
+      slotRecords: [slot(id: "slot-a", contentIDs: ["pane-a"])]
+    ),
+    composerState: ComposerTabState = ComposerTabState(),
+    focusState: WorkspaceTabFocusState = WorkspaceTabFocusState(
+      focusedPaneContentID: "pane-a",
+      lastFocusedTerminalLikePaneContentID: "pane-a",
+      focusHistory: ["pane-a"]
+    ),
+    maximizedPaneContentID: PaneContentID? = nil
+  ) -> WorkspaceTabStore {
+    let now = Date(timeIntervalSince1970: 1)
+    let tab = WorkspaceTabRecord(
+      id: "tab-a",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: layoutState,
+      paneContents: paneContents,
+      composerState: composerState,
+      sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false, modeWidths: [.git: 320]),
+      focusState: focusState,
+      maximizedPaneContentID: maximizedPaneContentID,
+      createdAt: now,
+      updatedAt: now
+    )
+    return WorkspaceTabStore(restoredTabs: [tab], selectedTabID: tab.id, defaultTerminalCWD: "/repo")
+  }
+
+  private static func pane(
+    id: PaneContentID,
+    displayIndex: Int = 1,
+    terminalContext: TerminalPaneContext = terminalContext()
+  ) -> PaneContentRecord {
+    PaneContentRecord(
+      id: id,
+      displayIndex: displayIndex,
+      kind: .terminal,
+      terminalContext: terminalContext,
+      fallbackTitle: "Terminal \(displayIndex)"
+    )
+  }
+
+  private static func slot(id: PaneSlotID, contentIDs: [PaneContentID]) -> PaneSlotRecord {
+    PaneSlotRecord(
+      id: id,
+      contentIDs: contentIDs,
+      selectedContentID: contentIDs.first,
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 1)
+    )
+  }
+
+  private static func terminalContext(
+    environmentOverrides: [String: String] = [:],
+    shellIntegrationStatus: TerminalShellIntegrationStatus = .requested
+  ) -> TerminalPaneContext {
+    TerminalPaneContext(
+      requestedCWD: "/repo",
+      reportedCWD: "/repo/project",
+      titleMetadata: TerminalTitleMetadata(programTitle: "zsh", lastReportedTitle: "zsh"),
+      shellIntegrationStatus: shellIntegrationStatus,
+      environmentOverrides: environmentOverrides
+    )
+  }
+}

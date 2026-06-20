@@ -19,7 +19,7 @@ extension BonsplitWorkspaceTabSurface {
   }
 
   public func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) {
-    guard !isApplyingProgrammaticSplit else {
+    guard !isApplyingProgrammaticSplit, !isApplyingProgrammaticClose, !isApplyingProgrammaticFocus else {
       return
     }
     focusPaneContent(for: pane)

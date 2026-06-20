@@ -445,6 +445,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     let buildResult = EffectiveShortcutMap.build(keymap: keymap, registry: registry)
 
     return CommandRoutingRuntime(
+      registry: registry,
       shortcutMap: buildResult.map,
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: ActionDispatcher(registry: registry),

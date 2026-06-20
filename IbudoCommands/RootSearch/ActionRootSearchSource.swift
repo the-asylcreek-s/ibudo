@@ -23,6 +23,10 @@ public struct ActionRootSearchSource: Sendable {
         return nil
       }
 
+      guard descriptor.id != "diagnostics.reset_session_restore" else {
+        return nil
+      }
+
       guard context.activeContexts.isEmpty || context.activeContexts.contains(descriptor.context)
       else {
         return nil

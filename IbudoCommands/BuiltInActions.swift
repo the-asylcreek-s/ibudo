@@ -15,14 +15,16 @@ extension ActionRegistry {
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
-    terminalConfigActions: TerminalConfigActionHandlers = .unavailable
+    terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable
   ) throws -> ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
         shellActions: shellActions,
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
-        terminalConfigActions: terminalConfigActions
+        terminalConfigActions: terminalConfigActions,
+        sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
       ))
   }
 
@@ -37,6 +39,15 @@ extension ActionRegistry {
     workspaceTabActions: WorkspaceTabActionHandlers
   ) throws -> ActionRegistry {
     try builtIns(shellActions: .unavailable, workspaceTabActions: workspaceTabActions)
+  }
+
+  public static func builtIns(
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
+    )
   }
 }
 
@@ -74,6 +85,24 @@ public struct WorkspaceTabActionHandlers: Sendable {
   }
 }
 
+public struct SessionRestoreDiagnosticActionHandlers: Sendable {
+  public let resetSessionRestore: ActionHandler
+
+  public init(resetSessionRestore: @escaping ActionHandler) {
+    self.resetSessionRestore = resetSessionRestore
+  }
+
+  public static let unavailable = SessionRestoreDiagnosticActionHandlers(
+    resetSessionRestore: { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Session restore diagnostics are not available yet.",
+          diagnosticCode: "missing_session_restore_diagnostics"
+        ))
+    }
+  )
+}
+
 public enum BuiltInActions {
   public static let descriptors: [ActionDescriptor] = descriptors(
     shellActions: .unavailable,
@@ -86,13 +115,15 @@ public enum BuiltInActions {
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
-    terminalConfigActions: TerminalConfigActionHandlers = .unavailable
+    terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
-      terminalConfigActions: terminalConfigActions
+      terminalConfigActions: terminalConfigActions,
+      sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
     )
     descriptors.append(
       descriptor(
@@ -111,7 +142,8 @@ public enum BuiltInActions {
     shellActions: ShellActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
-    terminalConfigActions: TerminalConfigActionHandlers
+    terminalConfigActions: TerminalConfigActionHandlers,
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
@@ -120,6 +152,7 @@ public enum BuiltInActions {
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
+      + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + gitDescriptors()
   }
 
@@ -266,6 +299,29 @@ public enum BuiltInActions {
         recordsActivity: true,
         availability: actions.reloadConfigAvailability,
         handler: { _, context, _ in actions.reloadConfig(context) }
+      )
+    ]
+  }
+
+  private static func sessionRestoreDiagnosticDescriptors(
+    actions: SessionRestoreDiagnosticActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "diagnostics.reset_session_restore",
+        title: "Reset Session Restore",
+        category: .diagnostics,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        requiresConfirmation: true,
+        confirmationPrompt: ActionConfirmationPrompt(
+          id: "reset-session-restore",
+          title: "Reset Session Restore",
+          message: "Clear saved session restore state?",
+          destructive: true
+        ),
+        availability: { _, _ in .available },
+        handler: actions.resetSessionRestore
       )
     ]
   }

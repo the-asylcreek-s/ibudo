@@ -126,6 +126,7 @@ extension BonsplitWorkspaceTabSurface {
     case .closed:
       contentByID[paneContentID] = nil
       tabIDMap = tabIDMap.filter { $0.value != paneContentID }
+      recordDirectCloseMutation()
       return true
     case .lastPaneRejected, .paneNotFound, .tabNotFound:
       return false

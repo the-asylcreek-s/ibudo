@@ -138,6 +138,18 @@ final class TerminalExitRouter {
           activityEventStore: activityEventStore,
           runtimeTraceRecorder: runtimeTraceRecorder
         )
+        workspaceTabMutationObserver?(
+          WorkspaceTabStoreMutationNotification(
+            workspaceTabAction: ActionRequest(
+              id: "pane.close",
+              payload: [
+                "workspace_tab_id": .string(exitContext.tabID.rawValue),
+                "pane_id": .string(exitContext.paneContentID.rawValue),
+              ]
+            ),
+            result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+          )
+        )
         return
       case .rejected(let code), .unavailable(let code):
         traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: code)
@@ -160,6 +172,18 @@ final class TerminalExitRouter {
         runtimeTraceRecorder: runtimeTraceRecorder
       )
       bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+      workspaceTabMutationObserver?(
+        WorkspaceTabStoreMutationNotification(
+          workspaceTabAction: ActionRequest(
+            id: "pane.close",
+            payload: [
+              "workspace_tab_id": .string(exitContext.tabID.rawValue),
+              "pane_id": .string(exitContext.paneContentID.rawValue),
+            ]
+          ),
+          result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+        )
+      )
       return
     }
     bonsplitSurfaceRegistry.refreshViewMenuAvailability()
@@ -207,6 +231,21 @@ final class TerminalExitRouter {
       registry.focus(newPaneContentID)
       bonsplitSurfaceRegistry.refreshViewMenuAvailability()
       registry.processExited(exitContext.paneContentID, report: report)
+      workspaceTabMutationObserver?(
+        WorkspaceTabStoreMutationNotification(
+          workspaceTabAction: ActionRequest(
+            id: "terminal.process_exit.replace_exited_terminal",
+            payload: [
+              "workspace_tab_id": .string(exitContext.tabID.rawValue),
+              "pane_id": .string(exitContext.paneContentID.rawValue),
+            ]
+          ),
+          result: .succeeded(
+            ActionDispatchReceipt(actionID: "terminal.process_exit.replace_exited_terminal")
+          ),
+          persistsSession: true
+        )
+      )
     case .paneNotFound, .notTerminal:
       registry.processExited(exitContext.paneContentID, report: report)
       return

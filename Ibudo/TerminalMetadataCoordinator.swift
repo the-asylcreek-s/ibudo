@@ -59,6 +59,7 @@ final class TerminalMetadataCoordinator {
   private let policy: TerminalMetadataPolicy
   private let scheduler: TerminalMetadataScheduling
   private let onProjectionInvalidated: () -> Void
+  private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
   private var pendingTitles: [PaneContentID: PendingTitle] = [:]
   private var unreadNotificationCounts: [PaneContentID: Int] = [:]
@@ -72,6 +73,7 @@ final class TerminalMetadataCoordinator {
     activityEventStore: ActivityEventStore? = nil,
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
     scheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
+    onSessionMetadataChanged: @escaping () -> Void = {},
     onProjectionInvalidated: @escaping () -> Void = {},
     syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) {
@@ -81,6 +83,7 @@ final class TerminalMetadataCoordinator {
     self.activityEventStore = activityEventStore
     self.policy = policy
     self.scheduler = scheduler
+    self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
     self.syncVisiblePaneContent = syncVisiblePaneContent
   }
@@ -109,9 +112,12 @@ final class TerminalMetadataCoordinator {
   private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
     switch policy.acceptWorkingDirectory(cwd) {
     case .accepted(let acceptedCWD):
-      _ = workspaceTabStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
+      let didMutateStore = workspaceTabStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
       terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
         snapshot.reportedCWD = acceptedCWD
+      }
+      if didMutateStore {
+        onSessionMetadataChanged()
       }
       recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
     case .ignored(let reason):
@@ -159,7 +165,7 @@ final class TerminalMetadataCoordinator {
     }
 
     let acceptedAt = Date()
-    _ = workspaceTabStore.recordTerminalProgramTitle(
+    let didMutateStore = workspaceTabStore.recordTerminalProgramTitle(
       pending.title,
       for: paneContentID,
       acceptedAt: acceptedAt
@@ -181,6 +187,9 @@ final class TerminalMetadataCoordinator {
     )
     if let paneContent {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
+    }
+    if didMutateStore {
+      onSessionMetadataChanged()
     }
     onProjectionInvalidated()
     recordTrace("terminal.metadata.title_changed", paneContentID: paneContentID)
@@ -266,9 +275,15 @@ final class TerminalMetadataCoordinator {
     _ status: TerminalShellIntegrationStatus,
     for paneContentID: PaneContentID
   ) {
-    _ = workspaceTabStore.recordTerminalShellIntegrationStatus(status, for: paneContentID)
+    let didMutateStore = workspaceTabStore.recordTerminalShellIntegrationStatus(
+      status,
+      for: paneContentID
+    )
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.shellIntegrationStatus = status
+    }
+    if didMutateStore {
+      onSessionMetadataChanged()
     }
     recordTrace(
       "terminal.metadata.shell_integration",

@@ -101,4 +101,51 @@ final class RuntimeLaunchBootstrapProjectionTests: XCTestCase {
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
     XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
   }
+
+  func testBonsplitAppliedLayoutSnapshotInvokesSessionLayoutCallback() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    var layoutChangeCount = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      onSessionLayoutChanged: { layoutChangeCount += 1 }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(surface.reconcile(), .applied("tab-1"))
+
+    XCTAssertEqual(layoutChangeCount, 1)
+  }
+
+  func testSurfaceDirectFocusInvokesSessionFocusCallback() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    var focusChangeCount = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      onSessionFocusChanged: { focusChangeCount += 1 }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    focusChangeCount = 0
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+
+    XCTAssertEqual(focusChangeCount, 1)
+  }
+
+  func testSurfaceDirectCloseInvokesSessionLayoutCallback() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    var layoutChangeCount = 0
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      onSessionLayoutChanged: { layoutChangeCount += 1 }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    layoutChangeCount = 0
+    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
+    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
+
+    XCTAssertEqual(layoutChangeCount, 1)
+  }
 }

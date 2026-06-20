@@ -4,7 +4,9 @@ import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
+#if !IBUDO_COMPONENT_TESTS
 @testable import IbudoDebug
+#endif
 
 @MainActor
 final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
@@ -16,7 +18,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
 
     let model = store.workspaceTabStripModel()
 
-    XCTAssertEqual(model.tabs.map(\.title), ["Tab 1", "API"])
+    XCTAssertEqual(model.tabs.map(\.title), ["Terminal 1", "API"])
     XCTAssertEqual(model.selectedTabID, "tab-2")
   }
 

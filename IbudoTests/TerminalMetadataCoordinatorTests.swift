@@ -13,7 +13,10 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   func testAcceptedCWDUpdatesStoreRegistryAndTrace() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
 
     harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
 
@@ -21,29 +24,39 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_changed")
+    XCTAssertEqual(metadataChanges.count, 1)
   }
 
   func testInvalidCWDDoesNotClearPreviousReportedCWDAndTracesIgnored() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
 
     harness.coordinator.handle(.workingDirectory(directory.path), for: "pane-1")
+    metadataChanges.reset()
     harness.coordinator.handle(.workingDirectory("relative/path"), for: "pane-1")
 
     XCTAssertEqual(
       harness.store.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
     XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_ignored")
+    XCTAssertEqual(metadataChanges.count, 0)
   }
 
   func testTitleDebounceAppliesLatestAcceptedTitleOnlyAfterSchedulerRun() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
 
     harness.coordinator.handle(.title("first"), for: "pane-1")
     harness.coordinator.handle(.title("second"), for: "pane-1")
 
     XCTAssertNil(harness.store.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertEqual(metadataChanges.count, 0)
 
     harness.scheduler.run()
 
@@ -57,6 +70,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     )
     XCTAssertEqual(
       harness.traceEvents.filter { $0.name == "terminal.metadata.title_changed" }.count, 1)
+    XCTAssertEqual(metadataChanges.count, 1)
   }
 
   func testTitleDebounceUsesThirtyMilliseconds() throws {
@@ -99,7 +113,10 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   }
 
   func testDebouncedTitleDoesNotFlushAfterPaneIsClosed() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
     let tabID = try harness.addSecondTerminalPane()
 
     harness.coordinator.handle(.title("program"), for: "pane-1")
@@ -110,10 +127,14 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
     XCTAssertEqual(harness.invalidationCount, 0)
     XCTAssertFalse(harness.traceEvents.contains { $0.name == "terminal.metadata.title_changed" })
+    XCTAssertEqual(metadataChanges.count, 0)
   }
 
   func testDebouncedTitleDoesNotFlushAfterRegistryDestroy() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make()
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
 
     harness.coordinator.handle(.title("program"), for: "pane-1")
     harness.registry.destroy("pane-1")
@@ -123,6 +144,7 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
     XCTAssertEqual(harness.invalidationCount, 0)
     XCTAssertFalse(harness.traceEvents.contains { $0.name == "terminal.metadata.title_changed" })
+    XCTAssertEqual(metadataChanges.count, 0)
   }
 
   func testTitlePolicyPreservesUserTitleOverrideWhileStoringProgramTitle() throws {
@@ -288,7 +310,11 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
   }
 
   func testUnavailableShellIntegrationRecordsOneActivityEventPerUnavailableRun() throws {
-    let harness = try TerminalMetadataCoordinatorHarness.make(includeActivityStore: true)
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      includeActivityStore: true,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
 
     harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
     harness.coordinator.handle(.shellIntegrationStatus(.unavailable), for: "pane-1")
@@ -302,6 +328,25 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       harness.store.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
     XCTAssertEqual(
       harness.registry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus, .unavailable)
+    XCTAssertEqual(metadataChanges.count, 3)
+  }
+
+  func testAcceptedMetadataCallbackIgnoresStaleAndNonTerminalPaneIDs() throws {
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+    let nonTerminalHarness = try TerminalMetadataCoordinatorHarness.make(
+      paneKind: .browser,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+
+    harness.coordinator.handle(.workingDirectory("/tmp"), for: "missing-pane")
+    harness.coordinator.handle(.shellIntegrationStatus(.injected), for: "missing-pane")
+    nonTerminalHarness.coordinator.handle(.workingDirectory("/tmp"), for: "pane-1")
+    nonTerminalHarness.coordinator.handle(.shellIntegrationStatus(.injected), for: "pane-1")
+
+    XCTAssertEqual(metadataChanges.count, 0)
   }
 
   func testCommandFinishedTracesDiagnosticsWithoutCommandText() throws {
@@ -340,19 +385,25 @@ private final class TerminalMetadataCoordinatorHarness {
 
   static func make(
     includeActivityStore: Bool = false,
-    preparedState: TerminalRuntimeState = .running
+    preparedState: TerminalRuntimeState = .running,
+    paneKind: PaneKind = .terminal,
+    onSessionMetadataChanged: @escaping () -> Void = {}
   ) throws -> TerminalMetadataCoordinatorHarness {
     try TerminalMetadataCoordinatorHarness(
       includeActivityStore: includeActivityStore,
-      preparedState: preparedState
+      preparedState: preparedState,
+      paneKind: paneKind,
+      onSessionMetadataChanged: onSessionMetadataChanged
     )
   }
 
-  init(includeActivityStore: Bool, preparedState: TerminalRuntimeState) throws {
-    store = WorkspaceTabStore(
-      idGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/tmp/ibudo-metadata"
-    )
+  init(
+    includeActivityStore: Bool,
+    preparedState: TerminalRuntimeState,
+    paneKind: PaneKind,
+    onSessionMetadataChanged: @escaping () -> Void
+  ) throws {
+    store = Self.makeStore(paneKind: paneKind)
     let adapter = RecordingMetadataTerminalRuntimeAdapter(preparedState: preparedState)
     registry = TerminalRuntimeRegistry(adapter: adapter)
     scheduler = TerminalMetadataTestScheduler()
@@ -362,23 +413,58 @@ private final class TerminalMetadataCoordinatorHarness {
       : nil
     let tab = try XCTUnwrap(store.tabs.first)
     let pane = try XCTUnwrap(tab.paneContents.first)
-    _ = registry.prepareLocalTerminal(
-      LocalTerminalLaunchRequest(
-        workspaceTabID: tab.id,
-        paneContentID: pane.id,
-        paneIndex: pane.displayIndex,
-        requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp/ibudo-metadata"
+    if pane.kind == .terminal {
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: tab.id,
+          paneContentID: pane.id,
+          paneIndex: pane.displayIndex,
+          requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp/ibudo-metadata"
+        )
       )
-    )
+    }
     coordinator = TerminalMetadataCoordinator(
       workspaceTabStore: store,
       terminalRuntimeRegistry: registry,
       traceRecorder: { [traceCollector] event in traceCollector.append(event) },
       activityEventStore: activityEventStore,
       scheduler: scheduler,
+      onSessionMetadataChanged: onSessionMetadataChanged,
       onProjectionInvalidated: { [invalidationCollector] in
         invalidationCollector.append()
       }
+    )
+  }
+
+  private static func makeStore(paneKind: PaneKind) -> WorkspaceTabStore {
+    guard paneKind != .terminal else {
+      return WorkspaceTabStore(
+        idGenerator: .deterministic(prefix: "tab"),
+        defaultTerminalCWD: "/tmp/ibudo-metadata"
+      )
+    }
+    let now = Date(timeIntervalSince1970: 1)
+    let pane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: paneKind,
+      fallbackTitle: "Browser"
+    )
+    let tab = WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: now),
+      paneContents: [pane],
+      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1"),
+      createdAt: now,
+      updatedAt: now
+    )
+    return WorkspaceTabStore(
+      restoredTabs: [tab],
+      selectedTabID: tab.id,
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-metadata"
     )
   }
 
@@ -425,6 +511,19 @@ private final class TerminalMetadataCoordinatorHarness {
       now: now
     )
     return tabID
+  }
+}
+
+@MainActor
+private final class TerminalMetadataChangeCollector {
+  private(set) var count = 0
+
+  func append() {
+    count += 1
+  }
+
+  func reset() {
+    count = 0
   }
 }
 

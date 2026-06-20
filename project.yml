@@ -336,8 +336,11 @@ targets:
           - RuntimeLaunchBootstrapTests+RuntimeSetup.swift
           - RuntimeLaunchBootstrapTests+Support.swift
           - RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
+          - RuntimeLaunchBootstrapSessionRestoreTests.swift
           - RuntimeLaunchBootstrapTraceTests.swift
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
+          - IbudoAppSessionRestoreTests.swift
+          - SessionPersistenceCoordinatorTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
@@ -347,6 +350,10 @@ targets:
           - TerminalRuntimeBootstrapTests.swift
           - WindowAppearancePlanTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
+          - IbudoAppDispatchSupportSessionPersistenceTests.swift
+          - SessionSnapshotProjectionTests.swift
+          - SessionRestorePlannerTests.swift
+          - TestSupport/SessionRestoreFixture.swift
     settings:
       groups:
         - unit_test_settings
@@ -393,6 +400,8 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests+KeyboardDispatch.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Runtime.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
+      - IbudoTests/ActivityLaunchRecorderTests.swift
+      - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -401,9 +410,16 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+RuntimeSetup.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTabs.swift
+      - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTraceTests.swift
       - IbudoTests/RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
+      - IbudoTests/IbudoAppSessionRestoreTests.swift
+      - IbudoTests/SessionPersistenceCoordinatorTests.swift
+      - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
+      - IbudoTests/SessionSnapshotProjectionTests.swift
+      - IbudoTests/SessionRestorePlannerTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
+      - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TerminalMetadataTestScheduler.swift
@@ -444,8 +460,6 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - IbudoTests/ActivityLaunchRecorderTests.swift
-      - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+ViewMenu.swift

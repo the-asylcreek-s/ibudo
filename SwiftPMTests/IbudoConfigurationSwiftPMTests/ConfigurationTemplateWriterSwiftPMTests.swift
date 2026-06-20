@@ -25,6 +25,9 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(
       try String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
         "\"cmd-p\": \"command_palette.open\""))
+    #expect(
+      try !String(contentsOf: paths.keymapURL, encoding: .utf8).contains(
+        "diagnostics.reset_session_restore"))
   }
 
   @Test

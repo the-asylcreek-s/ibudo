@@ -78,14 +78,19 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
-    let result =
-      request.workspaceTabActionContextProjection?.dispatchWorkspaceTabAction(
-        actionRequest,
-        focusedWindowID: String(child.windowNumber)
-      ) { actionRequest, context in
-        request.runtime.actionDispatcher.dispatch(actionRequest, context: context)
+    let result = request.runtime.commandRoutingRuntime
+      .dispatchSuppressingActionMediatedObservations(actionRequest) {
+        request.workspaceTabActionContextProjection?.dispatchWorkspaceTabAction(
+          actionRequest,
+          focusedWindowID: String(child.windowNumber)
+        ) { actionRequest, context in
+          request.runtime.actionDispatcher.dispatch(actionRequest, context: context)
+        }
+          ?? request.runtime.actionDispatcher.dispatch(
+            actionRequest,
+            context: currentActionContext()
+          )
       }
-      ?? request.runtime.actionDispatcher.dispatch(actionRequest, context: currentActionContext())
     request.runtime.postDispatchObserver?(actionRequest, result)
     return result
   }

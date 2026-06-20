@@ -1,0 +1,506 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+
+@MainActor
+protocol SessionPersistenceScheduledWork: AnyObject {
+  func cancel()
+}
+
+@MainActor
+protocol SessionPersistenceScheduling: AnyObject {
+  func schedule(
+    after delay: TimeInterval,
+    _ operation: @escaping @MainActor () -> Void
+  ) -> SessionPersistenceScheduledWork
+}
+
+@MainActor
+protocol SessionPersistenceStore {
+  func replaceCurrentSession(_ snapshot: SessionRowSnapshot, updatedAt: Date) throws
+  func resetSessionRestore() throws
+}
+
+extension SessionStore: SessionPersistenceStore {}
+
+@MainActor
+final class SessionPersistenceDispatchScheduler: SessionPersistenceScheduling {
+  func schedule(
+    after delay: TimeInterval,
+    _ operation: @escaping @MainActor () -> Void
+  ) -> SessionPersistenceScheduledWork {
+    let workItem = DispatchWorkItem {
+      MainActor.assumeIsolated(operation)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    return SessionPersistenceDispatchScheduledWork(workItem: workItem)
+  }
+}
+
+@MainActor
+private final class SessionPersistenceDispatchScheduledWork: SessionPersistenceScheduledWork {
+  private let workItem: DispatchWorkItem
+
+  init(workItem: DispatchWorkItem) {
+    self.workItem = workItem
+  }
+
+  func cancel() {
+    workItem.cancel()
+  }
+}
+
+struct SessionPersistenceWindowSnapshotContext {
+  let windowID: String
+  let metadata: SessionWindowMetadata?
+
+  init(windowID: String = "main-window", metadata: SessionWindowMetadata? = nil) {
+    self.windowID = windowID
+    self.metadata = metadata
+  }
+}
+
+@MainActor
+final class SessionPersistenceCoordinator {
+  private let sessionStore: SessionPersistenceStore
+  private let workspaceTabStore: WorkspaceTabStore
+  private let projection: SessionSnapshotProjection
+  private let actionRegistry: ActionRegistry
+  private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
+  private let scheduler: SessionPersistenceScheduling
+  private let activityEventStore: ActivityEventStore?
+  private let runtimeTraceRecorder: RuntimeTraceRecorder?
+  private let now: () -> Date
+  private let durablePolicy = DurableSessionActionPolicy()
+  private var pendingDebouncedWrite: SessionPersistenceScheduledWork?
+  private var pendingDebouncedReason: String?
+  private var applyingRestore = false
+  private var preservingStartupRows = false
+  private var suppressingGenericWritesAfterReset = false
+  private var suppressedObservationActionIDs: [ActionID] = []
+  private var suppressedMutationActionIDs: [ActionID] = []
+
+  init(
+    sessionStore: SessionPersistenceStore,
+    workspaceTabStore: WorkspaceTabStore,
+    projection: SessionSnapshotProjection = SessionSnapshotProjection(),
+    actionRegistry: ActionRegistry,
+    windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
+      SessionPersistenceWindowSnapshotContext()
+    },
+    scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+    activityEventStore: ActivityEventStore? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    now: @escaping () -> Date = Date.init
+  ) {
+    self.sessionStore = sessionStore
+    self.workspaceTabStore = workspaceTabStore
+    self.projection = projection
+    self.actionRegistry = actionRegistry
+    self.windowMetadataProvider = windowMetadataProvider
+    self.scheduler = scheduler
+    self.activityEventStore = activityEventStore
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+    self.now = now
+  }
+
+  func recordDispatch(request: ActionRequest, result: ActionDispatchResult) {
+    guard case .succeeded(let receipt) = result else {
+      return
+    }
+    if removeSuppressedMutationActionID(receipt.actionID) {
+      traceSkip(reason: request.id.rawValue, diagnosticCode: "action_suppressed_session_write")
+      return
+    }
+    guard isDurableSessionAction(receipt.actionID) else {
+      return
+    }
+    writeDurableReplacement(reason: request.id.rawValue)
+  }
+
+  func scheduleWrite(reason: String) {
+    guard shouldWriteOrTraceSkip(reason: reason) else {
+      return
+    }
+    _ = write(reason: reason)
+  }
+
+  func scheduleDebouncedWrite(reason: String, delay: TimeInterval = 0.05) {
+    guard shouldWriteOrTraceSkip(reason: reason) else {
+      return
+    }
+    if let pendingDebouncedWrite {
+      pendingDebouncedWrite.cancel()
+      traceSkip(reason: pendingDebouncedReason ?? reason, diagnosticCode: "superseded")
+    }
+    pendingDebouncedReason = reason
+    pendingDebouncedWrite = scheduler.schedule(after: delay) { [weak self] in
+      guard let self else { return }
+      let reason = self.pendingDebouncedReason ?? reason
+      self.pendingDebouncedWrite = nil
+      self.pendingDebouncedReason = nil
+      guard self.shouldWriteOrTraceSkip(reason: reason) else {
+        return
+      }
+      _ = self.write(reason: reason)
+    }
+  }
+
+  func writeNow(reason: String) {
+    guard shouldWriteOrTraceSkip(reason: reason) else {
+      return
+    }
+    _ = write(reason: reason)
+  }
+
+  func flush(reason: String = "flush") {
+    guard shouldWriteOrTraceSkip(reason: reason) else {
+      return
+    }
+    pendingDebouncedWrite?.cancel()
+    pendingDebouncedWrite = nil
+    pendingDebouncedReason = nil
+    _ = write(reason: reason)
+  }
+
+  func flushForAppTermination() {
+    flush(reason: "app_termination")
+  }
+
+  func beginApplyingRestore() {
+    applyingRestore = true
+  }
+
+  func finishApplyingRestore() {
+    applyingRestore = false
+  }
+
+  func beginStartupPreservingSavedSessionRows() {
+    preservingStartupRows = true
+  }
+
+  func finishStartupPreservation() {
+    preservingStartupRows = false
+  }
+
+  func suppressNextSessionMutationWrite(actionID: ActionID) {
+    suppressedMutationActionIDs.append(actionRegistry.canonicalID(for: actionID))
+  }
+
+  func resetSessionRestore() throws {
+    pendingDebouncedWrite?.cancel()
+    pendingDebouncedWrite = nil
+    pendingDebouncedReason = nil
+    do {
+      try sessionStore.resetSessionRestore()
+      finishStartupPreservation()
+      suppressingGenericWritesAfterReset = true
+      traceReset(status: .succeeded, diagnosticCode: "session_restore_reset_succeeded", error: nil)
+      recordResetActivity(status: .succeeded, error: nil)
+    } catch {
+      traceReset(status: .failed, diagnosticCode: "session_restore_reset_failed", error: error)
+      recordResetActivity(status: .failed, error: error)
+      throw error
+    }
+  }
+
+  func recordObservedLayoutMutation(reason: String) {
+    guard suppressedObservationActionIDs.isEmpty else {
+      traceSkip(reason: reason, diagnosticCode: "action_mediated_observation")
+      return
+    }
+    scheduleDebouncedWrite(reason: reason)
+  }
+
+  func recordObservedFocusMutation(reason: String) {
+    guard suppressedObservationActionIDs.isEmpty else {
+      traceSkip(reason: reason, diagnosticCode: "action_mediated_observation")
+      return
+    }
+    writeNow(reason: reason)
+  }
+
+  func withActionMediatedObservationSuppression<Result>(
+    for request: ActionRequest,
+    perform: () -> Result
+  ) -> Result {
+    guard suppressesActionMediatedObservation(request.id) else {
+      return perform()
+    }
+    suppressedObservationActionIDs.append(request.id)
+    defer { _ = suppressedObservationActionIDs.popLast() }
+    return perform()
+  }
+
+  func recordWorkspaceTabStoreMutation(_ notification: WorkspaceTabStoreMutationNotification) {
+    guard case .succeeded(let receipt) = notification.result else {
+      return
+    }
+    guard notification.persistsSession || isDurableSessionAction(receipt.actionID) else {
+      return
+    }
+    cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
+    writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue)
+  }
+
+  func isDurableSessionAction(_ actionID: ActionID) -> Bool {
+    durablePolicy.contains(actionRegistry.canonicalID(for: actionID))
+  }
+
+  private func shouldWriteOrTraceSkip(reason: String) -> Bool {
+    if applyingRestore {
+      traceSkip(reason: reason, diagnosticCode: "restore_applying")
+      return false
+    }
+    if preservingStartupRows {
+      traceSkip(reason: reason, diagnosticCode: "startup_preserving_saved_rows")
+      return false
+    }
+    if suppressingGenericWritesAfterReset {
+      traceSkip(reason: reason, diagnosticCode: "session_restore_reset")
+      return false
+    }
+    return true
+  }
+
+  private func writeDurableReplacement(reason: String) {
+    guard !applyingRestore else {
+      traceSkip(reason: reason, diagnosticCode: "restore_applying")
+      return
+    }
+    guard write(reason: reason) else {
+      return
+    }
+    finishStartupPreservation()
+    suppressingGenericWritesAfterReset = false
+  }
+
+  private func removeSuppressedMutationActionID(_ actionID: ActionID) -> Bool {
+    let canonicalID = actionRegistry.canonicalID(for: actionID)
+    guard let index = suppressedMutationActionIDs.firstIndex(of: canonicalID) else {
+      return false
+    }
+    suppressedMutationActionIDs.remove(at: index)
+    return true
+  }
+
+  private func suppressesActionMediatedObservation(_ actionID: ActionID) -> Bool {
+    actionRegistry.descriptor(for: actionID)?.sideEffects.contains(.mutatesSession) == true
+  }
+
+  private func cancelPendingDebouncedWrite(supersededBy reason: String) {
+    guard let pendingDebouncedWrite else {
+      return
+    }
+    pendingDebouncedWrite.cancel()
+    traceSkip(reason: pendingDebouncedReason ?? reason, diagnosticCode: "superseded")
+    self.pendingDebouncedWrite = nil
+    pendingDebouncedReason = nil
+  }
+
+  @discardableResult
+  private func write(reason: String) -> Bool {
+    do {
+      let context = windowMetadataProvider()
+      let snapshot = try projection.snapshot(
+        from: workspaceTabStore,
+        selectedWindowID: context.windowID,
+        windowMetadata: context.metadata,
+        now: now()
+      )
+      try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
+      let span = runtimeTraceRecorder?.startSpan(
+        name: "storage.session.write",
+        category: .storage,
+        attributes: ["reason": .string(reason)]
+      )
+      span?.finish(
+        status: .succeeded,
+        attributes: [
+          "reason": .string(reason),
+          "status": .string("written"),
+          "window_row_count": .number(Double(snapshot.windows.count)),
+          "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
+          "pane_count": .number(Double(snapshot.paneTabs.count)),
+          "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
+          "warning_count": .number(0),
+        ]
+      )
+      return true
+    } catch {
+      let span = runtimeTraceRecorder?.startSpan(
+        name: "storage.session.write_failed",
+        category: .storage,
+        attributes: ["reason": .string(reason)]
+      )
+      span?.finish(
+        status: .failed,
+        attributes: [
+          "reason": .string(reason),
+          "status": .string("failed"),
+          "diagnostic.code": .string("session_write_failed"),
+          "failure.message": .string(LaunchFailureDetail.format(error)),
+        ]
+      )
+      return false
+    }
+  }
+
+  private func traceSkip(reason: String, diagnosticCode: String) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.write_skipped",
+      category: .storage,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("skipped"),
+        "diagnostic.code": .string(diagnosticCode),
+      ]
+    )
+    span?.finish(
+      status: .failed,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("skipped"),
+        "diagnostic.code": .string(diagnosticCode),
+      ]
+    )
+  }
+
+  private func traceReset(
+    status: RuntimeTraceStatus,
+    diagnosticCode: String,
+    error: Error?
+  ) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.reset",
+      category: .storage,
+      attributes: [
+        "diagnostic.code": .string(diagnosticCode)
+      ]
+    )
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "diagnostic.code": .string(diagnosticCode),
+      "status": .string(status == .succeeded ? "succeeded" : "failed"),
+    ]
+    if let error {
+      attributes["failure.message"] = .string(LaunchFailureDetail.format(error))
+    }
+    span?.finish(status: status, attributes: attributes)
+  }
+
+  private func recordResetActivity(status: ActivityEventStatus, error: Error?) {
+    guard let activityEventStore else {
+      return
+    }
+    let failed = status == .failed
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .storage,
+        eventType: "storage.session.reset",
+        severity: failed ? .error : .info,
+        status: status,
+        summary: failed ? "Session restore reset failed" : "Session restore reset",
+        message: error.map(LaunchFailureDetail.format),
+        diagnosticCode: failed ? "session_restore_reset_failed" : "session_restore_reset_succeeded",
+        recovery: failed ? .retryable : nil
+      )
+    )
+  }
+}
+
+@MainActor
+extension SessionRestoreDiagnosticActionHandlers {
+  static func coordinatorBacked(
+    _ coordinator: SessionPersistenceCoordinator
+  ) -> SessionRestoreDiagnosticActionHandlers {
+    SessionRestoreDiagnosticActionHandlers(resetSessionRestore: resetSessionRestoreHandler(coordinator))
+  }
+
+  private static func resetSessionRestoreHandler(
+    _ coordinator: SessionPersistenceCoordinator
+  ) -> ActionHandler {
+    { request, _, confirmation in
+      guard Thread.isMainThread else {
+        return .failed(
+          resetFailure(
+            actionID: request.id,
+            message: "Session restore reset must run on the main thread.",
+            diagnosticCode: "session_restore_reset_off_main_thread"
+          ))
+      }
+      return MainActor.assumeIsolated {
+        guard confirmation == .confirmed("reset-session-restore") else {
+          return .failed(
+            resetFailure(
+              actionID: request.id,
+              message: "Wrong confirmation.",
+              diagnosticCode: "wrong_confirmation"
+            ))
+        }
+        do {
+          coordinator.suppressNextSessionMutationWrite(actionID: request.id)
+          try coordinator.resetSessionRestore()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        } catch {
+          return .failed(
+            resetFailure(
+              actionID: request.id,
+              message: LaunchFailureDetail.format(error),
+              diagnosticCode: "session_restore_reset_failed"
+            ))
+        }
+      }
+    }
+  }
+
+  nonisolated private static func resetFailure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .storage,
+        severity: .error,
+        recovery: .retryable,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+}
+
+private struct DurableSessionActionPolicy {
+  private let durableActionIDs: Set<ActionID> = [
+    "workspace_tab.create",
+    "workspace_tab.select",
+    "workspace_tab.next",
+    "workspace_tab.previous",
+    "workspace_tab.goto",
+    "workspace_tab.close",
+    "pane.split_right",
+    "pane.split_down",
+    "pane.close",
+    "pane.focus",
+    "pane.focus_left",
+    "pane.focus_right",
+    "pane.focus_up",
+    "pane.focus_down",
+    "pane.move_left",
+    "pane.move_right",
+    "pane.move_up",
+    "pane.move_down",
+    "pane.reorder_in_slot",
+    "pane.move_to_slot",
+    "pane.split_with_pane",
+  ]
+
+  func contains(_ actionID: ActionID) -> Bool {
+    durableActionIDs.contains(actionID)
+  }
+}

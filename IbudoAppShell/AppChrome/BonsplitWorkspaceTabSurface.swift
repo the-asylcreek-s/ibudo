@@ -36,6 +36,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   let focusPaneContent: (PaneContentID) -> PaneFocusResult
   let preflightClosePaneContent: (PaneContentID) -> PaneContentCloseResult
   let closePaneContent: (PaneContentID) -> PaneContentCloseResult
+  let recordDirectCloseMutation: () -> Void
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
   let dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
@@ -47,6 +48,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var knownSlotRecordsByID: [PaneSlotID: PaneSlotRecord] = [:]
   var isApplyingProgrammaticSplit = false
   var isApplyingProgrammaticClose = false
+  var isApplyingProgrammaticFocus = false
   var suppressProgrammaticSplitGeometryUntil: Date?
 
   public var ibudoPaneCount: Int {
@@ -72,6 +74,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       .paneNotFound($0)
     },
     closePaneContent: @escaping (PaneContentID) -> PaneContentCloseResult = { .paneNotFound($0) },
+    recordDirectCloseMutation: @escaping () -> Void = {},
     recordIgnoredFocusCallback: @escaping (PaneContentID?, PaneSlotID?) -> Void = { _, _ in },
     dispatchAction:
       @escaping @MainActor (
@@ -91,6 +94,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     self.focusPaneContent = focusPaneContent
     self.preflightClosePaneContent = preflightClosePaneContent
     self.closePaneContent = closePaneContent
+    self.recordDirectCloseMutation = recordDirectCloseMutation
     self.recordIgnoredFocusCallback = recordIgnoredFocusCallback
     self.dispatchAction = dispatchAction
     self.confirmAction = confirmAction

@@ -685,6 +685,23 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(store.selectedTab?.paneContents.first?.kind, .sshTerminal)
   }
 
+  func testPrepareExistingTerminalsCanDeferRestoredSessionLaunches() {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-close-policy"
+    )
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: "/tmp/ibudo-close-policy"
+    )
+
+    bootstrap.prepareExistingTerminals(in: store, launchMode: .deferRestoredSession)
+
+    XCTAssertEqual(adapter.prepareRequests, [])
+  }
+
   func testWorkspaceTabCloseDestroysAllTerminalHandlesInClosedTab() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -786,6 +803,90 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     )
   }
 
+  func testCloseWorkspaceTabPolicyWritesDurableSessionOnceAfterShellExit() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      lastPaneExitPolicy: .closeWorkspaceTab,
+      lineSink: lines.enqueue
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    runtime.terminalProcessDidExit(
+      "pane-2",
+      report: .ghosttyChildExited(code: 3, runtimeMilliseconds: 25)
+    )
+
+    XCTAssertEqual(Self.sessionWriteTraces(in: lines).count, 1)
+    let rows = try SessionStore(database: runtime.database).currentSessionRows()
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-1"])
+    XCTAssertFalse(Self.sessionPayload(rows).contains("exit_code"))
+    XCTAssertFalse(Self.sessionPayload(rows).contains("runtimeMilliseconds"))
+  }
+
+  func testCloseExitedPaneWritesDurableSessionOnceAfterShellExit() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try Self.runtime(adapter: adapter, lineSink: lines.enqueue)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+
+    runtime.terminalProcessDidExit(
+      "pane-2",
+      report: .ghosttyChildExited(code: 4, runtimeMilliseconds: 30)
+    )
+
+    XCTAssertEqual(Self.sessionWriteTraces(in: lines).count, 1)
+    let rows = try SessionStore(database: runtime.database).currentSessionRows()
+    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-1"])
+    XCTAssertFalse(Self.sessionPayload(rows).contains("exit_code"))
+    XCTAssertFalse(Self.sessionPayload(rows).contains("runtimeMilliseconds"))
+  }
+
+  func testCloseExitedPaneSuppressesSurfaceObservationBeforeDurableSessionWrite() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let lines = InMemoryTraceLineSink()
+    let scheduler = ClosePolicySessionPersistenceScheduler()
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      lineSink: lines.enqueue,
+      sessionPersistenceScheduler: scheduler
+    )
+    let surface = try Self.selectedSurfaceWithSessionCallbacks(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    scheduler.runScheduled()
+    let baselineWriteCount = Self.sessionWriteTraces(in: lines).count
+
+    runtime.terminalProcessDidExit(
+      "pane-2",
+      report: .ghosttyChildExited(code: 4, runtimeMilliseconds: 30)
+    )
+    scheduler.runScheduled()
+
+    XCTAssertEqual(Self.sessionWriteTraces(in: lines).count, baselineWriteCount + 1)
+  }
+
+  func testReplaceExitedTerminalWritesDurableSessionOnceAfterShellExit() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try Self.runtime(adapter: adapter, lineSink: lines.enqueue)
+
+    runtime.terminalProcessDidExit(
+      "pane-1",
+      report: .ghosttyChildExited(code: 5, runtimeMilliseconds: 35)
+    )
+
+    XCTAssertEqual(Self.sessionWriteTraces(in: lines).count, 1)
+    let rows = try SessionStore(database: runtime.database).currentSessionRows()
+    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-2"])
+    XCTAssertFalse(Self.sessionPayload(rows).contains("exit_code"))
+    XCTAssertFalse(Self.sessionPayload(rows).contains("runtimeMilliseconds"))
+  }
+
   func testAdapterProcessExitCallbackRoutesThroughShellExitPolicy() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -836,7 +937,8 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     adapter: RecordingClosePolicyTerminalRuntimeAdapter,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .newTerminal,
     lineSink: @escaping @Sendable (String) -> Void = { _ in },
-    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
+    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: configuration(lastPaneExitPolicy: lastPaneExitPolicy),
@@ -844,6 +946,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lineSink),
       copyToPasteboard: { _ in },
       workspaceTabMutationObserver: workspaceTabMutationObserver,
+      sessionPersistenceScheduler: sessionPersistenceScheduler,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-close-policy",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
@@ -857,6 +960,32 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
       paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
+      dispatchAction: { request, confirmation in
+        runtime.actionDispatcher.dispatch(
+          request,
+          context: runtime.currentActionContext(focusedWindowID: "window-1"),
+          confirmation: confirmation
+        )
+      }
+    )
+    return try XCTUnwrap(projection.selectedBonsplitSurface())
+  }
+
+  private static func selectedSurfaceWithSessionCallbacks(_ runtime: IbudoRuntime) throws
+    -> BonsplitWorkspaceTabSurface
+  {
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap,
+      onSessionLayoutChanged: {
+        runtime.sessionPersistenceCoordinator?.recordObservedLayoutMutation(
+          reason: "pane.layout.geometry")
+      },
+      onSessionFocusChanged: {
+        runtime.sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: "pane.focus")
+      },
       dispatchAction: { request, confirmation in
         runtime.actionDispatcher.dispatch(
           request,
@@ -915,6 +1044,19 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       file: file,
       line: line
     )
+  }
+
+  private static func sessionWriteTraces(in lines: InMemoryTraceLineSink) -> [String] {
+    lines.lines.filter { $0.contains("storage.session.write") && $0.contains(#""written""#) }
+  }
+
+  private static func sessionPayload(_ rows: SessionRowSnapshot) -> String {
+    (
+      rows.windows.map(\.payload)
+        + rows.workspaceTabs.map(\.payload)
+        + rows.paneTabs.map(\.payload)
+        + rows.layoutSnapshots.map(\.payload)
+    ).joined(separator: "\n")
   }
 
   private static func assertProcessExitMetadataForOutcome(
@@ -1099,5 +1241,39 @@ private final class InMemoryTraceLineSink: @unchecked Sendable {
 
   func enqueue(_ line: String) {
     lines.append(line)
+  }
+}
+
+@MainActor
+private final class ClosePolicySessionPersistenceScheduler: SessionPersistenceScheduling {
+  private var scheduled: [@MainActor () -> Void] = []
+
+  func schedule(after delay: TimeInterval, _ operation: @escaping @MainActor () -> Void)
+    -> SessionPersistenceScheduledWork
+  {
+    let index = scheduled.count
+    scheduled.append(operation)
+    return ClosePolicySessionPersistenceScheduledWork { [weak self] in
+      self?.scheduled[index] = {}
+    }
+  }
+
+  func runScheduled() {
+    let operations = scheduled
+    scheduled.removeAll()
+    operations.forEach { $0() }
+  }
+}
+
+@MainActor
+private final class ClosePolicySessionPersistenceScheduledWork: SessionPersistenceScheduledWork {
+  private let cancelOperation: () -> Void
+
+  init(cancel: @escaping () -> Void) {
+    cancelOperation = cancel
+  }
+
+  func cancel() {
+    cancelOperation()
   }
 }
