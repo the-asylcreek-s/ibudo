@@ -51,7 +51,12 @@ struct IbudoApp: App {
       )
       var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
       let observeWorkspaceTabDispatch = makeWorkspaceTabDispatchObserver(
-        projectionProvider: { workspaceTabActionContextProjection }
+        projectionProvider: { workspaceTabActionContextProjection },
+        onProjectionRefresh: {
+          windowAppearanceController.refreshAppManagedTitlebarAccessory(
+            for: NSApp.keyWindow ?? NSApp.mainWindow
+          )
+        }
       )
       let observeWorkspaceTabMutation = makeWorkspaceTabStoreMutationObserver(
         projectionProvider: { workspaceTabActionContextProjection }
@@ -148,6 +153,12 @@ struct IbudoApp: App {
           initializedRuntime.sessionPersistenceCoordinator?
             .recordObservedFocusMutation(reason: "pane.focus")
         },
+        selectedWorkspaceContext: {
+          initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
+        },
+        workspaceSwitcherModelProvider: {
+          initializedRuntime.workspaceStore.workspaceSwitcherModel()
+        },
         dispatchAction: { request, confirmation in
           let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
           let result = initializedRuntime.commandRoutingRuntime
@@ -206,6 +217,53 @@ struct IbudoApp: App {
           ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
+      let workspaceSwitcherModel: @MainActor @Sendable () -> WorkspaceSwitcherModel = {
+        workspaceTabActionContextProjection?.workspaceSwitcherModel
+          ?? runtime?.workspaceStore.workspaceSwitcherModel()
+          ?? .placeholder
+      }
+      let dispatchWorkspaceAction:
+        @MainActor @Sendable (
+          ActionRequest,
+          ActionDispatchConfirmation
+        ) -> ActionDispatchResult = { request, confirmation in
+          guard let runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Workspace runtime is not available.",
+                diagnosticCode: "missing_workspace_runtime"
+              )
+            )
+          }
+
+          let result = runtime.commandRoutingRuntime
+            .dispatchSuppressingActionMediatedObservations(request) {
+              workspaceTabActionContextProjection?.dispatchWorkspaceAction(
+                request,
+                confirmation: confirmation,
+                focusedWindowID: "main-window"
+              ) { request, context, confirmation in
+                RuntimeLaunchBootstrap.dispatchWithTrace(
+                  request,
+                  context: context,
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
+                  confirmation: confirmation,
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
+              }
+                ?? RuntimeLaunchBootstrap.dispatchWithTrace(
+                  request,
+                  context: currentActionContext(),
+                  runtime: runtime.commandRoutingRuntime,
+                  source: "workspace_switcher",
+                  confirmation: confirmation,
+                  tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+                )
+            }
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+          return result
+        }
       let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult =
         {
           request in
@@ -236,7 +294,9 @@ struct IbudoApp: App {
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(
           to: window,
+          workspaceSwitcherModel: workspaceSwitcherModel,
           workspaceTabStripModel: workspaceTabStripModel,
+          dispatchWorkspaceAction: dispatchWorkspaceAction,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
         )
         appDelegate.observeMainWindow(window)
@@ -339,7 +399,8 @@ struct IbudoApp: App {
 
 extension IbudoApp {
   static func shouldRefreshViewMenuAvailability(after actionID: ActionID) -> Bool {
-    actionID.rawValue.hasPrefix("pane.") || actionID.rawValue.hasPrefix("workspace_tab.")
+    actionID.rawValue.hasPrefix("pane.") || actionID.rawValue.hasPrefix("workspace.")
+      || actionID.rawValue.hasPrefix("workspace_tab.")
   }
 
   struct NativeMenuShortcutDescriptor: Equatable {

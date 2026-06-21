@@ -24,6 +24,12 @@ enum AppChromeStyle {
   static let workspaceTabMinimumWidth: CGFloat = 100
   static let workspaceTabAddButtonWidth: CGFloat = 52
   static let workspaceTabTitleFontSize: CGFloat = 13
+  static let workspaceSwitcherWidth: CGFloat = 168
+  static let workspaceSwitcherHorizontalPadding: CGFloat = 8
+  static let workspaceSwitcherContentWidth: CGFloat =
+    workspaceSwitcherWidth - (workspaceSwitcherHorizontalPadding * 2)
+  static let workspaceSwitcherPopoverWidth: CGFloat = 240
+  static let workspaceSwitcherRowHeight: CGFloat = 28
   static let interactiveControlsUsePointingHandCursor = true
 
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
@@ -70,6 +76,24 @@ enum AppChromeStyle {
     let horizontalPadding: CGFloat = reservesCloseSlot ? 52 : 16
 
     return max(workspaceTabMinimumWidth, ceil(titleWidth + horizontalPadding))
+  }
+
+  static func titlebarAccessoryWidth(
+    workspaceSwitcherWidth: CGFloat = workspaceSwitcherWidth,
+    workspaceTabStripModel: WorkspaceTabStripModel,
+    maximumWidth: CGFloat
+  ) -> CGFloat {
+    let reservesCloseSlot = workspaceTabStripModel.tabs.count > 1
+    let tabWidth = workspaceTabStripModel.tabs.reduce(CGFloat(0)) { width, tab in
+      width
+        + workspaceTabButtonWidth(
+          title: tab.title,
+          reservesCloseSlot: reservesCloseSlot
+        )
+    }
+    let contentWidth = workspaceSwitcherWidth + tabWidth + workspaceTabAddButtonWidth
+
+    return min(contentWidth, maximumWidth)
   }
 
   @MainActor

@@ -73,7 +73,8 @@ func recordUserDispatchOutcome(
 
 @MainActor
 func makeWorkspaceTabDispatchObserver(
-  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?
+  projectionProvider: @escaping () -> WorkspaceTabActionContextProjection?,
+  onProjectionRefresh: @escaping @MainActor () -> Void = {}
 ) -> ActionPostDispatchObserver {
   { request, result in
     #if !IBUDO_COMPONENT_TESTS
@@ -82,7 +83,9 @@ func makeWorkspaceTabDispatchObserver(
       }
     #endif
 
-    let dispatchedWorkspaceTabAction = request.id.rawValue.hasPrefix("workspace_tab.")
+    let dispatchedWorkspaceAction =
+      request.id.rawValue.hasPrefix("workspace.")
+      || request.id.rawValue.hasPrefix("workspace_tab.")
     let completedWorkspaceTabClose: Bool
     if case .succeeded(let receipt) = result {
       completedWorkspaceTabClose = receipt.actionID.rawValue == "workspace_tab.close"
@@ -90,11 +93,12 @@ func makeWorkspaceTabDispatchObserver(
       completedWorkspaceTabClose = false
     }
 
-    guard dispatchedWorkspaceTabAction || completedWorkspaceTabClose else {
+    guard dispatchedWorkspaceAction || completedWorkspaceTabClose else {
       return
     }
 
     projectionProvider()?.refresh()
+    onProjectionRefresh()
   }
 }
 

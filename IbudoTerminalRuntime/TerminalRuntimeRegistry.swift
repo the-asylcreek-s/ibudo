@@ -301,6 +301,7 @@ public final class TerminalRuntimeRegistry {
       entry.stateBeforeClose = entry.state
       entry.state = .closing
       entry.closeResult = result
+      entry.pendingConfirmationPromptBeforeClose = entry.pendingConfirmationPrompt
       entry.pendingConfirmationPrompt = nil
     case .failed(let failure):
       blur(paneContentID)
@@ -308,9 +309,11 @@ public final class TerminalRuntimeRegistry {
       entry.failureCode = failure.code
       entry.closeResult = result
       entry.pendingConfirmationPrompt = nil
+      entry.pendingConfirmationPromptBeforeClose = nil
       hostViews[paneContentID] = nil
     case .requiresConfirmation(let prompt):
       entry.pendingConfirmationPrompt = prompt
+      entry.pendingConfirmationPromptBeforeClose = nil
       entries[paneContentID] = entry
       record("terminal.lifecycle.close", paneContentID: paneContentID)
       return result
@@ -338,6 +341,8 @@ public final class TerminalRuntimeRegistry {
     entry.state = stateBeforeClose
     entry.closeResult = nil
     entry.stateBeforeClose = nil
+    entry.pendingConfirmationPrompt = entry.pendingConfirmationPromptBeforeClose
+    entry.pendingConfirmationPromptBeforeClose = nil
     entry.prepareResult = TerminalPrepareResult(
       handleID: paneContentID,
       paneContentID: paneContentID,
@@ -360,6 +365,7 @@ public final class TerminalRuntimeRegistry {
     entry.state = .destroyed
     entry.closeResult = nil
     entry.pendingConfirmationPrompt = nil
+    entry.pendingConfirmationPromptBeforeClose = nil
     entry.stateBeforeClose = nil
     entry.prepareResult = TerminalPrepareResult(
       handleID: paneContentID,
@@ -796,6 +802,7 @@ private struct Entry {
   var failureCode: TerminalRuntimeFailureCode?
   var closeResult: TerminalClosePolicyResult?
   var pendingConfirmationPrompt: ActionConfirmationPrompt?
+  var pendingConfirmationPromptBeforeClose: ActionConfirmationPrompt?
   var stateBeforeClose: TerminalRuntimeState?
   var prepareResult: TerminalPrepareResult
   var metadataSnapshot: TerminalMetadataSnapshot
@@ -814,6 +821,7 @@ private struct Entry {
     failureCode: TerminalRuntimeFailureCode? = nil,
     closeResult: TerminalClosePolicyResult? = nil,
     pendingConfirmationPrompt: ActionConfirmationPrompt? = nil,
+    pendingConfirmationPromptBeforeClose: ActionConfirmationPrompt? = nil,
     stateBeforeClose: TerminalRuntimeState? = nil,
     prepareResult: TerminalPrepareResult? = nil,
     metadataSnapshot: TerminalMetadataSnapshot = TerminalMetadataSnapshot(),
@@ -831,6 +839,7 @@ private struct Entry {
     self.failureCode = failureCode
     self.closeResult = closeResult
     self.pendingConfirmationPrompt = pendingConfirmationPrompt
+    self.pendingConfirmationPromptBeforeClose = pendingConfirmationPromptBeforeClose
     self.stateBeforeClose = stateBeforeClose
     self.metadataSnapshot = metadataSnapshot
     if self.metadataSnapshot.requestedCWD.isEmpty, let requestedCWD {

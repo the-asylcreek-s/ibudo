@@ -63,10 +63,15 @@ struct SessionPersistenceWindowSnapshotContext {
   }
 }
 
+struct SessionPersistenceWriteSnapshot {
+  let workspaceTabStore: WorkspaceTabStore
+  let isBaseCompatible: Bool
+}
+
 @MainActor
 final class SessionPersistenceCoordinator {
   private let sessionStore: SessionPersistenceStore
-  private let workspaceTabStoreProvider: @MainActor () -> WorkspaceTabStore
+  private let writeSnapshotProvider: @MainActor () -> SessionPersistenceWriteSnapshot
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
@@ -77,13 +82,44 @@ final class SessionPersistenceCoordinator {
   private let durablePolicy = DurableSessionActionPolicy()
   private var pendingDebouncedWrite: SessionPersistenceScheduledWork?
   private var pendingDebouncedReason: String?
+  private var pendingDebouncedSnapshot: SessionPersistenceWriteSnapshot?
   private var applyingRestore = false
   private var preservingStartupRows = false
   private var suppressingGenericWritesAfterReset = false
   private var suppressedObservationActionIDs: [ActionID] = []
   private var suppressedMutationActionIDs: [ActionID] = []
 
+  private enum DurableReplacementWriteResult {
+    case wroteReplacement
+    case skippedNonBaseSnapshot
+    case skipped
+  }
+
   init(
+    sessionStore: SessionPersistenceStore,
+    writeSnapshotProvider: @escaping @MainActor () -> SessionPersistenceWriteSnapshot,
+    projection: SessionSnapshotProjection = SessionSnapshotProjection(),
+    actionRegistry: ActionRegistry,
+    windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
+      SessionPersistenceWindowSnapshotContext()
+    },
+    scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+    activityEventStore: ActivityEventStore? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    now: @escaping () -> Date = Date.init
+  ) {
+    self.sessionStore = sessionStore
+    self.writeSnapshotProvider = writeSnapshotProvider
+    self.projection = projection
+    self.actionRegistry = actionRegistry
+    self.windowMetadataProvider = windowMetadataProvider
+    self.scheduler = scheduler
+    self.activityEventStore = activityEventStore
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+    self.now = now
+  }
+
+  convenience init(
     sessionStore: SessionPersistenceStore,
     workspaceTabStoreProvider: @escaping @MainActor () -> WorkspaceTabStore,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
@@ -96,15 +132,22 @@ final class SessionPersistenceCoordinator {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     now: @escaping () -> Date = Date.init
   ) {
-    self.sessionStore = sessionStore
-    self.workspaceTabStoreProvider = workspaceTabStoreProvider
-    self.projection = projection
-    self.actionRegistry = actionRegistry
-    self.windowMetadataProvider = windowMetadataProvider
-    self.scheduler = scheduler
-    self.activityEventStore = activityEventStore
-    self.runtimeTraceRecorder = runtimeTraceRecorder
-    self.now = now
+    self.init(
+      sessionStore: sessionStore,
+      writeSnapshotProvider: {
+        SessionPersistenceWriteSnapshot(
+          workspaceTabStore: workspaceTabStoreProvider(),
+          isBaseCompatible: true
+        )
+      },
+      projection: projection,
+      actionRegistry: actionRegistry,
+      windowMetadataProvider: windowMetadataProvider,
+      scheduler: scheduler,
+      activityEventStore: activityEventStore,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      now: now
+    )
   }
 
   convenience init(
@@ -151,11 +194,16 @@ final class SessionPersistenceCoordinator {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    _ = write(reason: reason)
+    _ = write(reason: reason, snapshot: writeSnapshotProvider())
   }
 
   func scheduleDebouncedWrite(reason: String, delay: TimeInterval = 0.05) {
     guard shouldWriteOrTraceSkip(reason: reason) else {
+      return
+    }
+    let snapshot = writeSnapshotProvider()
+    guard snapshot.isBaseCompatible else {
+      traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
       return
     }
     if let pendingDebouncedWrite {
@@ -163,15 +211,18 @@ final class SessionPersistenceCoordinator {
       traceSkip(reason: pendingDebouncedReason ?? reason, diagnosticCode: "superseded")
     }
     pendingDebouncedReason = reason
+    pendingDebouncedSnapshot = snapshot
     pendingDebouncedWrite = scheduler.schedule(after: delay) { [weak self] in
       guard let self else { return }
       let reason = self.pendingDebouncedReason ?? reason
+      let snapshot = self.pendingDebouncedSnapshot ?? self.writeSnapshotProvider()
       self.pendingDebouncedWrite = nil
       self.pendingDebouncedReason = nil
+      self.pendingDebouncedSnapshot = nil
       guard self.shouldWriteOrTraceSkip(reason: reason) else {
         return
       }
-      _ = self.write(reason: reason)
+      _ = self.write(reason: reason, snapshot: snapshot)
     }
   }
 
@@ -179,17 +230,19 @@ final class SessionPersistenceCoordinator {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    _ = write(reason: reason)
+    _ = write(reason: reason, snapshot: writeSnapshotProvider())
   }
 
   func flush(reason: String = "flush") {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
+    let snapshot = pendingDebouncedSnapshot ?? writeSnapshotProvider()
     pendingDebouncedWrite?.cancel()
     pendingDebouncedWrite = nil
     pendingDebouncedReason = nil
-    _ = write(reason: reason)
+    pendingDebouncedSnapshot = nil
+    _ = write(reason: reason, snapshot: snapshot)
   }
 
   func flushForAppTermination() {
@@ -220,6 +273,7 @@ final class SessionPersistenceCoordinator {
     pendingDebouncedWrite?.cancel()
     pendingDebouncedWrite = nil
     pendingDebouncedReason = nil
+    pendingDebouncedSnapshot = nil
     do {
       try sessionStore.resetSessionRestore()
       finishStartupPreservation()
@@ -268,8 +322,12 @@ final class SessionPersistenceCoordinator {
     guard notification.persistsSession || isDurableSessionAction(receipt.actionID) else {
       return
     }
-    cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
-    writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue)
+    switch writeDurableReplacement(reason: notification.workspaceTabAction.id.rawValue) {
+    case .wroteReplacement, .skipped:
+      cancelPendingDebouncedWrite(supersededBy: notification.workspaceTabAction.id.rawValue)
+    case .skippedNonBaseSnapshot:
+      break
+    }
   }
 
   func isDurableSessionAction(_ actionID: ActionID) -> Bool {
@@ -292,16 +350,23 @@ final class SessionPersistenceCoordinator {
     return true
   }
 
-  private func writeDurableReplacement(reason: String) {
+  @discardableResult
+  private func writeDurableReplacement(reason: String) -> DurableReplacementWriteResult {
     guard !applyingRestore else {
       traceSkip(reason: reason, diagnosticCode: "restore_applying")
-      return
+      return .skipped
     }
-    guard write(reason: reason) else {
-      return
+    let snapshot = writeSnapshotProvider()
+    guard snapshot.isBaseCompatible else {
+      traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
+      return .skippedNonBaseSnapshot
+    }
+    guard write(reason: reason, snapshot: snapshot) else {
+      return .skipped
     }
     finishStartupPreservation()
     suppressingGenericWritesAfterReset = false
+    return .wroteReplacement
   }
 
   private func removeSuppressedMutationActionID(_ actionID: ActionID) -> Bool {
@@ -325,14 +390,21 @@ final class SessionPersistenceCoordinator {
     traceSkip(reason: pendingDebouncedReason ?? reason, diagnosticCode: "superseded")
     self.pendingDebouncedWrite = nil
     pendingDebouncedReason = nil
+    pendingDebouncedSnapshot = nil
   }
 
   @discardableResult
-  private func write(reason: String) -> Bool {
+  private func write(reason: String, snapshot writeSnapshot: SessionPersistenceWriteSnapshot)
+    -> Bool
+  {
+    guard writeSnapshot.isBaseCompatible else {
+      traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
+      return false
+    }
     do {
       let context = windowMetadataProvider()
       let snapshot = try projection.snapshot(
-        from: workspaceTabStoreProvider(),
+        from: writeSnapshot.workspaceTabStore,
         selectedWindowID: context.windowID,
         windowMetadata: context.metadata,
         now: now()

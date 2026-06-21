@@ -220,3 +220,230 @@ public struct WorkspaceTabStripModel: Equatable, Sendable {
     )
   }
 }
+
+public enum WorkspaceSwitcherControl: Equatable, Sendable {
+  case select
+  case rename
+  case delete
+}
+
+public enum WorkspaceSwitcherMenuEntry: Equatable, Sendable {
+  case workspace(WorkspaceID)
+  case createWorkspace
+}
+
+public struct WorkspaceSwitcherPendingConfirmation: Equatable, Identifiable, Sendable {
+  public let workspaceID: WorkspaceID
+  public let prompt: ActionConfirmationPrompt
+
+  public var id: String {
+    "\(workspaceID.rawValue):\(prompt.id)"
+  }
+
+  public init(workspaceID: WorkspaceID, prompt: ActionConfirmationPrompt) {
+    self.workspaceID = workspaceID
+    self.prompt = prompt
+  }
+}
+
+public struct WorkspaceSwitcherViewState: Equatable, Sendable {
+  public var isPopoverPresented: Bool
+  public var renamingWorkspaceID: WorkspaceID?
+  public var confirmation: WorkspaceSwitcherPendingConfirmation?
+
+  public init(
+    isPopoverPresented: Bool = false,
+    renamingWorkspaceID: WorkspaceID? = nil,
+    confirmation: WorkspaceSwitcherPendingConfirmation? = nil
+  ) {
+    self.isPopoverPresented = isPopoverPresented
+    self.renamingWorkspaceID = renamingWorkspaceID
+    self.confirmation = confirmation
+  }
+
+  public mutating func beginRename(_ item: WorkspaceSwitcherItem) {
+    renamingWorkspaceID = item.id
+  }
+
+  public mutating func cancelRename() {
+    renamingWorkspaceID = nil
+  }
+
+  public mutating func finishCreate(_ result: ActionDispatchResult) {
+    closePopoverAfterSuccess(result)
+  }
+
+  public mutating func finishSelect(_ result: ActionDispatchResult) {
+    closePopoverAfterSuccess(result)
+  }
+
+  public mutating func finishRename(_ result: ActionDispatchResult?) {
+    guard let result, result.isSucceeded else {
+      return
+    }
+    renamingWorkspaceID = nil
+    isPopoverPresented = false
+  }
+
+  public mutating func finishDelete(
+    workspaceID: WorkspaceID,
+    result: ActionDispatchResult
+  ) {
+    switch result {
+    case .requiresConfirmation(let prompt):
+      confirmation = WorkspaceSwitcherPendingConfirmation(
+        workspaceID: workspaceID,
+        prompt: prompt
+      )
+    case .succeeded:
+      confirmation = nil
+      isPopoverPresented = false
+    case .failed, .unavailable:
+      break
+    }
+  }
+
+  private mutating func closePopoverAfterSuccess(_ result: ActionDispatchResult) {
+    guard result.isSucceeded else {
+      return
+    }
+    isPopoverPresented = false
+  }
+}
+
+public struct WorkspaceSwitcherItem: Equatable, Identifiable, Sendable {
+  public let id: WorkspaceID
+  public let index: Int
+  public let name: String
+  public let isSelected: Bool
+  public let isDefault: Bool
+
+  public var availableControls: [WorkspaceSwitcherControl] {
+    isDefault ? [.select] : [.select, .rename, .delete]
+  }
+
+  public init(
+    id: WorkspaceID,
+    index: Int,
+    name: String,
+    isSelected: Bool,
+    isDefault: Bool
+  ) {
+    self.id = id
+    self.index = index
+    self.name = name
+    self.isSelected = isSelected
+    self.isDefault = isDefault
+  }
+}
+
+public struct WorkspaceSwitcherModel: Equatable, Sendable {
+  public let items: [WorkspaceSwitcherItem]
+  public let selectedWorkspaceID: WorkspaceID
+
+  public static let placeholder = WorkspaceSwitcherModel(
+    items: [
+      WorkspaceSwitcherItem(
+        id: "base",
+        index: 1,
+        name: "base",
+        isSelected: true,
+        isDefault: true
+      )
+    ],
+    selectedWorkspaceID: "base"
+  )
+
+  public var selectedItem: WorkspaceSwitcherItem? {
+    items.first { $0.id == selectedWorkspaceID }
+  }
+
+  public var closedButtonTitle: String {
+    guard let selectedItem else {
+      return "Workspace"
+    }
+    return "\(selectedItem.index) \(selectedItem.name)"
+  }
+
+  public var menuEntries: [WorkspaceSwitcherMenuEntry] {
+    items.map { .workspace($0.id) } + [.createWorkspace]
+  }
+
+  public init(items: [WorkspaceSwitcherItem], selectedWorkspaceID: WorkspaceID) {
+    self.items = items
+    self.selectedWorkspaceID = selectedWorkspaceID
+  }
+
+  public func createWorkspace(
+    name: String? = nil,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(createWorkspaceRequest(name: name))
+  }
+
+  public func selectWorkspace(
+    _ id: WorkspaceID,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(selectWorkspaceRequest(id))
+  }
+
+  public func renameWorkspace(
+    _ id: WorkspaceID,
+    name: String,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult? {
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedName.isEmpty else {
+      return nil
+    }
+    return dispatch(renameWorkspaceRequest(id, name: trimmedName))
+  }
+
+  public func deleteWorkspace(
+    _ id: WorkspaceID,
+    dispatch: (ActionRequest) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(deleteWorkspaceRequest(id))
+  }
+
+  public func deleteWorkspace(
+    _ id: WorkspaceID,
+    confirmation: ActionDispatchConfirmation,
+    dispatch: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    dispatch(deleteWorkspaceRequest(id), confirmation)
+  }
+
+  public func createWorkspaceRequest(name: String? = nil) -> ActionRequest {
+    let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if trimmedName.isEmpty {
+      return ActionRequest(id: "workspace.create")
+    }
+    return ActionRequest(id: "workspace.create", payload: ["name": .string(trimmedName)])
+  }
+
+  public func selectWorkspaceRequest(_ id: WorkspaceID) -> ActionRequest {
+    ActionRequest(id: "workspace.select", payload: ["workspace_id": .string(id.rawValue)])
+  }
+
+  public func renameWorkspaceRequest(_ id: WorkspaceID, name: String) -> ActionRequest {
+    ActionRequest(
+      id: "workspace.rename",
+      payload: ["workspace_id": .string(id.rawValue), "name": .string(name)]
+    )
+  }
+
+  public func deleteWorkspaceRequest(_ id: WorkspaceID) -> ActionRequest {
+    ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(id.rawValue)])
+  }
+}
+
+extension ActionDispatchResult {
+  fileprivate var isSucceeded: Bool {
+    if case .succeeded = self {
+      return true
+    }
+    return false
+  }
+}

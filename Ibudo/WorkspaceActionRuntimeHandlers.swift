@@ -1,0 +1,445 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoTerminalRuntime
+
+private struct WorkspaceActionRuntimeContext: @unchecked Sendable {
+  let runtimeProvider: @MainActor () -> IbudoRuntime?
+
+  @MainActor
+  func runtime() -> IbudoRuntime? {
+    runtimeProvider()
+  }
+}
+
+private struct WorkspaceActionTarget {
+  let id: WorkspaceID
+  let cameFromCapturedContext: Bool
+}
+
+private enum WorkspaceActionResolveResult {
+  case success(WorkspaceID)
+  case failure(ActionUnavailable)
+}
+
+@MainActor
+extension WorkspaceActionHandlers {
+  static func runtimeBacked(
+    runtimeProvider: @escaping @MainActor () -> IbudoRuntime?
+  ) -> WorkspaceActionHandlers {
+    let runtime = WorkspaceActionRuntimeContext(runtimeProvider: runtimeProvider)
+    return WorkspaceActionHandlers(
+      createAvailability: runtimeAvailability(runtime),
+      create: createHandler(runtime),
+      selectAvailability: workspaceIDAvailability(runtime),
+      select: selectHandler(runtime),
+      renameAvailability: renameAvailability(runtime),
+      rename: renameHandler(runtime),
+      deleteAvailability: deleteAvailability(runtime),
+      delete: deleteHandler(runtime),
+      nextAvailability: adjacentAvailability(runtime, offset: 1),
+      next: adjacentHandler(runtime, offset: 1, actionID: "workspace.next"),
+      previousAvailability: adjacentAvailability(runtime, offset: -1),
+      previous: adjacentHandler(runtime, offset: -1, actionID: "workspace.previous")
+    )
+  }
+
+  private static func createHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+    { request, _, _ in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: "workspace.create",
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return missingRuntime(request)
+        }
+        let name = payloadString("name", in: request)
+        _ = runtime.createWorkspace(name: name)
+        return succeeded("workspace.create")
+      }
+    }
+  }
+
+  private static func selectHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+    { request, _, _ in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: "workspace.select",
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return missingRuntime(request)
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return missingWorkspaceID(actionID: "workspace.select")
+        }
+        if runtime.workspaceStore.selectedWorkspaceID == workspaceID,
+          runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
+        {
+          return succeeded("workspace.select")
+        }
+        switch runtime.selectWorkspace(workspaceID) {
+        case .selected:
+          return succeeded("workspace.select")
+        case .notFound:
+          return workspaceNotFound()
+        case .singleWorkspace:
+          return singleWorkspace()
+        }
+      }
+    }
+  }
+
+  private static func renameHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+    { request, _, _ in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: "workspace.rename",
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return missingRuntime(request)
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return missingWorkspaceID(actionID: "workspace.rename")
+        }
+        guard let name = payloadString("name", in: request) else {
+          return failure(
+            actionID: "workspace.rename",
+            message: "Missing workspace name.",
+            diagnosticCode: "missing_workspace_name"
+          )
+        }
+
+        switch runtime.renameWorkspace(workspaceID, name: name) {
+        case .renamed:
+          return succeeded("workspace.rename")
+        case .invalidName:
+          return .unavailable(invalidWorkspaceName())
+        case .protectedDefault:
+          return .unavailable(protectedDefault())
+        case .notFound:
+          return workspaceNotFound()
+        }
+      }
+    }
+  }
+
+  private static func deleteHandler(_ runtime: WorkspaceActionRuntimeContext) -> ActionHandler {
+    { request, _, confirmation in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: "workspace.delete",
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return missingRuntime(request)
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return missingWorkspaceID(actionID: "workspace.delete")
+        }
+
+        switch runtime.deleteWorkspace(workspaceID, confirmation: confirmation) {
+        case .deleted:
+          return succeeded("workspace.delete")
+        case .protectedDefault:
+          return .unavailable(protectedDefault())
+        case .notFound:
+          return workspaceNotFound()
+        case .stalePlan:
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Workspace deletion could not be completed.",
+              diagnosticCode: "stale_workspace_deletion_plan"
+            ))
+        case .requiresConfirmation(let prompt):
+          return .requiresConfirmation(prompt)
+        case .failed(let terminalFailure):
+          return failure(
+            actionID: "workspace.delete",
+            message: "Terminal close failed.",
+            diagnosticCode: terminalFailure.code.rawValue
+          )
+        }
+      }
+    }
+  }
+
+  private static func adjacentHandler(
+    _ runtime: WorkspaceActionRuntimeContext,
+    offset: Int,
+    actionID: ActionID
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return failure(
+          actionID: actionID,
+          message: "Workspace actions must run on the main thread.",
+          diagnosticCode: "workspace_runtime_off_main_thread"
+        )
+      }
+
+      return MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return missingRuntime(request)
+        }
+        switch adjacentWorkspaceID(
+          request: request, context: context, runtime: runtime, offset: offset)
+        {
+        case .success(let workspaceID):
+          switch runtime.selectWorkspace(workspaceID) {
+          case .selected:
+            return succeeded(actionID)
+          case .singleWorkspace:
+            return .unavailable(singleWorkspaceUnavailable())
+          case .notFound:
+            return workspaceNotFound()
+          }
+        case .failure(let unavailable):
+          return .unavailable(unavailable)
+        }
+      }
+    }
+  }
+
+  private static func runtimeAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        runtime.runtime() == nil ? .unavailable(missingRuntimeUnavailable(request)) : .available
+      }
+    }
+  }
+
+  private static func workspaceIDAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return .unavailable(missingWorkspaceIDUnavailable())
+        }
+        return runtime.workspaceStore.workspaces.contains(where: { $0.id == workspaceID })
+          ? .available
+          : .unavailable(workspaceNotFoundUnavailable())
+      }
+    }
+  }
+
+  private static func renameAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return .unavailable(missingWorkspaceIDUnavailable())
+        }
+        guard let name = payloadString("name", in: request),
+          !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+          return .unavailable(invalidWorkspaceName())
+        }
+        guard
+          let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
+        else {
+          return .unavailable(workspaceNotFoundUnavailable())
+        }
+        return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+      }
+    }
+  }
+
+  private static func deleteAvailability(
+    _ runtime: WorkspaceActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, _ in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        guard let workspaceID = payloadWorkspaceID(in: request) else {
+          return .unavailable(missingWorkspaceIDUnavailable())
+        }
+        guard
+          let workspace = runtime.workspaceStore.workspaces.first(where: { $0.id == workspaceID })
+        else {
+          return .unavailable(workspaceNotFoundUnavailable())
+        }
+        return workspace.isDefault ? .unavailable(protectedDefault()) : .available
+      }
+    }
+  }
+
+  private static func adjacentAvailability(
+    _ runtime: WorkspaceActionRuntimeContext,
+    offset: Int
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        guard let runtime = runtime.runtime() else {
+          return .unavailable(missingRuntimeUnavailable(request))
+        }
+        switch adjacentWorkspaceID(
+          request: request, context: context, runtime: runtime, offset: offset)
+        {
+        case .success:
+          return .available
+        case .failure(let unavailable):
+          return .unavailable(unavailable)
+        }
+      }
+    }
+  }
+
+  private static func adjacentWorkspaceID(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime,
+    offset: Int
+  ) -> WorkspaceActionResolveResult {
+    let workspaces = runtime.workspaceStore.workspaces
+    guard workspaces.count > 1 else {
+      return .failure(singleWorkspaceUnavailable())
+    }
+    let target = navigationTarget(context: context, runtime: runtime)
+    guard let selectedIndex = workspaces.firstIndex(where: { $0.id == target.id }) else {
+      return .failure(workspaceNotFoundUnavailable())
+    }
+    let nextIndex = (selectedIndex + offset + workspaces.count) % workspaces.count
+    return .success(workspaces[nextIndex].id)
+  }
+
+  private static func navigationTarget(
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime
+  ) -> WorkspaceActionTarget {
+    if let workspaceID = context.workspace?.id {
+      return WorkspaceActionTarget(id: workspaceID, cameFromCapturedContext: true)
+    }
+    return WorkspaceActionTarget(
+      id: runtime.workspaceStore.selectedWorkspaceID,
+      cameFromCapturedContext: false
+    )
+  }
+
+  private static func payloadWorkspaceID(in request: ActionRequest) -> WorkspaceID? {
+    payloadString("workspace_id", in: request).map(WorkspaceID.init(rawValue:))
+  }
+
+  private static func payloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value)? = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+
+  private static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
+    .succeeded(ActionDispatchReceipt(actionID: actionID))
+  }
+
+  private static func missingRuntime(_ request: ActionRequest) -> ActionDispatchResult {
+    .unavailable(missingRuntimeUnavailable(request))
+  }
+
+  private static func missingRuntimeUnavailable(_ request: ActionRequest) -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Workspace runtime is not available for \(request.id.rawValue).",
+      diagnosticCode: "missing_workspace_runtime"
+    )
+  }
+
+  private static func workspaceNotFound() -> ActionDispatchResult {
+    .unavailable(workspaceNotFoundUnavailable())
+  }
+
+  private static func workspaceNotFoundUnavailable() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Workspace was not found.",
+      diagnosticCode: "workspace_not_found"
+    )
+  }
+
+  private static func missingWorkspaceID(actionID: ActionID) -> ActionDispatchResult {
+    failure(
+      actionID: actionID,
+      message: "Missing workspace ID.",
+      diagnosticCode: "missing_workspace_id"
+    )
+  }
+
+  private static func missingWorkspaceIDUnavailable() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Missing workspace ID.",
+      diagnosticCode: "missing_workspace_id"
+    )
+  }
+
+  private static func invalidWorkspaceName() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Workspace name cannot be empty.",
+      diagnosticCode: "invalid_workspace_name"
+    )
+  }
+
+  private static func protectedDefault() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "The default workspace cannot be changed.",
+      diagnosticCode: "protected_default_workspace"
+    )
+  }
+
+  private static func singleWorkspace() -> ActionDispatchResult {
+    .unavailable(singleWorkspaceUnavailable())
+  }
+
+  private static func singleWorkspaceUnavailable() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Only one workspace is available.",
+      diagnosticCode: "single_workspace"
+    )
+  }
+
+  private nonisolated static func failure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .system,
+          severity: .error,
+          recovery: .retryable,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      ))
+  }
+}

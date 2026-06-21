@@ -71,7 +71,20 @@ public final class WindowAppearanceController {
   public func apply(
     _ plan: WindowAppearancePlan = .default,
     to window: NSWindow?,
+    workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel = { .placeholder },
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel = { .placeholder },
+    dispatchWorkspaceAction:
+      @escaping @MainActor (
+        ActionRequest,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Workspace dispatch unavailable",
+            diagnosticCode: "workspace_dispatch_unavailable"
+          )
+        )
+      },
     dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult = {
       _ in
       .unavailable(
@@ -109,7 +122,9 @@ public final class WindowAppearanceController {
       coordinator.apply(
         title: title,
         backgroundColor: Self.resolvedTitlebarBackground(for: plan.backgroundColor),
+        workspaceSwitcherModel: workspaceSwitcherModel,
         workspaceTabStripModel: workspaceTabStripModel,
+        dispatchWorkspaceAction: dispatchWorkspaceAction,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
       )
     case .native:
@@ -138,6 +153,12 @@ public final class WindowAppearanceController {
       recorder.record(.warning("window_appearance_tab_chrome_fallback"))
       Self.applyCurrentChrome(plan, to: window)
     }
+  }
+
+  @MainActor
+  public func refreshAppManagedTitlebarAccessory(for window: NSWindow?) {
+    guard let window else { return }
+    Self.appManagedTitlebarAccessoryCoordinators[ObjectIdentifier(window)]?.refresh()
   }
 
   @MainActor

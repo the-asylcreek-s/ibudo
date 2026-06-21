@@ -5,6 +5,7 @@ extension ActionRegistry {
   public static func builtIns() throws -> ActionRegistry {
     try builtIns(
       shellActions: .unavailable,
+      workspaceActions: .unavailable,
       workspaceTabActions: .unavailable,
       paneActions: .unavailable,
       terminalConfigActions: .unavailable
@@ -13,6 +14,7 @@ extension ActionRegistry {
 
   public static func builtIns(
     shellActions: ShellActionHandlers,
+    workspaceActions: WorkspaceActionHandlers = .unavailable,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
@@ -21,6 +23,7 @@ extension ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
         shellActions: shellActions,
+        workspaceActions: workspaceActions,
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
         terminalConfigActions: terminalConfigActions,
@@ -32,13 +35,25 @@ extension ActionRegistry {
     paneActions: PaneActionHandlers
   ) throws -> ActionRegistry {
     try builtIns(
-      shellActions: .unavailable, workspaceTabActions: .unavailable, paneActions: paneActions)
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      workspaceTabActions: .unavailable,
+      paneActions: paneActions)
   }
 
   public static func builtIns(
     workspaceTabActions: WorkspaceTabActionHandlers
   ) throws -> ActionRegistry {
-    try builtIns(shellActions: .unavailable, workspaceTabActions: workspaceTabActions)
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      workspaceTabActions: workspaceTabActions)
+  }
+
+  public static func builtIns(
+    workspaceActions: WorkspaceActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(shellActions: .unavailable, workspaceActions: workspaceActions)
   }
 
   public static func builtIns(
@@ -46,8 +61,83 @@ extension ActionRegistry {
   ) throws -> ActionRegistry {
     try builtIns(
       shellActions: .unavailable,
+      workspaceActions: .unavailable,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
     )
+  }
+}
+
+public struct WorkspaceActionHandlers: Sendable {
+  public let createAvailability: ActionAvailabilityEvaluator
+  public let create: ActionHandler
+  public let selectAvailability: ActionAvailabilityEvaluator
+  public let select: ActionHandler
+  public let renameAvailability: ActionAvailabilityEvaluator
+  public let rename: ActionHandler
+  public let deleteAvailability: ActionAvailabilityEvaluator
+  public let delete: ActionHandler
+  public let nextAvailability: ActionAvailabilityEvaluator
+  public let next: ActionHandler
+  public let previousAvailability: ActionAvailabilityEvaluator
+  public let previous: ActionHandler
+
+  public init(
+    createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    create: @escaping ActionHandler,
+    selectAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    select: @escaping ActionHandler,
+    renameAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    rename: @escaping ActionHandler,
+    deleteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    delete: @escaping ActionHandler,
+    nextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    next: @escaping ActionHandler,
+    previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    previous: @escaping ActionHandler
+  ) {
+    self.createAvailability = createAvailability
+    self.create = create
+    self.selectAvailability = selectAvailability
+    self.select = select
+    self.renameAvailability = renameAvailability
+    self.rename = rename
+    self.deleteAvailability = deleteAvailability
+    self.delete = delete
+    self.nextAvailability = nextAvailability
+    self.next = next
+    self.previousAvailability = previousAvailability
+    self.previous = previous
+  }
+
+  public static let unavailable = WorkspaceActionHandlers(
+    createAvailability: unavailableAvailability,
+    create: unavailableHandler,
+    selectAvailability: unavailableAvailability,
+    select: unavailableHandler,
+    renameAvailability: unavailableAvailability,
+    rename: unavailableHandler,
+    deleteAvailability: unavailableAvailability,
+    delete: unavailableHandler,
+    nextAvailability: unavailableAvailability,
+    next: unavailableHandler,
+    previousAvailability: unavailableAvailability,
+    previous: unavailableHandler
+  )
+
+  private static let unavailableAvailability: ActionAvailabilityEvaluator = { request, _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace runtime is not available for \(request.id.rawValue).",
+        diagnosticCode: "missing_workspace_runtime"
+      ))
+  }
+
+  private static let unavailableHandler: ActionHandler = { request, _, _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace runtime is not available for \(request.id.rawValue).",
+        diagnosticCode: "missing_workspace_runtime"
+      ))
   }
 }
 
@@ -106,6 +196,7 @@ public struct SessionRestoreDiagnosticActionHandlers: Sendable {
 public enum BuiltInActions {
   public static let descriptors: [ActionDescriptor] = descriptors(
     shellActions: .unavailable,
+    workspaceActions: .unavailable,
     workspaceTabActions: .unavailable,
     paneActions: .unavailable,
     terminalConfigActions: .unavailable
@@ -113,6 +204,7 @@ public enum BuiltInActions {
 
   public static func descriptors(
     shellActions: ShellActionHandlers,
+    workspaceActions: WorkspaceActionHandlers = .unavailable,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
@@ -120,6 +212,7 @@ public enum BuiltInActions {
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
+      workspaceActions: workspaceActions,
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
       terminalConfigActions: terminalConfigActions,
@@ -140,6 +233,7 @@ public enum BuiltInActions {
 
   private static func defaultDescriptors(
     shellActions: ShellActionHandlers,
+    workspaceActions: WorkspaceActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
@@ -149,6 +243,7 @@ public enum BuiltInActions {
       availability: shellActions.openCommandPaletteAvailability,
       handler: { _, context, _ in shellActions.openCommandPalette(context) }
     )
+      + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
@@ -221,6 +316,85 @@ public enum BuiltInActions {
   private static let workspaceTabGotoPayloadSchema = ActionPayloadSchema(fields: [
     "index": ActionPayloadField(.number)
   ])
+
+  private static let workspaceCreatePayloadSchema = ActionPayloadSchema(fields: [
+    "name": ActionPayloadField(.string, required: false)
+  ])
+
+  private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_id": ActionPayloadField(.string)
+  ])
+
+  private static let workspaceRenamePayloadSchema = ActionPayloadSchema(fields: [
+    "name": ActionPayloadField(.string),
+    "workspace_id": ActionPayloadField(.string),
+  ])
+
+  private static func workspaceActionDescriptors(
+    actions: WorkspaceActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace.create",
+        title: "New Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceCreatePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.createAvailability,
+        handler: actions.create
+      ),
+      descriptor(
+        id: "workspace.select",
+        title: "Select Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.selectAvailability,
+        handler: actions.select
+      ),
+      descriptor(
+        id: "workspace.rename",
+        title: "Rename Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceRenamePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.renameAvailability,
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "workspace.delete",
+        title: "Delete Workspace",
+        category: .workspace,
+        context: .workspace,
+        payloadSchema: workspaceIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        requiresConfirmation: false,
+        availability: actions.deleteAvailability,
+        handler: actions.delete
+      ),
+      descriptor(
+        id: "workspace.next",
+        title: "Next Workspace",
+        category: .workspace,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.nextAvailability,
+        handler: actions.next
+      ),
+      descriptor(
+        id: "workspace.previous",
+        title: "Previous Workspace",
+        category: .workspace,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.previousAvailability,
+        handler: actions.previous
+      ),
+    ]
+  }
 
   private static func paneActionDescriptors(
     actions: PaneActionHandlers

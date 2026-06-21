@@ -59,14 +59,48 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
-  func testViewMenuAvailabilityRefreshIncludesPaneAndWorkspaceTabActions() {
+  func testViewMenuAvailabilityRefreshIncludesPaneWorkspaceAndWorkspaceTabActions() {
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.split_right"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "pane.focus_left"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace.create"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace.next"))
+    XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace.previous"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.next"))
     XCTAssertTrue(IbudoApp.shouldRefreshViewMenuAvailability(after: "workspace_tab.close"))
     XCTAssertFalse(IbudoApp.shouldRefreshViewMenuAvailability(after: "command_palette.open"))
     XCTAssertFalse(
       IbudoApp.shouldRefreshViewMenuAvailability(after: "diagnostics.copy_action_context"))
+  }
+
+  func testPostDispatchObserverRefreshesViewMenuAvailabilityAfterWorkspaceAction() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      selectedWorkspaceContext: {
+        runtime.workspaceStore.selectedWorkspaceActionContext()
+      }
+    )
+    let observer = makeWorkspaceTabDispatchObserver(
+      projectionProvider: { projection }
+    )
+    let initialRevision = projection.viewMenuAvailabilityRevision
+    let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
+    let result = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    observer(request, result)
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    XCTAssertEqual(projection.actionContext().workspace?.id, "workspace-1")
+    XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }
 
   func testViewMenuPaneRequestIncludesFocusedPaneTarget() {

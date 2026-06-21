@@ -151,6 +151,67 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func payloadFreeWorkspaceActionsAreVisibleAndRequiredPayloadWorkspaceActionsAreHidden() throws {
+    let registry = try ActionRegistry.builtIns(workspaceActions: workspaceHandlers())
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let actionIDs = Set(source.rows(context: RootSearchContext.empty).compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("workspace.create"))
+    expectTrue(actionIDs.contains("workspace.next"))
+    expectTrue(actionIDs.contains("workspace.previous"))
+    expectFalse(actionIDs.contains("workspace.select"))
+    expectFalse(actionIDs.contains("workspace.rename"))
+    expectFalse(actionIDs.contains("workspace.delete"))
+  }
+
+  @Test
+  func workspaceRootSearchRowsRespectInjectedAvailability() throws {
+    let registry = try ActionRegistry.builtIns(
+      workspaceActions: workspaceHandlers(
+        nextAvailability: { _, _ in
+          .unavailable(
+            ActionUnavailable(
+              reason: "Only one workspace is available.",
+              diagnosticCode: "single_workspace"
+            ))
+        },
+        previousAvailability: { _, _ in
+          .unavailable(
+            ActionUnavailable(
+              reason: "Only one workspace is available.",
+              diagnosticCode: "single_workspace"
+            ))
+        }
+      )
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let actionIDs = Set(source.rows(context: RootSearchContext.empty).compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("workspace.create"))
+    expectFalse(actionIDs.contains("workspace.next"))
+    expectFalse(actionIDs.contains("workspace.previous"))
+  }
+
+  @Test
+  func workspaceRootSearchRowsIncludeAvailableInjectedNavigationActions() throws {
+    let registry = try ActionRegistry.builtIns(
+      workspaceActions: workspaceHandlers(
+        nextAvailability: { _, _ in .available },
+        previousAvailability: { _, _ in .available }
+      )
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let actionIDs = Set(source.rows(context: RootSearchContext.empty).compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("workspace.create"))
+    expectTrue(actionIDs.contains("workspace.next"))
+    expectTrue(actionIDs.contains("workspace.previous"))
+  }
+
+  @Test
   func resetSessionRestoreIsExcludedFromRootSearchRows() throws {
     let registry = try ActionRegistry.builtIns(
       sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
@@ -240,4 +301,36 @@ private let actionRootSearchPaneUnavailableHandler: ActionHandler = { _, _, _ in
     ActionUnavailable(
       reason: "Pane action not configured for this test.", diagnosticCode: "pane_action_missing")
   )
+}
+
+private func workspaceHandlers(
+  createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+  selectAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+  renameAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+  deleteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+  nextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+  previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available }
+) -> WorkspaceActionHandlers {
+  WorkspaceActionHandlers(
+    createAvailability: createAvailability,
+    create: actionRootSearchWorkspaceUnavailableHandler,
+    selectAvailability: selectAvailability,
+    select: actionRootSearchWorkspaceUnavailableHandler,
+    renameAvailability: renameAvailability,
+    rename: actionRootSearchWorkspaceUnavailableHandler,
+    deleteAvailability: deleteAvailability,
+    delete: actionRootSearchWorkspaceUnavailableHandler,
+    nextAvailability: nextAvailability,
+    next: actionRootSearchWorkspaceUnavailableHandler,
+    previousAvailability: previousAvailability,
+    previous: actionRootSearchWorkspaceUnavailableHandler
+  )
+}
+
+private let actionRootSearchWorkspaceUnavailableHandler: ActionHandler = { _, _, _ in
+  .unavailable(
+    ActionUnavailable(
+      reason: "Workspace action not configured for this test.",
+      diagnosticCode: "workspace_action_missing"
+    ))
 }

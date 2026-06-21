@@ -88,6 +88,7 @@ public enum ShellActionContextFormatter {
       "modal: \(context.modalState ?? "none")",
       "config: \(context.configState ?? "none")",
       "keymap: \(context.keymapState ?? "none")",
+      "workspace: \(formatWorkspace(context.workspace))",
       "workspace_tab: \(context.workspaceTab?.title ?? "none")",
       "focused_pane: \(context.focusedPane?.title ?? "none")",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
@@ -97,5 +98,12 @@ public enum ShellActionContextFormatter {
 
     let text = lines.joined(separator: "\n")
     return text.count <= 3_900 ? text : String(text.prefix(3_900))
+  }
+
+  private static func formatWorkspace(_ workspace: WorkspaceActionContext?) -> String {
+    guard let workspace else {
+      return "none"
+    }
+    return "\(workspace.name) (\(workspace.id.rawValue), index \(workspace.index))"
   }
 }

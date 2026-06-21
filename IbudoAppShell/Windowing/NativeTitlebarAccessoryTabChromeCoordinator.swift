@@ -12,14 +12,25 @@ let nativeTitlebarTitleItemIdentifier = NSToolbarItem.Identifier(
 private let nativeTabStripTopPadding: CGFloat = 5
 private let nativeTitlebarSideTabStripWidthRatio: CGFloat = 0.95
 
+private struct AppManagedTitlebarAccessoryRenderConfiguration {
+  let workspaceSwitcherModel: @MainActor () -> WorkspaceSwitcherModel
+  let workspaceTabStripModel: @MainActor () -> WorkspaceTabStripModel
+  let dispatchWorkspaceAction:
+    @MainActor (
+      ActionRequest,
+      ActionDispatchConfirmation
+    ) -> ActionDispatchResult
+  let dispatchWorkspaceTabAction: @MainActor (ActionRequest) -> ActionDispatchResult
+}
+
 @MainActor
 final class AppManagedTitlebarAccessoryTabChromeCoordinator {
   private weak var window: NSWindow?
   private let recorder: AppLifecycleRecording
   private let accessoryController = NSTitlebarAccessoryViewController()
-  private var hostingView: NSHostingView<WorkspaceTabStripView>?
-  private var renderedModel: WorkspaceTabStripModel?
-  private var renderedLeadingInset: CGFloat?
+  private var hostingView: NSHostingView<TitlebarWorkspaceNavigationView>?
+  private var renderedRootView: TitlebarWorkspaceNavigationView?
+  private var renderConfiguration: AppManagedTitlebarAccessoryRenderConfiguration?
   private var notificationObservers: [NSObjectProtocol] = []
   private let windowIdentifier: ObjectIdentifier
   private var isInvalidated = false
@@ -35,7 +46,13 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
   func apply(
     title: String,
     backgroundColor: NSColor,
+    workspaceSwitcherModel: @escaping @MainActor () -> WorkspaceSwitcherModel,
     workspaceTabStripModel: @escaping @MainActor () -> WorkspaceTabStripModel,
+    dispatchWorkspaceAction:
+      @escaping @MainActor (
+        ActionRequest,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult,
     dispatchWorkspaceTabAction: @escaping @MainActor (ActionRequest) -> ActionDispatchResult
   ) {
     guard !isInvalidated else { return }
@@ -43,6 +60,13 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       recorder.record(.warning("window_appearance_missing_window"))
       return
     }
+
+    renderConfiguration = AppManagedTitlebarAccessoryRenderConfiguration(
+      workspaceSwitcherModel: workspaceSwitcherModel,
+      workspaceTabStripModel: workspaceTabStripModel,
+      dispatchWorkspaceAction: dispatchWorkspaceAction,
+      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
+    )
 
     window.title = title
     window.titlebarAppearsTransparent = true
@@ -61,28 +85,38 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       backgroundColor: backgroundColor
     )
 
-    let model = workspaceTabStripModel()
-    let leadingInset: CGFloat = 0
-    let rootView = WorkspaceTabStripView(
-      model: model,
-      dispatchAction: dispatchWorkspaceTabAction,
-      leadingInset: leadingInset
+    refreshHostedRoot(in: window)
+  }
+
+  func refresh() {
+    guard !isInvalidated else { return }
+    guard let window else {
+      recorder.record(.warning("window_appearance_missing_window"))
+      return
+    }
+    refreshHostedRoot(in: window)
+  }
+
+  private func refreshHostedRoot(in window: NSWindow) {
+    guard let renderConfiguration else { return }
+
+    let rootView = TitlebarWorkspaceNavigationView(
+      workspaceSwitcherModel: renderConfiguration.workspaceSwitcherModel(),
+      workspaceTabStripModel: renderConfiguration.workspaceTabStripModel(),
+      dispatchWorkspaceAction: renderConfiguration.dispatchWorkspaceAction,
+      dispatchWorkspaceTabAction: renderConfiguration.dispatchWorkspaceTabAction
     )
 
     if let hostingView {
-      if renderedModel != model || renderedLeadingInset != leadingInset {
-        hostingView.rootView = rootView
-      }
-      updateTitlebarSideTabStripSize(for: window, model: model)
+      hostingView.rootView = rootView
     } else {
       let hostingView = NSHostingView(rootView: rootView)
       self.hostingView = hostingView
       accessoryController.layoutAttribute = .left
       accessoryController.view = hostingView
-      updateTitlebarSideTabStripSize(for: window, model: model)
     }
-    renderedModel = model
-    renderedLeadingInset = leadingInset
+    updateTitlebarSideTabStripSize(for: window, model: rootView.workspaceTabStripModel)
+    renderedRootView = rootView
 
     if !isInstalled {
       window.addTitlebarAccessoryViewController(accessoryController)
@@ -101,8 +135,8 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       window.removeTitlebarAccessoryViewController(at: index)
     }
     hostingView = nil
-    renderedModel = nil
-    renderedLeadingInset = nil
+    renderedRootView = nil
+    renderConfiguration = nil
     isInstalled = false
   }
 
@@ -131,7 +165,7 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       ) { [weak self] _ in
         MainActor.assumeIsolated { [weak self] in
           guard let self, let window = self.window else { return }
-          guard let model = self.renderedModel else { return }
+          guard let model = self.renderedRootView?.workspaceTabStripModel else { return }
           self.updateTitlebarSideTabStripSize(for: window, model: model)
         }
       },
@@ -142,7 +176,7 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       ) { [weak self] _ in
         MainActor.assumeIsolated { [weak self] in
           guard let self, let window = self.window else { return }
-          guard let model = self.renderedModel else { return }
+          guard let model = self.renderedRootView?.workspaceTabStripModel else { return }
           self.updateTitlebarSideTabStripSize(for: window, model: model)
         }
       },
@@ -163,18 +197,13 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
     model: WorkspaceTabStripModel
   ) -> NSSize {
     let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
-    let reservesCloseSlot = model.tabs.count > 1
-    let tabWidth = model.tabs.reduce(CGFloat(0)) { width, tab in
-      width
-        + AppChromeStyle.workspaceTabButtonWidth(
-          title: tab.title,
-          reservesCloseSlot: reservesCloseSlot
-        )
-    }
-    let contentWidth = tabWidth + AppChromeStyle.workspaceTabAddButtonWidth
+    let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
+      workspaceTabStripModel: model,
+      maximumWidth: maximumWidth
+    )
 
     return NSSize(
-      width: min(contentWidth, maximumWidth),
+      width: contentWidth,
       height: AppChromeStyle.tabStripHeight
     )
   }

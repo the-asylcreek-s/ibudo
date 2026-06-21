@@ -120,6 +120,16 @@ public final class WorkspaceStore {
   }
 
   @discardableResult
+  public func selectNextWorkspace() -> WorkspaceStoreSelectResult {
+    selectAdjacentWorkspace(offset: 1)
+  }
+
+  @discardableResult
+  public func selectPreviousWorkspace() -> WorkspaceStoreSelectResult {
+    selectAdjacentWorkspace(offset: -1)
+  }
+
+  @discardableResult
   public func renameWorkspace(
     _ id: WorkspaceID,
     name: String,
@@ -254,6 +264,18 @@ public final class WorkspaceStore {
 
   private func workspace(for id: WorkspaceID) -> WorkspaceRecord? {
     workspaces.first { $0.id == id }
+  }
+
+  private func selectAdjacentWorkspace(offset: Int) -> WorkspaceStoreSelectResult {
+    guard workspaces.count > 1 else {
+      return .singleWorkspace(selectedWorkspaceID)
+    }
+    guard let selectedIndex = workspaces.firstIndex(where: { $0.id == selectedWorkspaceID }) else {
+      return .notFound(selectedWorkspaceID)
+    }
+
+    let nextIndex = (selectedIndex + offset + workspaces.count) % workspaces.count
+    return selectWorkspace(workspaces[nextIndex].id)
   }
 
   private func recordWorkspaceSelect(_ id: WorkspaceID) {

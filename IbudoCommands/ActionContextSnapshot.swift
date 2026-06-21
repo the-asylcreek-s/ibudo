@@ -6,6 +6,7 @@ public struct ActionContextSnapshot: Equatable, Sendable {
   public var modalState: String?
   public var configState: String?
   public var keymapState: String?
+  public var workspace: WorkspaceActionContext?
   public var workspaceTab: WorkspaceTabContext?
   public var focusedPane: PaneActionContext?
   public var lastTerminalLikePane: TerminalLikeActionContext?
@@ -18,6 +19,7 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     modalState: String? = nil,
     configState: String? = nil,
     keymapState: String? = nil,
+    workspace: WorkspaceActionContext? = nil,
     workspaceTab: WorkspaceTabContext? = nil,
     focusedPane: PaneActionContext? = nil,
     lastTerminalLikePane: TerminalLikeActionContext? = nil,
@@ -29,12 +31,25 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.modalState = modalState
     self.configState = configState
     self.keymapState = keymapState
+    self.workspace = workspace
     self.workspaceTab = workspaceTab
     self.focusedPane = focusedPane
     self.lastTerminalLikePane = lastTerminalLikePane
     self.activePanelMode = activePanelMode
     self.selectedPanelItemID = selectedPanelItemID
     self.repo = repo
+  }
+}
+
+public struct WorkspaceActionContext: Equatable, Sendable {
+  public let id: WorkspaceID
+  public let index: Int
+  public let name: String
+
+  public init(id: WorkspaceID, index: Int, name: String) {
+    self.id = id
+    self.index = index
+    self.name = name
   }
 }
 

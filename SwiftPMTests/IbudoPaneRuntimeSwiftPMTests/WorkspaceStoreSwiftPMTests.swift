@@ -66,6 +66,33 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(store.selectedWorkspaceID, beforeSelection)
   }
 
+  @Test func testNextAndPreviousWorkspaceSelectionWrapsDisplayOrder() {
+    let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
+    _ = store.createWorkspace(name: "One")
+    _ = store.createWorkspace(name: "Two")
+
+    expectEqual(store.selectedWorkspaceID, "workspace-2")
+    expectEqual(store.selectNextWorkspace(), .selected(WorkspaceStore.defaultWorkspaceID))
+    expectEqual(store.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
+    expectEqual(store.selectPreviousWorkspace(), .selected("workspace-2"))
+    expectEqual(store.selectedWorkspaceID, "workspace-2")
+    expectEqual(store.selectPreviousWorkspace(), .selected("workspace-1"))
+    expectEqual(store.selectedWorkspaceID, "workspace-1")
+    expectEqual(store.selectNextWorkspace(), .selected("workspace-2"))
+    expectEqual(store.selectedWorkspaceID, "workspace-2")
+  }
+
+  @Test func testNextAndPreviousWorkspaceSelectionDoNotMutateSingleWorkspaceStore() {
+    let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
+    let beforeIDs = store.workspaces.map(\.id)
+    let beforeSelection = store.selectedWorkspaceID
+
+    expectEqual(store.selectNextWorkspace(), .singleWorkspace(beforeSelection))
+    expectEqual(store.selectPreviousWorkspace(), .singleWorkspace(beforeSelection))
+    expectEqual(store.workspaces.map(\.id), beforeIDs)
+    expectEqual(store.selectedWorkspaceID, beforeSelection)
+  }
+
   @Test func testRenameWorkspaceUpdatesDisplayMetadataOnly() {
     let store = WorkspaceStore(idGenerator: .deterministic(prefix: "workspace"))
     _ = store.createWorkspace(name: "Feature")

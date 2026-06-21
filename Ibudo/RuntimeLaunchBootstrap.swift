@@ -12,6 +12,20 @@ typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatch
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
 
+@MainActor
+extension WorkspaceStore {
+  func selectedWorkspaceActionContext() -> WorkspaceActionContext? {
+    guard let workspace = selectedWorkspace else {
+      return nil
+    }
+    return WorkspaceActionContext(
+      id: workspace.id,
+      index: workspace.displayIndex,
+      name: workspace.name
+    )
+  }
+}
+
 struct WorkspaceTabStoreMutationNotification {
   let workspaceTabAction: ActionRequest
   let result: ActionDispatchResult
@@ -55,7 +69,9 @@ struct WorkspaceRuntimeAccess {
   }
 
   func selectedActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    selectedTabStore.actionContext(focusedWindowID: focusedWindowID)
+    var context = selectedTabStore.actionContext(focusedWindowID: focusedWindowID)
+    context.workspace = workspaceStore.selectedWorkspaceActionContext()
+    return context
   }
 
   func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
@@ -84,6 +100,9 @@ final class IbudoRuntime {
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+  private var workspaceDeletionConfirmedPrompts:
+    [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
+      [:]
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -168,22 +187,49 @@ final class IbudoRuntime {
   }
 
   @discardableResult
-  func deleteWorkspace(_ id: WorkspaceID) -> WorkspaceDeletionRuntimeResult {
+  func renameWorkspace(_ id: WorkspaceID, name: String) -> WorkspaceStoreRenameResult {
+    let result = workspaceStore.renameWorkspace(id, name: name)
+    if case .renamed = result {
+      workspaceProjectionInvalidationObserver?()
+    }
+    return result
+  }
+
+  @discardableResult
+  func deleteWorkspace(
+    _ id: WorkspaceID,
+    confirmation: ActionDispatchConfirmation = .none
+  ) -> WorkspaceDeletionRuntimeResult {
     switch workspaceStore.deletionPlan(for: id) {
     case .protectedDefault(let workspaceID):
+      workspaceDeletionConfirmedPrompts[workspaceID] = nil
       return .protectedDefault(workspaceID)
     case .notFound(let workspaceID):
+      workspaceDeletionConfirmedPrompts[workspaceID] = nil
       return .notFound(workspaceID)
     case .planned(let plan):
+      if case .none = confirmation {
+        workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
+      }
+      var confirmedPrompts = workspaceDeletionConfirmedPrompts[plan.workspaceID] ?? [:]
       let terminalPaneIDs = terminalPaneIDs(in: plan)
       var closedPaneIDs: [PaneContentID] = []
       for paneID in terminalPaneIDs {
-        switch terminalRuntimeRegistry.close(paneID, reason: .userRequested) {
+        let closeReason = terminalCloseReason(
+          for: confirmation,
+          paneID: paneID,
+          confirmedPrompts: confirmedPrompts
+        )
+        switch terminalRuntimeRegistry.close(paneID, reason: closeReason) {
         case .closed:
           closedPaneIDs.append(paneID)
-        case .notRunning:
-          break
+          if case .userConfirmed(let confirmationID) = closeReason {
+            confirmedPrompts[paneID] = confirmationID
+          }
+          case .notRunning:
+          confirmedPrompts[paneID] = nil
         case .requiresConfirmation(let prompt):
+          workspaceDeletionConfirmedPrompts[plan.workspaceID] = confirmedPrompts
           cancelClosedTerminals(closedPaneIDs)
           workspaceStore.recordDeleteBlocked(
             for: plan.workspaceID,
@@ -191,6 +237,7 @@ final class IbudoRuntime {
           )
           return .requiresConfirmation(prompt)
         case .failed(let failure):
+          workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
           cancelClosedTerminals(closedPaneIDs)
           workspaceStore.recordDeleteBlocked(
             for: plan.workspaceID,
@@ -207,6 +254,8 @@ final class IbudoRuntime {
         .first { $0.id == plan.workspaceID }?
         .tabStore
         .closeTabsForWorkspaceDeletion()
+
+      workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
 
       switch workspaceStore.commitDeletion(plan) {
       case .deleted(let workspaceID, let selectedWorkspaceID):
@@ -254,6 +303,22 @@ final class IbudoRuntime {
   private func cancelClosedTerminals(_ paneIDs: [PaneContentID]) {
     for paneID in paneIDs {
       terminalRuntimeRegistry.cancelClose(paneID)
+    }
+  }
+
+  private func terminalCloseReason(
+    for confirmation: ActionDispatchConfirmation,
+    paneID: PaneContentID,
+    confirmedPrompts: [PaneContentID: ActionConfirmationID]
+  ) -> TerminalCloseReason {
+    if let confirmedPrompt = confirmedPrompts[paneID] {
+      return .userConfirmed(confirmedPrompt)
+    }
+    switch confirmation {
+    case .none:
+      return .userRequested
+    case .confirmed(let confirmationID):
+      return .userConfirmed(confirmationID)
     }
   }
 
@@ -322,6 +387,7 @@ enum RuntimeLaunchBootstrap {
         usageScores: usageScores
       )
       let controllerBox = CommandPaletteControllerBox()
+      let runtimeBox = IbudoRuntimeBox()
       let sessionPersistenceCoordinatorBox = SessionPersistenceCoordinatorBox()
       let shellActions =
         shellActions
@@ -416,6 +482,9 @@ enum RuntimeLaunchBootstrap {
       )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
+        workspaceActions: .runtimeBacked {
+          runtimeBox.runtime
+        },
         workspaceTabActions: .storeBacked(
           storeProvider: { workspaceStore.selectedTabStore },
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
@@ -455,7 +524,13 @@ enum RuntimeLaunchBootstrap {
       )
       let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
         sessionStore: SessionStore(database: database),
-        workspaceTabStoreProvider: { workspaceStore.selectedTabStore },
+        writeSnapshotProvider: {
+          SessionPersistenceWriteSnapshot(
+            workspaceTabStore: workspaceStore.selectedTabStore,
+            isBaseCompatible: workspaceStore.selectedWorkspaceID
+              == WorkspaceStore.defaultWorkspaceID
+          )
+        },
         actionRegistry: registry,
         windowMetadataProvider: windowMetadataProvider,
         scheduler: sessionPersistenceScheduler,
@@ -556,7 +631,7 @@ enum RuntimeLaunchBootstrap {
       }
 
       runtimeSpan.finish(status: .succeeded)
-      return IbudoRuntime(
+      let runtime = IbudoRuntime(
         configuration: configuration,
         database: database,
         activityEventStore: activityEventStore,
@@ -577,6 +652,8 @@ enum RuntimeLaunchBootstrap {
         postDispatchObserver: effectivePostDispatchObserver,
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
       )
+      runtimeBox.runtime = runtime
+      return runtime
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()
       throw cancellation
@@ -1017,6 +1094,11 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
 @MainActor
 private final class CommandPaletteControllerBox {
   weak var controller: CommandPaletteController?
+}
+
+@MainActor
+private final class IbudoRuntimeBox: @unchecked Sendable {
+  weak var runtime: IbudoRuntime?
 }
 
 @MainActor

@@ -1,4 +1,5 @@
 import AppKit
+import IbudoCommands
 import IbudoCore
 import SwiftUI
 import XCTest
@@ -50,8 +51,14 @@ final class WindowAppearancePlanTests: XCTestCase {
 
     XCTAssertEqual(window.titlebarAccessoryViewControllers.count, 1)
     XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.layoutAttribute, .left)
-    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.view.frame.width, 152)
-    XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.preferredContentSize.width, 152)
+    XCTAssertEqual(
+      window.titlebarAccessoryViewControllers.first?.view.frame.width,
+      AppChromeStyle.workspaceSwitcherWidth + 152
+    )
+    XCTAssertEqual(
+      window.titlebarAccessoryViewControllers.first?.preferredContentSize.width,
+      AppChromeStyle.workspaceSwitcherWidth + 152
+    )
     XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
     XCTAssertEqual(recorder.events, [])
   }
@@ -93,7 +100,8 @@ final class WindowAppearancePlanTests: XCTestCase {
       ceil(titleWidth + 52)
     )
     let expectedAccessoryWidth =
-      expectedTabWidth
+      AppChromeStyle.workspaceSwitcherWidth
+      + expectedTabWidth
       + AppChromeStyle.workspaceTabMinimumWidth
       + AppChromeStyle.workspaceTabAddButtonWidth
 
@@ -150,6 +158,84 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.view.frame.width, 760)
     XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.preferredContentSize.width, 760)
     XCTAssertEqual(recorder.events, [])
+  }
+
+  func testAppManagedTabsAccessoryHostsWorkspaceNavigationRoot() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(.default, to: window)
+
+    let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.first)
+    let hostingView = try XCTUnwrap(
+      accessory.view as? NSHostingView<TitlebarWorkspaceNavigationView>
+    )
+
+    XCTAssertEqual(hostingView.rootView.workspaceSwitcherModel, .placeholder)
+    XCTAssertEqual(hostingView.rootView.workspaceTabStripModel, .placeholder)
+    XCTAssertEqual(recorder.events, [])
+  }
+
+  func testWorkspaceSwitcherWidthMatchesRenderedTotalWidth() {
+    let host = NSHostingView(
+      rootView: WorkspaceSwitcherView(
+        model: .placeholder,
+        dispatchAction: { _, _ in
+          .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
+        }
+      )
+    )
+
+    XCTAssertLessThanOrEqual(
+      host.fittingSize.width,
+      AppChromeStyle.workspaceSwitcherWidth + 0.5
+    )
+  }
+
+  func testAppManagedTabsRefreshesHostedRootWhenOnlyDispatchClosuresChange() throws {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    var workspaceCalls: [String] = []
+
+    controller.apply(
+      .default,
+      to: window,
+      dispatchWorkspaceAction: { request, _ in
+        workspaceCalls.append("first:\(request.id.rawValue)")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+    controller.apply(
+      .default,
+      to: window,
+      dispatchWorkspaceAction: { request, _ in
+        workspaceCalls.append("second:\(request.id.rawValue)")
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+
+    let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.first)
+    let hostingView = try XCTUnwrap(
+      accessory.view as? NSHostingView<TitlebarWorkspaceNavigationView>
+    )
+    _ = hostingView.rootView.dispatchWorkspaceAction(
+      ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]),
+      .none
+    )
+
+    XCTAssertEqual(workspaceCalls, ["second:workspace.select"])
   }
 
   func testClearTitlebarBackgroundResolvesToSharedAppSurface() {

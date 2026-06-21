@@ -102,6 +102,241 @@ struct WorkspaceTabStripView: View {
   }
 }
 
+struct TitlebarWorkspaceNavigationView: View {
+  let workspaceSwitcherModel: WorkspaceSwitcherModel
+  let workspaceTabStripModel: WorkspaceTabStripModel
+  let dispatchWorkspaceAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+
+  var body: some View {
+    HStack(spacing: 0) {
+      WorkspaceSwitcherView(
+        model: workspaceSwitcherModel,
+        dispatchAction: dispatchWorkspaceAction
+      )
+      .frame(width: AppChromeStyle.workspaceSwitcherWidth)
+
+      WorkspaceTabStripView(
+        model: workspaceTabStripModel,
+        dispatchAction: dispatchWorkspaceTabAction,
+        leadingInset: 0
+      )
+    }
+    .frame(height: AppChromeStyle.tabStripHeight)
+  }
+}
+
+struct WorkspaceSwitcherView: View {
+  let model: WorkspaceSwitcherModel
+  let dispatchAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  @State private var state = WorkspaceSwitcherViewState()
+  @State private var renameItem: WorkspaceSwitcherItem?
+  @State private var renameText = ""
+
+  init(
+    model: WorkspaceSwitcherModel,
+    dispatchAction: @escaping (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  ) {
+    self.model = model
+    self.dispatchAction = dispatchAction
+  }
+
+  var body: some View {
+    Button {
+      state.isPopoverPresented.toggle()
+    } label: {
+      HStack(spacing: 6) {
+        Text(model.closedButtonTitle)
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+        Image(systemName: "chevron.down")
+          .font(.system(size: 9, weight: .semibold))
+      }
+      .font(AppChromeStyle.labelFont(size: 12))
+      .foregroundStyle(AppChromeStyle.primaryText)
+      .frame(
+        width: AppChromeStyle.workspaceSwitcherContentWidth,
+        height: AppChromeStyle.controlHeight
+      )
+      .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .background(AppChromeStyle.selectedTabFill)
+    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    .pointingHandCursor()
+    .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
+      VStack(spacing: 0) {
+        ForEach(model.items) { item in
+          WorkspaceSwitcherRow(
+            item: item,
+            select: {
+              let result = model.selectWorkspace(item.id) { request in
+                dispatchAction(request, .none)
+              }
+              state.finishSelect(result)
+            },
+            rename: {
+              renameItem = item
+              renameText = item.name
+              state.beginRename(item)
+            },
+            delete: {
+              dispatchDelete(item.id, confirmation: .none)
+            }
+          )
+        }
+
+        Divider()
+
+        Button {
+          let result = model.createWorkspace { request in
+            dispatchAction(request, .none)
+          }
+          state.finishCreate(result)
+        } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "plus")
+            Text("Create Workspace")
+            Spacer(minLength: 0)
+          }
+          .frame(height: AppChromeStyle.workspaceSwitcherRowHeight)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .pointingHandCursor()
+      }
+      .padding(.vertical, 6)
+      .frame(width: AppChromeStyle.workspaceSwitcherPopoverWidth)
+    }
+    .sheet(item: $renameItem) { item in
+      VStack(spacing: 12) {
+        TextField("Workspace name", text: $renameText)
+          .textFieldStyle(.roundedBorder)
+
+        HStack {
+          Spacer(minLength: 0)
+          Button("Cancel") {
+            state.cancelRename()
+            renameItem = nil
+          }
+          Button("Rename") {
+            submitRename(item)
+          }
+        }
+      }
+      .padding(16)
+      .frame(width: 280)
+    }
+    .sheet(item: $state.confirmation) { pending in
+      VStack(spacing: 12) {
+        Text(pending.prompt.title)
+          .font(AppChromeStyle.titleFont(size: 13))
+        Text(pending.prompt.message)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+          .multilineTextAlignment(.center)
+
+        HStack {
+          Button("Cancel") {
+            state.confirmation = nil
+          }
+          Spacer(minLength: 0)
+          Button("Delete") {
+            dispatchDelete(
+              pending.workspaceID,
+              confirmation: .confirmed(pending.prompt.id)
+            )
+          }
+        }
+      }
+      .padding(16)
+      .frame(width: 300)
+    }
+  }
+
+  private func submitRename(_ item: WorkspaceSwitcherItem) {
+    let result = model.renameWorkspace(item.id, name: renameText) { request in
+      dispatchAction(request, .none)
+    }
+    if result != nil {
+      state.finishRename(result)
+    }
+    if state.renamingWorkspaceID == nil {
+      renameItem = nil
+    }
+  }
+
+  private func dispatchDelete(
+    _ id: WorkspaceID,
+    confirmation dispatchConfirmation: ActionDispatchConfirmation
+  ) {
+    let result = model.deleteWorkspace(
+      id,
+      confirmation: dispatchConfirmation,
+      dispatch: dispatchAction
+    )
+
+    state.finishDelete(workspaceID: id, result: result)
+  }
+}
+
+private struct WorkspaceSwitcherRow: View {
+  let item: WorkspaceSwitcherItem
+  let select: () -> Void
+  let rename: () -> Void
+  let delete: () -> Void
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Button(action: select) {
+        HStack(spacing: 8) {
+          Text("\(item.index)")
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .frame(width: 18, alignment: .trailing)
+          Text(item.name)
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Spacer(minLength: 0)
+          if item.isSelected {
+            Image(systemName: "checkmark")
+              .font(.system(size: 10, weight: .semibold))
+          }
+        }
+        .frame(maxWidth: .infinity, minHeight: AppChromeStyle.workspaceSwitcherRowHeight)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Select \(item.name)")
+      .pointingHandCursor()
+
+      if !item.isDefault {
+        Button(action: rename) {
+          Image(systemName: "pencil")
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Rename \(item.name)")
+        .pointingHandCursor()
+
+        Button(action: delete) {
+          Image(systemName: "trash")
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Delete \(item.name)")
+        .pointingHandCursor()
+      }
+    }
+    .font(AppChromeStyle.labelFont(size: 12))
+    .foregroundStyle(item.isSelected ? AppChromeStyle.selectedText : AppChromeStyle.primaryText)
+    .padding(.horizontal, 8)
+  }
+}
+
 private struct WorkspaceTabButton: View {
   let tab: WorkspaceTabStripItem
   let isOnlyTab: Bool

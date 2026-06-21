@@ -106,6 +106,7 @@ public enum WorkspaceStoreCreateResult: Equatable, Sendable {
 public enum WorkspaceStoreSelectResult: Equatable, Sendable {
   case selected(WorkspaceID)
   case notFound(WorkspaceID)
+  case singleWorkspace(WorkspaceID)
 }
 
 public enum WorkspaceStoreRenameResult: Equatable, Sendable {

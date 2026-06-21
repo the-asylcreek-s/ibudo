@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -169,6 +171,172 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertFalse(featureSurface.controller.isInteractive)
   }
 
+  func testWorkspaceActionDispatchRefreshesSelectedWorkspaceProjectionAndContext() throws {
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      postDispatchObserver: makeWorkspaceTabDispatchObserver { projection },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in WorkspaceProjectionTerminalAdapter() },
+      workspaceProjectionInvalidationObserver: {
+        projection?.refresh()
+      },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      tabStoreForTab: runtime.tabStore(containing:),
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      selectedWorkspaceContext: {
+        runtime.workspaceStore.selectedWorkspaceActionContext()
+      }
+    )
+
+    func dispatch(_ request: ActionRequest) -> ActionDispatchResult {
+      let result = runtime.actionDispatcher.dispatch(
+        request,
+        context: projection?.actionContext(focusedWindowID: "window-1")
+          ?? runtime.currentActionContext(focusedWindowID: "window-1")
+      )
+      observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+      return result
+    }
+
+    XCTAssertEqual(
+      dispatch(ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+    )
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
+    XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
+    XCTAssertEqual(projection?.actionContext().workspace?.index, 2)
+    XCTAssertEqual(projection?.actionContext().workspace?.name, "Feature")
+
+    XCTAssertEqual(
+      dispatch(
+        ActionRequest(
+          id: "workspace.rename",
+          payload: ["workspace_id": .string("workspace-1"), "name": .string("Renamed")]
+        )),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.rename"))
+    )
+    XCTAssertEqual(projection?.actionContext().workspace?.name, "Renamed")
+
+    XCTAssertEqual(
+      dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")])),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
+    )
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
+    XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
+
+    XCTAssertEqual(
+      dispatch(ActionRequest(id: "workspace.next")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.next"))
+    )
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
+    XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
+
+    XCTAssertEqual(
+      dispatch(ActionRequest(id: "workspace.previous")),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.previous"))
+    )
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
+
+    XCTAssertEqual(
+      dispatch(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")])),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
+    )
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
+    XCTAssertEqual(projection?.actionContext().workspace?.id, "base")
+  }
+
+  func testProjectionDispatchWorkspaceNavigationUsesSelectedWorkspaceContext() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "One")
+    _ = runtime.createWorkspace(name: "Two")
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      selectedWorkspaceContext: {
+        WorkspaceActionContext(id: "base", index: 1, name: "base")
+      }
+    )
+
+    let result = projection.dispatchWorkspaceTabAction(
+      ActionRequest(id: "workspace.next"),
+      focusedWindowID: "window-1"
+    ) { request, context in
+      runtime.actionDispatcher.dispatch(request, context: context)
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.next")))
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+  }
+
+  func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() throws {
+    var projection: WorkspaceTabActionContextProjection?
+    var titlebarRefreshCount = 0
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      selectedWorkspaceContext: {
+        runtime.workspaceStore.selectedWorkspaceActionContext()
+      }
+    )
+    let observer = makeWorkspaceTabDispatchObserver(
+      projectionProvider: { projection },
+      onProjectionRefresh: {
+        titlebarRefreshCount += 1
+      }
+    )
+    let request = ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")])
+    let result = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    observer(request, result)
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.create")))
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
+    XCTAssertEqual(projection?.actionContext().workspace?.id, "workspace-1")
+    XCTAssertEqual(titlebarRefreshCount, 1)
+  }
+
+  func testPostDispatchObserverRefreshesTitlebarAfterWorkspaceTabClose() throws {
+    var titlebarRefreshCount = 0
+    let observer = makeWorkspaceTabDispatchObserver(
+      projectionProvider: { nil },
+      onProjectionRefresh: {
+        titlebarRefreshCount += 1
+      }
+    )
+
+    observer(
+      ActionRequest(id: "workspace_tab.close"),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+    observer(
+      ActionRequest(id: "pane.close"),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+    )
+
+    XCTAssertEqual(titlebarRefreshCount, 1)
+  }
+
   func testBonsplitAppliedLayoutSnapshotInvokesSessionLayoutCallback() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     var layoutChangeCount = 0
@@ -214,5 +382,35 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
 
     XCTAssertEqual(layoutChangeCount, 1)
+  }
+}
+
+@MainActor
+private final class WorkspaceProjectionTerminalAdapter: TerminalRuntimeAdapter {
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    NSView()
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {}
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
   }
 }

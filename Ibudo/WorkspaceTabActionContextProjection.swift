@@ -95,10 +95,14 @@ extension WorkspaceTabStore {
     )
   }
 
-  func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
+  func actionContext(
+    focusedWindowID: String? = nil,
+    workspace: WorkspaceActionContext? = nil
+  ) -> ActionContextSnapshot {
     let tab = selectedTab
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
+      workspace: workspace,
       workspaceTab: selectedWorkspaceTabContext(),
       focusedPane: focusedPaneContext(for: tab),
       lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
@@ -108,11 +112,13 @@ extension WorkspaceTabStore {
 
   func actionContext(
     tabID: WorkspaceTabID,
-    focusedWindowID: String? = nil
+    focusedWindowID: String? = nil,
+    workspace: WorkspaceActionContext? = nil
   ) -> ActionContextSnapshot {
     let tab = tabs.first { $0.id == tabID }
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
+      workspace: workspace,
       workspaceTab: workspaceTabContext(for: tabID),
       focusedPane: focusedPaneContext(for: tab),
       lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
@@ -131,6 +137,24 @@ extension WorkspaceTabStore {
         )
       },
       selectedTabID: selectedTabID
+    )
+  }
+}
+
+@MainActor
+extension WorkspaceStore {
+  func workspaceSwitcherModel() -> WorkspaceSwitcherModel {
+    WorkspaceSwitcherModel(
+      items: workspaces.map {
+        WorkspaceSwitcherItem(
+          id: $0.id,
+          index: $0.displayIndex,
+          name: $0.name,
+          isSelected: $0.id == selectedWorkspaceID,
+          isDefault: $0.isDefault
+        )
+      },
+      selectedWorkspaceID: selectedWorkspaceID
     )
   }
 }
@@ -174,9 +198,12 @@ private func lastTerminalLikePaneContext(
 @Observable
 public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
+  public private(set) var workspaceSwitcherModel: WorkspaceSwitcherModel?
   public private(set) var viewMenuAvailabilityRevision = 0
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
+  private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
+  private let workspaceSwitcherModelProvider: @MainActor () -> WorkspaceSwitcherModel?
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneContentRenderer: PaneContentRenderer?
@@ -195,6 +222,9 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
+    workspaceSwitcherModelProvider:
+      @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
     dispatchAction:
       @escaping @MainActor (
         ActionRequest, ActionDispatchConfirmation
@@ -208,6 +238,8 @@ public final class WorkspaceTabActionContextProjection {
     self.tabStoreForTab = { tabID in
       workspaceTabStore.tabs.contains(where: { $0.id == tabID }) ? workspaceTabStore : nil
     }
+    self.selectedWorkspaceContext = selectedWorkspaceContext
+    self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
@@ -216,6 +248,7 @@ public final class WorkspaceTabActionContextProjection {
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusChanged
     self.model = workspaceTabStore.workspaceTabStripModel()
+    self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
       self?.refreshViewMenuAvailability()
@@ -233,6 +266,9 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
+    workspaceSwitcherModelProvider:
+      @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
     dispatchAction:
       @escaping @MainActor (
         ActionRequest, ActionDispatchConfirmation
@@ -244,6 +280,8 @@ public final class WorkspaceTabActionContextProjection {
   ) {
     self.selectedTabStore = selectedTabStore
     self.tabStoreForTab = tabStoreForTab
+    self.selectedWorkspaceContext = selectedWorkspaceContext
+    self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
@@ -252,6 +290,7 @@ public final class WorkspaceTabActionContextProjection {
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusChanged
     self.model = selectedTabStore().workspaceTabStripModel()
+    self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
       self?.refreshViewMenuAvailability()
@@ -264,10 +303,31 @@ public final class WorkspaceTabActionContextProjection {
     actionDispatcher:
       @MainActor @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> ActionDispatchResult {
-    let context = selectedTabStore().actionContext(focusedWindowID: focusedWindowID)
-    let result = actionDispatcher(request, context)
+    dispatchWorkspaceAction(request, focusedWindowID: focusedWindowID) {
+      request,
+      context,
+      _ in
+      actionDispatcher(request, context)
+    }
+  }
 
-    if request.id.rawValue.hasPrefix("workspace_tab.") {
+  public func dispatchWorkspaceAction(
+    _ request: ActionRequest,
+    confirmation: ActionDispatchConfirmation = .none,
+    focusedWindowID: String? = nil,
+    actionDispatcher:
+      @MainActor @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    let context = actionContext(focusedWindowID: focusedWindowID)
+    let result = actionDispatcher(request, context, confirmation)
+
+    if request.id.rawValue.hasPrefix("workspace_tab.")
+      || request.id.rawValue.hasPrefix("workspace.")
+    {
       refresh()
       refreshViewMenuAvailability()
     }
@@ -280,7 +340,11 @@ public final class WorkspaceTabActionContextProjection {
   }
 
   public func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    selectedTabStore().actionContext(focusedWindowID: focusedWindowID)
+    selectedTabStore()
+      .actionContext(
+        focusedWindowID: focusedWindowID,
+        workspace: selectedWorkspaceContext()
+      )
   }
 
   public func actionContext(
@@ -289,7 +353,8 @@ public final class WorkspaceTabActionContextProjection {
   ) -> ActionContextSnapshot {
     (tabStoreForTab(tabID) ?? selectedTabStore()).actionContext(
       tabID: tabID,
-      focusedWindowID: focusedWindowID
+      focusedWindowID: focusedWindowID,
+      workspace: selectedWorkspaceContext()
     )
   }
 
@@ -399,5 +464,6 @@ public final class WorkspaceTabActionContextProjection {
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
     bonsplitSurfaceRegistry.transitionSelection(to: selectedTabID, activeTabIDs: activeTabIDs)
     model = workspaceTabStore.workspaceTabStripModel()
+    workspaceSwitcherModel = workspaceSwitcherModelProvider()
   }
 }

@@ -414,6 +414,478 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-2")
   }
 
+  func testRuntimeDispatchesWorkspaceActionsThroughActionDispatcher() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in WorkspaceDeletionTerminalAdapter() },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.create", payload: ["name": .string("Feature")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.select"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "workspace.rename",
+          payload: ["workspace_id": .string("workspace-1"), "name": .string("Renamed")]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.rename"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.workspaces[1].name, "Renamed")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.next"),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.next"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.previous"),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.previous"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.delete"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
+  }
+
+  func testRuntimeSessionPersistenceSkipsSelectedNonBaseLegacyWrites() throws {
+    let lines = InMemoryTraceLineSink()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+
+    runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
+
+    XCTAssertEqual(try SessionStore(database: database).currentSessionRows().windows, [])
+    let record = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "storage.session.write_skipped"
+    )
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(
+      attributes["diagnostic.code"] as? String,
+      "non_base_workspace_legacy_session_write"
+    )
+  }
+
+  func testWorkspaceActionAvailabilityReflectsRuntimeState() throws {
+    let bareDispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let missingRuntime = ActionUnavailable(
+      reason: "Workspace runtime is not available for workspace.create.",
+      diagnosticCode: "missing_workspace_runtime"
+    )
+    XCTAssertEqual(
+      bareDispatcher.availability(
+        ActionRequest(id: "workspace.create"), context: ActionContextSnapshot()),
+      .unavailable(missingRuntime)
+    )
+
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.next"),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Only one workspace is available.",
+          diagnosticCode: "single_workspace"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.previous"),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Only one workspace is available.",
+          diagnosticCode: "single_workspace"
+        ))
+    )
+
+    _ = runtime.createWorkspace(name: "Feature")
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.next"),
+        context: runtime.currentActionContext()
+      ),
+      .available
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.previous"),
+        context: runtime.currentActionContext()
+      ),
+      .available
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("missing")]),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace was not found.",
+          diagnosticCode: "workspace_not_found"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(
+          id: "workspace.rename",
+          payload: ["workspace_id": .string("base"), "name": .string("Base")]
+        ),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "The default workspace cannot be changed.",
+          diagnosticCode: "protected_default_workspace"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("base")]),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "The default workspace cannot be changed.",
+          diagnosticCode: "protected_default_workspace"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(
+          id: "workspace.rename",
+          payload: ["workspace_id": .string("workspace-1"), "name": .string("  ")]
+        ),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace name cannot be empty.",
+          diagnosticCode: "invalid_workspace_name"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.availability(
+        ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string("workspace-1")]),
+        context: runtime.currentActionContext()
+      ),
+      .available
+    )
+  }
+
+  func testWorkspaceCreateUsesGeneratedNamesForMissingEmptyAndWhitespaceNames() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+
+    for request in [
+      ActionRequest(id: "workspace.create"),
+      ActionRequest(id: "workspace.create", payload: ["name": .string("")]),
+      ActionRequest(id: "workspace.create", payload: ["name": .string("   ")]),
+    ] {
+      XCTAssertEqual(
+        runtime.actionDispatcher.dispatch(request, context: runtime.currentActionContext()),
+        .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+      )
+    }
+
+    XCTAssertEqual(
+      runtime.workspaceStore.workspaces.map(\.name),
+      ["base", "Workspace 2", "Workspace 3", "Workspace 4"]
+    )
+  }
+
+  func testWorkspaceDeleteDispatchConfirmationUsesTerminalPromptID() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
+    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
+    let request = ActionRequest(
+      id: "workspace.delete",
+      payload: ["workspace_id": .string("workspace-1")]
+    )
+
+    let firstResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext()
+    )
+    adapter.closeResults[paneID] = .closed(paneID)
+    let retryResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(),
+      confirmation: .confirmed(prompt.id)
+    )
+
+    XCTAssertEqual(firstResult, .requiresConfirmation(prompt))
+    XCTAssertEqual(retryResult, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.reason),
+      [.userRequested, .userConfirmed(prompt.id)]
+    )
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [paneID])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
+  }
+
+  func testWorkspaceDeleteDispatchPromptsForMultipleTerminalsBeforeDeleting() throws {
+    let adapter = ConfirmingWorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let firstPaneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    _ = runtime.selectedWorkspaceTabStore.createTab()
+    let secondPaneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let firstPrompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(firstPaneID.rawValue)")
+    let secondPrompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(secondPaneID.rawValue)")
+    let request = ActionRequest(
+      id: "workspace.delete",
+      payload: ["workspace_id": .string("workspace-1")]
+    )
+
+    let firstResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext()
+    )
+    let secondResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(),
+      confirmation: .confirmed(firstPrompt.id)
+    )
+    let destroyedBeforeFinalConfirmation = adapter.destroyedPaneContentIDs
+    let workspaceIDsBeforeFinalConfirmation = runtime.workspaceStore.workspaces.map(\.id)
+    let selectedWorkspaceBeforeFinalConfirmation = runtime.workspaceStore.selectedWorkspaceID
+    let finalResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: runtime.currentActionContext(),
+      confirmation: .confirmed(secondPrompt.id)
+    )
+
+    XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
+    XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
+    XCTAssertTrue(destroyedBeforeFinalConfirmation.isEmpty)
+    XCTAssertEqual(workspaceIDsBeforeFinalConfirmation, ["base", "workspace-1"])
+    XCTAssertEqual(selectedWorkspaceBeforeFinalConfirmation, "workspace-1")
+    XCTAssertEqual(finalResult, .succeeded(ActionDispatchReceipt(actionID: "workspace.delete")))
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.paneContentID),
+      [
+        firstPaneID,
+        firstPaneID,
+        secondPaneID,
+        firstPaneID,
+        secondPaneID,
+      ]
+    )
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.reason),
+      [
+        .userRequested,
+        .userConfirmed(firstPrompt.id),
+        .userRequested,
+        .userConfirmed(firstPrompt.id),
+        .userConfirmed(secondPrompt.id),
+      ]
+    )
+    XCTAssertEqual(adapter.cancelledPaneContentIDs, [firstPaneID])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [firstPaneID, secondPaneID])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
+  }
+
+  func testWorkspaceNavigationUsesCapturedContextAndRejectsExplicitPayloadOverride() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "One")
+    _ = runtime.createWorkspace(name: "Two")
+    let capturedBase = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "base", index: 1, name: "base")
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-2")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.next"),
+        context: capturedBase
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace.next"))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+
+    let payloadOverrideResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace.previous",
+        payload: ["workspace_id": .string("workspace-2")]
+      ),
+      context: capturedBase
+    )
+    guard case .failed(let failure) = payloadOverrideResult else {
+      XCTFail("Expected invalid payload failure")
+      return
+    }
+    XCTAssertEqual(failure.diagnostic.actionID, "workspace.previous")
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "invalid_payload")
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+  }
+
+  func testWorkspaceNavigationRejectsStaleCapturedContextAndSingleWorkspace() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let singleSelection = runtime.workspaceStore.selectedWorkspaceID
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.next"),
+        context: runtime.currentActionContext()
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Only one workspace is available.",
+          diagnosticCode: "single_workspace"
+        ))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, singleSelection)
+
+    _ = runtime.createWorkspace(name: "Feature")
+    let selectedBeforeStaleDispatch = runtime.workspaceStore.selectedWorkspaceID
+    let staleContext = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "missing", index: 9, name: "Missing")
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace.previous"),
+        context: staleContext
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace was not found.",
+          diagnosticCode: "workspace_not_found"
+        ))
+    )
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, selectedBeforeStaleDispatch)
+  }
+
+  func testWorkspaceSelectAlreadySelectedIsNonMutating() throws {
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceProjectionInvalidationObserver: {
+        projection?.refresh()
+      },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      selectedWorkspaceContext: {
+        runtime.workspaceStore.selectedWorkspaceActionContext()
+      }
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let workspaceIDs = runtime.workspaceStore.workspaces.map(\.id)
+    let selectedWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let tabStripModel = projection?.model
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("workspace-1")]),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace.select")))
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), workspaceIDs)
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, selectedWorkspaceID)
+    XCTAssertEqual(projection?.model, tabStripModel)
+  }
+
   func testWorkspaceTabNextDispatchEmitsNavigationSpan() throws {
     let database = try Self.migratedDatabase()
     let lines = InMemoryTraceLineSink()
@@ -893,6 +1365,85 @@ private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter {
 
   func destroy(_ paneContentID: PaneContentID) {
     destroyedPaneContentIDs.append(paneContentID)
+    handles.remove(paneContentID)
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard handles.contains(paneContentID) else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
+  }
+}
+
+@MainActor
+private final class ConfirmingWorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalCloseCancellationAdapter
+{
+  private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
+    []
+  private(set) var cancelledPaneContentIDs: [PaneContentID] = []
+  private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+  private var hostViews: [PaneContentID: NSView] = [:]
+  private var handles: Set<PaneContentID> = []
+  private var closingHandles: Set<PaneContentID> = []
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareRequests.append(request)
+    handles.insert(request.paneContentID)
+    return .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeRequests.append((paneContentID, reason))
+    guard handles.contains(paneContentID) else {
+      return .notRunning(paneContentID)
+    }
+
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneContentID.rawValue)")
+    switch reason {
+    case .userRequested:
+      return .requiresConfirmation(prompt)
+    case .userConfirmed(let confirmationID) where confirmationID == prompt.id:
+      closingHandles.insert(paneContentID)
+      return .closed(paneContentID)
+    case .userConfirmed:
+      return .requiresConfirmation(prompt)
+    case .paneDestroyed, .runtimeFailed:
+      closingHandles.insert(paneContentID)
+      return .closed(paneContentID)
+    }
+  }
+
+  func cancelClose(_ paneContentID: PaneContentID) {
+    guard closingHandles.remove(paneContentID) != nil else {
+      return
+    }
+    cancelledPaneContentIDs.append(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    destroyedPaneContentIDs.append(paneContentID)
+    closingHandles.remove(paneContentID)
     handles.remove(paneContentID)
   }
 

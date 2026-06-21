@@ -18,6 +18,12 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("workspace_tab.select"))
     expectTrue(registeredActionIDs.contains("workspace_tab.rename"))
     expectTrue(registeredActionIDs.contains("workspace_tab.close"))
+    expectTrue(registeredActionIDs.contains("workspace.create"))
+    expectTrue(registeredActionIDs.contains("workspace.select"))
+    expectTrue(registeredActionIDs.contains("workspace.rename"))
+    expectTrue(registeredActionIDs.contains("workspace.delete"))
+    expectTrue(registeredActionIDs.contains("workspace.next"))
+    expectTrue(registeredActionIDs.contains("workspace.previous"))
   }
 
   @Test
@@ -240,6 +246,156 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
+  func workspaceActionsHaveSessionOnlySideEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    for actionID in [
+      "workspace.create",
+      "workspace.select",
+      "workspace.rename",
+      "workspace.delete",
+      "workspace.next",
+      "workspace.previous",
+    ] as [ActionID] {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+
+      expectEqual(descriptor.category, .workspace)
+      expectTrue(descriptor.sideEffects.contains(.mutatesSession))
+      expectFalse(descriptor.sideEffects.contains(.mutatesExternalState))
+    }
+
+    expectFalse(try #require(registry.descriptor(for: "workspace.delete")).requiresConfirmation)
+  }
+
+  @Test
+  func workspacePayloadValidationRejectsMissingRequiredKeys() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "workspace.select")),
+      .missingRequiredPayload(actionID: "workspace.select", key: "workspace_id")
+    )
+    Self.assertInvalid(
+      registry.validate(
+        ActionRequest(id: "workspace.rename", payload: ["workspace_id": .string("w1")])
+      ),
+      .missingRequiredPayload(actionID: "workspace.rename", key: "name")
+    )
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "workspace.delete")),
+      .missingRequiredPayload(actionID: "workspace.delete", key: "workspace_id")
+    )
+    Self.assertInvalid(
+      registry.validate(
+        ActionRequest(id: "workspace.next", payload: ["workspace_id": .string("w1")])
+      ),
+      .unknownPayloadKey(actionID: "workspace.next", key: "workspace_id")
+    )
+    Self.assertInvalid(
+      registry.validate(
+        ActionRequest(id: "workspace.previous", payload: ["workspace_id": .string("w1")])
+      ),
+      .unknownPayloadKey(actionID: "workspace.previous", key: "workspace_id")
+    )
+  }
+
+  @Test
+  func workspaceCreateAllowsMissingAndWhitespaceNamePayload() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    Self.assertValid(registry.validate(ActionRequest(id: "workspace.create")))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "workspace.create", payload: ["name": .string("  \n ")])
+      ))
+  }
+
+  @Test
+  func workspaceDispatcherAvailabilityUsesInjectedEvaluators() throws {
+    let unavailable = ActionUnavailable(
+      reason: "Only one workspace is available.",
+      diagnosticCode: "single_workspace"
+    )
+    let registry = try ActionRegistry.builtIns(
+      workspaceActions: WorkspaceActionHandlers(
+        createAvailability: { _, _ in .available },
+        create: unavailableWorkspaceHandler,
+        selectAvailability: { _, _ in .available },
+        select: unavailableWorkspaceHandler,
+        renameAvailability: { _, _ in .available },
+        rename: unavailableWorkspaceHandler,
+        deleteAvailability: { _, _ in .available },
+        delete: unavailableWorkspaceHandler,
+        nextAvailability: { _, _ in .unavailable(unavailable) },
+        next: unavailableWorkspaceHandler,
+        previousAvailability: { _, _ in .unavailable(unavailable) },
+        previous: unavailableWorkspaceHandler
+      )
+    )
+    let dispatcher = ActionDispatcher(registry: registry)
+
+    expectEqual(
+      dispatcher.availability(ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
+      .unavailable(unavailable)
+    )
+    expectEqual(
+      dispatcher.availability(
+        ActionRequest(id: "workspace.previous"),
+        context: ActionContextSnapshot()
+      ),
+      .unavailable(unavailable)
+    )
+  }
+
+  @Test
+  func defaultWorkspaceDescriptorAvailabilityIsRuntimeUnavailable() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+
+    expectEqual(
+      dispatcher.availability(ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace runtime is not available for workspace.next.",
+          diagnosticCode: "missing_workspace_runtime"
+        ))
+    )
+  }
+
+  @Test
+  func actionContextSnapshotEqualityIncludesWorkspaceContext() {
+    let base = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "workspace-1", index: 2, name: "Feature")
+    )
+
+    expectNotEqual(
+      base,
+      ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace-2", index: 2, name: "Feature")
+      ))
+    expectNotEqual(
+      base,
+      ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace-1", index: 3, name: "Feature")
+      ))
+    expectNotEqual(
+      base,
+      ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace-1", index: 2, name: "Review")
+      ))
+  }
+
+  @Test
+  func workspaceContextDoesNotAddKeymapContext() {
+    let contexts = ActionContextDeriver.activeContexts(
+      for: ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace-1", index: 2, name: "Feature")
+      ))
+
+    expectEqual(contexts, [.workspace])
+    expectFalse(KeymapContext.allCases.map(\.rawValue).contains("WorkspaceAction"))
+  }
+
+  @Test
   func resetSessionRestoreRequiresDestructiveConfirmationAndMutatesSession() throws {
     let descriptor = try #require(
       try ActionRegistry.builtIns().descriptor(for: "diagnostics.reset_session_restore"))
@@ -316,4 +472,33 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectFalse(mirrorLabels.contains("keybinding"))
     expectFalse(mirrorLabels.contains("keyBinding"))
   }
+
+  private static func assertValid(_ result: ActionRequestValidationResult) {
+    switch result {
+    case .valid:
+      break
+    case .invalid(let failure):
+      Issue.record("Expected valid action request, got \(failure)")
+    }
+  }
+
+  private static func assertInvalid(
+    _ result: ActionRequestValidationResult,
+    _ expected: ActionRequestValidationFailure
+  ) {
+    switch result {
+    case .valid(let success):
+      Issue.record("Expected invalid action request, got \(success.canonicalID)")
+    case .invalid(let failure):
+      expectEqual(failure, expected)
+    }
+  }
+}
+
+private let unavailableWorkspaceHandler: ActionHandler = { request, _, _ in
+  .unavailable(
+    ActionUnavailable(
+      reason: "Workspace action not configured for \(request.id.rawValue).",
+      diagnosticCode: "workspace_action_missing"
+    ))
 }
