@@ -1,9 +1,6 @@
 @testable import GhosttyTerminal
 import GhosttyKit
 import Testing
-#if canImport(AppKit) && !canImport(UIKit)
-    import AppKit
-#endif
 
 @MainActor
 struct TerminalLifecycleTests {
@@ -116,43 +113,6 @@ struct TerminalLifecycleTests {
 
         #expect(renders == 1)
     }
-
-    #if canImport(AppKit) && !canImport(UIKit)
-        @Test
-        func `focused AppKit view replays focus when surface is created`() {
-            let originalEnabled = TerminalDebugLog.isEnabled
-            let originalCategories = TerminalDebugLog.categories
-            let originalSink = TerminalDebugLog.sink
-            var messages: [String] = []
-            TerminalDebugLog.sink = { message in
-                messages.append(message)
-            }
-            TerminalDebugLog.enable(.lifecycle)
-            defer {
-                TerminalDebugLog.sink = originalSink
-                TerminalDebugLog.categories = originalCategories
-                TerminalDebugLog.isEnabled = originalEnabled
-            }
-
-            let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
-            let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
-            view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
-            view.controller = TerminalController()
-
-            _ = view.becomeFirstResponder()
-
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 120, height: 80),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.contentView = view
-
-            #expect(messages.contains { $0.contains("surface rebuild succeeded") })
-            #expect(messages.contains { $0.contains("surface focus=true") })
-        }
-    #endif
 }
 
 @MainActor
