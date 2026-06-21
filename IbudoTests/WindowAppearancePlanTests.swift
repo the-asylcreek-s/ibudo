@@ -53,11 +53,11 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(window.titlebarAccessoryViewControllers.first?.layoutAttribute, .left)
     XCTAssertEqual(
       window.titlebarAccessoryViewControllers.first?.view.frame.width,
-      AppChromeStyle.workspaceSwitcherWidth + 152
+      AppChromeStyle.workspaceSwitcherButtonWidth(model: .placeholder) + 152
     )
     XCTAssertEqual(
       window.titlebarAccessoryViewControllers.first?.preferredContentSize.width,
-      AppChromeStyle.workspaceSwitcherWidth + 152
+      AppChromeStyle.workspaceSwitcherButtonWidth(model: .placeholder) + 152
     )
     XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
     XCTAssertEqual(recorder.events, [])
@@ -100,7 +100,7 @@ final class WindowAppearancePlanTests: XCTestCase {
       ceil(titleWidth + 52)
     )
     let expectedAccessoryWidth =
-      AppChromeStyle.workspaceSwitcherWidth
+      AppChromeStyle.workspaceSwitcherButtonWidth(model: .placeholder)
       + expectedTabWidth
       + AppChromeStyle.workspaceTabMinimumWidth
       + AppChromeStyle.workspaceTabAddButtonWidth
@@ -194,7 +194,7 @@ final class WindowAppearancePlanTests: XCTestCase {
 
     XCTAssertLessThanOrEqual(
       host.fittingSize.width,
-      AppChromeStyle.workspaceSwitcherWidth + 0.5
+      AppChromeStyle.workspaceSwitcherButtonWidth(model: .placeholder) + 0.5
     )
   }
 

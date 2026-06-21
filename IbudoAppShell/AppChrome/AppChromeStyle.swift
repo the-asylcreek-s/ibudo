@@ -24,12 +24,15 @@ enum AppChromeStyle {
   static let workspaceTabMinimumWidth: CGFloat = 100
   static let workspaceTabAddButtonWidth: CGFloat = 52
   static let workspaceTabTitleFontSize: CGFloat = 13
-  static let workspaceSwitcherWidth: CGFloat = 168
+  static let workspaceSwitcherMinimumWidth: CGFloat = 118
+  static let workspaceSwitcherMaximumWidth: CGFloat = 224
+  static let workspaceSwitcherIndexWidth: CGFloat = 18
+  static let workspaceSwitcherChevronWidth: CGFloat = 12
+  static let workspaceSwitcherItemSpacing: CGFloat = 7
   static let workspaceSwitcherHorizontalPadding: CGFloat = 8
-  static let workspaceSwitcherContentWidth: CGFloat =
-    workspaceSwitcherWidth - (workspaceSwitcherHorizontalPadding * 2)
   static let workspaceSwitcherPopoverWidth: CGFloat = 240
   static let workspaceSwitcherRowHeight: CGFloat = 28
+  static let workspaceTabActiveHairlineHeight: CGFloat = 2
   static let interactiveControlsUsePointingHandCursor = true
 
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
@@ -78,8 +81,41 @@ enum AppChromeStyle {
     return max(workspaceTabMinimumWidth, ceil(titleWidth + horizontalPadding))
   }
 
+  static func workspaceSwitcherButtonWidth(model: WorkspaceSwitcherModel) -> CGFloat {
+    guard let selectedItem = model.selectedItem else {
+      return workspaceSwitcherButtonWidth(title: "Workspace", includesIndex: false)
+    }
+
+    return workspaceSwitcherButtonWidth(title: selectedItem.name, includesIndex: true)
+  }
+
+  static func workspaceSwitcherButtonWidth(title: String, includesIndex: Bool) -> CGFloat {
+    let titleWidth = (title as NSString).size(
+      withAttributes: [
+        .font: IbudoTheme.uiFont(
+          size: 12,
+          weight: .medium
+        )
+      ]
+    ).width
+    let indexWidth = includesIndex ? workspaceSwitcherIndexWidth : 0
+    let indexSpacing = includesIndex ? workspaceSwitcherItemSpacing : 0
+    let fixedWidth =
+      (workspaceSwitcherHorizontalPadding * 2)
+      + indexWidth
+      + indexSpacing
+      + workspaceSwitcherItemSpacing
+      + workspaceSwitcherChevronWidth
+    let desiredWidth = ceil(titleWidth + fixedWidth)
+
+    return min(
+      workspaceSwitcherMaximumWidth,
+      max(workspaceSwitcherMinimumWidth, desiredWidth)
+    )
+  }
+
   static func titlebarAccessoryWidth(
-    workspaceSwitcherWidth: CGFloat = workspaceSwitcherWidth,
+    workspaceSwitcherModel: WorkspaceSwitcherModel = .placeholder,
     workspaceTabStripModel: WorkspaceTabStripModel,
     maximumWidth: CGFloat
   ) -> CGFloat {
@@ -91,7 +127,10 @@ enum AppChromeStyle {
           reservesCloseSlot: reservesCloseSlot
         )
     }
-    let contentWidth = workspaceSwitcherWidth + tabWidth + workspaceTabAddButtonWidth
+    let contentWidth =
+      workspaceSwitcherButtonWidth(model: workspaceSwitcherModel)
+      + tabWidth
+      + workspaceTabAddButtonWidth
 
     return min(contentWidth, maximumWidth)
   }

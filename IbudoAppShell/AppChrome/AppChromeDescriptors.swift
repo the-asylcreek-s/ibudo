@@ -123,16 +123,22 @@ struct ComposerEmptyState: Equatable {
 struct WorkspaceTabChromeDescriptor: Equatable {
   let hasBackground: Bool
   let hasBorder: Bool
+  let hasActiveHairline: Bool
 
   static let newTabButtonHasBorder = false
 
   init(isSelected: Bool) {
-    self.init(hasBackground: isSelected, hasBorder: isSelected)
+    self.init(
+      hasBackground: false,
+      hasBorder: false,
+      hasActiveHairline: isSelected
+    )
   }
 
-  init(hasBackground: Bool, hasBorder: Bool) {
+  init(hasBackground: Bool, hasBorder: Bool, hasActiveHairline: Bool = false) {
     self.hasBackground = hasBackground
     self.hasBorder = hasBorder
+    self.hasActiveHairline = hasActiveHairline
   }
 }
 

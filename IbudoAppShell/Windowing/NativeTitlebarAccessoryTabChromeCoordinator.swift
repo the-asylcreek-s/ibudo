@@ -115,7 +115,11 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       accessoryController.layoutAttribute = .left
       accessoryController.view = hostingView
     }
-    updateTitlebarSideTabStripSize(for: window, model: rootView.workspaceTabStripModel)
+    updateTitlebarSideTabStripSize(
+      for: window,
+      workspaceSwitcherModel: rootView.workspaceSwitcherModel,
+      workspaceTabStripModel: rootView.workspaceTabStripModel
+    )
     renderedRootView = rootView
 
     if !isInstalled {
@@ -165,8 +169,12 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       ) { [weak self] _ in
         MainActor.assumeIsolated { [weak self] in
           guard let self, let window = self.window else { return }
-          guard let model = self.renderedRootView?.workspaceTabStripModel else { return }
-          self.updateTitlebarSideTabStripSize(for: window, model: model)
+          guard let rootView = self.renderedRootView else { return }
+          self.updateTitlebarSideTabStripSize(
+            for: window,
+            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
+            workspaceTabStripModel: rootView.workspaceTabStripModel
+          )
         }
       },
       NotificationCenter.default.addObserver(
@@ -176,8 +184,12 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
       ) { [weak self] _ in
         MainActor.assumeIsolated { [weak self] in
           guard let self, let window = self.window else { return }
-          guard let model = self.renderedRootView?.workspaceTabStripModel else { return }
-          self.updateTitlebarSideTabStripSize(for: window, model: model)
+          guard let rootView = self.renderedRootView else { return }
+          self.updateTitlebarSideTabStripSize(
+            for: window,
+            workspaceSwitcherModel: rootView.workspaceSwitcherModel,
+            workspaceTabStripModel: rootView.workspaceTabStripModel
+          )
         }
       },
     ]
@@ -185,20 +197,27 @@ final class AppManagedTitlebarAccessoryTabChromeCoordinator {
 
   private func updateTitlebarSideTabStripSize(
     for window: NSWindow,
-    model: WorkspaceTabStripModel
+    workspaceSwitcherModel: WorkspaceSwitcherModel,
+    workspaceTabStripModel: WorkspaceTabStripModel
   ) {
-    let size = Self.titlebarSideTabStripSize(for: window, model: model)
+    let size = Self.titlebarSideTabStripSize(
+      for: window,
+      workspaceSwitcherModel: workspaceSwitcherModel,
+      workspaceTabStripModel: workspaceTabStripModel
+    )
     hostingView?.frame.size = size
     accessoryController.preferredContentSize = size
   }
 
   private static func titlebarSideTabStripSize(
     for window: NSWindow,
-    model: WorkspaceTabStripModel
+    workspaceSwitcherModel: WorkspaceSwitcherModel,
+    workspaceTabStripModel: WorkspaceTabStripModel
   ) -> NSSize {
     let maximumWidth = floor(window.frame.width * nativeTitlebarSideTabStripWidthRatio)
     let contentWidth = AppChromeStyle.titlebarAccessoryWidth(
-      workspaceTabStripModel: model,
+      workspaceSwitcherModel: workspaceSwitcherModel,
+      workspaceTabStripModel: workspaceTabStripModel,
       maximumWidth: maximumWidth
     )
 

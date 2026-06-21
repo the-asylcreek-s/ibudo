@@ -114,7 +114,6 @@ struct TitlebarWorkspaceNavigationView: View {
         model: workspaceSwitcherModel,
         dispatchAction: dispatchWorkspaceAction
       )
-      .frame(width: AppChromeStyle.workspaceSwitcherWidth)
 
       WorkspaceTabStripView(
         model: workspaceTabStripModel,
@@ -130,6 +129,7 @@ struct WorkspaceSwitcherView: View {
   let model: WorkspaceSwitcherModel
   let dispatchAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @State private var state = WorkspaceSwitcherViewState()
+  @State private var isHovered = false
   @State private var renameItem: WorkspaceSwitcherItem?
   @State private var renameText = ""
 
@@ -142,30 +142,50 @@ struct WorkspaceSwitcherView: View {
   }
 
   var body: some View {
+    let selectedItem = model.selectedItem
+    let width = AppChromeStyle.workspaceSwitcherButtonWidth(model: model)
+
     Button {
       state.isPopoverPresented.toggle()
     } label: {
-      HStack(spacing: 6) {
-        Text(model.closedButtonTitle)
-          .lineLimit(1)
-          .truncationMode(.tail)
-          .frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: AppChromeStyle.workspaceSwitcherItemSpacing) {
+        if let selectedItem {
+          Text("\(selectedItem.index)")
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .frame(
+              width: AppChromeStyle.workspaceSwitcherIndexWidth,
+              height: AppChromeStyle.workspaceSwitcherIndexWidth
+            )
+            .background(AppChromeStyle.disabledControlFill)
+            .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+
+          Text(selectedItem.name)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          Text("Workspace")
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
 
         Image(systemName: "chevron.down")
           .font(.system(size: 9, weight: .semibold))
+          .frame(width: AppChromeStyle.workspaceSwitcherChevronWidth)
       }
       .font(AppChromeStyle.labelFont(size: 12))
       .foregroundStyle(AppChromeStyle.primaryText)
-      .frame(
-        width: AppChromeStyle.workspaceSwitcherContentWidth,
-        height: AppChromeStyle.controlHeight
-      )
       .padding(.horizontal, AppChromeStyle.workspaceSwitcherHorizontalPadding)
+      .frame(
+        width: width,
+        height: AppChromeStyle.tabStripHeight
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .background(AppChromeStyle.selectedTabFill)
-    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    .background(isHovered ? AppChromeStyle.selectedTabFill : Color.clear)
+    .onHover { isHovered = $0 }
     .pointingHandCursor()
     .popover(isPresented: $state.isPopoverPresented, arrowEdge: .bottom) {
       VStack(spacing: 0) {
@@ -198,6 +218,7 @@ struct WorkspaceSwitcherView: View {
           state.finishCreate(result)
         } label: {
           HStack(spacing: 8) {
+            Spacer(minLength: 0)
             Image(systemName: "plus")
             Text("Create Workspace")
             Spacer(minLength: 0)
@@ -374,7 +395,6 @@ private struct WorkspaceTabButton: View {
       }
       .buttonStyle(.plain)
       .contentShape(Rectangle())
-      .pointingHandCursor()
 
       if closeChrome.reservesSlot {
         if closeChrome.showsSymbol {
@@ -403,6 +423,13 @@ private struct WorkspaceTabButton: View {
         ? AppChromeStyle.selectedTabFill
         : Color.clear
     )
+    .overlay(alignment: .top) {
+      if chrome.hasActiveHairline {
+        Rectangle()
+          .fill(AppChromeStyle.selectedText)
+          .frame(height: AppChromeStyle.workspaceTabActiveHairlineHeight)
+      }
+    }
     .contentShape(Rectangle())
     .onHover { isHovered = $0 }
     .pointingHandCursor()

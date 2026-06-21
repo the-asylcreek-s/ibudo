@@ -107,7 +107,7 @@ final class WindowGlassBackgroundTests: XCTestCase {
     XCTAssertEqual(hostingView.rootView.workspaceTabStripModel.selectedTabID, "tab-2")
     XCTAssertEqual(
       accessory.preferredContentSize.width,
-      AppChromeStyle.workspaceSwitcherWidth
+      AppChromeStyle.workspaceSwitcherButtonWidth(model: modelProviderState.switcherModel)
         + AppChromeStyle.workspaceTabMinimumWidth
         + AppChromeStyle.workspaceTabAddButtonWidth
     )

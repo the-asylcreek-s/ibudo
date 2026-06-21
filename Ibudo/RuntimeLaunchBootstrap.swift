@@ -226,7 +226,7 @@ final class IbudoRuntime {
           if case .userConfirmed(let confirmationID) = closeReason {
             confirmedPrompts[paneID] = confirmationID
           }
-          case .notRunning:
+        case .notRunning:
           confirmedPrompts[paneID] = nil
         case .requiresConfirmation(let prompt):
           workspaceDeletionConfirmedPrompts[plan.workspaceID] = confirmedPrompts
