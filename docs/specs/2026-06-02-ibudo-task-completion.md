@@ -51,7 +51,7 @@ Status values:
 | `panes-layout.02` | Split Tree Runtime | Panes and Layout | Complete | `docs/specs/2026-06-06-ibudo-panes-layout-02-design.md`; `docs/plans/2026-06-06-ibudo-panes-layout-02.md`; `docs/specs/2026-06-06-ibudo-panes-layout-02-completion.md` |
 | `panes-layout.03` | Pane Focus And Lifecycle | Panes and Layout | Complete | `docs/specs/2026-06-11-ibudo-panes-layout-03-design.md`; `docs/plans/2026-06-11-ibudo-panes-layout-03.md`; `docs/specs/2026-06-11-ibudo-panes-layout-03-completion.md` |
 | `panes-layout.04` | Pane Operations | Panes and Layout | Complete | `docs/specs/2026-06-11-ibudo-panes-layout-04-design.md`; `docs/plans/2026-06-11-ibudo-panes-layout-04.md`; `docs/specs/2026-06-11-ibudo-panes-layout-04-completion.md`; `docs/plans/2026-06-12-ibudo-menu-shortcut-source-of-truth.md`; `docs/plans/2026-06-12-ibudo-native-menu-shortcut-routing.md`; `docs/plans/2026-06-12-native-shortcut-bridge.md`; `docs/plans/2026-06-12-native-view-menu-availability-refresh.md`; `docs/plans/2026-06-12-shared-request-aware-availability.md` |
-| `workspace.01` | Workspace Runtime Model | Panes and Layout | Not started |  |
+| `workspace.01` | Workspace Runtime Model | Panes and Layout | Complete | `docs/specs/2026-06-20-ibudo-workspace-01-design.md`; `docs/plans/2026-06-20-ibudo-workspace-01.md`; `docs/specs/2026-06-20-ibudo-workspace-01-completion.md` |
 | `workspace.02` | Workspace Actions And Header Switcher | App Shell | Not started |  |
 
 ## Layer 4: Core Interactive Surfaces

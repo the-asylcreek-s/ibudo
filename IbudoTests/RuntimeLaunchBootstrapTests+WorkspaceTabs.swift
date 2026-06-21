@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -27,6 +29,389 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1", "tab-2"])
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
+  }
+
+  func testRuntimeWorkspaceAccessFollowsSelectedWorkspaceAndResolvesOwners() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let baseStore = runtime.selectedWorkspaceTabStore
+    baseStore.updateSidebarMode(PanelModeID.git, for: baseStore.selectedTabID)
+
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let featureStore = runtime.selectedWorkspaceTabStore
+    featureStore.updateSidebarMode(PanelModeID.ports, for: featureStore.selectedTabID)
+
+    XCTAssertTrue(runtime.workspaceTabStore === featureStore)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").workspaceTab?.id,
+      "tab-2"
+    )
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").activePanelMode,
+      PanelModeID.ports
+    )
+    XCTAssertEqual(runtime.tabStore(containing: "tab-1")?.selectedTabID, "tab-1")
+    XCTAssertTrue(runtime.tabStore(containing: "tab-1") === baseStore)
+
+    let featurePaneID = try XCTUnwrap(featureStore.selectedTab?.paneContents.first?.id)
+    let featureOwner = try XCTUnwrap(runtime.paneOwner(for: featurePaneID))
+    XCTAssertEqual(featureOwner.workspaceID, "workspace-1")
+    XCTAssertEqual(featureOwner.workspaceTabID, "tab-2")
+    XCTAssertEqual(featureOwner.paneContentID, featurePaneID)
+    XCTAssertTrue(featureOwner.tabStore === featureStore)
+
+    _ = runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+
+    XCTAssertTrue(runtime.selectedWorkspaceTabStore === baseStore)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").workspaceTab?.id,
+      "tab-1"
+    )
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").activePanelMode,
+      PanelModeID.git
+    )
+  }
+
+  func testWorkspaceTabCreateMutatesSelectedWorkspaceOnly() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    XCTAssertEqual(hiddenStore.tabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(selectedStore.tabs.map(\.id), ["tab-2", "tab-3"])
+    XCTAssertEqual(selectedStore.selectedTabID, "tab-3")
+  }
+
+  func testWorkspaceTabNavigationUsesSelectedWorkspaceOnly() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = hiddenStore.createTab()
+    _ = hiddenStore.selectTab("tab-1")
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+    _ = selectedStore.createTab()
+    _ = selectedStore.selectTab("tab-3")
+
+    let nextResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.next"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let gotoResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(nextResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
+    XCTAssertEqual(gotoResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+    XCTAssertEqual(hiddenStore.selectedTabID, "tab-1")
+    XCTAssertEqual(selectedStore.selectedTabID, "tab-3")
+  }
+
+  func testWorkspaceTabCloseTreatsHiddenWorkspaceTabIDAsNotFound() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = hiddenStore.createTab()
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.close",
+        payload: ["workspace_tab_id": .string("tab-2")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab was not found.",
+          diagnosticCode: "workspace_tab_not_found"
+        ))
+    )
+    XCTAssertEqual(hiddenStore.tabs.map(\.id), ["tab-1", "tab-2"])
+    XCTAssertEqual(selectedStore.tabs.map(\.id), ["tab-3"])
+  }
+
+  func testWorkspaceDeletionRejectsBaseBeforeCleanupStarts() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    let result: WorkspaceDeletionRuntimeResult =
+      runtime.deleteWorkspace(WorkspaceStore.defaultWorkspaceID)
+
+    XCTAssertEqual(
+      result,
+      .protectedDefault(WorkspaceStore.defaultWorkspaceID)
+    )
+    XCTAssertTrue(adapter.closeRequests.isEmpty)
+    XCTAssertEqual(
+      runtime.workspaceStore.workspaces.map { $0.id }, [WorkspaceStore.defaultWorkspaceID])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID)
+  }
+
+  func testWorkspaceDeletionBlockedByTerminalConfirmationDoesNotMutateWorkspaces() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let beforeIDs = runtime.workspaceStore.workspaces.map { $0.id }
+    let beforeSelection = runtime.workspaceStore.selectedWorkspaceID
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
+    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
+    adapter.onClose = {
+      XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, beforeIDs)
+      XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, beforeSelection)
+    }
+
+    let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
+
+    XCTAssertEqual(result, .requiresConfirmation(prompt))
+    XCTAssertEqual(adapter.closeRequests.map { $0.paneContentID }, [paneID])
+    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, beforeIDs)
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, beforeSelection)
+
+    let record = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "workspace.lifecycle.delete_blocked"
+    )
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "failed")
+    XCTAssertEqual(attributes["workspace.id"] as? String, "workspace-1")
+    XCTAssertEqual(attributes["workspace.name"] as? String, "Feature")
+    XCTAssertEqual(attributes["workspace.index"] as? Double, 2)
+    XCTAssertEqual(attributes["workspace.selected_tab_id"] as? String, "tab-2")
+    XCTAssertEqual(
+      attributes["diagnostic.code"] as? String,
+      "terminal_close_requires_confirmation"
+    )
+  }
+
+  func testWorkspaceDeletionBlockedByTerminalCloseFailureEmitsTrace() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let paneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let failure = TerminalRuntimeFailure(code: .terminalHandleMismatch, paneContentID: paneID)
+    adapter.closeResults[paneID] = .failed(failure)
+
+    let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
+
+    XCTAssertEqual(result, .failed(failure))
+    XCTAssertEqual(adapter.closeRequests.map { $0.paneContentID }, [paneID])
+    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, ["base", "workspace-1"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
+
+    let record = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "workspace.lifecycle.delete_blocked"
+    )
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    XCTAssertEqual(record["status"] as? String, "failed")
+    XCTAssertEqual(attributes["workspace.id"] as? String, "workspace-1")
+    XCTAssertEqual(attributes["workspace.name"] as? String, "Feature")
+    XCTAssertEqual(attributes["workspace.index"] as? Double, 2)
+    XCTAssertEqual(attributes["workspace.selected_tab_id"] as? String, "tab-2")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "terminal_close_failed")
+  }
+
+  func testWorkspaceDeletionClosesDestroysOwnedTerminalsBeforeCommit() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let baseID = runtime.workspaceStore.selectedWorkspaceID
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let firstPaneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    _ = runtime.selectedWorkspaceTabStore.createTab()
+    let secondPaneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let beforeIDs = runtime.workspaceStore.workspaces.map { $0.id }
+    let beforeSelection = runtime.workspaceStore.selectedWorkspaceID
+    adapter.onClose = {
+      XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, beforeIDs)
+      XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, beforeSelection)
+    }
+
+    let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
+
+    XCTAssertEqual(result, .deleted(workspaceID, selectedWorkspaceID: baseID))
+    XCTAssertEqual(adapter.closeRequests.map { $0.paneContentID }, [firstPaneID, secondPaneID])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [firstPaneID, secondPaneID])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map { $0.id }, [baseID])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, baseID)
+    XCTAssertNil(runtime.paneOwner(for: firstPaneID))
+    XCTAssertNil(runtime.paneOwner(for: secondPaneID))
+  }
+
+  func testWorkspaceDeletionCleansUpNonTerminalPaneLifecycleAndDestroysTerminals() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let terminalPaneID = try prepareSelectedWorkspaceTerminal(in: runtime)
+    let browserPaneID = PaneContentID("pane-browser")
+    let browserPane = PaneContentRecord(
+      id: browserPaneID,
+      displayIndex: 2,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    let applyResult = runtime.selectedWorkspaceTabStore.applyBonsplitLayoutSnapshot(
+      Self.twoPaneSnapshot(firstPaneID: terminalPaneID, secondPaneID: browserPaneID),
+      appendingPaneContent: browserPane
+    )
+    XCTAssertEqual(applyResult, .applied("tab-2"))
+
+    let result = runtime.deleteWorkspace(workspaceID)
+
+    XCTAssertEqual(result, .deleted(workspaceID, selectedWorkspaceID: "base"))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [terminalPaneID])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [terminalPaneID])
+    XCTAssertNil(runtime.paneOwner(for: terminalPaneID))
+    XCTAssertNil(runtime.paneOwner(for: browserPaneID))
+
+    let closeKinds = try Self.parseTraceObjects(from: lines.lines, named: "pane.lifecycle.close")
+      .compactMap { record -> String? in
+        let attributes = record["attributes"] as? [String: Any]
+        return attributes?["pane.kind"] as? String
+      }
+    XCTAssertEqual(closeKinds, ["terminal", "browser"])
+  }
+
+  func testSelectedWorkspaceDeletionRefreshesProjectionToFallbackWorkspace() throws {
+    var projection: WorkspaceTabActionContextProjection?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in WorkspaceDeletionTerminalAdapter() },
+      workspaceProjectionInvalidationObserver: {
+        projection?.refresh()
+      },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let baseSurfaceBeforeCreate = try XCTUnwrap(projection?.selectedBonsplitSurface())
+    _ = runtime.createWorkspace(name: "Feature")
+    let featureSurface = try XCTUnwrap(projection?.selectedBonsplitSurface())
+
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-2")
+    XCTAssertFalse(baseSurfaceBeforeCreate.controller.isInteractive)
+    XCTAssertTrue(featureSurface.controller.isInteractive)
+
+    let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace("workspace-1")
+
+    XCTAssertEqual(result, .deleted("workspace-1", selectedWorkspaceID: "base"))
+    XCTAssertEqual(projection?.model.selectedTabID, "tab-1")
+    XCTAssertEqual(projection?.actionContext().workspaceTab?.id, "tab-1")
+    XCTAssertFalse(featureSurface.controller.isInteractive)
+    let fallbackSurface = try XCTUnwrap(projection?.selectedBonsplitSurface())
+    XCTAssertEqual(fallbackSurface.workspaceTabID, "tab-1")
+    XCTAssertEqual(runtime.selectedBonsplitSurface()?.workspaceTabID, "tab-1")
+  }
+
+  func testRuntimeCreateWorkspacePreparesSelectedDefaultTerminal() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+
+    let result = runtime.createWorkspace(name: "Feature")
+
+    XCTAssertEqual(result, .created("workspace-1"))
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+    XCTAssertEqual(adapter.prepareRequests.last?.workspaceTabID, "tab-2")
   }
 
   func testWorkspaceTabNextDispatchEmitsNavigationSpan() throws {
@@ -445,5 +830,76 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(event.context.scopeID, "tab-1")
     XCTAssertNotNil(event.traceID)
     XCTAssertNotNil(event.spanID)
+  }
+}
+
+@MainActor
+private func prepareSelectedWorkspaceTerminal(in runtime: IbudoRuntime) throws -> PaneContentID {
+  let tab = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab)
+  let pane = try XCTUnwrap(tab.paneContents.first)
+  runtime.terminalRuntimeBootstrap.prepare(pane, in: tab.id)
+  return pane.id
+}
+
+private func workspaceDeletionClosePrompt(id: ActionConfirmationID) -> ActionConfirmationPrompt {
+  ActionConfirmationPrompt(
+    id: id,
+    title: "Close terminal?",
+    message: "A terminal is still running.",
+    destructive: true
+  )
+}
+
+@MainActor
+private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter {
+  var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
+  var onClose: (() -> Void)?
+  private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
+    []
+  private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+  private var hostViews: [PaneContentID: NSView] = [:]
+  private var handles: Set<PaneContentID> = []
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    prepareRequests.append(request)
+    handles.insert(request.paneContentID)
+    return .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    onClose?()
+    closeRequests.append((paneContentID, reason))
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    destroyedPaneContentIDs.append(paneContentID)
+    handles.remove(paneContentID)
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard handles.contains(paneContentID) else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
   }
 }

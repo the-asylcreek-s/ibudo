@@ -9,6 +9,8 @@ import IbudoTerminalRuntime
 @MainActor
 final class TerminalExitRouter {
   private let store: WorkspaceTabStore
+  private let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
+  private let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   private let registry: TerminalRuntimeRegistry
   private let bootstrap: TerminalRuntimeBootstrap
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
@@ -25,9 +27,25 @@ final class TerminalExitRouter {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: ActivityEventStore? = nil,
+    paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
+    selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil
   ) {
     self.store = store
+    self.paneOwnerProvider =
+      paneOwnerProvider
+      ?? { paneContentID in
+        for tab in store.tabs where tab.paneContents.contains(where: { $0.id == paneContentID }) {
+          return WorkspaceRuntimeOwner(
+            workspaceID: WorkspaceStore.defaultWorkspaceID,
+            workspaceTabID: tab.id,
+            paneContentID: paneContentID,
+            tabStore: store
+          )
+        }
+        return nil
+      }
+    self.selectedWorkspaceTabStoreProvider = selectedWorkspaceTabStoreProvider ?? { store }
     self.registry = registry
     self.bootstrap = bootstrap
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
@@ -64,7 +82,8 @@ final class TerminalExitRouter {
     _ exitContext: ExitContext,
     report: TerminalProcessExitReport
   ) {
-    guard store.tabs.count > 1 else {
+    let ownerStore = exitContext.store
+    guard ownerStore.tabs.count > 1 else {
       traceLastWorkspaceTabPreserved(exitContext, report: report)
       TerminalActivityEventRecorder.recordProcessExitPreservedLastWorkspaceTab(
         workspaceTabID: exitContext.tabID,
@@ -83,7 +102,7 @@ final class TerminalExitRouter {
     let terminalPaneIDs = exitContext.terminalPaneContentIDs
     var mutationNotification: WorkspaceTabStoreMutationNotification?
     var didProcessExit = false
-    if case .closed = store.closeTab(exitContext.tabID) {
+    if case .closed = ownerStore.closeTab(exitContext.tabID) {
       for paneID in terminalPaneIDs where paneID != exitContext.paneContentID {
         registry.destroy(paneID)
       }
@@ -108,8 +127,10 @@ final class TerminalExitRouter {
         result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
       )
     }
-    bonsplitSurfaceRegistry.unregisterMissing(activeTabIDs: Set(store.tabs.map(\.id)))
-    bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+    if isSelected(ownerStore) {
+      bonsplitSurfaceRegistry.unregisterMissing(activeTabIDs: Set(ownerStore.tabs.map(\.id)))
+      bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+    }
     if !didProcessExit {
       registry.processExited(exitContext.paneContentID, report: report)
     }
@@ -122,44 +143,50 @@ final class TerminalExitRouter {
     _ exitContext: ExitContext,
     report: TerminalProcessExitReport
   ) {
-    if let surface = bonsplitSurfaceRegistry.surface(for: exitContext.tabID) {
-      switch surface.performClose(paneContentID: exitContext.paneContentID) {
-      case .succeeded:
-        focusSelectedTerminal(in: exitContext.tabID)
-        focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID)
-        registry.processExited(exitContext.paneContentID, report: report)
-        TerminalActivityEventRecorder.recordProcessExitClosedPane(
-          workspaceTabID: exitContext.tabID,
-          paneContentID: exitContext.paneContentID,
-          requestedCWD: exitContext.requestedCWD,
-          reportedCWD: exitContext.reportedCWD,
-          effectiveCWD: exitContext.effectiveCWD,
-          processReport: report,
-          activityEventStore: activityEventStore,
-          runtimeTraceRecorder: runtimeTraceRecorder
-        )
-        workspaceTabMutationObserver?(
-          WorkspaceTabStoreMutationNotification(
-            workspaceTabAction: ActionRequest(
-              id: "pane.close",
-              payload: [
-                "workspace_tab_id": .string(exitContext.tabID.rawValue),
-                "pane_id": .string(exitContext.paneContentID.rawValue),
-              ]
-            ),
-            result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+    let ownerStore = exitContext.store
+    if isSelected(ownerStore) {
+      if let surface = bonsplitSurfaceRegistry.surface(for: exitContext.tabID) {
+        switch surface.performClose(paneContentID: exitContext.paneContentID) {
+        case .succeeded:
+          focusSelectedTerminal(in: exitContext.tabID, store: ownerStore)
+          focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID, store: ownerStore)
+          registry.processExited(exitContext.paneContentID, report: report)
+          TerminalActivityEventRecorder.recordProcessExitClosedPane(
+            workspaceTabID: exitContext.tabID,
+            paneContentID: exitContext.paneContentID,
+            requestedCWD: exitContext.requestedCWD,
+            reportedCWD: exitContext.reportedCWD,
+            effectiveCWD: exitContext.effectiveCWD,
+            processReport: report,
+            activityEventStore: activityEventStore,
+            runtimeTraceRecorder: runtimeTraceRecorder
           )
-        )
-        return
-      case .rejected(let code), .unavailable(let code):
-        traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: code)
+          workspaceTabMutationObserver?(
+            WorkspaceTabStoreMutationNotification(
+              workspaceTabAction: ActionRequest(
+                id: "pane.close",
+                payload: [
+                  "workspace_tab_id": .string(exitContext.tabID.rawValue),
+                  "pane_id": .string(exitContext.paneContentID.rawValue),
+                ]
+              ),
+              result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+            )
+          )
+          return
+        case .rejected(let code), .unavailable(let code):
+          traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: code)
+        }
+      } else {
+        traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: "missing_pane_surface")
       }
-    } else {
-      traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: "missing_pane_surface")
     }
-    if case .closed = store.closePaneContent(exitContext.paneContentID, in: exitContext.tabID) {
-      focusSelectedTerminal(in: exitContext.tabID)
-      focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID)
+    if case .closed = ownerStore.closePaneContent(exitContext.paneContentID, in: exitContext.tabID)
+    {
+      if isSelected(ownerStore) {
+        focusSelectedTerminal(in: exitContext.tabID, store: ownerStore)
+        focusSelectedTerminalAfterCloseSettles(in: exitContext.tabID, store: ownerStore)
+      }
       registry.processExited(exitContext.paneContentID, report: report)
       TerminalActivityEventRecorder.recordProcessExitClosedPane(
         workspaceTabID: exitContext.tabID,
@@ -171,7 +198,9 @@ final class TerminalExitRouter {
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
-      bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+      if isSelected(ownerStore) {
+        bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+      }
       workspaceTabMutationObserver?(
         WorkspaceTabStoreMutationNotification(
           workspaceTabAction: ActionRequest(
@@ -186,7 +215,9 @@ final class TerminalExitRouter {
       )
       return
     }
-    bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+    if isSelected(ownerStore) {
+      bonsplitSurfaceRegistry.refreshViewMenuAvailability()
+    }
     registry.processExited(exitContext.paneContentID, report: report)
   }
 
@@ -194,7 +225,8 @@ final class TerminalExitRouter {
     _ exitContext: ExitContext,
     report: TerminalProcessExitReport
   ) {
-    switch store.replaceExitedTerminalWithFreshTerminal(
+    let ownerStore = exitContext.store
+    switch ownerStore.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
       requestedCWD: exitContext.effectiveCWD
     ) {
@@ -210,26 +242,29 @@ final class TerminalExitRouter {
         activityEventStore: activityEventStore,
         runtimeTraceRecorder: runtimeTraceRecorder
       )
-      guard let tab = store.tabs.first(where: { $0.id == exitContext.tabID }),
+      guard let tab = ownerStore.tabs.first(where: { $0.id == exitContext.tabID }),
         let pane = tab.paneContents.first(where: { $0.id == newPaneContentID })
       else {
         registry.processExited(exitContext.paneContentID, report: report)
         return
       }
-      bootstrap.prepare(pane, in: tab.id)
-      if let surface = bonsplitSurfaceRegistry.surface(for: tab.id) {
-        if !surface.replacePaneContent(exitContext.paneContentID, with: pane) {
+      if isSelected(ownerStore) {
+        bootstrap.prepare(pane, in: tab.id)
+        if let surface = bonsplitSurfaceRegistry.surface(for: tab.id) {
+          if !surface.replacePaneContent(exitContext.paneContentID, with: pane) {
+            traceSurfaceSyncFailed(
+              exitContext,
+              report: report,
+              diagnosticCode: "pane_surface_replace_failed"
+            )
+          }
+        } else {
           traceSurfaceSyncFailed(
-            exitContext,
-            report: report,
-            diagnosticCode: "pane_surface_replace_failed"
-          )
+            exitContext, report: report, diagnosticCode: "missing_pane_surface")
         }
-      } else {
-        traceSurfaceSyncFailed(exitContext, report: report, diagnosticCode: "missing_pane_surface")
+        registry.focus(newPaneContentID)
+        bonsplitSurfaceRegistry.refreshViewMenuAvailability()
       }
-      registry.focus(newPaneContentID)
-      bonsplitSurfaceRegistry.refreshViewMenuAvailability()
       registry.processExited(exitContext.paneContentID, report: report)
       workspaceTabMutationObserver?(
         WorkspaceTabStoreMutationNotification(
@@ -253,7 +288,11 @@ final class TerminalExitRouter {
   }
 
   private func context(for paneContentID: PaneContentID) -> ExitContext? {
-    for tab in store.tabs {
+    guard let owner = paneOwnerProvider(paneContentID) else {
+      return nil
+    }
+    let ownerStore = owner.tabStore
+    for tab in ownerStore.tabs {
       guard let pane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
         continue
       }
@@ -262,6 +301,7 @@ final class TerminalExitRouter {
       }
       let requestedCWD = pane.terminalContext?.requestedCWD ?? NSHomeDirectory()
       return ExitContext(
+        store: ownerStore,
         tabID: tab.id,
         paneContentID: paneContentID,
         paneCount: tab.paneContents.count,
@@ -276,7 +316,11 @@ final class TerminalExitRouter {
     return nil
   }
 
-  private func focusSelectedTerminal(in tabID: WorkspaceTabID) {
+  private func isSelected(_ store: WorkspaceTabStore) -> Bool {
+    store === selectedWorkspaceTabStoreProvider()
+  }
+
+  private func focusSelectedTerminal(in tabID: WorkspaceTabID, store: WorkspaceTabStore) {
     guard let tab = store.tabs.first(where: { $0.id == tabID }),
       let focusedPaneContentID = tab.focusState.focusedPaneContentID,
       tab.paneContents.first(where: { $0.id == focusedPaneContentID })?.kind == .terminal
@@ -287,10 +331,13 @@ final class TerminalExitRouter {
     registry.focus(focusedPaneContentID)
   }
 
-  private func focusSelectedTerminalAfterCloseSettles(in tabID: WorkspaceTabID) {
+  private func focusSelectedTerminalAfterCloseSettles(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) {
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
-        self?.focusSelectedTerminal(in: tabID)
+        self?.focusSelectedTerminal(in: tabID, store: store)
       }
     }
   }
@@ -351,6 +398,7 @@ final class TerminalExitRouter {
   }
 
   private struct ExitContext {
+    let store: WorkspaceTabStore
     let tabID: WorkspaceTabID
     let paneContentID: PaneContentID
     let paneCount: Int

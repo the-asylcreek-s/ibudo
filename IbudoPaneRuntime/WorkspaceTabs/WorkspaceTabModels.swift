@@ -192,11 +192,6 @@ public struct WorkspaceTabIDGenerator: Sendable {
     self.makeID = makeID
   }
 
-  private init(nextIndex: Int, makeID: @escaping @Sendable (Int) -> WorkspaceTabID) {
-    self.nextIndex = nextIndex
-    self.makeID = makeID
-  }
-
   public static func deterministic(prefix: String) -> WorkspaceTabIDGenerator {
     WorkspaceTabIDGenerator { index in
       WorkspaceTabID("\(prefix)-\(index)")

@@ -59,6 +59,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     tabIDMap.count
   }
 
+  public func setActive(_ isActive: Bool) {
+    controller.isInteractive = isActive
+  }
+
   public init(
     workspaceTabID: WorkspaceTabID,
     layoutState: WorkspaceTabLayoutState,
@@ -190,7 +194,9 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     let selectedTabID = controller.selectedTab(inPane: paneID)?.id
-    let isFocused = controller.focusedPaneId == paneID && selectedTabID == tabID
+    let isFocused =
+      controller.isInteractive && controller.focusedPaneId == paneID
+      && selectedTabID == tabID
 
     return PaneContentRenderRequest(
       paneContentID: pane.id,

@@ -28,7 +28,8 @@ enum SessionRestoreFixture {
           focusedPaneID: paneA,
           lastFocusedTerminalLikePaneID: paneB,
           focusHistory: [paneA, paneB],
-          sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false, modeWidths: [.git: 320])
+          sidebarState: RightSidebarTabState(
+            activeMode: .git, isVisible: false, modeWidths: [.git: 320])
         ),
         tabPayload(id: tabB, generatedTitle: "Tab 20", focusedPaneID: paneC),
       ],
@@ -48,9 +49,12 @@ enum SessionRestoreFixture {
         ),
         panePayload(id: paneC, tabID: tabB, generatedTitle: "Terminal 3"),
       ],
-      panePositions: [paneA.rawValue: panePositions[0], paneB.rawValue: panePositions[1], paneC.rawValue: 1],
+      panePositions: [
+        paneA.rawValue: panePositions[0], paneB.rawValue: panePositions[1], paneC.rawValue: 1,
+      ],
       layouts: [
-        layoutPayload(tabID: tabA, paneIDs: [paneA, paneB], slotIDs: ["stable-slot-a", "stable-slot-b"]),
+        layoutPayload(
+          tabID: tabA, paneIDs: [paneA, paneB], slotIDs: ["stable-slot-a", "stable-slot-b"]),
         layoutPayload(tabID: tabB, paneIDs: [paneC], slotIDs: ["stable-slot-c"]),
       ]
     )

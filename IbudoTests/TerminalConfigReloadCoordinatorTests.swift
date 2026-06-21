@@ -235,6 +235,87 @@ final class TerminalConfigReloadCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.state, .set)
     XCTAssertEqual(harness.registry.debugSnapshot(for: "pane-1")?.progressMetadata.percent, 42)
   }
+
+  func testReloadUsesSelectedWorkspaceTabStoreProvider() throws {
+    let baseStore = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "base-tab"),
+      paneContentIDAllocator: {
+        "base-pane-1"
+      }
+    )
+    let selectedStore = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "selected-tab"),
+      paneContentIDAllocator: {
+        "selected-pane-1"
+      }
+    )
+    let adapter = RecordingReloadingTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let baseTab = try XCTUnwrap(baseStore.tabs.first)
+    let basePane = try XCTUnwrap(baseTab.paneContents.first)
+    let selectedTab = try XCTUnwrap(selectedStore.tabs.first)
+    let selectedPane = try XCTUnwrap(selectedTab.paneContents.first)
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: baseTab.id,
+        paneContentID: basePane.id,
+        paneIndex: basePane.displayIndex,
+        requestedCWD: "/tmp/base"
+      )
+    )
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: selectedTab.id,
+        paneContentID: selectedPane.id,
+        paneIndex: selectedPane.displayIndex,
+        requestedCWD: "/tmp/selected"
+      )
+    )
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { selectedStore },
+      registry: registry
+    )
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 1)
+    XCTAssertEqual(adapter.reloadedPaneContentIDs, ["selected-pane-1"])
+  }
+
+  func testReloadAppliesConfigAcrossWorkspaceStores() throws {
+    let workspaceStore = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    let baseStore = workspaceStore.selectedTabStore
+    _ = workspaceStore.createWorkspace(name: "Feature")
+    let featureStore = workspaceStore.selectedTabStore
+    let adapter = RecordingReloadingTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    for store in [baseStore, featureStore] {
+      let tab = try XCTUnwrap(store.tabs.first)
+      let pane = try XCTUnwrap(tab.paneContents.first)
+      _ = registry.prepareLocalTerminal(
+        LocalTerminalLaunchRequest(
+          workspaceTabID: tab.id,
+          paneContentID: pane.id,
+          paneIndex: pane.displayIndex,
+          requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp"
+        )
+      )
+    }
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: { workspaceStore.selectedTabStore },
+      allStoreProvider: { workspaceStore.workspaces.map(\.tabStore) },
+      registry: registry
+    )
+
+    let result = coordinator.reload(configuration: configurationResult(config: .defaults))
+
+    XCTAssertEqual(result.appliedCount, 2)
+    XCTAssertEqual(adapter.reloadedPaneContentIDs, ["pane-1", "pane-2"])
+  }
 }
 
 private func temporaryDirectory() -> URL {
@@ -332,6 +413,7 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
   private var hostViews: [PaneContentID: NSView] = [:]
   private(set) var prepareCallCount = 0
   private(set) var reloadCallCount = 0
+  private(set) var reloadedPaneContentIDs: [PaneContentID] = []
   private(set) var lastAcceptedContents: String?
 
   init(reloadResult: TerminalConfigReloadResult? = nil) {
@@ -387,6 +469,7 @@ private final class RecordingReloadingTerminalRuntimeAdapter: TerminalRuntimeAda
     source: TerminalConfigReloadSource
   ) -> TerminalConfigReloadResult {
     reloadCallCount += 1
+    reloadedPaneContentIDs.append(paneContentID)
     if let reloadResult {
       return reloadResult
     }

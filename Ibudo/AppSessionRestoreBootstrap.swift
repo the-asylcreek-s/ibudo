@@ -96,7 +96,8 @@ enum AppSessionRestoreBootstrap {
     _ plan: SessionRestorePlan,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard plan.mode == .recoveredDefault || plan.tabs.contains(where: usesRecoveredDefaultLayout) else {
+    guard plan.mode == .recoveredDefault || plan.tabs.contains(where: usesRecoveredDefaultLayout)
+    else {
       return
     }
 

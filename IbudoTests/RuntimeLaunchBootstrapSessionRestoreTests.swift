@@ -1,11 +1,11 @@
 import AppKit
-import XCTest
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
@@ -14,7 +14,9 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
 
     XCTAssertEqual(harness.plan.mode, .restored)
     XCTAssertEqual(harness.runtime.workspaceTabStore.tabs.map(\.id.rawValue), ["tab-1"])
-    XCTAssertEqual(harness.runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, ["pane-1"])
+    XCTAssertEqual(
+      harness.runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) },
+      ["pane-1"])
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
     XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
@@ -28,7 +30,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
     harness.runtime.sessionPersistenceCoordinator?.scheduleWrite(reason: "window.metadata")
-    harness.runtime.sessionPersistenceCoordinator?.recordObservedLayoutMutation(reason: "pane.layout.geometry")
+    harness.runtime.sessionPersistenceCoordinator?.recordObservedLayoutMutation(
+      reason: "pane.layout.geometry")
     harness.runtime.sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: "pane.focus")
     harness.scheduler.runScheduled()
     harness.runtime.sessionPersistenceCoordinator?.flush(reason: "startup.flush")
@@ -65,7 +68,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
   func testAppTerminationFlushBeforeDurableActionPreservesSavedRows() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
-    harness.runtime.sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "terminal.metadata")
+    harness.runtime.sessionPersistenceCoordinator?.scheduleDebouncedWrite(
+      reason: "terminal.metadata")
     harness.runtime.sessionPersistenceCoordinator?.flushForAppTermination()
     harness.scheduler.runScheduled()
 

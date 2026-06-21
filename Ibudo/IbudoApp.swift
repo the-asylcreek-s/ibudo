@@ -87,22 +87,24 @@ struct IbudoApp: App {
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
         },
+        workspaceProjectionInvalidationObserver: {
+          workspaceTabActionContextProjection?.refresh()
+        },
         terminalMetadataVisiblePaneSync: { workspaceTabID, paneContent in
           workspaceTabActionContextProjection?.bonsplitSurface(for: workspaceTabID)?
             .updatePaneContent(paneContent)
         }
       )
       workspaceTabActionContextProjection = WorkspaceTabActionContextProjection(
-        workspaceTabStore: initializedRuntime.workspaceTabStore,
+        selectedTabStore: { initializedRuntime.selectedWorkspaceTabStore },
+        tabStoreForTab: { initializedRuntime.tabStore(containing: $0) },
         paneLayoutLifecycleRecorder: initializedRuntime.workspaceTabLifecycleRecorder
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           onObservedFocus: { paneContentID in
-            guard
-              let tabID = initializedRuntime.workspaceTabStore.tabs.first(where: { tab in
-                tab.paneContents.contains { $0.id == paneContentID }
-              })?.id
+            guard let owner = initializedRuntime.paneOwner(for: paneContentID),
+              let tabID = owner.workspaceTabID
             else {
               return
             }
@@ -156,7 +158,8 @@ struct IbudoApp: App {
                 runtime: initializedRuntime.commandRoutingRuntime,
                 source: "pane_surface",
                 confirmation: confirmation,
-                tracing: appActionTraceContext(runtime: initializedRuntime, recorder: lifecycleRecorder)
+                tracing: appActionTraceContext(
+                  runtime: initializedRuntime, recorder: lifecycleRecorder)
               )
             }
           observeRuntimePostDispatch(
@@ -200,7 +203,7 @@ struct IbudoApp: App {
       }
       let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
         workspaceTabActionContextProjection?.model
-          ?? runtime?.workspaceTabStore.workspaceTabStripModel()
+          ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
       let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult =

@@ -82,12 +82,15 @@ struct SessionSnapshotProjection {
     )
   }
 
-  private func projectedLayoutState(from layoutState: WorkspaceTabLayoutState) -> WorkspaceTabLayoutState {
+  private func projectedLayoutState(from layoutState: WorkspaceTabLayoutState)
+    -> WorkspaceTabLayoutState
+  {
     let visibleSlotIDs = layoutState.root.leafSlotIDs
     let visibleSlotIDSet = Set(visibleSlotIDs)
     let slotByID = Dictionary(uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
     let visibleSlots = visibleSlotIDs.compactMap { slotByID[$0] }
-    let selectedSlotID = layoutState.selectedSlotID.flatMap { visibleSlotIDSet.contains($0) ? $0 : nil }
+    let selectedSlotID =
+      layoutState.selectedSlotID.flatMap { visibleSlotIDSet.contains($0) ? $0 : nil }
       ?? visibleSlotIDs.first
     let lastGeometrySnapshot = layoutState.lastGeometrySnapshot.map { snapshot in
       LayoutGeometrySnapshot(

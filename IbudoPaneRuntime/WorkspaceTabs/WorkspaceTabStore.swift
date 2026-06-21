@@ -8,10 +8,12 @@ public final class WorkspaceTabStore {
   private weak var lifecycleRecorder: WorkspaceTabLifecycleRecording?
   private weak var paneLifecycleRecorder: PaneContentLifecycleRecording?
   private var nextPaneSlotIndex: Int
-  private var nextPaneContentIndex: Int
   private let defaultTerminalCWD: String
 
   private var idGenerator: WorkspaceTabIDGenerator
+  private var paneContentIDGenerator: PaneContentIDGenerator
+  private let workspaceTabIDAllocator: (() -> WorkspaceTabID)?
+  private let paneContentIDAllocator: (() -> PaneContentID)?
 
   public var selectedTab: WorkspaceTabRecord? {
     tabs.first { $0.id == selectedTabID }
@@ -19,23 +21,29 @@ public final class WorkspaceTabStore {
 
   public init(
     idGenerator: WorkspaceTabIDGenerator = .uuid(),
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
+    workspaceTabIDAllocator: (() -> WorkspaceTabID)? = nil,
+    paneContentIDAllocator: (() -> PaneContentID)? = nil,
     defaultTerminalCWD: String = NSHomeDirectory(),
     now: Date = Date(),
     lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
     paneLifecycleRecorder: PaneContentLifecycleRecording? = nil
   ) {
     var generator = idGenerator
+    var paneGenerator = paneContentIDGenerator
     let tab = Self.makeTab(
-      id: generator.nextID(),
+      id: workspaceTabIDAllocator?() ?? generator.nextID(),
       displayIndex: 1,
-      paneID: PaneContentID("pane-1"),
+      paneID: paneContentIDAllocator?() ?? paneGenerator.nextID(),
       slotID: PaneSlotID("slot-1"),
       terminalCWD: defaultTerminalCWD,
       now: now
     )
     self.idGenerator = generator
+    self.paneContentIDGenerator = paneGenerator
+    self.workspaceTabIDAllocator = workspaceTabIDAllocator
+    self.paneContentIDAllocator = paneContentIDAllocator
     self.nextPaneSlotIndex = 2
-    self.nextPaneContentIndex = 2
     self.defaultTerminalCWD = defaultTerminalCWD
     self.lifecycleRecorder = lifecycleRecorder
     self.paneLifecycleRecorder = paneLifecycleRecorder
@@ -47,6 +55,9 @@ public final class WorkspaceTabStore {
     restoredTabs: [WorkspaceTabRecord],
     selectedTabID: WorkspaceTabID,
     idGenerator: WorkspaceTabIDGenerator = .uuid(),
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
+    workspaceTabIDAllocator: (() -> WorkspaceTabID)? = nil,
+    paneContentIDAllocator: (() -> PaneContentID)? = nil,
     defaultTerminalCWD: String = NSHomeDirectory(),
     now _: Date = Date(),
     lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
@@ -60,16 +71,22 @@ public final class WorkspaceTabStore {
         prefix: "tab-"
       )
     )
+    var paneGenerator = paneContentIDGenerator
+    paneGenerator.advance(
+      toNextIndex: Self.nextNumericSuffix(
+        after: restoredTabs.flatMap { $0.paneContents.map(\.id.rawValue) },
+        prefix: "pane-"
+      )
+    )
     let validSelectedTabID =
       restoredTabs.contains { $0.id == selectedTabID } ? selectedTabID : restoredTabs[0].id
     self.idGenerator = generator
+    self.paneContentIDGenerator = paneGenerator
+    self.workspaceTabIDAllocator = workspaceTabIDAllocator
+    self.paneContentIDAllocator = paneContentIDAllocator
     self.nextPaneSlotIndex = Self.nextNumericSuffix(
       after: restoredTabs.flatMap { $0.layoutState.slotRecords.map(\.id.rawValue) },
       prefix: "slot-"
-    )
-    self.nextPaneContentIndex = Self.nextNumericSuffix(
-      after: restoredTabs.flatMap { $0.paneContents.map(\.id.rawValue) },
-      prefix: "pane-"
     )
     self.defaultTerminalCWD = defaultTerminalCWD
     self.lifecycleRecorder = lifecycleRecorder
@@ -133,12 +150,21 @@ public final class WorkspaceTabStore {
 
   @discardableResult
   public func closeTab(_ id: WorkspaceTabID, now: Date = Date()) -> WorkspaceTabCloseResult {
-    guard tabs.count > 1 else {
-      return .lastTabRejected
-    }
+    closeTab(id, allowingLastTab: false, now: now)
+  }
 
+  @discardableResult
+  private func closeTab(
+    _ id: WorkspaceTabID,
+    allowingLastTab: Bool,
+    now: Date
+  ) -> WorkspaceTabCloseResult {
     guard let closingIndex = tabs.firstIndex(where: { $0.id == id }) else {
       return .notFound(id)
+    }
+
+    guard tabs.count > 1 || allowingLastTab else {
+      return .lastTabRejected
     }
 
     let closingID = id
@@ -146,12 +172,23 @@ public final class WorkspaceTabStore {
     tabs.remove(at: closingIndex)
     reindexTabs(updatedAt: now)
 
-    if closingSelectedTab {
+    if closingSelectedTab, !tabs.isEmpty {
       selectedTabID = tabs[max(closingIndex - 1, 0)].id
     }
 
     lifecycleRecorder?.recordClose(tabID: closingID)
     return .closed(selectedTabID: selectedTabID)
+  }
+
+  @_spi(WorkspaceLifecycle) public func closeTabsForWorkspaceDeletion(now: Date = Date()) {
+    for tabID in tabs.map(\.id) {
+      while let tab = tabs.first(where: { $0.id == tabID }),
+        let paneID = tab.paneContents.first?.id
+      {
+        _ = closePaneContent(paneID, in: tabID, allowingLastPane: true, now: now)
+      }
+      _ = closeTab(tabID, allowingLastTab: true, now: now)
+    }
   }
 
   public func updateSidebarMode(
@@ -164,6 +201,20 @@ public final class WorkspaceTabStore {
     }
 
     tabs[index].sidebarState.activeMode = mode
+    tabs[index].updatedAt = now
+  }
+
+  public func updateComposerState(
+    draft: String,
+    isExpanded: Bool,
+    for id: WorkspaceTabID,
+    now: Date = Date()
+  ) {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return
+    }
+
+    tabs[index].composerState = ComposerTabState(draft: draft, isExpanded: isExpanded)
     tabs[index].updatedAt = now
   }
 
@@ -539,13 +590,23 @@ public final class WorkspaceTabStore {
     in tabID: WorkspaceTabID,
     now: Date = Date()
   ) -> PaneContentCloseResult {
+    closePaneContent(paneID, in: tabID, allowingLastPane: false, now: now)
+  }
+
+  @discardableResult
+  private func closePaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    allowingLastPane: Bool,
+    now: Date
+  ) -> PaneContentCloseResult {
     guard let index = tabs.firstIndex(where: { $0.id == tabID }) else {
       return .tabNotFound(tabID)
     }
     guard tabs[index].paneContents.contains(where: { $0.id == paneID }) else {
       return .paneNotFound(paneID)
     }
-    guard tabs[index].paneContents.count > 1 else {
+    guard tabs[index].paneContents.count > 1 || allowingLastPane else {
       return .lastPaneRejected
     }
 
@@ -777,7 +838,7 @@ public final class WorkspaceTabStore {
   private func nextFreshWorkspaceTabID() -> WorkspaceTabID {
     let usedIDs = Set(tabs.map(\.id))
     for _ in 0..<128 {
-      let candidate = idGenerator.nextID()
+      let candidate = workspaceTabIDAllocator?() ?? idGenerator.nextID()
       if !usedIDs.contains(candidate) {
         return candidate
       }
@@ -795,13 +856,18 @@ public final class WorkspaceTabStore {
         tab.paneContents.map(\.id)
       })
 
-    while true {
-      let candidate = PaneContentID("pane-\(nextPaneContentIndex)")
-      nextPaneContentIndex += 1
+    for _ in 0..<128 {
+      let candidate = paneContentIDAllocator?() ?? paneContentIDGenerator.nextID()
       if !usedPaneIDs.contains(candidate) {
         return candidate
       }
     }
+
+    var fallback = PaneContentID(UUID().uuidString)
+    while usedPaneIDs.contains(fallback) {
+      fallback = PaneContentID(UUID().uuidString)
+    }
+    return fallback
   }
 
   private func updateTerminalContext(

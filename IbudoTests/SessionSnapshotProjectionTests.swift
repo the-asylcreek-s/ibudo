@@ -1,12 +1,13 @@
-import XCTest
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
+import XCTest
 
 @MainActor
 final class SessionSnapshotProjectionTests: XCTestCase {
   func testProjectionWritesOnlyLayoutReferencedPanes() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
     let snapshot = try SessionSnapshotProjection().snapshot(
       from: store,
       selectedWindowID: "main-window",
@@ -33,7 +34,8 @@ final class SessionSnapshotProjectionTests: XCTestCase {
   }
 
   func testProjectionPersistsBestEffortWindowMetadata() throws {
-    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
     let snapshot = try SessionSnapshotProjection().snapshot(
       from: store,
       selectedWindowID: "main-window",
@@ -134,8 +136,12 @@ final class SessionSnapshotProjectionTests: XCTestCase {
       from: Data(try XCTUnwrap(snapshot.layoutSnapshots.first?.payload).utf8)
     )
 
-    XCTAssertEqual(payload.layoutState.validationResult(contentIDs: ["pane-layout-first", "pane-layout-second"]), .valid)
-    XCTAssertEqual(payload.layoutState.root.leafSlotIDs.map(\.rawValue), ["slot-layout-first", "slot-layout-second"])
+    XCTAssertEqual(
+      payload.layoutState.validationResult(contentIDs: ["pane-layout-first", "pane-layout-second"]),
+      .valid)
+    XCTAssertEqual(
+      payload.layoutState.root.leafSlotIDs.map(\.rawValue),
+      ["slot-layout-first", "slot-layout-second"])
   }
 
   func testProjectionPrunesStaleLayoutSlotsBeforePlannerRestore() throws {
@@ -156,10 +162,13 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     )
 
     XCTAssertFalse(plan.warnings.contains { $0.code == "layout_missing_panes" })
-    XCTAssertEqual(plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue), [
-      "slot-layout-first", "slot-layout-second",
-    ])
-    XCTAssertEqual(plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-layout-first", "pane-layout-second"])
+    XCTAssertEqual(
+      plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
+      [
+        "slot-layout-first", "slot-layout-second",
+      ])
+    XCTAssertEqual(
+      plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-layout-first", "pane-layout-second"])
   }
 }
 
@@ -215,10 +224,12 @@ extension WorkspaceTabStore {
   ) -> WorkspaceTabStore {
     restoredFixture(
       paneContents: [
-        pane(id: "pane-a", terminalContext: terminalContext(
-          environmentOverrides: environmentOverrides,
-          shellIntegrationStatus: shellIntegrationStatus
-        ))
+        pane(
+          id: "pane-a",
+          terminalContext: terminalContext(
+            environmentOverrides: environmentOverrides,
+            shellIntegrationStatus: shellIntegrationStatus
+          ))
       ],
       layoutState: WorkspaceTabLayoutState(
         root: .leaf(slotID: "slot-a"),
@@ -256,13 +267,15 @@ extension WorkspaceTabStore {
       layoutState: layoutState,
       paneContents: paneContents,
       composerState: composerState,
-      sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false, modeWidths: [.git: 320]),
+      sidebarState: RightSidebarTabState(
+        activeMode: .git, isVisible: false, modeWidths: [.git: 320]),
       focusState: focusState,
       maximizedPaneContentID: maximizedPaneContentID,
       createdAt: now,
       updatedAt: now
     )
-    return WorkspaceTabStore(restoredTabs: [tab], selectedTabID: tab.id, defaultTerminalCWD: "/repo")
+    return WorkspaceTabStore(
+      restoredTabs: [tab], selectedTabID: tab.id, defaultTerminalCWD: "/repo")
   }
 
   private static func pane(

@@ -363,6 +363,121 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(event.metadataAttributes["terminal_command_duration_ms"], "2")
     XCTAssertNil(event.metadataAttributes["terminal_command"])
   }
+
+  func testHiddenWorkspaceTitleMetadataUpdatesOwnerWithoutVisibleSync() throws {
+    let adapter = RecordingMetadataTerminalRuntimeAdapter()
+    let scheduler = TerminalMetadataTestScheduler()
+    var visibleSyncs: [(WorkspaceTabID, PaneContentID)] = []
+    var invalidationCount = 0
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-metadata",
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      terminalMetadataScheduler: scheduler,
+      terminalMetadataProjectionInvalidationObserver: {
+        invalidationCount += 1
+      },
+      terminalMetadataVisiblePaneSync: { tabID, pane in
+        visibleSyncs.append((tabID, pane.id))
+      }
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+
+    adapter.emitMetadata("pane-1", .title("hidden-vim"))
+    scheduler.run()
+
+    XCTAssertEqual(
+      hiddenStore.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "hidden-vim"
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "hidden-vim"
+    )
+    XCTAssertNil(selectedStore.terminalMetadataSnapshot(for: "pane-1")?.titleMetadata.programTitle)
+    XCTAssertEqual(visibleSyncs.map(\.1), [])
+    XCTAssertEqual(invalidationCount, 0)
+  }
+
+  func testHiddenWorkspaceNotificationIsUnreadAndNotFocused() throws {
+    let adapter = RecordingMetadataTerminalRuntimeAdapter()
+    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-metadata",
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let hiddenPaneID = try XCTUnwrap(
+      runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first?.id
+    )
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+
+    adapter.emitMetadata(
+      hiddenPaneID,
+      .desktopNotification(TerminalDesktopNotificationReport(title: "Done", body: "Hidden"))
+    )
+
+    XCTAssertEqual(
+      runtime.terminalMetadataCoordinator.unreadNotificationCount(for: hiddenPaneID), 1)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: hiddenPaneID)?.notificationMetadata
+        .unreadCount,
+      1
+    )
+    let event = try XCTUnwrap(runtime.activityEventStore.recent(limit: 1).first?.draft)
+    XCTAssertEqual(event.attentionState, .unread)
+
+    let notificationTrace = try RuntimeLaunchBootstrapTests.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.metadata.notification"
+    )
+    let attributes = try XCTUnwrap(notificationTrace["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["terminal_focused"] as? String, "false")
+  }
+
+  func testHiddenWorkspaceCWDAndShellIntegrationMetadataUpdateOwnerStore() throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let adapter = RecordingMetadataTerminalRuntimeAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-metadata",
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+
+    adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
+    adapter.emitMetadata("pane-1", .shellIntegrationStatus(.injected))
+
+    XCTAssertEqual(hiddenStore.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD, directory.path)
+    XCTAssertEqual(
+      hiddenStore.terminalMetadataSnapshot(for: "pane-1")?.shellIntegrationStatus,
+      .injected
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.metadataSnapshot(for: "pane-1")?.reportedCWD,
+      directory.path
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.metadataSnapshot(for: "pane-1")?.shellIntegrationStatus,
+      .injected
+    )
+    XCTAssertNil(selectedStore.terminalMetadataSnapshot(for: "pane-1")?.reportedCWD)
+  }
 }
 
 @MainActor
@@ -546,13 +661,20 @@ private final class TerminalMetadataInvalidationCollector {
 }
 
 @MainActor
-private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter {
+private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalMetadataReportingAdapter
+{
   private let preparedState: TerminalRuntimeState
+  var metadataHandler: TerminalMetadataHandler?
   private var handles: Set<PaneContentID> = []
   private var hostViews: [PaneContentID: NSView] = [:]
 
   init(preparedState: TerminalRuntimeState = .running) {
     self.preparedState = preparedState
+  }
+
+  func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
+    metadataHandler?(paneContentID, signal)
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {

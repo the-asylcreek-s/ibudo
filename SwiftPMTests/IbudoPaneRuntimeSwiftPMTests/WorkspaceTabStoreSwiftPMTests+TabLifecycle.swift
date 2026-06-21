@@ -1,5 +1,5 @@
 import IbudoCore
-import IbudoPaneRuntime
+@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import Foundation
 import Testing
 
@@ -197,5 +197,77 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     expectEqual(store.closeTab(store.selectedTabID), .lastTabRejected)
     expectEqual(store.tabs.count, 1)
+  }
+
+  @Test func testCloseUnknownTabReportsNotFoundBeforeLastTabRejection() {
+    let store = WorkspaceTabStore()
+    let initialSelectedTabID = store.selectedTabID
+
+    expectEqual(store.closeTab("missing-tab"), .notFound("missing-tab"))
+    expectEqual(store.tabs.count, 1)
+    expectEqual(store.selectedTabID, initialSelectedTabID)
+  }
+
+  @Test func testCloseTabsForWorkspaceDeletionUsesPaneAndTabCloseLifecycle() {
+    let tabRecorder = RecordingWorkspaceTabLifecycleRecorder()
+    let paneRecorder = RecordingPaneContentLifecycleRecorder()
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      lifecycleRecorder: tabRecorder,
+      paneLifecycleRecorder: paneRecorder
+    )
+    let browserPane = PaneContentRecord(
+      id: "pane-browser",
+      displayIndex: 2,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    _ = store.applyBonsplitLayoutSnapshot(
+      WorkspaceTabLayoutState(
+        root: .split(
+          SerializedSplitLayoutBranch(
+            id: "split-1",
+            axis: .horizontal,
+            ratio: 0.5,
+            first: .leaf(slotID: "slot-1"),
+            second: .leaf(slotID: "slot-2")
+          )
+        ),
+        selectedSlotID: "slot-2",
+        slotRecords: [
+          PaneSlotRecord(
+            id: "slot-1",
+            contentIDs: ["pane-1"],
+            selectedContentID: "pane-1",
+            createdAt: Date(timeIntervalSince1970: 1),
+            updatedAt: Date(timeIntervalSince1970: 1)
+          ),
+          PaneSlotRecord(
+            id: "slot-2",
+            contentIDs: ["pane-browser"],
+            selectedContentID: "pane-browser",
+            createdAt: Date(timeIntervalSince1970: 1),
+            updatedAt: Date(timeIntervalSince1970: 1)
+          ),
+        ]
+      ),
+      appendingPaneContent: browserPane
+    )
+    _ = store.focusPaneContent("pane-1", in: "tab-1")
+
+    store.closeTabsForWorkspaceDeletion(now: Date(timeIntervalSince1970: 2))
+
+    expectEqual(store.tabs, [])
+    expectEqual(tabRecorder.eventNames, ["close"])
+    expectEqual(tabRecorder.tabIDs, ["tab-1"])
+    expectEqual(
+      Array(paneRecorder.events.suffix(3)),
+      [
+        .focused("pane-browser", Date(timeIntervalSince1970: 2)),
+        .closed("pane-1", Date(timeIntervalSince1970: 2)),
+        .closed("pane-browser", Date(timeIntervalSince1970: 2)),
+      ]
+    )
+    expectEqual(Array(paneRecorder.contexts.suffix(2)).map(\.paneKind), [.terminal, .browser])
   }
 }

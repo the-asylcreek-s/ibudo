@@ -4,10 +4,11 @@ import IbudoCore
 import IbudoDiagnostics
 import XCTest
 
-#if !IBUDO_COMPONENT_TESTS
-@testable import IbudoDebug
-#endif
 @testable import IbudoStorage
+
+#if !IBUDO_COMPONENT_TESTS
+  @testable import IbudoDebug
+#endif
 
 final class ActivityLaunchRecorderTests: XCTestCase {
   func testConfigurationDiagnosticDraftUsesConfigCategory() {

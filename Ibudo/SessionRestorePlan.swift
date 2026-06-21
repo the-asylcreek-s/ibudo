@@ -60,7 +60,8 @@ struct SessionRestorePlan: Equatable {
     mode: SessionRestoreMode = .emptyDefault,
     warnings: [SessionRestoreWarning] = []
   ) -> SessionRestorePlan {
-    let store = mode == .recoveredDefault
+    let store =
+      mode == .recoveredDefault
       ? WorkspaceTabStore(defaultTerminalCWD: defaultTerminalCWD)
       : nil
     return SessionRestorePlan(

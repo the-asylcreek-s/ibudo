@@ -101,7 +101,10 @@ extension RuntimeLaunchBootstrapTests {
     RuntimeTraceRecorder(lineSink: lineSink)
   }
 
-  static func twoPaneSnapshot(secondPaneID: PaneContentID) -> WorkspaceTabLayoutState {
+  static func twoPaneSnapshot(
+    firstPaneID: PaneContentID = "pane-1",
+    secondPaneID: PaneContentID
+  ) -> WorkspaceTabLayoutState {
     WorkspaceTabLayoutState(
       root: .split(
         SerializedSplitLayoutBranch(
@@ -116,8 +119,8 @@ extension RuntimeLaunchBootstrapTests {
       slotRecords: [
         PaneSlotRecord(
           id: "slot-1",
-          contentIDs: ["pane-1"],
-          selectedContentID: "pane-1",
+          contentIDs: [firstPaneID],
+          selectedContentID: firstPaneID,
           createdAt: Date(timeIntervalSince1970: 1),
           updatedAt: Date(timeIntervalSince1970: 1)
         ),
@@ -140,6 +143,19 @@ extension RuntimeLaunchBootstrapTests {
       throw RuntimeTraceParseError.missingTraceLine(name: name)
     }
     return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+  }
+
+  static func parseTraceObjects(
+    from lines: [String],
+    named name: String
+  ) throws -> [[String: Any]] {
+    let matchingLines = lines.filter { $0.contains("\"name\":\"\(name)\"") }
+    guard !matchingLines.isEmpty else {
+      throw RuntimeTraceParseError.missingTraceLine(name: name)
+    }
+    return try matchingLines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
   }
 
   enum RuntimeTraceParseError: Error {

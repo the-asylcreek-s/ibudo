@@ -54,7 +54,17 @@ public final class BonsplitWorkspaceTabSurfaceRegistry {
     surfaces[tabID] = surface
   }
 
+  func transitionSelection(to selectedTabID: WorkspaceTabID, activeTabIDs: Set<WorkspaceTabID>) {
+    for (tabID, surface) in surfaces {
+      surface.setActive(tabID == selectedTabID && activeTabIDs.contains(tabID))
+    }
+    surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
+  }
+
   func unregisterMissing(activeTabIDs: Set<WorkspaceTabID>) {
+    for (tabID, surface) in surfaces where !activeTabIDs.contains(tabID) {
+      surface.setActive(false)
+    }
     surfaces = surfaces.filter { activeTabIDs.contains($0.key) }
   }
 }
@@ -165,7 +175,8 @@ private func lastTerminalLikePaneContext(
 public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
   public private(set) var viewMenuAvailabilityRevision = 0
-  private let workspaceTabStore: WorkspaceTabStore
+  private let selectedTabStore: @MainActor () -> WorkspaceTabStore
+  private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneContentRenderer: PaneContentRenderer?
@@ -193,7 +204,10 @@ public final class WorkspaceTabActionContextProjection {
             reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
       }
   ) {
-    self.workspaceTabStore = workspaceTabStore
+    self.selectedTabStore = { workspaceTabStore }
+    self.tabStoreForTab = { tabID in
+      workspaceTabStore.tabs.contains(where: { $0.id == tabID }) ? workspaceTabStore : nil
+    }
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
@@ -208,13 +222,49 @@ public final class WorkspaceTabActionContextProjection {
     }
   }
 
+  public init(
+    selectedTabStore: @escaping @MainActor () -> WorkspaceTabStore,
+    tabStoreForTab: @escaping @MainActor (WorkspaceTabID) -> WorkspaceTabStore? = { _ in nil },
+    paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording? = nil,
+    bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry =
+      BonsplitWorkspaceTabSurfaceRegistry(),
+    paneContentRenderer: PaneContentRenderer? = nil,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    confirmAction: ActionConfirmationRequester? = nil,
+    onSessionLayoutChanged: (() -> Void)? = nil,
+    onSessionFocusChanged: (() -> Void)? = nil,
+    dispatchAction:
+      @escaping @MainActor (
+        ActionRequest, ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable", diagnosticCode: "dispatch_unavailable"))
+      }
+  ) {
+    self.selectedTabStore = selectedTabStore
+    self.tabStoreForTab = tabStoreForTab
+    self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
+    self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
+    self.paneContentRenderer = paneContentRenderer
+    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.confirmAction = confirmAction
+    self.onSessionLayoutChanged = onSessionLayoutChanged
+    self.onSessionFocusChanged = onSessionFocusChanged
+    self.model = selectedTabStore().workspaceTabStripModel()
+    self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
+    self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
+      self?.refreshViewMenuAvailability()
+    }
+  }
+
   public func dispatchWorkspaceTabAction(
     _ request: ActionRequest,
     focusedWindowID: String? = nil,
     actionDispatcher:
       @MainActor @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   ) -> ActionDispatchResult {
-    let context = workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
+    let context = selectedTabStore().actionContext(focusedWindowID: focusedWindowID)
     let result = actionDispatcher(request, context)
 
     if request.id.rawValue.hasPrefix("workspace_tab.") {
@@ -230,24 +280,29 @@ public final class WorkspaceTabActionContextProjection {
   }
 
   public func actionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
+    selectedTabStore().actionContext(focusedWindowID: focusedWindowID)
   }
 
   public func actionContext(
     tabID: WorkspaceTabID,
     focusedWindowID: String? = nil
   ) -> ActionContextSnapshot {
-    workspaceTabStore.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+    (tabStoreForTab(tabID) ?? selectedTabStore()).actionContext(
+      tabID: tabID,
+      focusedWindowID: focusedWindowID
+    )
   }
 
   public func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
-    bonsplitSurface(for: workspaceTabStore.selectedTabID)
+    bonsplitSurface(for: selectedTabStore().selectedTabID)
   }
 
   public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
     if let surface = bonsplitSurfaceRegistry.surface(for: tabID) {
+      surface.setActive(tabID == selectedTabStore().selectedTabID)
       return surface
     }
+    let workspaceTabStore = tabStoreForTab(tabID) ?? selectedTabStore()
     guard
       let tab = workspaceTabStore.tabs.first(where: { $0.id == tabID }),
       tab.layoutState.validationResult(contentIDs: tab.paneContents.map(\.id)) == .valid
@@ -333,13 +388,16 @@ public final class WorkspaceTabActionContextProjection {
       layoutLifecycleRecorder: paneLayoutLifecycleRecorder,
       paneContentRenderer: paneContentRenderer
     )
+    surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
     return surface
   }
 
   public func refresh() {
-    model = workspaceTabStore.workspaceTabStripModel()
+    let workspaceTabStore = selectedTabStore()
+    let selectedTabID = workspaceTabStore.selectedTabID
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
-    bonsplitSurfaceRegistry.unregisterMissing(activeTabIDs: activeTabIDs)
+    bonsplitSurfaceRegistry.transitionSelection(to: selectedTabID, activeTabIDs: activeTabIDs)
+    model = workspaceTabStore.workspaceTabStripModel()
   }
 }

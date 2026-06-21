@@ -136,7 +136,8 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.focusedPaneContentID }?
         .terminalContext?.titleMetadata.programTitle,
       focusedPaneContentID: tab.focusState.focusedPaneContentID?.rawValue,
-      lastFocusedTerminalLikePaneContentID: tab.focusState.lastFocusedTerminalLikePaneContentID?.rawValue,
+      lastFocusedTerminalLikePaneContentID: tab.focusState.lastFocusedTerminalLikePaneContentID?
+        .rawValue,
       focusHistory: tab.focusState.focusHistory.map(\.rawValue),
       sidebarState: SessionRightSidebarPayloadV1(tab.sidebarState),
       createdAt: tab.createdAt,
@@ -195,7 +196,8 @@ struct SessionPanePayloadV1: Codable, Equatable {
 
   init(tabID: WorkspaceTabID, pane: PaneContentRecord) {
     var terminalContext = pane.kind == .terminal ? pane.terminalContext : nil
-    let sanitizedEnvironmentOverrides = terminalContext
+    let sanitizedEnvironmentOverrides =
+      terminalContext
       .map { SessionEnvironmentSanitizer.sanitized($0.environmentOverrides) } ?? [:]
     terminalContext?.environmentOverrides = [:]
 
@@ -242,7 +244,6 @@ enum SessionEnvironmentSanitizer {
 }
 
 struct EmptySessionPaneContextPayloadV1: Codable, Equatable {
-  init() {}
 }
 
 struct SessionLayoutPayloadV1: Codable, Equatable {
@@ -265,7 +266,8 @@ struct SessionRightSidebarPayloadV1: Codable, Equatable {
   init(_ state: RightSidebarTabState) {
     activeMode = state.activeMode.rawValue
     isVisible = state.isVisible
-    modeWidths = Dictionary(uniqueKeysWithValues: state.modeWidths.map { ($0.key.rawValue, $0.value) })
+    modeWidths = Dictionary(
+      uniqueKeysWithValues: state.modeWidths.map { ($0.key.rawValue, $0.value) })
   }
 
   func runtimeState() -> RightSidebarTabState {

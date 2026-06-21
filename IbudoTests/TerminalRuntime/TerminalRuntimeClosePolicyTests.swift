@@ -933,12 +933,66 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(event.context.scopeID, "tab-1")
   }
 
+  func testProcessExitFromHiddenWorkspaceClosesOwningTabAndPreservesSelectedWorkspace() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter, lastPaneExitPolicy: .closeWorkspaceTab)
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = hiddenStore.createTab()
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+    let selectedSurface = try Self.selectedSurface(runtime)
+
+    runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
+
+    XCTAssertEqual(hiddenStore.tabs.map(\.id), ["tab-2"])
+    XCTAssertEqual(hiddenStore.selectedTabID, "tab-2")
+    XCTAssertEqual(selectedStore.tabs.map(\.id), ["tab-3"])
+    XCTAssertEqual(runtime.selectedWorkspaceTabStore.tabs.map(\.id), ["tab-3"])
+    XCTAssertTrue(
+      runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: "tab-3") === selectedSurface)
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
+  }
+
+  func testProcessExitFromHiddenWorkspacePreparesReplacementWhenWorkspaceIsSelected() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter, lastPaneExitPolicy: .newTerminal)
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.createWorkspace(name: "Feature")
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+
+    runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
+
+    XCTAssertEqual(hiddenStore.selectedTab?.paneContents.map(\.id), ["pane-3"])
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2"])
+    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-3"))
+
+    XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
+
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-1", "pane-2", "pane-3"])
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-3")?.state, .running)
+  }
+
+  func testMissingOwnerProcessExitRecordsRegistryExitWithoutCrashing() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let lines = InMemoryTraceLineSink()
+    let runtime = try Self.runtime(adapter: adapter, lineSink: lines.enqueue)
+
+    runtime.terminalProcessDidExit("missing-pane", status: .exited(code: 0))
+
+    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "missing-pane"))
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+    XCTAssertEqual(
+      runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-1"])
+    XCTAssertTrue(lines.lines.contains { $0.contains("terminal.lifecycle.process_exit_stale") })
+  }
+
   private static func runtime(
     adapter: RecordingClosePolicyTerminalRuntimeAdapter,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .newTerminal,
     lineSink: @escaping @Sendable (String) -> Void = { _ in },
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
-    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler()
+    sessionPersistenceScheduler: SessionPersistenceScheduling =
+      SessionPersistenceDispatchScheduler()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: configuration(lastPaneExitPolicy: lastPaneExitPolicy),
@@ -1051,12 +1105,10 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
   }
 
   private static func sessionPayload(_ rows: SessionRowSnapshot) -> String {
-    (
-      rows.windows.map(\.payload)
-        + rows.workspaceTabs.map(\.payload)
-        + rows.paneTabs.map(\.payload)
-        + rows.layoutSnapshots.map(\.payload)
-    ).joined(separator: "\n")
+    (rows.windows.map(\.payload)
+      + rows.workspaceTabs.map(\.payload)
+      + rows.paneTabs.map(\.payload)
+      + rows.layoutSnapshots.map(\.payload)).joined(separator: "\n")
   }
 
   private static func assertProcessExitMetadataForOutcome(

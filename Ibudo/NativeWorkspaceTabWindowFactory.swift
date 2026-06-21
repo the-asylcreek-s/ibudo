@@ -74,7 +74,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   }
   let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
     request.workspaceTabActionContextProjection?.model
-      ?? request.runtime.workspaceTabStore.workspaceTabStripModel()
+      ?? request.runtime.selectedWorkspaceTabStore.workspaceTabStripModel()
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in

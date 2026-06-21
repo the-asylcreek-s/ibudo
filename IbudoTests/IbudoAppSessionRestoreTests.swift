@@ -1,11 +1,11 @@
 import AppKit
-import XCTest
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import XCTest
 
 @MainActor
 final class IbudoAppSessionRestoreTests: XCTestCase {
@@ -25,7 +25,8 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertTrue(plan.preservesExistingRowsOnFreshStartup)
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
 
-    let planRecord = try XCTUnwrap(harness.traceLines.attributes(named: "storage.session.restore_plan"))
+    let planRecord = try XCTUnwrap(
+      harness.traceLines.attributes(named: "storage.session.restore_plan"))
     XCTAssertEqual(planRecord["session.row_count"] as? Double, 8)
     XCTAssertEqual(planRecord["session.tab_count"] as? Double, 0)
     XCTAssertEqual(planRecord["session.pane_count"] as? Double, 0)
@@ -62,7 +63,8 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertEqual(plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-a"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "invalid_json" && $0.recordID == "pane-b" })
 
-    let planRecord = try XCTUnwrap(harness.traceLines.attributes(named: "storage.session.restore_plan"))
+    let planRecord = try XCTUnwrap(
+      harness.traceLines.attributes(named: "storage.session.restore_plan"))
     XCTAssertEqual(planRecord["session.row_count"] as? Double, 8)
     XCTAssertEqual(planRecord["session.tab_count"] as? Double, 2)
     XCTAssertEqual(planRecord["session.pane_count"] as? Double, 2)
@@ -72,11 +74,14 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertNotNil(harness.traceLines.record(named: "storage.session.restore_pruned"))
 
     let events = try activityStore.recent(limit: 10)
-    XCTAssertEqual(events.map(\.draft.eventType), [
-      "storage.session.restore.warning",
-      "storage.session.restore.warning",
-    ])
-    XCTAssertEqual(Set(events.compactMap(\.draft.diagnosticCode)), ["invalid_json", "invalid_layout"])
+    XCTAssertEqual(
+      events.map(\.draft.eventType),
+      [
+        "storage.session.restore.warning",
+        "storage.session.restore.warning",
+      ])
+    XCTAssertEqual(
+      Set(events.compactMap(\.draft.diagnosticCode)), ["invalid_json", "invalid_layout"])
   }
 
   func testStartupPlanRecordsRecoveredDefaultWhenSavedStructureCannotBeRestored() throws {
@@ -136,10 +141,11 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertEqual(plan.tabs.map(\.id.rawValue), ["tab-a", "tab-b"])
     XCTAssertTrue(plan.warnings.contains { $0.code == "missing_layout" && $0.recordID == "tab-a" })
     XCTAssertNotNil(harness.traceLines.record(named: "storage.session.restore_recovered_default"))
-    XCTAssertTrue(try activityStore.recent(limit: 10).contains { event in
-      event.draft.eventType == "storage.session.restore.warning"
-        && event.draft.diagnosticCode == "missing_layout"
-    })
+    XCTAssertTrue(
+      try activityStore.recent(limit: 10).contains { event in
+        event.draft.eventType == "storage.session.restore.warning"
+          && event.draft.diagnosticCode == "missing_layout"
+      })
   }
 
   func testStartupPlanRecordsPanePruningWarningAsStorageActivityEvent() throws {
@@ -158,13 +164,15 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     )
 
     XCTAssertEqual(plan.mode, .restored)
-    XCTAssertTrue(plan.warnings.contains { $0.code == "pane_id_mismatch" && $0.recordID == "pane-a" })
+    XCTAssertTrue(
+      plan.warnings.contains { $0.code == "pane_id_mismatch" && $0.recordID == "pane-a" })
     let events = try activityStore.recent(limit: 10)
-    XCTAssertTrue(events.contains { event in
-      event.draft.category == .storage
-        && event.draft.eventType == "storage.session.restore.warning"
-        && event.draft.diagnosticCode == "pane_id_mismatch"
-    })
+    XCTAssertTrue(
+      events.contains { event in
+        event.draft.category == .storage
+          && event.draft.eventType == "storage.session.restore.warning"
+          && event.draft.diagnosticCode == "pane_id_mismatch"
+      })
   }
 
   func testStartupPlanPassedToRuntimeKeepsFreshDefaultStoreAndPreservesSavedRows() throws {
@@ -195,7 +203,8 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     )
 
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id.rawValue), ["tab-1"])
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, ["pane-1"])
+    XCTAssertEqual(
+      runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, ["pane-1"])
     XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
     XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
     XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
@@ -206,7 +215,9 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     XCTAssertTrue(harness.traceLines.contains("startup_preserving_saved_rows"))
   }
 
-  private static func harness(restoreOnStartup: IbudoConfig.RestoreOnStartup) throws -> AppSessionRestoreHarness {
+  private static func harness(restoreOnStartup: IbudoConfig.RestoreOnStartup) throws
+    -> AppSessionRestoreHarness
+  {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
     let savedRows = try SessionRestoreFixture.validTwoTabRows()
@@ -238,7 +249,9 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
     )
   }
 
-  private static func paneRowWithPayloadIDMismatch(_ row: SessionPaneTabRow) throws -> SessionPaneTabRow {
+  private static func paneRowWithPayloadIDMismatch(_ row: SessionPaneTabRow) throws
+    -> SessionPaneTabRow
+  {
     SessionPaneTabRow(
       id: row.id,
       workspaceTabID: row.workspaceTabID,

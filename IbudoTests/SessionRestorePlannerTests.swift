@@ -1,8 +1,8 @@
 import CoreGraphics
-import XCTest
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
+import XCTest
 
 @MainActor
 final class SessionRestorePlannerTests: XCTestCase {
@@ -31,7 +31,8 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-a"])
     XCTAssertFalse(plan.warnings.isEmpty)
     XCTAssertEqual(
-      plan.tabs[0].layoutState.validationResult(contentIDs: Set(plan.tabs[0].paneContents.map(\.id))),
+      plan.tabs[0].layoutState.validationResult(
+        contentIDs: Set(plan.tabs[0].paneContents.map(\.id))),
       .valid
     )
   }
@@ -141,9 +142,11 @@ final class SessionRestorePlannerTests: XCTestCase {
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 
-    XCTAssertEqual(plan.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, [
-      "recovered-pane-tab-a", "recovered-pane-tab-b",
-    ])
+    XCTAssertEqual(
+      plan.tabs.flatMap { $0.paneContents.map(\.id.rawValue) },
+      [
+        "recovered-pane-tab-a", "recovered-pane-tab-b",
+      ])
     XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
   }
 
@@ -153,14 +156,17 @@ final class SessionRestorePlannerTests: XCTestCase {
     let duplicateTab = SessionRestoreFixture.tabPayload(id: "tab-a")
     let paneA = SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a")
     let duplicatePane = SessionRestoreFixture.panePayload(id: "pane-a", tabID: "tab-a")
-    let missingTabPane = SessionRestoreFixture.panePayload(id: "pane-missing-tab", tabID: "tab-missing")
+    let missingTabPane = SessionRestoreFixture.panePayload(
+      id: "pane-missing-tab", tabID: "tab-missing")
     var rows = try SessionRestoreFixture.rows(
       tabs: [tabA, duplicateTab],
       tabPositions: [2, 1],
       panes: [paneA, duplicatePane, missingTabPane],
       layouts: [
-        SessionRestoreFixture.layoutPayload(tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
-        SessionRestoreFixture.layoutPayload(tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-b"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-b"]),
       ]
     )
     rows.layoutSnapshots[1] = SessionLayoutSnapshotRow(
@@ -181,11 +187,14 @@ final class SessionRestorePlannerTests: XCTestCase {
   func testPlannerRequiresTerminalContextAndDoesNotMarkRecoveredPanesRestored() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
-    let missingContext = SessionRestoreFixture.panePayload(id: "pane-a", tabID: tabID, terminalContext: nil)
+    let missingContext = SessionRestoreFixture.panePayload(
+      id: "pane-a", tabID: tabID, terminalContext: nil)
     let rows = try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: "pane-a")],
       panes: [missingContext],
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])
+      ]
     )
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -236,7 +245,8 @@ final class SessionRestorePlannerTests: XCTestCase {
 
     XCTAssertEqual(plan.mode, .restored)
     XCTAssertEqual(plan.tabs[0].paneContents.map(\.id.rawValue), ["recovered-pane-tab-a"])
-    XCTAssertTrue(plan.warnings.contains { $0.code == "missing_restorable_panes" && $0.recordID == "tab-a" })
+    XCTAssertTrue(
+      plan.warnings.contains { $0.code == "missing_restorable_panes" && $0.recordID == "tab-a" })
   }
 
   func testPlannerRecoversAllInvalidRowsAsRecoveredDefaultWithWarnings() throws {
@@ -279,7 +289,10 @@ final class SessionRestorePlannerTests: XCTestCase {
     let rows = try SessionRestoreFixture.rows(
       tabs: [tab],
       panes: panes,
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))
+      ]
     )
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -305,7 +318,10 @@ final class SessionRestorePlannerTests: XCTestCase {
         )
       ],
       panes: panes,
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))
+      ]
     )
     let rowsWithInvalidTerminalFallback = try SessionRestoreFixture.rows(
       tabs: [
@@ -316,7 +332,10 @@ final class SessionRestorePlannerTests: XCTestCase {
         )
       ],
       panes: panes,
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID, paneIDs: paneIDs, slotIDs: paneIDs.map(\.rawValue))
+      ]
     )
 
     let planWithoutTerminalFallback = try planner.plan(
@@ -328,19 +347,28 @@ final class SessionRestorePlannerTests: XCTestCase {
       restoreOnStartup: .lastSession
     )
 
-    XCTAssertEqual(planWithoutTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-c")
-    XCTAssertEqual(planWithoutTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?.rawValue, "pane-c")
-    XCTAssertEqual(planWithInvalidTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-c")
-    XCTAssertEqual(planWithInvalidTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?.rawValue, "pane-c")
+    XCTAssertEqual(
+      planWithoutTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-c")
+    XCTAssertEqual(
+      planWithoutTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?.rawValue,
+      "pane-c")
+    XCTAssertEqual(
+      planWithInvalidTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-c")
+    XCTAssertEqual(
+      planWithInvalidTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?
+        .rawValue, "pane-c")
   }
 
-  func testPlannerPreservesValidLayoutSlotsAndRecoversInvalidLayoutsWithDeterministicSlots() throws {
+  func testPlannerPreservesValidLayoutSlotsAndRecoversInvalidLayoutsWithDeterministicSlots() throws
+  {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     var validRows = try SessionRestoreFixture.validTwoTabRows()
     var validPlan = try planner.plan(from: validRows, restoreOnStartup: .lastSession)
-    XCTAssertEqual(validPlan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue), [
-      "stable-slot-a", "stable-slot-b",
-    ])
+    XCTAssertEqual(
+      validPlan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
+      [
+        "stable-slot-a", "stable-slot-b",
+      ])
 
     validRows.layoutSnapshots[0] = try layoutRow(
       rowTabID: "tab-a",
@@ -350,9 +378,11 @@ final class SessionRestorePlannerTests: XCTestCase {
     )
     validPlan = try planner.plan(from: validRows, restoreOnStartup: .lastSession)
 
-    XCTAssertEqual(validPlan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue), [
-      "recovered-slot-tab-a-1", "recovered-slot-tab-a-2",
-    ])
+    XCTAssertEqual(
+      validPlan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
+      [
+        "recovered-slot-tab-a-1", "recovered-slot-tab-a-2",
+      ])
     XCTAssertFalse(validPlan.warnings.isEmpty)
   }
 
@@ -363,7 +393,9 @@ final class SessionRestorePlannerTests: XCTestCase {
     let rows = try SessionRestoreFixture.rows(
       tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: "pane-a")],
       panes: paneIDs.map { SessionRestoreFixture.panePayload(id: $0, tabID: tabID) },
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])
+      ]
     )
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -373,14 +405,18 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(restoredPaneIDs, ["pane-a", "pane-b"])
     XCTAssertEqual(layoutPaneIDs, restoredPaneIDs)
     XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), restoredPaneIDs)
-    XCTAssertEqual(plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue), [
-      "recovered-slot-tab-a-1", "recovered-slot-tab-a-2",
-    ])
     XCTAssertEqual(
-      plan.tabs[0].layoutState.validationResult(contentIDs: Set(plan.tabs[0].paneContents.map(\.id))),
+      plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
+      [
+        "recovered-slot-tab-a-1", "recovered-slot-tab-a-2",
+      ])
+    XCTAssertEqual(
+      plan.tabs[0].layoutState.validationResult(
+        contentIDs: Set(plan.tabs[0].paneContents.map(\.id))),
       .valid
     )
-    XCTAssertTrue(plan.warnings.contains { $0.code == "layout_missing_panes" && $0.recordID == "tab-a" })
+    XCTAssertTrue(
+      plan.warnings.contains { $0.code == "layout_missing_panes" && $0.recordID == "tab-a" })
   }
 
   func testPlannerClearsRestoredTerminalEnvironmentOverrides() throws {
@@ -452,8 +488,10 @@ final class SessionRestorePlannerTests: XCTestCase {
         SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-b"),
       ],
       layouts: [
-        SessionRestoreFixture.layoutPayload(tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
-        SessionRestoreFixture.layoutPayload(tabID: "tab-b", paneIDs: ["pane-b"], slotIDs: ["slot-b"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b", paneIDs: ["pane-b"], slotIDs: ["slot-b"]),
       ]
     )
 
@@ -480,8 +518,10 @@ final class SessionRestorePlannerTests: XCTestCase {
         SessionRestoreFixture.panePayload(id: "pane-b", tabID: "tab-b"),
       ],
       layouts: [
-        SessionRestoreFixture.layoutPayload(tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
-        SessionRestoreFixture.layoutPayload(tabID: "tab-b", paneIDs: ["pane-b"], slotIDs: ["slot-b"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-a"], slotIDs: ["slot-a"]),
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b", paneIDs: ["pane-b"], slotIDs: ["slot-b"]),
       ]
     )
     rows.windows = [
@@ -496,7 +536,8 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(plan.selectedTabID?.rawValue, "tab-b")
     XCTAssertEqual(plan.window?.frame?.origin.x, 10)
     XCTAssertEqual(plan.window?.frame?.size.width, 800)
-    XCTAssertTrue(plan.warnings.contains { $0.code == "duplicate_window" && $0.recordID == "window-z" })
+    XCTAssertTrue(
+      plan.warnings.contains { $0.code == "duplicate_window" && $0.recordID == "window-z" })
   }
 
   func testPlannerPreservesProgramFallbackTitlesWithoutUserTitleOverrides() throws {
@@ -519,7 +560,9 @@ final class SessionRestorePlannerTests: XCTestCase {
           lastProgramTitle: "top"
         )
       ],
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])
+      ]
     )
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -548,7 +591,9 @@ final class SessionRestorePlannerTests: XCTestCase {
           generatedTitle: "Dev Server"
         )
       ],
-      layouts: [SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])]
+      layouts: [
+        SessionRestoreFixture.layoutPayload(tabID: tabID, paneIDs: ["pane-a"], slotIDs: ["slot-a"])
+      ]
     )
 
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
@@ -574,12 +619,15 @@ final class SessionRestorePlannerTests: XCTestCase {
 
   func testPlanStructureFlagsMatchModes() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let disabled = try planner.plan(from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .empty)
+    let disabled = try planner.plan(
+      from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .empty)
     let empty = try planner.plan(
-      from: SessionRowSnapshot(windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .distantPast),
+      from: SessionRowSnapshot(
+        windows: [], workspaceTabs: [], paneTabs: [], layoutSnapshots: [], updatedAt: .distantPast),
       restoreOnStartup: .lastSession
     )
-    let restored = try planner.plan(from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .lastSession)
+    let restored = try planner.plan(
+      from: try SessionRestoreFixture.validTwoTabRows(), restoreOnStartup: .lastSession)
     let recovered = SessionRestorePlan.recoveredDefaultPlan(
       defaultTerminalCWD: "/Users/example",
       warnings: [SessionRestoreWarning(code: "test", message: "test", recordID: "test")]
@@ -600,7 +648,8 @@ final class SessionRestorePlannerTests: XCTestCase {
       id: id,
       windowID: SessionRestoreFixture.windowID,
       position: 1,
-      payload: try SessionRestoreFixture.json(SessionRestoreFixture.tabPayload(id: WorkspaceTabID(payloadID))),
+      payload: try SessionRestoreFixture.json(
+        SessionRestoreFixture.tabPayload(id: WorkspaceTabID(payloadID))),
       updatedAt: SessionRestoreFixture.now
     )
   }

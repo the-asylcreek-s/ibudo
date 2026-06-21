@@ -529,6 +529,36 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(surface.placeholderItem(for: renamedTabID)?.title, "Terminal 1")
   }
 
+  func testPaneRenameMutatesSelectedWorkspaceOnly() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let hiddenStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.rename",
+        payload: [
+          "workspace_tab_id": .string("tab-2"),
+          "pane_id": .string("pane-2"),
+          "title": .string("feature terminal"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    XCTAssertNil(hiddenStore.tabs.first?.paneContents.first?.titleOverride)
+    XCTAssertEqual(selectedStore.tabs.first?.paneContents.first?.titleOverride, "feature terminal")
+  }
+
   func testPaneRenameAndClearAfterProgramTitleUpdateVisibleTabAndRegistryPresentation() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let scheduler = TerminalMetadataTestScheduler()

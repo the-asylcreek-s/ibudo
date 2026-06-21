@@ -4,7 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoPaneRuntime
+@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 
@@ -28,6 +28,41 @@ struct WorkspaceTabStoreMutationNotification {
   }
 }
 
+enum WorkspaceDeletionRuntimeResult: Equatable {
+  case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
+  case protectedDefault(WorkspaceID)
+  case notFound(WorkspaceID)
+  case stalePlan(WorkspaceID)
+  case requiresConfirmation(ActionConfirmationPrompt)
+  case failed(TerminalRuntimeFailure)
+}
+
+@MainActor
+struct WorkspaceRuntimeAccess {
+  let workspaceStore: WorkspaceStore
+  let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+
+  var selectedTabStore: WorkspaceTabStore {
+    workspaceStore.selectedTabStore
+  }
+
+  func tabStore(containing tabID: WorkspaceTabID) -> WorkspaceTabStore? {
+    workspaceStore.workspace(containingTabID: tabID)?.tabStore
+  }
+
+  func paneOwner(for paneContentID: PaneContentID) -> WorkspaceRuntimeOwner? {
+    workspaceStore.workspace(containingPaneContentID: paneContentID)
+  }
+
+  func selectedActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
+    selectedTabStore.actionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
+    bonsplitSurfaceRegistry.surface(for: selectedTabStore.selectedTabID)
+  }
+}
+
 @MainActor
 final class IbudoRuntime {
   let configuration: ConfigurationBootstrapResult?
@@ -36,7 +71,8 @@ final class IbudoRuntime {
   let runtimeTraceRecorder: RuntimeTraceRecorder
   let commandRoutingRuntime: CommandRoutingRuntime
   let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
-  let workspaceTabStore: WorkspaceTabStore
+  let workspaceStore: WorkspaceStore
+  let workspaceRuntimeAccess: WorkspaceRuntimeAccess
   let terminalRuntimeRegistry: TerminalRuntimeRegistry
   let terminalRuntimeBootstrap: TerminalRuntimeBootstrap
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
@@ -47,6 +83,7 @@ final class IbudoRuntime {
   let commandPaletteController: CommandPaletteController
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let postDispatchObserver: ActionPostDispatchObserver?
+  let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -55,7 +92,8 @@ final class IbudoRuntime {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     commandRoutingRuntime: CommandRoutingRuntime,
     workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
-    workspaceTabStore: WorkspaceTabStore,
+    workspaceStore: WorkspaceStore,
+    workspaceRuntimeAccess: WorkspaceRuntimeAccess,
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
@@ -65,7 +103,8 @@ final class IbudoRuntime {
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
-    postDispatchObserver: ActionPostDispatchObserver?
+    postDispatchObserver: ActionPostDispatchObserver?,
+    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   ) {
     self.configuration = configuration
     self.database = database
@@ -73,7 +112,8 @@ final class IbudoRuntime {
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.commandRoutingRuntime = commandRoutingRuntime
     self.workspaceTabLifecycleRecorder = workspaceTabLifecycleRecorder
-    self.workspaceTabStore = workspaceTabStore
+    self.workspaceStore = workspaceStore
+    self.workspaceRuntimeAccess = workspaceRuntimeAccess
     self.terminalRuntimeRegistry = terminalRuntimeRegistry
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.terminalMetadataCoordinator = terminalMetadataCoordinator
@@ -84,10 +124,104 @@ final class IbudoRuntime {
     self.commandPaletteController = commandPaletteController
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.postDispatchObserver = postDispatchObserver
+    self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
+  }
+
+  var selectedWorkspaceTabStore: WorkspaceTabStore {
+    workspaceRuntimeAccess.selectedTabStore
+  }
+
+  var workspaceTabStore: WorkspaceTabStore {
+    selectedWorkspaceTabStore
+  }
+
+  func tabStore(containing tabID: WorkspaceTabID) -> WorkspaceTabStore? {
+    workspaceRuntimeAccess.tabStore(containing: tabID)
+  }
+
+  func paneOwner(for paneContentID: PaneContentID) -> WorkspaceRuntimeOwner? {
+    workspaceRuntimeAccess.paneOwner(for: paneContentID)
+  }
+
+  func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
+    workspaceRuntimeAccess.selectedBonsplitSurface()
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    workspaceTabStore.actionContext(focusedWindowID: focusedWindowID)
+    workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  @discardableResult
+  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
+    let result = workspaceStore.createWorkspace(name: name)
+    activateSelectedWorkspace()
+    return result
+  }
+
+  @discardableResult
+  func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
+    let result = workspaceStore.selectWorkspace(id)
+    if case .selected = result {
+      activateSelectedWorkspace()
+    }
+    return result
+  }
+
+  @discardableResult
+  func deleteWorkspace(_ id: WorkspaceID) -> WorkspaceDeletionRuntimeResult {
+    switch workspaceStore.deletionPlan(for: id) {
+    case .protectedDefault(let workspaceID):
+      return .protectedDefault(workspaceID)
+    case .notFound(let workspaceID):
+      return .notFound(workspaceID)
+    case .planned(let plan):
+      let terminalPaneIDs = terminalPaneIDs(in: plan)
+      var closedPaneIDs: [PaneContentID] = []
+      for paneID in terminalPaneIDs {
+        switch terminalRuntimeRegistry.close(paneID, reason: .userRequested) {
+        case .closed:
+          closedPaneIDs.append(paneID)
+        case .notRunning:
+          break
+        case .requiresConfirmation(let prompt):
+          cancelClosedTerminals(closedPaneIDs)
+          workspaceStore.recordDeleteBlocked(
+            for: plan.workspaceID,
+            diagnosticCode: "terminal_close_requires_confirmation"
+          )
+          return .requiresConfirmation(prompt)
+        case .failed(let failure):
+          cancelClosedTerminals(closedPaneIDs)
+          workspaceStore.recordDeleteBlocked(
+            for: plan.workspaceID,
+            diagnosticCode: "terminal_close_failed"
+          )
+          return .failed(failure)
+        }
+      }
+
+      for paneID in terminalPaneIDs {
+        terminalRuntimeRegistry.destroy(paneID)
+      }
+      workspaceStore.workspaces
+        .first { $0.id == plan.workspaceID }?
+        .tabStore
+        .closeTabsForWorkspaceDeletion()
+
+      switch workspaceStore.commitDeletion(plan) {
+      case .deleted(let workspaceID, let selectedWorkspaceID):
+        activateSelectedWorkspace()
+        return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
+      case .protectedDefault(let workspaceID):
+        return .protectedDefault(workspaceID)
+      case .notFound(let workspaceID):
+        return .notFound(workspaceID)
+      case .stalePlan(let workspaceID):
+        return .stalePlan(workspaceID)
+      case .cleanupIncomplete(let workspaceID):
+        return .stalePlan(workspaceID)
+      }
+    }
   }
 
   func terminalProcessDidExit(
@@ -102,6 +236,38 @@ final class IbudoRuntime {
     report: TerminalProcessExitReport
   ) {
     terminalExitRouter.handleExit(paneContentID: paneContentID, report: report)
+  }
+
+  private func terminalPaneIDs(in plan: WorkspaceDeletionPlan) -> [PaneContentID] {
+    guard
+      let workspace = workspaceStore.workspaces.first(where: { $0.id == plan.workspaceID })
+    else {
+      return []
+    }
+    let plannedPaneIDs = Set(plan.paneContentIDs)
+    return workspace.tabStore.tabs
+      .flatMap(\.paneContents)
+      .filter { plannedPaneIDs.contains($0.id) && $0.kind == .terminal }
+      .map(\.id)
+  }
+
+  private func cancelClosedTerminals(_ paneIDs: [PaneContentID]) {
+    for paneID in paneIDs {
+      terminalRuntimeRegistry.cancelClose(paneID)
+    }
+  }
+
+  private func activateSelectedWorkspace() {
+    let selectedStore = workspaceStore.selectedTabStore
+    terminalRuntimeBootstrap.prepareExistingTerminals(
+      in: selectedStore,
+      launchMode: .freshRuntime
+    )
+    bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
+      to: selectedStore.selectedTabID,
+      activeTabIDs: Set(selectedStore.tabs.map(\.id))
+    )
+    workspaceProjectionInvalidationObserver?()
   }
 }
 
@@ -123,7 +289,8 @@ enum RuntimeLaunchBootstrap {
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
     },
-    sessionPersistenceScheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+    sessionPersistenceScheduler: SessionPersistenceScheduling =
+      SessionPersistenceDispatchScheduler(),
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     usageScores: (@Sendable () throws -> [ActionID: Int])? = nil,
     workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
@@ -138,8 +305,10 @@ enum RuntimeLaunchBootstrap {
     },
     terminalMetadataScheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
+    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
-      (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil
+      (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
+    workspaceIDGenerator: WorkspaceIDGenerator = .uuid()
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -165,12 +334,15 @@ enum RuntimeLaunchBootstrap {
       let workspaceTabLifecycleRecorder = WorkspaceTabTraceRecorder(
         runtimeTraceRecorder: runtimeTraceRecorder
       )
-      let workspaceTabStore = WorkspaceTabStore(
-        idGenerator: workspaceTabIDGenerator,
+      let workspaceStore = WorkspaceStore(
+        idGenerator: workspaceIDGenerator,
+        tabIDGenerator: workspaceTabIDGenerator,
         defaultTerminalCWD: defaultTerminalCWD,
         lifecycleRecorder: workspaceTabLifecycleRecorder,
+        workspaceLifecycleRecorder: workspaceTabLifecycleRecorder,
         paneLifecycleRecorder: workspaceTabLifecycleRecorder
       )
+      let workspaceTabStore = workspaceStore.selectedTabStore
       let terminalRuntimeRegistry = TerminalRuntimeBootstrap.registry(
         configuration: configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
@@ -203,6 +375,12 @@ enum RuntimeLaunchBootstrap {
         },
         activityEventStore: activityEventStore,
         scheduler: terminalMetadataScheduler,
+        paneOwnerProvider: { paneContentID in
+          workspaceStore.workspace(containingPaneContentID: paneContentID)
+        },
+        selectedWorkspaceTabStoreProvider: {
+          workspaceStore.selectedTabStore
+        },
         onSessionMetadataChanged: {
           sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "terminal.metadata")
         },
@@ -218,8 +396,17 @@ enum RuntimeLaunchBootstrap {
         terminalMetadataCoordinator?.handle(signal, for: paneContentID)
       }
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
+      let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
+        workspaceStore: workspaceStore,
+        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
+      )
       let terminalConfigReloadCoordinator = TerminalConfigReloadCoordinator(
-        store: workspaceTabStore,
+        storeProvider: {
+          workspaceStore.selectedTabStore
+        },
+        allStoreProvider: {
+          workspaceStore.workspaces.map(\.tabStore)
+        },
         registry: terminalRuntimeRegistry,
         activityEventStore: activityEventStore
       )
@@ -230,12 +417,12 @@ enum RuntimeLaunchBootstrap {
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceTabActions: .storeBacked(
-          workspaceTabStore,
+          storeProvider: { workspaceStore.selectedTabStore },
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
           terminalRuntimeRegistry: terminalRuntimeRegistry
         ),
         paneActions: .storeBacked(
-          store: workspaceTabStore,
+          storeProvider: { workspaceStore.selectedTabStore },
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
@@ -268,7 +455,7 @@ enum RuntimeLaunchBootstrap {
       )
       let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
         sessionStore: SessionStore(database: database),
-        workspaceTabStore: workspaceTabStore,
+        workspaceTabStoreProvider: { workspaceStore.selectedTabStore },
         actionRegistry: registry,
         windowMetadataProvider: windowMetadataProvider,
         scheduler: sessionPersistenceScheduler,
@@ -300,13 +487,20 @@ enum RuntimeLaunchBootstrap {
         lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
+        paneOwnerProvider: { paneContentID in
+          workspaceStore.workspace(containingPaneContentID: paneContentID)
+        },
+        selectedWorkspaceTabStoreProvider: {
+          workspaceStore.selectedTabStore
+        },
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver
       )
       terminalRuntimeRegistry.bindProcessExitHandler {
         [weak terminalExitRouter] paneContentID, report in
         terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
       }
-      terminalRuntimeBootstrap.prepareExistingTerminals(in: workspaceTabStore, launchMode: .freshRuntime)
+      terminalRuntimeBootstrap.prepareExistingTerminals(
+        in: workspaceTabStore, launchMode: .freshRuntime)
       let actionDispatcher = ActionDispatcher(
         registry: registry,
         availabilityRejectionObserver: { request, context, unavailable in
@@ -369,7 +563,8 @@ enum RuntimeLaunchBootstrap {
         runtimeTraceRecorder: runtimeTraceRecorder,
         commandRoutingRuntime: commandRoutingRuntime,
         workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
-        workspaceTabStore: workspaceTabStore,
+        workspaceStore: workspaceStore,
+        workspaceRuntimeAccess: workspaceRuntimeAccess,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
         terminalMetadataCoordinator: terminalMetadataCoordinator,
@@ -379,7 +574,8 @@ enum RuntimeLaunchBootstrap {
         commandUsageStore: usageStore,
         commandPaletteController: controller,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
-        postDispatchObserver: effectivePostDispatchObserver
+        postDispatchObserver: effectivePostDispatchObserver,
+        workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
       )
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()

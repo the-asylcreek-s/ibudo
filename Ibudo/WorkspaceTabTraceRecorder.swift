@@ -4,7 +4,8 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 
 final class WorkspaceTabTraceRecorder:
-  WorkspaceTabLifecycleRecording, PaneLayoutLifecycleRecording, PaneContentLifecycleRecording
+  WorkspaceTabLifecycleRecording, WorkspaceLifecycleRecording, PaneLayoutLifecycleRecording,
+  PaneContentLifecycleRecording
 {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
 
@@ -26,6 +27,99 @@ final class WorkspaceTabTraceRecorder:
 
   func recordClose(tabID: WorkspaceTabID) {
     startSpan(for: tabID, lifecycle: "close")
+  }
+
+  func recordWorkspaceCreate(
+    workspaceID: WorkspaceID,
+    workspaceName: String,
+    index: Int,
+    selectedTabID: WorkspaceTabID?
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.create",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID
+    )
+  }
+
+  func recordWorkspaceSelect(
+    workspaceID: WorkspaceID,
+    workspaceName: String,
+    index: Int,
+    selectedTabID: WorkspaceTabID?
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.select",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID
+    )
+  }
+
+  func recordWorkspaceRename(
+    workspaceID: WorkspaceID,
+    workspaceName: String,
+    index: Int,
+    selectedTabID: WorkspaceTabID?
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.rename",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID
+    )
+  }
+
+  func recordWorkspaceDeleteRequest(
+    workspaceID: WorkspaceID,
+    workspaceName: String,
+    index: Int,
+    selectedTabID: WorkspaceTabID?
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.delete_requested",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID
+    )
+  }
+
+  func recordWorkspaceDeleteBlocked(
+    workspaceID: WorkspaceID,
+    workspaceName: String?,
+    index: Int?,
+    selectedTabID: WorkspaceTabID?,
+    diagnosticCode: String
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.delete_blocked",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID,
+      additional: ["diagnostic.code": .string(diagnosticCode)],
+      status: .failed
+    )
+  }
+
+  func recordWorkspaceDelete(
+    workspaceID: WorkspaceID,
+    workspaceName: String,
+    index: Int,
+    selectedTabID: WorkspaceTabID?
+  ) {
+    startWorkspaceSpan(
+      name: "workspace.lifecycle.delete",
+      workspaceID: workspaceID,
+      workspaceName: workspaceName,
+      index: index,
+      selectedTabID: selectedTabID
+    )
   }
 
   func recordSplitRight(
@@ -144,6 +238,37 @@ final class WorkspaceTabTraceRecorder:
       attributes: ["workspace_tab.id": .string(tabID.rawValue)]
     )
     span.finish(status: .succeeded)
+  }
+
+  private func startWorkspaceSpan(
+    name: String,
+    workspaceID: WorkspaceID,
+    workspaceName: String?,
+    index: Int?,
+    selectedTabID: WorkspaceTabID?,
+    additional: [String: RuntimeTraceAttributeValue] = [:],
+    status: RuntimeTraceStatus = .succeeded
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace.id": .string(workspaceID.rawValue)
+    ]
+    if let workspaceName {
+      attributes["workspace.name"] = .string(workspaceName)
+    }
+    if let index {
+      attributes["workspace.index"] = .number(Double(index))
+    }
+    if let selectedTabID {
+      attributes["workspace.selected_tab_id"] = .string(selectedTabID.rawValue)
+    }
+    attributes.merge(additional, uniquingKeysWith: { _, new in new })
+
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .paneLifecycle,
+      attributes: attributes
+    )
+    span.finish(status: status)
   }
 
   private func splitAttributes(

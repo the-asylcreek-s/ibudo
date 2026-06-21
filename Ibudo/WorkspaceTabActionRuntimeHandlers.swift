@@ -11,16 +11,28 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil
   ) -> WorkspaceTabActionHandlers {
+    storeBacked(
+      storeProvider: { store },
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+      terminalRuntimeRegistry: terminalRuntimeRegistry
+    )
+  }
+
+  static func storeBacked(
+    storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil
+  ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
-      create: createHandler(store, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
-      select: selectHandler(store, terminalRuntimeRegistry: terminalRuntimeRegistry),
-      rename: renameHandler(store),
-      close: closeHandler(store, terminalRuntimeRegistry: terminalRuntimeRegistry)
+      create: createHandler(storeProvider, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
+      select: selectHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
+      rename: renameHandler(storeProvider),
+      close: closeHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry)
     )
   }
 
   private static func createHandler(
-    _ store: WorkspaceTabStore,
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   ) -> ActionHandler {
     { _, _, _ in
@@ -29,6 +41,7 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
+        let store = storeProvider()
         let result = store.createTab()
         if case .created(let tabID) = result,
           let tab = store.tabs.first(where: { $0.id == tabID })
@@ -43,7 +56,7 @@ extension WorkspaceTabActionHandlers {
   }
 
   private static func selectHandler(
-    _ store: WorkspaceTabStore,
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?
   ) -> ActionHandler {
     { request, _, _ in
@@ -59,6 +72,7 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
+        let store = storeProvider()
         let tabID = WorkspaceTabID(id)
         switch store.selectTab(tabID) {
         case .selected:
@@ -88,7 +102,9 @@ extension WorkspaceTabActionHandlers {
     registry.focus(paneID)
   }
 
-  private static func renameHandler(_ store: WorkspaceTabStore) -> ActionHandler {
+  private static func renameHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore
+  ) -> ActionHandler {
     { request, _, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.rename")
@@ -109,6 +125,7 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
+        let store = storeProvider()
         switch store.renameTab(WorkspaceTabID(id), title: title) {
         case .renamed:
           return succeeded("workspace_tab.rename")
@@ -126,7 +143,7 @@ extension WorkspaceTabActionHandlers {
   }
 
   private static func closeHandler(
-    _ store: WorkspaceTabStore,
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?
   ) -> ActionHandler {
     { request, _, _ in
@@ -142,7 +159,8 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        closeWorkspaceTab(
+        let store = storeProvider()
+        return closeWorkspaceTab(
           WorkspaceTabID(id),
           store: store,
           terminalRuntimeRegistry: terminalRuntimeRegistry

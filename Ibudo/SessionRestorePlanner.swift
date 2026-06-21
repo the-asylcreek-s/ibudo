@@ -35,7 +35,8 @@ struct SessionRestorePlanner {
     let layouts = decodeLayouts(rows.layoutSnapshots, validTabIDs: tabIDs, warnings: &warnings)
 
     if !sawSessionRows {
-      return .defaultPlan(defaultTerminalCWD: defaultTerminalCWD, mode: .emptyDefault, warnings: warnings)
+      return .defaultPlan(
+        defaultTerminalCWD: defaultTerminalCWD, mode: .emptyDefault, warnings: warnings)
     }
 
     guard !tabs.isEmpty else {
@@ -81,7 +82,8 @@ struct SessionRestorePlanner {
       window: restoredWindow(from: window, selectedTabID: selectedTab.id),
       selectedTabID: selectedTab.id,
       tabs: plannedTabs,
-      restoredTerminalPaneIDs: panes
+      restoredTerminalPaneIDs:
+        panes
         .filter { $0.source == RestoredPaneSource.restored }
         .map { $0.record.id },
       warnings: warnings,
@@ -97,13 +99,16 @@ struct SessionRestorePlanner {
     warnings: inout [SessionRestoreWarning]
   ) -> WorkspaceTabRecord {
     if originalPanes.isEmpty {
-      warn("missing_restorable_panes", "Workspace tab has no usable pane records", tab.id.rawValue, &warnings)
+      warn(
+        "missing_restorable_panes", "Workspace tab has no usable pane records", tab.id.rawValue,
+        &warnings)
     }
     let panes = originalPanes.isEmpty ? [recoveredPane(for: tab.id)] : originalPanes
     let paneRecords = panes.enumerated().map { index, pane in
       var record = pane.record
       record.displayIndex = index + 1
-      record.fallbackTitle = paneFallbackTitle(pane.payload, displayIndex: index + 1, source: pane.source)
+      record.fallbackTitle = paneFallbackTitle(
+        pane.payload, displayIndex: index + 1, source: pane.source)
       return record
     }
     let paneIDs = paneRecords.map(\.id)
@@ -139,12 +144,14 @@ struct SessionRestorePlanner {
       warn("duplicate_window", "Duplicate window row pruned", row.id, &warnings)
     }
 
-    guard let payload = decode(
-      SessionWindowPayloadV1.self,
-      from: selectedRow.payload,
-      recordID: selectedRow.id,
-      warnings: &warnings
-    ) else {
+    guard
+      let payload = decode(
+        SessionWindowPayloadV1.self,
+        from: selectedRow.payload,
+        recordID: selectedRow.id,
+        warnings: &warnings
+      )
+    else {
       return nil
     }
     guard payload.version == 1 else {
@@ -160,7 +167,11 @@ struct SessionRestorePlanner {
   ) -> [PlannedTab] {
     var seen = Set<WorkspaceTabID>()
     return rows.sorted { ordered($0.position, $0.id, $1.position, $1.id) }.compactMap { row in
-      guard let payload = decode(SessionWorkspaceTabPayloadV1.self, from: row.payload, recordID: row.id, warnings: &warnings) else {
+      guard
+        let payload = decode(
+          SessionWorkspaceTabPayloadV1.self, from: row.payload, recordID: row.id,
+          warnings: &warnings)
+      else {
         return nil
       }
       guard payload.version == 1 else {
@@ -192,7 +203,10 @@ struct SessionRestorePlanner {
         warn("missing_tab", "Pane references a missing workspace tab", row.id, &warnings)
         return nil
       }
-      guard let payload = decode(SessionPanePayloadV1.self, from: row.payload, recordID: row.id, warnings: &warnings) else {
+      guard
+        let payload = decode(
+          SessionPanePayloadV1.self, from: row.payload, recordID: row.id, warnings: &warnings)
+      else {
         return nil
       }
       guard payload.version == 1 else {
@@ -216,11 +230,14 @@ struct SessionRestorePlanner {
         return nil
       }
       guard kind == .terminal else {
-        warn("unsupported_pane_kind", "Pane kind is not restored in this version", row.id, &warnings)
+        warn(
+          "unsupported_pane_kind", "Pane kind is not restored in this version", row.id, &warnings)
         return nil
       }
       guard var terminalContext = payload.terminalContext else {
-        warn("missing_terminal_context", "Terminal pane payload is missing terminal context", row.id, &warnings)
+        warn(
+          "missing_terminal_context", "Terminal pane payload is missing terminal context", row.id,
+          &warnings)
         return nil
       }
       let paneID = PaneContentID(row.id)
@@ -258,29 +275,43 @@ struct SessionRestorePlanner {
     warnings: inout [SessionRestoreWarning]
   ) -> [WorkspaceTabID: WorkspaceTabLayoutState] {
     var layouts: [WorkspaceTabID: WorkspaceTabLayoutState] = [:]
-    for row in rows.sorted(by: { ordered($0.layoutVersion, $0.workspaceTabID, $1.layoutVersion, $1.workspaceTabID) }) {
+    for row in rows.sorted(by: {
+      ordered($0.layoutVersion, $0.workspaceTabID, $1.layoutVersion, $1.workspaceTabID)
+    }) {
       let tabID = WorkspaceTabID(row.workspaceTabID)
       guard validTabIDs.contains(tabID) else {
-        warn("layout_missing_tab", "Layout references a missing workspace tab", row.workspaceTabID, &warnings)
+        warn(
+          "layout_missing_tab", "Layout references a missing workspace tab", row.workspaceTabID,
+          &warnings)
         continue
       }
       guard layouts[tabID] == nil else {
         warn("duplicate_layout", "Duplicate layout snapshot pruned", row.workspaceTabID, &warnings)
         continue
       }
-      guard let payload = decode(SessionLayoutPayloadV1.self, from: row.payload, recordID: row.workspaceTabID, warnings: &warnings) else {
+      guard
+        let payload = decode(
+          SessionLayoutPayloadV1.self, from: row.payload, recordID: row.workspaceTabID,
+          warnings: &warnings)
+      else {
         continue
       }
       guard payload.version == 1 else {
-        warn("unsupported_version", "Unsupported layout payload version", row.workspaceTabID, &warnings)
+        warn(
+          "unsupported_version", "Unsupported layout payload version", row.workspaceTabID, &warnings
+        )
         continue
       }
       guard row.workspaceTabID == payload.workspaceTabID else {
-        warn("layout_tab_mismatch", "Layout tab ID does not match payload", row.workspaceTabID, &warnings)
+        warn(
+          "layout_tab_mismatch", "Layout tab ID does not match payload", row.workspaceTabID,
+          &warnings)
         continue
       }
       guard row.layoutVersion == payload.layoutState.version else {
-        warn("layout_version_mismatch", "Layout row version does not match payload", row.workspaceTabID, &warnings)
+        warn(
+          "layout_version_mismatch", "Layout row version does not match payload",
+          row.workspaceTabID, &warnings)
         continue
       }
       layouts[tabID] = payload.layoutState
@@ -300,7 +331,9 @@ struct SessionRestorePlanner {
         if layoutPaneIDs == Set(paneIDs) {
           return layout
         }
-        warn("layout_missing_panes", "Layout snapshot does not cover all restored panes", tabID.rawValue, &warnings)
+        warn(
+          "layout_missing_panes", "Layout snapshot does not cover all restored panes",
+          tabID.rawValue, &warnings)
       } else {
         warn("invalid_layout", "Layout snapshot is invalid", tabID.rawValue, &warnings)
       }
@@ -310,9 +343,12 @@ struct SessionRestorePlanner {
     return recoveredLayout(tabID: tabID, paneIDs: paneIDs)
   }
 
-  private func recoveredLayout(tabID: WorkspaceTabID, paneIDs: [PaneContentID]) -> WorkspaceTabLayoutState {
+  private func recoveredLayout(tabID: WorkspaceTabID, paneIDs: [PaneContentID])
+    -> WorkspaceTabLayoutState
+  {
     let slotIDs = paneIDs.indices.map { PaneSlotID("recovered-slot-\(tabID.rawValue)-\($0 + 1)") }
-    let root: SerializedSplitLayoutNode = slotIDs.dropFirst().reduce(.leaf(slotID: slotIDs[0])) { partial, slotID in
+    let root: SerializedSplitLayoutNode = slotIDs.dropFirst().reduce(.leaf(slotID: slotIDs[0])) {
+      partial, slotID in
       .split(
         SerializedSplitLayoutBranch(
           id: "recovered-branch-\(tabID.rawValue)-\(slotID.rawValue)",
@@ -376,7 +412,8 @@ struct SessionRestorePlanner {
   ) -> WorkspaceTabFocusState {
     let validPaneIDs = Set(paneRecords.map(\.id))
     let validTerminalLikeIDs = Set(paneRecords.filter { $0.kind.isTerminalLike }.map(\.id))
-    let history = payload.focusHistory.map { PaneContentID($0) }.reduce(into: [PaneContentID]()) { result, id in
+    let history = payload.focusHistory.map { PaneContentID($0) }.reduce(into: [PaneContentID]()) {
+      result, id in
       guard validPaneIDs.contains(id), !result.contains(id), result.count < 20 else {
         return
       }
@@ -436,9 +473,12 @@ struct SessionRestorePlanner {
     )
   }
 
-  private func tabFallbackTitle(_ payload: SessionWorkspaceTabPayloadV1, displayIndex: Int) -> String {
+  private func tabFallbackTitle(_ payload: SessionWorkspaceTabPayloadV1, displayIndex: Int)
+    -> String
+  {
     payload.lastProgramTitle
-      ?? generatedFallbackTitle(payload.generatedTitle, defaultPrefix: "Tab", displayIndex: displayIndex)
+      ?? generatedFallbackTitle(
+        payload.generatedTitle, defaultPrefix: "Tab", displayIndex: displayIndex)
   }
 
   private func paneFallbackTitle(
@@ -450,7 +490,8 @@ struct SessionRestorePlanner {
       return "Terminal \(displayIndex)"
     }
     return payload.lastProgramTitle
-      ?? generatedFallbackTitle(payload.generatedTitle, defaultPrefix: "Terminal", displayIndex: displayIndex)
+      ?? generatedFallbackTitle(
+        payload.generatedTitle, defaultPrefix: "Terminal", displayIndex: displayIndex)
   }
 
   private func generatedFallbackTitle(
@@ -491,7 +532,9 @@ struct SessionRestorePlanner {
     warnings.append(SessionRestoreWarning(code: code, message: message, recordID: recordID))
   }
 
-  private func ordered(_ lhsPosition: Int, _ lhsID: String, _ rhsPosition: Int, _ rhsID: String) -> Bool {
+  private func ordered(_ lhsPosition: Int, _ lhsID: String, _ rhsPosition: Int, _ rhsID: String)
+    -> Bool
+  {
     lhsPosition == rhsPosition ? lhsID < rhsID : lhsPosition < rhsPosition
   }
 

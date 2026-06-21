@@ -1,11 +1,11 @@
 import AppKit
-import XCTest
+import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoAppShell
 import IbudoPaneRuntime
 import IbudoStorage
+import XCTest
 
 @MainActor
 final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
@@ -119,7 +119,8 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 0)
-    XCTAssertEqual(try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
+    XCTAssertEqual(
+      try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
   }
 
   func testShortcutDispatchWritesOnceAndSkipsActionMediatedObservation() throws {
@@ -169,7 +170,8 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     _ = harness.runtime.workspaceTabStore.createTab()
     harness.traceLines.removeAll()
 
-    let result = harness.dispatchWithSyntheticLayoutObservation(ActionRequest(id: "workspace_tab.next"))
+    let result = harness.dispatchWithSyntheticLayoutObservation(
+      ActionRequest(id: "workspace_tab.next"))
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
@@ -234,7 +236,41 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 0)
-    XCTAssertEqual(try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
+    XCTAssertEqual(
+      try SessionStore(database: harness.database).currentSessionRows().workspaceTabs.count, 2)
+  }
+
+  func testTerminalActionAvailabilityUsesSelectedWorkspaceContextOnly() throws {
+    let harness = try Self.runtimeHarness()
+    let hiddenStore = harness.runtime.selectedWorkspaceTabStore
+    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
+    let selectedStore = harness.runtime.selectedWorkspaceTabStore
+    let selectedPane = try XCTUnwrap(selectedStore.selectedTab?.paneContents.first)
+    let browserPane = PaneContentRecord(
+      id: selectedPane.id,
+      displayIndex: selectedPane.displayIndex,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    XCTAssertEqual(
+      selectedStore.replacePaneContent(selectedPane.id, with: browserPane, in: "tab-2"),
+      .replaced(oldPaneContentID: selectedPane.id, newPaneContentID: browserPane.id)
+    )
+
+    let hiddenContext = hiddenStore.actionContext(tabID: "tab-1", focusedWindowID: "window-1")
+    let selectedContext = harness.runtime.currentActionContext(focusedWindowID: "window-1")
+    let request = ActionRequest(id: "terminal.clear")
+
+    XCTAssertEqual(hiddenContext.focusedPane?.kind, .terminal)
+    XCTAssertEqual(selectedContext.focusedPane?.kind, .browser)
+    XCTAssertEqual(
+      harness.runtime.actionDispatcher.availability(request, context: selectedContext),
+      .unavailable(
+        ActionUnavailable(
+          reason: "No focused terminal pane is available.",
+          diagnosticCode: "missing_terminal_pane"
+        ))
+    )
   }
 
   private func assertPaneMutationWritesOnce(

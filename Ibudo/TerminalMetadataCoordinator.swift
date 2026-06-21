@@ -53,6 +53,8 @@ final class TerminalMetadataDispatchScheduler: TerminalMetadataScheduling {
 @MainActor
 final class TerminalMetadataCoordinator {
   private let workspaceTabStore: WorkspaceTabStore
+  private let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
+  private let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
   private let terminalRuntimeRegistry: TerminalRuntimeRegistry
   private let traceRecorder: TerminalRuntimeTraceRecorder?
   private let activityEventStore: ActivityEventStore?
@@ -73,11 +75,27 @@ final class TerminalMetadataCoordinator {
     activityEventStore: ActivityEventStore? = nil,
     policy: TerminalMetadataPolicy = TerminalMetadataPolicy(),
     scheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
+    paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
+    selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
     onProjectionInvalidated: @escaping () -> Void = {},
     syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) {
     self.workspaceTabStore = workspaceTabStore
+    self.paneOwnerProvider =
+      paneOwnerProvider
+      ?? { paneContentID in
+        workspaceTabStore.terminalPaneLocation(for: paneContentID).map { location in
+          WorkspaceRuntimeOwner(
+            workspaceID: WorkspaceStore.defaultWorkspaceID,
+            workspaceTabID: location.workspaceTabID,
+            paneContentID: paneContentID,
+            tabStore: workspaceTabStore
+          )
+        }
+      }
+    self.selectedWorkspaceTabStoreProvider =
+      selectedWorkspaceTabStoreProvider ?? { workspaceTabStore }
     self.terminalRuntimeRegistry = terminalRuntimeRegistry
     self.traceRecorder = traceRecorder
     self.activityEventStore = activityEventStore
@@ -112,7 +130,8 @@ final class TerminalMetadataCoordinator {
   private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
     switch policy.acceptWorkingDirectory(cwd) {
     case .accepted(let acceptedCWD):
-      let didMutateStore = workspaceTabStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
+      let ownerStore = store(for: paneContentID)
+      let didMutateStore = ownerStore.recordTerminalReportedCWD(acceptedCWD, for: paneContentID)
       terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
         snapshot.reportedCWD = acceptedCWD
       }
@@ -130,11 +149,12 @@ final class TerminalMetadataCoordinator {
   }
 
   private func handleTitle(_ title: String, for paneContentID: PaneContentID) {
-    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    let ownerStore = store(for: paneContentID)
+    let location = ownerStore.terminalPaneLocation(for: paneContentID)
     let context = TerminalTitlePolicyContext(
       requestedCWD: location?.requestedCWD,
       reportedCWD: location?.reportedCWD,
-      currentProgramTitle: workspaceTabStore.terminalMetadataSnapshot(for: paneContentID)?
+      currentProgramTitle: ownerStore.terminalMetadataSnapshot(for: paneContentID)?
         .titleMetadata.programTitle
     )
 
@@ -158,14 +178,15 @@ final class TerminalMetadataCoordinator {
     guard let pending = pendingTitles.removeValue(forKey: paneContentID) else {
       return
     }
-    guard let location = workspaceTabStore.terminalPaneLocation(for: paneContentID),
+    let ownerStore = store(for: paneContentID)
+    guard let location = ownerStore.terminalPaneLocation(for: paneContentID),
       terminalRuntimeRegistry.isLive(paneContentID)
     else {
       return
     }
 
     let acceptedAt = Date()
-    let didMutateStore = workspaceTabStore.recordTerminalProgramTitle(
+    let didMutateStore = ownerStore.recordTerminalProgramTitle(
       pending.title,
       for: paneContentID,
       acceptedAt: acceptedAt
@@ -178,20 +199,22 @@ final class TerminalMetadataCoordinator {
       )
       snapshot.titleSource = .program
     }
-    let updatedLocation = workspaceTabStore.terminalPaneLocation(for: paneContentID) ?? location
-    let paneContent = terminalPaneRecord(for: paneContentID)
+    let updatedLocation = ownerStore.terminalPaneLocation(for: paneContentID) ?? location
+    let paneContent = terminalPaneRecord(for: paneContentID, in: ownerStore)
     terminalRuntimeRegistry.updatePanePresentation(
       for: paneContentID,
       titleSource: updatedLocation.titleSource,
       hasUserTitleOverride: updatedLocation.hasUserTitleOverride
     )
-    if let paneContent {
+    if let paneContent, isSelected(ownerStore) {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
     }
     if didMutateStore {
       onSessionMetadataChanged()
     }
-    onProjectionInvalidated()
+    if isSelected(ownerStore) {
+      onProjectionInvalidated()
+    }
     recordTrace("terminal.metadata.title_changed", paneContentID: paneContentID)
   }
 
@@ -230,7 +253,7 @@ final class TerminalMetadataCoordinator {
     let title = policy.sanitizeNotificationText(report.title)
     let body = policy.sanitizeNotificationText(report.body)
     let deliveredAt = Date()
-    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    let location = terminalPaneLocation(for: paneContentID)
     var unreadCount =
       terminalRuntimeRegistry.debugSnapshot(for: paneContentID)?.notificationMetadata.unreadCount
       ?? unreadNotificationCounts[paneContentID, default: 0]
@@ -275,7 +298,8 @@ final class TerminalMetadataCoordinator {
     _ status: TerminalShellIntegrationStatus,
     for paneContentID: PaneContentID
   ) {
-    let didMutateStore = workspaceTabStore.recordTerminalShellIntegrationStatus(
+    let ownerStore = store(for: paneContentID)
+    let didMutateStore = ownerStore.recordTerminalShellIntegrationStatus(
       status,
       for: paneContentID
     )
@@ -297,7 +321,7 @@ final class TerminalMetadataCoordinator {
       }
       shellIntegrationUnavailableEventIsOpen.insert(paneContentID)
       recordShellIntegrationUnavailableActivity(
-        location: workspaceTabStore.terminalPaneLocation(for: paneContentID)
+        location: ownerStore.terminalPaneLocation(for: paneContentID)
       )
     } else {
       shellIntegrationUnavailableEventIsOpen.remove(paneContentID)
@@ -309,7 +333,7 @@ final class TerminalMetadataCoordinator {
     paneContentID: PaneContentID,
     metadataAttributes: [String: String] = [:]
   ) {
-    let location = workspaceTabStore.terminalPaneLocation(for: paneContentID)
+    let location = terminalPaneLocation(for: paneContentID)
     let debugSnapshot = terminalRuntimeRegistry.debugSnapshot(for: paneContentID)
     var attributes = metadataAttributes
     if let location {
@@ -390,10 +414,30 @@ final class TerminalMetadataCoordinator {
     )
   }
 
+  private func store(for paneContentID: PaneContentID) -> WorkspaceTabStore {
+    paneOwnerProvider(paneContentID)?.tabStore ?? workspaceTabStore
+  }
+
+  private func terminalPaneLocation(for paneContentID: PaneContentID) -> TerminalPaneLocation? {
+    let ownerStore = store(for: paneContentID)
+    guard var location = ownerStore.terminalPaneLocation(for: paneContentID) else {
+      return nil
+    }
+    if !isSelected(ownerStore) {
+      location.isFocused = false
+    }
+    return location
+  }
+
+  private func isSelected(_ store: WorkspaceTabStore) -> Bool {
+    store === selectedWorkspaceTabStoreProvider()
+  }
+
   private func terminalPaneRecord(
-    for paneContentID: PaneContentID
+    for paneContentID: PaneContentID,
+    in store: WorkspaceTabStore
   ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
-    for tab in workspaceTabStore.tabs {
+    for tab in store.tabs {
       if let pane = tab.paneContents.first(where: { $0.id == paneContentID }) {
         return (tab, pane)
       }

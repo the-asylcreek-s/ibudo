@@ -4,8 +4,9 @@ import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
+
 #if !IBUDO_COMPONENT_TESTS
-@testable import IbudoDebug
+  @testable import IbudoDebug
 #endif
 
 @MainActor
@@ -129,6 +130,60 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
       runtime.actionDispatcher.dispatch(request, context: context)
     }
     XCTAssertEqual(projection.model.tabs.map(\.id), ["tab-1"])
+  }
+
+  func testWorkspaceTabProjectionDispatchUsesSelectedWorkspaceActionContext() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let baseStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let featureStore = runtime.selectedWorkspaceTabStore
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore }
+    )
+    var dispatchedContext: ActionContextSnapshot?
+
+    _ = projection.dispatchWorkspaceTabAction(
+      ActionRequest(id: "workspace_tab.create"),
+      focusedWindowID: "window-1"
+    ) { _, context in
+      dispatchedContext = context
+      return ActionDispatchResult.succeeded(
+        ActionDispatchReceipt(actionID: "workspace_tab.create")
+      )
+    }
+
+    XCTAssertEqual(dispatchedContext?.workspaceTab?.id, featureStore.selectedTabID)
+    XCTAssertNotEqual(dispatchedContext?.workspaceTab?.id, baseStore.selectedTabID)
+  }
+
+  func testRuntimeSelectedBonsplitSurfaceFollowsWorkspaceSelection() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let baseSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    projection.refresh()
+    let selectedSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let runtimeSurface = try XCTUnwrap(runtime.selectedBonsplitSurface())
+
+    XCTAssertEqual(baseSurface.workspaceTabID, "tab-1")
+    XCTAssertEqual(selectedSurface.workspaceTabID, "tab-2")
+    XCTAssertTrue(runtimeSurface === selectedSurface)
   }
 
   func testWorkspaceTabProjectionRefreshesViewMenuAvailabilityAfterWorkspaceTabDispatch() throws {

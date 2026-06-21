@@ -17,18 +17,34 @@ struct TerminalConfigReloadSummary: Equatable {
 
 @MainActor
 final class TerminalConfigReloadCoordinator {
-  private let store: WorkspaceTabStore
+  private let allStoreProvider: () -> [WorkspaceTabStore]
   private let registry: TerminalRuntimeRegistry
   private let bridge: TerminalConfigRuntimeBridge
   private let activityEventStore: ActivityEventStore?
 
-  init(
+  convenience init(
     store: WorkspaceTabStore,
     registry: TerminalRuntimeRegistry,
     bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
     activityEventStore: ActivityEventStore? = nil
   ) {
-    self.store = store
+    self.init(
+      storeProvider: { store },
+      allStoreProvider: { [store] },
+      registry: registry,
+      bridge: bridge,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  init(
+    storeProvider: @escaping () -> WorkspaceTabStore,
+    allStoreProvider: (() -> [WorkspaceTabStore])? = nil,
+    registry: TerminalRuntimeRegistry,
+    bridge: TerminalConfigRuntimeBridge = TerminalConfigRuntimeBridge(),
+    activityEventStore: ActivityEventStore? = nil
+  ) {
+    self.allStoreProvider = allStoreProvider ?? { [storeProvider()] }
     self.registry = registry
     self.bridge = bridge
     self.activityEventStore = activityEventStore
@@ -36,32 +52,46 @@ final class TerminalConfigReloadCoordinator {
 
   func reload(configuration: ConfigurationBootstrapResult?) -> TerminalConfigReloadSummary {
     var summary = TerminalConfigReloadSummary()
-    for tab in store.tabs {
-      for pane in tab.paneContents where pane.kind == .terminal {
-        let environment = TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
-        let effective = bridge.resolve(
-          paneContent: pane,
-          environment: environment,
-          configuration: configuration
+    for (tab, pane) in terminalPanesForReload() {
+      let environment = TerminalRuntimeBootstrap.terminalEnvironment(for: pane, in: tab.id)
+      let effective = bridge.resolve(
+        paneContent: pane,
+        environment: environment,
+        configuration: configuration
+      )
+      if let diagnostic = blockingReloadDiagnostic(in: effective) {
+        record(
+          .failed(
+            TerminalConfigReloadFailure(
+              paneContentID: pane.id,
+              diagnosticCode: diagnostic.diagnosticCode,
+              message: diagnostic.message
+            )),
+          summary: &summary
         )
-        if let diagnostic = blockingReloadDiagnostic(in: effective) {
-          record(
-            .failed(
-              TerminalConfigReloadFailure(
-                paneContentID: pane.id,
-                diagnosticCode: diagnostic.diagnosticCode,
-                message: diagnostic.message
-              )),
-            summary: &summary
-          )
-          continue
-        }
-        let result = registry.reloadConfiguration(effective, for: pane.id, source: .explicitAction)
-        record(result, summary: &summary)
+        continue
       }
+      let result = registry.reloadConfiguration(effective, for: pane.id, source: .explicitAction)
+      record(result, summary: &summary)
     }
     recordActivity(summary)
     return summary
+  }
+
+  private func terminalPanesForReload() -> [(WorkspaceTabRecord, PaneContentRecord)] {
+    var panes: [(WorkspaceTabRecord, PaneContentRecord)] = []
+    var seenPaneIDs: Set<PaneContentID> = []
+    for store in allStoreProvider() {
+      for tab in store.tabs {
+        for pane in tab.paneContents where pane.kind == .terminal {
+          guard seenPaneIDs.insert(pane.id).inserted else {
+            continue
+          }
+          panes.append((tab, pane))
+        }
+      }
+    }
+    return panes
   }
 
   private func blockingReloadDiagnostic(

@@ -66,7 +66,7 @@ struct SessionPersistenceWindowSnapshotContext {
 @MainActor
 final class SessionPersistenceCoordinator {
   private let sessionStore: SessionPersistenceStore
-  private let workspaceTabStore: WorkspaceTabStore
+  private let workspaceTabStoreProvider: @MainActor () -> WorkspaceTabStore
   private let projection: SessionSnapshotProjection
   private let actionRegistry: ActionRegistry
   private let windowMetadataProvider: @MainActor () -> SessionPersistenceWindowSnapshotContext
@@ -85,7 +85,7 @@ final class SessionPersistenceCoordinator {
 
   init(
     sessionStore: SessionPersistenceStore,
-    workspaceTabStore: WorkspaceTabStore,
+    workspaceTabStoreProvider: @escaping @MainActor () -> WorkspaceTabStore,
     projection: SessionSnapshotProjection = SessionSnapshotProjection(),
     actionRegistry: ActionRegistry,
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
@@ -97,7 +97,7 @@ final class SessionPersistenceCoordinator {
     now: @escaping () -> Date = Date.init
   ) {
     self.sessionStore = sessionStore
-    self.workspaceTabStore = workspaceTabStore
+    self.workspaceTabStoreProvider = workspaceTabStoreProvider
     self.projection = projection
     self.actionRegistry = actionRegistry
     self.windowMetadataProvider = windowMetadataProvider
@@ -105,6 +105,32 @@ final class SessionPersistenceCoordinator {
     self.activityEventStore = activityEventStore
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.now = now
+  }
+
+  convenience init(
+    sessionStore: SessionPersistenceStore,
+    workspaceTabStore: WorkspaceTabStore,
+    projection: SessionSnapshotProjection = SessionSnapshotProjection(),
+    actionRegistry: ActionRegistry,
+    windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
+      SessionPersistenceWindowSnapshotContext()
+    },
+    scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
+    activityEventStore: ActivityEventStore? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    now: @escaping () -> Date = Date.init
+  ) {
+    self.init(
+      sessionStore: sessionStore,
+      workspaceTabStoreProvider: { workspaceTabStore },
+      projection: projection,
+      actionRegistry: actionRegistry,
+      windowMetadataProvider: windowMetadataProvider,
+      scheduler: scheduler,
+      activityEventStore: activityEventStore,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      now: now
+    )
   }
 
   func recordDispatch(request: ActionRequest, result: ActionDispatchResult) {
@@ -306,7 +332,7 @@ final class SessionPersistenceCoordinator {
     do {
       let context = windowMetadataProvider()
       let snapshot = try projection.snapshot(
-        from: workspaceTabStore,
+        from: workspaceTabStoreProvider(),
         selectedWindowID: context.windowID,
         windowMetadata: context.metadata,
         now: now()
@@ -416,7 +442,8 @@ extension SessionRestoreDiagnosticActionHandlers {
   static func coordinatorBacked(
     _ coordinator: SessionPersistenceCoordinator
   ) -> SessionRestoreDiagnosticActionHandlers {
-    SessionRestoreDiagnosticActionHandlers(resetSessionRestore: resetSessionRestoreHandler(coordinator))
+    SessionRestoreDiagnosticActionHandlers(
+      resetSessionRestore: resetSessionRestoreHandler(coordinator))
   }
 
   private static func resetSessionRestoreHandler(

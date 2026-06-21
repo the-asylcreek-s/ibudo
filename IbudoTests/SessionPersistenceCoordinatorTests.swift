@@ -1,9 +1,9 @@
-import XCTest
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import XCTest
 
 @MainActor
 final class SessionPersistenceCoordinatorTests: XCTestCase {
@@ -130,6 +130,63 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertTrue(writeTrace.contains("layout_count"))
   }
 
+  func testWritePersistsSelectedWorkspaceTabStoreOnly() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let sessionStore = SessionStore(database: database)
+    let workspaceStore = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let baseTabID = workspaceStore.selectedTabStore.selectedTabID.rawValue
+    _ = workspaceStore.createWorkspace(name: "Feature")
+    let featureTabID = workspaceStore.selectedTabStore.selectedTabID.rawValue
+    let coordinator = SessionPersistenceCoordinator(
+      sessionStore: sessionStore,
+      workspaceTabStoreProvider: { workspaceStore.selectedTabStore },
+      actionRegistry: try ActionRegistry.builtIns(),
+      scheduler: TestSessionPersistenceScheduler(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in })
+    )
+
+    coordinator.writeNow(reason: "window.metadata")
+
+    let rows = try sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), [featureTabID])
+    XCTAssertFalse(rows.workspaceTabs.map(\.id).contains(baseTabID))
+    XCTAssertEqual(rows.layoutSnapshots.map(\.workspaceTabID), [featureTabID])
+    XCTAssertEqual(rows.paneTabs.map(\.workspaceTabID), [featureTabID])
+  }
+
+  func testDebouncedWriteUsesSelectedWorkspaceAtWriteTime() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let sessionStore = SessionStore(database: database)
+    let scheduler = TestSessionPersistenceScheduler()
+    let workspaceStore = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let baseTabID = workspaceStore.selectedTabStore.selectedTabID.rawValue
+    _ = workspaceStore.createWorkspace(name: "Feature")
+    let featureWorkspaceID = workspaceStore.selectedWorkspaceID
+    let featureTabID = workspaceStore.selectedTabStore.selectedTabID.rawValue
+    _ = workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+    let coordinator = SessionPersistenceCoordinator(
+      sessionStore: sessionStore,
+      workspaceTabStoreProvider: { workspaceStore.selectedTabStore },
+      actionRegistry: try ActionRegistry.builtIns(),
+      scheduler: scheduler,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in })
+    )
+
+    coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+    _ = workspaceStore.selectWorkspace(featureWorkspaceID)
+    scheduler.runScheduled()
+
+    let rows = try sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), [featureTabID])
+    XCTAssertFalse(rows.workspaceTabs.map(\.id).contains(baseTabID))
+  }
+
   func testTerminalMetadataDebouncedWriteWaitsForSchedulerBeforePersistingRows() throws {
     let harness = try Self.harness()
 
@@ -169,7 +226,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let payload = try Self.decodeWindowPayload(
       try XCTUnwrap(harness.sessionStore.currentSessionRows().windows.first?.payload)
     )
-    XCTAssertEqual(payload.windowFrame, SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 600))
+    XCTAssertEqual(
+      payload.windowFrame, SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 600))
     XCTAssertTrue(payload.isMiniaturized)
     XCTAssertTrue(payload.isFullscreen)
   }
@@ -248,7 +306,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
 
   func testDurablePolicyExcludesToggleMaximizeWhileSideEffectRemains() throws {
     let harness = try Self.harness()
-    let descriptor = try XCTUnwrap(harness.runtime.commandRoutingRuntime.descriptor(for: "pane.toggle_maximize"))
+    let descriptor = try XCTUnwrap(
+      harness.runtime.commandRoutingRuntime.descriptor(for: "pane.toggle_maximize"))
 
     XCTAssertTrue(descriptor.sideEffects.contains(.mutatesSession))
     XCTAssertFalse(harness.coordinator.isDurableSessionAction("pane.toggle_maximize"))
@@ -309,16 +368,17 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       id: "pane.toggle_maximize",
       payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]
     )
-    let maximizeResult = runtime.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-      maximize
-    ) {
-      RuntimeLaunchBootstrap.dispatchWithTrace(
-        maximize,
-        context: runtime.currentActionContext(focusedWindowID: "window-1"),
-        runtime: runtime.commandRoutingRuntime,
-        source: "test"
-      )
-    }
+    let maximizeResult = runtime.commandRoutingRuntime
+      .dispatchSuppressingActionMediatedObservations(
+        maximize
+      ) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          maximize,
+          context: runtime.currentActionContext(focusedWindowID: "window-1"),
+          runtime: runtime.commandRoutingRuntime,
+          source: "test"
+        )
+      }
     observer(maximize, maximizeResult)
     scheduler.runScheduled()
 
@@ -339,7 +399,10 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.coordinator.recordDispatch(
       request: ActionRequest(
         id: "pane.rename",
-        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1"), "title": .string("User Title")]
+        payload: [
+          "workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1"),
+          "title": .string("User Title"),
+        ]
       ),
       result: .succeeded(ActionDispatchReceipt(actionID: "pane.rename"))
     )
@@ -456,7 +519,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     )
     runtime.postDispatchObserver?(request, confirmed)
 
-    XCTAssertEqual(confirmed, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
+    XCTAssertEqual(
+      confirmed, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
     try Self.assertEmptySessionRows(sessionStore.currentSessionRows())
     XCTAssertTrue(traceLines.contains("action_suppressed_session_write"))
   }
@@ -485,7 +549,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       confirmation: .confirmed("wrong-reset")
     )
 
-    XCTAssertNotEqual(result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
+    XCTAssertNotEqual(
+      result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
     XCTAssertEqual(try sessionStore.currentSessionRows(), savedRows)
     XCTAssertFalse(
       try activityEventStore.recent(limit: 20)
@@ -585,7 +650,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       confirmation: .confirmed("reset-session-restore")
     )
 
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
+    XCTAssertEqual(
+      result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.reset_session_restore")))
     try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
   }
 
@@ -629,7 +695,8 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       runtime: runtime.commandRoutingRuntime,
       source: "test"
     )
-    XCTAssertEqual(createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    XCTAssertEqual(
+      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
     observer(
       create,
       createResult
@@ -644,6 +711,9 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(summary.rowCounts["session_workspace_tabs"], 2)
     XCTAssertEqual(summary.rowCounts["session_pane_tabs"], 3)
     XCTAssertEqual(summary.rowCounts["session_layout_snapshots"], 2)
+    let workspaceTableName = ["session", "workspaces"].joined(separator: "_")
+    XCTAssertNil(summary.rowCounts[workspaceTableName])
+    XCTAssertFalse(try database.tableExists(workspaceTableName))
   }
 
   private static func harness(

@@ -9,7 +9,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class RuntimeLaunchBootstrapProjectionTests: XCTestCase {
+final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
   func testAppManagedWorkspaceTabCreateRefreshesProjectionModel() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -100,6 +100,73 @@ final class RuntimeLaunchBootstrapProjectionTests: XCTestCase {
     XCTAssertEqual(projection?.model.tabs.first?.title, "vim")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
     XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
+  }
+
+  func testProjectionReadsSelectedWorkspaceTabStore() throws {
+    let workspaceStore = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    let baseStore = workspaceStore.selectedTabStore
+    XCTAssertEqual(baseStore.renameTab(baseStore.selectedTabID, title: "Base"), .renamed("tab-1"))
+    _ = workspaceStore.createWorkspace(name: "Feature")
+    let featureStore = workspaceStore.selectedTabStore
+    XCTAssertEqual(
+      featureStore.renameTab(featureStore.selectedTabID, title: "Feature"),
+      .renamed("tab-2")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { workspaceStore.selectedTabStore }
+    )
+
+    XCTAssertEqual(projection.model.selectedTabID, "tab-2")
+    XCTAssertEqual(projection.model.tabs.map(\.title), ["Feature"])
+    XCTAssertEqual(projection.actionContext().workspaceTab?.id, "tab-2")
+
+    _ = workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+    projection.refresh()
+
+    XCTAssertEqual(projection.model.selectedTabID, "tab-1")
+    XCTAssertEqual(projection.model.tabs.map(\.title), ["Base"])
+    XCTAssertEqual(projection.actionContext().workspaceTab?.id, "tab-1")
+  }
+
+  func testSelectingWorkspaceTransitionsBonsplitSurfaceRegistry() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      tabStoreForTab: runtime.tabStore(containing:),
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let baseSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let basePaneID = try XCTUnwrap(baseSurface.controller.focusedPaneId)
+    let baseTabID = try XCTUnwrap(baseSurface.controller.selectedTab(inPane: basePaneID)?.id)
+    XCTAssertTrue(baseSurface.controller.isInteractive)
+    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, true)
+
+    XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
+    let featureSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(baseSurface.workspaceTabID, "tab-1")
+    XCTAssertEqual(featureSurface.workspaceTabID, "tab-2")
+    XCTAssertFalse(baseSurface === featureSurface)
+    XCTAssertFalse(baseSurface.controller.isInteractive)
+    XCTAssertTrue(featureSurface.controller.isInteractive)
+    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, false)
+
+    XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
+    let selectedBaseSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(selectedBaseSurface.workspaceTabID, "tab-1")
+    XCTAssertTrue(selectedBaseSurface.controller.isInteractive)
+    XCTAssertFalse(featureSurface.controller.isInteractive)
   }
 
   func testBonsplitAppliedLayoutSnapshotInvokesSessionLayoutCallback() throws {
