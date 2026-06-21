@@ -146,6 +146,7 @@ final class TerminalSurfaceCoordinator {
             .terminalDidAttachSurface(newSurface)
         synchronizeMetrics()
         requestImmediateTick()
+        replayFocusIfNeeded(on: newSurface)
     }
 
     // MARK: - Metrics
@@ -328,6 +329,16 @@ final class TerminalSurfaceCoordinator {
         if hadSurface {
             (delegate as? any TerminalSurfaceLifecycleDelegate)?
                 .terminalDidDetachSurface()
+        }
+    }
+
+    private func replayFocusIfNeeded(on newSurface: TerminalSurface) {
+        guard isSurfaceFocused else { return }
+        DispatchQueue.main.async { [weak self, weak newSurface] in
+            guard let self, let newSurface else { return }
+            guard surface === newSurface, isSurfaceFocused else { return }
+            newSurface.setFocus(true)
+            requestImmediateTick()
         }
     }
 

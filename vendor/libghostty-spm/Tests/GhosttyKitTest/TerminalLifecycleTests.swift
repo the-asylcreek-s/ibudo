@@ -1,6 +1,10 @@
 @testable import GhosttyTerminal
+import Foundation
 import GhosttyKit
 import Testing
+#if canImport(AppKit) && !canImport(UIKit)
+    import AppKit
+#endif
 
 @MainActor
 struct TerminalLifecycleTests {
@@ -113,6 +117,48 @@ struct TerminalLifecycleTests {
 
         #expect(renders == 1)
     }
+
+    #if canImport(AppKit) && !canImport(UIKit)
+        @Test
+        func `focused AppKit view replays focus when surface is created`() async {
+            let originalEnabled = TerminalDebugLog.isEnabled
+            let originalCategories = TerminalDebugLog.categories
+            let originalSink = TerminalDebugLog.sink
+            let messages = LockedDebugMessages()
+            TerminalDebugLog.sink = { message in
+                messages.append(message)
+            }
+            TerminalDebugLog.enable(.lifecycle)
+            defer {
+                TerminalDebugLog.sink = originalSink
+                TerminalDebugLog.categories = originalCategories
+                TerminalDebugLog.isEnabled = originalEnabled
+            }
+
+            let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+            let view = AppTerminalView(frame: NSRect(x: 0, y: 0, width: 120, height: 80))
+            view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+            view.controller = TerminalController()
+
+            _ = view.becomeFirstResponder()
+
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 120, height: 80),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            defer {
+                window.contentView = NSView(frame: .zero)
+                view.controller = nil
+            }
+            window.contentView = view
+            await Task.yield()
+
+            #expect(messages.contains("surface rebuild succeeded"))
+            #expect(messages.contains("surface focus=true"))
+        }
+    #endif
 }
 
 @MainActor
@@ -123,5 +169,22 @@ private final class ChildExitDelegate: TerminalSurfaceChildExitDelegate {
     func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
         self.exitCode = exitCode
         self.runtimeMilliseconds = runtimeMilliseconds
+    }
+}
+
+private final class LockedDebugMessages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var messages: [String] = []
+
+    func append(_ message: String) {
+        lock.lock()
+        messages.append(message)
+        lock.unlock()
+    }
+
+    func contains(_ text: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return messages.contains { $0.contains(text) }
     }
 }
