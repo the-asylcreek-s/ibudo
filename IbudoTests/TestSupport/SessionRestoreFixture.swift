@@ -6,6 +6,7 @@ import IbudoStorage
 enum SessionRestoreFixture {
   static let now = Date(timeIntervalSince1970: 1_700_000_000)
   static let workspaceID = WorkspaceID("workspace-main")
+  static let baseWorkspaceID = WorkspaceID("base")
   static let windowID = "window-main"
 
   static func validTwoTabRows(
@@ -81,6 +82,92 @@ enum SessionRestoreFixture {
 
   static func rows(
     selectedTabID: WorkspaceTabID? = WorkspaceTabID("tab-a"),
+    selectedWorkspaceID: WorkspaceID = baseWorkspaceID,
+    workspaceRows: [SessionWorkspaceRow]? = nil,
+    tabs: [SessionWorkspaceTabPayloadV1],
+    tabWorkspaceIDs: [WorkspaceID]? = nil,
+    tabPositions: [Int]? = nil,
+    panes: [SessionPanePayloadV1],
+    panePositions: [String: Int] = [:],
+    layouts: [SessionLayoutPayloadV1] = []
+  ) throws -> SessionRowSnapshot {
+    let window = SessionWindowRow(
+      id: windowID,
+      selectedWorkspaceID: selectedWorkspaceID.rawValue,
+      payload: try json(
+        SessionWindowPayloadV2(
+          selectedWorkspaceID: selectedWorkspaceID.rawValue,
+          windowFrame: SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 700),
+          isMiniaturized: false,
+          isFullscreen: true,
+          updatedAt: now
+        )
+      ),
+      updatedAt: now
+    )
+
+    let workspace = SessionWorkspaceRow(
+      id: baseWorkspaceID.rawValue,
+      windowID: windowID,
+      position: 1,
+      payload: try json(
+        SessionWorkspacePayloadV1(
+          workspaceID: baseWorkspaceID.rawValue,
+          name: "base",
+          isDefault: true,
+          selectedWorkspaceTabID: selectedTabID?.rawValue,
+          createdAt: now,
+          updatedAt: now
+        )
+      ),
+      updatedAt: now
+    )
+
+    let tabRows = try tabs.enumerated().map { index, payload in
+      let tabWorkspaceID = tabWorkspaceIDs?[index] ?? baseWorkspaceID
+      return SessionWorkspaceTabRow(
+        id: payload.workspaceTabID,
+        windowID: windowID,
+        workspaceID: tabWorkspaceID.rawValue,
+        position: tabPositions?[index] ?? index + 1,
+        payload: try json(
+          SessionWorkspaceTabPayloadV2(payload, workspaceID: tabWorkspaceID.rawValue)),
+        updatedAt: now
+      )
+    }
+
+    let paneRows = try panes.enumerated().map { index, payload in
+      SessionPaneTabRow(
+        id: payload.paneContentID,
+        workspaceTabID: payload.workspaceTabID,
+        position: panePositions[payload.paneContentID] ?? index + 1,
+        kind: payload.kind,
+        payload: try json(payload),
+        updatedAt: now
+      )
+    }
+
+    let layoutRows = try layouts.map { payload in
+      SessionLayoutSnapshotRow(
+        workspaceTabID: payload.workspaceTabID,
+        layoutVersion: payload.version,
+        payload: try json(payload),
+        updatedAt: now
+      )
+    }
+
+    return SessionRowSnapshot(
+      windows: [window],
+      workspaces: workspaceRows ?? [workspace],
+      workspaceTabs: tabRows,
+      paneTabs: paneRows,
+      layoutSnapshots: layoutRows,
+      updatedAt: now
+    )
+  }
+
+  static func legacyFlatRows(
+    selectedTabID: WorkspaceTabID? = WorkspaceTabID("tab-a"),
     tabs: [SessionWorkspaceTabPayloadV1],
     tabPositions: [Int]? = nil,
     panes: [SessionPanePayloadV1],
@@ -91,7 +178,7 @@ enum SessionRestoreFixture {
       id: windowID,
       payload: try json(
         SessionWindowPayloadV1(
-          workspaceID: workspaceID.rawValue,
+          workspaceID: "default",
           selectedWorkspaceTabID: selectedTabID?.rawValue,
           windowFrame: SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 700),
           isMiniaturized: false,
@@ -107,7 +194,7 @@ enum SessionRestoreFixture {
         id: payload.workspaceTabID,
         windowID: windowID,
         position: tabPositions?[index] ?? index + 1,
-        payload: try json(payload),
+        payload: try json(legacyTabPayload(payload)),
         updatedAt: now
       )
     }
@@ -163,6 +250,51 @@ enum SessionRestoreFixture {
       sidebarState: SessionRightSidebarPayloadV1(sidebarState),
       createdAt: now,
       updatedAt: now
+    )
+  }
+
+  static func workspaceRow(
+    id: WorkspaceID = workspaceID,
+    position: Int = 1,
+    name: String = "Workspace Main",
+    isDefault: Bool = false,
+    selectedTabID: WorkspaceTabID? = WorkspaceTabID("tab-a"),
+    payloadID: WorkspaceID? = nil
+  ) throws -> SessionWorkspaceRow {
+    let payloadWorkspaceID = payloadID ?? id
+    return SessionWorkspaceRow(
+      id: id.rawValue,
+      windowID: windowID,
+      position: position,
+      payload: try json(
+        SessionWorkspacePayloadV1(
+          workspaceID: payloadWorkspaceID.rawValue,
+          name: name,
+          isDefault: isDefault,
+          selectedWorkspaceTabID: selectedTabID?.rawValue,
+          createdAt: now,
+          updatedAt: now
+        )
+      ),
+      updatedAt: now
+    )
+  }
+
+  static func legacyTabPayload(_ payload: SessionWorkspaceTabPayloadV1)
+    -> SessionWorkspaceTabPayloadV1
+  {
+    SessionWorkspaceTabPayloadV1(
+      version: payload.version,
+      workspaceID: "default",
+      workspaceTabID: payload.workspaceTabID,
+      generatedTitle: payload.generatedTitle,
+      lastProgramTitle: payload.lastProgramTitle,
+      focusedPaneContentID: payload.focusedPaneContentID,
+      lastFocusedTerminalLikePaneContentID: payload.lastFocusedTerminalLikePaneContentID,
+      focusHistory: payload.focusHistory,
+      sidebarState: payload.sidebarState,
+      createdAt: payload.createdAt,
+      updatedAt: payload.updatedAt
     )
   }
 

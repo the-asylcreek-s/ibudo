@@ -63,9 +63,23 @@ struct SessionPersistenceWindowSnapshotContext {
   }
 }
 
+@MainActor
 struct SessionPersistenceWriteSnapshot {
+  let workspaceStore: WorkspaceStore?
   let workspaceTabStore: WorkspaceTabStore
   let isBaseCompatible: Bool
+
+  init(workspaceStore: WorkspaceStore) {
+    self.workspaceStore = workspaceStore
+    self.workspaceTabStore = workspaceStore.selectedTabStore
+    self.isBaseCompatible = true
+  }
+
+  init(workspaceTabStore: WorkspaceTabStore, isBaseCompatible: Bool) {
+    self.workspaceStore = nil
+    self.workspaceTabStore = workspaceTabStore
+    self.isBaseCompatible = isBaseCompatible
+  }
 }
 
 @MainActor
@@ -82,7 +96,7 @@ final class SessionPersistenceCoordinator {
   private let durablePolicy = DurableSessionActionPolicy()
   private var pendingDebouncedWrite: SessionPersistenceScheduledWork?
   private var pendingDebouncedReason: String?
-  private var pendingDebouncedSnapshot: SessionPersistenceWriteSnapshot?
+  private var pendingDebouncedSnapshot: SessionRowSnapshot?
   private var applyingRestore = false
   private var preservingStartupRows = false
   private var suppressingGenericWritesAfterReset = false
@@ -187,23 +201,30 @@ final class SessionPersistenceCoordinator {
     guard isDurableSessionAction(receipt.actionID) else {
       return
     }
-    writeDurableReplacement(reason: request.id.rawValue)
+    switch writeDurableReplacement(reason: request.id.rawValue) {
+    case .wroteReplacement, .skipped:
+      cancelPendingDebouncedWrite(supersededBy: request.id.rawValue)
+    case .skippedNonBaseSnapshot:
+      break
+    }
   }
 
   func scheduleWrite(reason: String) {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    _ = write(reason: reason, snapshot: writeSnapshotProvider())
+    guard let snapshot = captureSnapshot(reason: reason) else {
+      return
+    }
+    _ = write(reason: reason, snapshot: snapshot)
   }
 
   func scheduleDebouncedWrite(reason: String, delay: TimeInterval = 0.05) {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    let snapshot = writeSnapshotProvider()
-    guard snapshot.isBaseCompatible else {
-      traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
+    guard let snapshot = captureSnapshot(reason: reason) else {
+      cancelPendingDebouncedWrite(supersededBy: reason)
       return
     }
     if let pendingDebouncedWrite {
@@ -215,7 +236,9 @@ final class SessionPersistenceCoordinator {
     pendingDebouncedWrite = scheduler.schedule(after: delay) { [weak self] in
       guard let self else { return }
       let reason = self.pendingDebouncedReason ?? reason
-      let snapshot = self.pendingDebouncedSnapshot ?? self.writeSnapshotProvider()
+      guard let snapshot = self.pendingDebouncedSnapshot else {
+        return
+      }
       self.pendingDebouncedWrite = nil
       self.pendingDebouncedReason = nil
       self.pendingDebouncedSnapshot = nil
@@ -230,18 +253,24 @@ final class SessionPersistenceCoordinator {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    _ = write(reason: reason, snapshot: writeSnapshotProvider())
+    guard let snapshot = captureSnapshot(reason: reason) else {
+      return
+    }
+    _ = write(reason: reason, snapshot: snapshot)
   }
 
   func flush(reason: String = "flush") {
     guard shouldWriteOrTraceSkip(reason: reason) else {
       return
     }
-    let snapshot = pendingDebouncedSnapshot ?? writeSnapshotProvider()
+    let snapshot = pendingDebouncedSnapshot ?? captureSnapshot(reason: reason)
     pendingDebouncedWrite?.cancel()
     pendingDebouncedWrite = nil
     pendingDebouncedReason = nil
     pendingDebouncedSnapshot = nil
+    guard let snapshot else {
+      return
+    }
     _ = write(reason: reason, snapshot: snapshot)
   }
 
@@ -361,7 +390,10 @@ final class SessionPersistenceCoordinator {
       traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
       return .skippedNonBaseSnapshot
     }
-    guard write(reason: reason, snapshot: snapshot) else {
+    guard let rowSnapshot = captureSnapshot(reason: reason, from: snapshot) else {
+      return .skipped
+    }
+    guard write(reason: reason, snapshot: rowSnapshot) else {
       return .skipped
     }
     finishStartupPreservation()
@@ -394,21 +426,43 @@ final class SessionPersistenceCoordinator {
   }
 
   @discardableResult
-  private func write(reason: String, snapshot writeSnapshot: SessionPersistenceWriteSnapshot)
-    -> Bool
-  {
+  private func captureSnapshot(reason: String) -> SessionRowSnapshot? {
+    captureSnapshot(reason: reason, from: writeSnapshotProvider())
+  }
+
+  private func captureSnapshot(
+    reason: String,
+    from writeSnapshot: SessionPersistenceWriteSnapshot
+  ) -> SessionRowSnapshot? {
     guard writeSnapshot.isBaseCompatible else {
       traceSkip(reason: reason, diagnosticCode: "non_base_workspace_legacy_session_write")
-      return false
+      return nil
     }
     do {
       let context = windowMetadataProvider()
-      let snapshot = try projection.snapshot(
+      if let workspaceStore = writeSnapshot.workspaceStore {
+        return try projection.snapshot(
+          from: workspaceStore,
+          selectedWindowID: context.windowID,
+          windowMetadata: context.metadata,
+          now: now()
+        )
+      }
+      return try projection.snapshot(
         from: writeSnapshot.workspaceTabStore,
         selectedWindowID: context.windowID,
         windowMetadata: context.metadata,
         now: now()
       )
+    } catch {
+      traceWriteFailure(reason: reason, error: error)
+      return nil
+    }
+  }
+
+  @discardableResult
+  private func write(reason: String, snapshot: SessionRowSnapshot) -> Bool {
+    do {
       try sessionStore.replaceCurrentSession(snapshot, updatedAt: snapshot.updatedAt)
       let span = runtimeTraceRecorder?.startSpan(
         name: "storage.session.write",
@@ -421,6 +475,9 @@ final class SessionPersistenceCoordinator {
           "reason": .string(reason),
           "status": .string("written"),
           "window_row_count": .number(Double(snapshot.windows.count)),
+          "workspace_row_count": .number(Double(snapshot.workspaces.count)),
+          "selected_workspace_id": .string(snapshot.windows.first?.selectedWorkspaceID ?? ""),
+          "workspace_count": .number(Double(snapshot.workspaces.count)),
           "workspace_tab_count": .number(Double(snapshot.workspaceTabs.count)),
           "pane_count": .number(Double(snapshot.paneTabs.count)),
           "layout_count": .number(Double(snapshot.layoutSnapshots.count)),
@@ -429,22 +486,26 @@ final class SessionPersistenceCoordinator {
       )
       return true
     } catch {
-      let span = runtimeTraceRecorder?.startSpan(
-        name: "storage.session.write_failed",
-        category: .storage,
-        attributes: ["reason": .string(reason)]
-      )
-      span?.finish(
-        status: .failed,
-        attributes: [
-          "reason": .string(reason),
-          "status": .string("failed"),
-          "diagnostic.code": .string("session_write_failed"),
-          "failure.message": .string(LaunchFailureDetail.format(error)),
-        ]
-      )
+      traceWriteFailure(reason: reason, error: error)
       return false
     }
+  }
+
+  private func traceWriteFailure(reason: String, error: Error) {
+    let span = runtimeTraceRecorder?.startSpan(
+      name: "storage.session.write_failed",
+      category: .storage,
+      attributes: ["reason": .string(reason)]
+    )
+    span?.finish(
+      status: .failed,
+      attributes: [
+        "reason": .string(reason),
+        "status": .string("failed"),
+        "diagnostic.code": .string("session_write_failed"),
+        "failure.message": .string(LaunchFailureDetail.format(error)),
+      ]
+    )
   }
 
   private func traceSkip(reason: String, diagnosticCode: String) {
@@ -576,6 +637,12 @@ extension SessionRestoreDiagnosticActionHandlers {
 
 private struct DurableSessionActionPolicy {
   private let durableActionIDs: Set<ActionID> = [
+    "workspace.create",
+    "workspace.select",
+    "workspace.rename",
+    "workspace.delete",
+    "workspace.next",
+    "workspace.previous",
     "workspace_tab.create",
     "workspace_tab.select",
     "workspace_tab.next",

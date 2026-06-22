@@ -19,7 +19,8 @@ struct SessionRestorePlanner {
     restoreOnStartup: IbudoConfig.RestoreOnStartup
   ) throws -> SessionRestorePlan {
     let sawSessionRows =
-      !rows.windows.isEmpty || !rows.workspaceTabs.isEmpty || !rows.paneTabs.isEmpty
+      !rows.windows.isEmpty || !rows.workspaces.isEmpty || !rows.workspaceTabs.isEmpty
+      || !rows.paneTabs.isEmpty
       || !rows.layoutSnapshots.isEmpty
     guard restoreOnStartup == .lastSession else {
       var plan = SessionRestorePlan.disabledPlan()
@@ -29,7 +30,15 @@ struct SessionRestorePlanner {
 
     var warnings: [SessionRestoreWarning] = []
     let window = decodeWindow(rows.windows, warnings: &warnings)
-    let tabs = decodeTabs(rows.workspaceTabs, warnings: &warnings)
+    let rowSelectedWorkspaceID = window?.rowSelectedWorkspaceID
+    let workspaceRowsPresent = !rows.workspaces.isEmpty
+    let workspaceDecode = decodeWorkspaces(rows.workspaces, warnings: &warnings)
+    let tabs = decodeTabs(
+      rows.workspaceTabs,
+      workspaceValidation: workspaceRowsPresent
+        ? .workspaceRows(workspaceDecode.validRowIDs) : .missingWorkspaceRows,
+      warnings: &warnings
+    )
     let tabIDs = Set(tabs.map { $0.id })
     let panes = decodePanes(rows.paneTabs, validTabIDs: tabIDs, warnings: &warnings)
     let layouts = decodeLayouts(rows.layoutSnapshots, validTabIDs: tabIDs, warnings: &warnings)
@@ -39,7 +48,7 @@ struct SessionRestorePlanner {
         defaultTerminalCWD: defaultTerminalCWD, mode: .emptyDefault, warnings: warnings)
     }
 
-    guard !tabs.isEmpty else {
+    guard workspaceRowsPresent || !tabs.isEmpty || !rows.windows.isEmpty else {
       if warnings.isEmpty {
         var plan = SessionRestorePlan.defaultPlan(
           defaultTerminalCWD: defaultTerminalCWD,
@@ -57,31 +66,28 @@ struct SessionRestorePlanner {
       return plan
     }
 
-    let plannedTabs = tabs.enumerated().map { index, tab in
-      buildTab(
-        tab,
-        displayIndex: index + 1,
-        panes: panes.filter { $0.workspaceTabID == tab.id },
-        layout: layouts[tab.id],
-        warnings: &warnings
-      )
-    }
-
-    guard !plannedTabs.isEmpty else {
-      var plan = SessionRestorePlan.recoveredDefaultPlan(
-        defaultTerminalCWD: defaultTerminalCWD,
-        warnings: warnings
-      )
-      plan.preservesExistingRowsOnFreshStartup = sawSessionRows
-      return plan
-    }
-
-    let selectedTab = selectedTab(window: window?.payload, tabs: plannedTabs)
+    let plannedWorkspaces = buildWorkspaces(
+      workspaceDecode.workspaces,
+      tabs: tabs,
+      panes: panes,
+      layouts: layouts,
+      window: window,
+      rowSelectedWorkspaceID: rowSelectedWorkspaceID,
+      workspaceRowsPresent: workspaceRowsPresent,
+      warnings: &warnings
+    )
+    let selectedWorkspaceID = resolvedSelectedWorkspaceID(
+      window: window,
+      rowSelectedWorkspaceID: rowSelectedWorkspaceID,
+      workspaces: plannedWorkspaces,
+      warnings: &warnings
+    )
+    let workspacesWithWarnings = attributeWarnings(warnings, to: plannedWorkspaces)
     return SessionRestorePlan(
       mode: .restored,
-      window: restoredWindow(from: window, selectedTabID: selectedTab.id),
-      selectedTabID: selectedTab.id,
-      tabs: plannedTabs,
+      window: restoredWindow(from: window),
+      selectedWorkspaceID: selectedWorkspaceID,
+      workspaces: workspacesWithWarnings,
       restoredTerminalPaneIDs:
         panes
         .filter { $0.source == RestoredPaneSource.restored }
@@ -144,42 +150,112 @@ struct SessionRestorePlanner {
       warn("duplicate_window", "Duplicate window row pruned", row.id, &warnings)
     }
 
-    guard
-      let payload = decode(
-        SessionWindowPayloadV1.self,
-        from: selectedRow.payload,
-        recordID: selectedRow.id,
-        warnings: &warnings
+    let rowSelectedWorkspaceID = normalizeWorkspaceID(selectedRow.selectedWorkspaceID)
+    guard let decodedPayload = decodeWindowPayload(selectedRow, warnings: &warnings) else {
+      return PlannedWindow(
+        id: selectedRow.id,
+        payload: nil,
+        rowSelectedWorkspaceID: rowSelectedWorkspaceID,
+        payloadSelectedWorkspaceID: nil,
+        legacySelectedWorkspaceTabID: nil
       )
-    else {
-      return nil
     }
-    guard payload.version == 1 else {
-      warn("unsupported_version", "Unsupported window payload version", selectedRow.id, &warnings)
-      return nil
+    return PlannedWindow(
+      id: selectedRow.id,
+      payload: decodedPayload.payload,
+      rowSelectedWorkspaceID: rowSelectedWorkspaceID,
+      payloadSelectedWorkspaceID: decodedPayload.payloadSelectedWorkspaceID,
+      legacySelectedWorkspaceTabID: decodedPayload.legacySelectedWorkspaceTabID
+    )
+  }
+
+  private func decodeWorkspaces(
+    _ rows: [SessionWorkspaceRow],
+    warnings: inout [SessionRestoreWarning]
+  ) -> WorkspaceDecodeResult {
+    var validRowIDs = Set<String>()
+    var workspaces: [PlannedWorkspace] = []
+    var workspaceIndexByID: [WorkspaceID: Int] = [:]
+    for row in rows.sorted(by: { ordered($0.position, $0.id, $1.position, $1.id) }) {
+      guard
+        let payload = decode(
+          SessionWorkspacePayloadV1.self, from: row.payload, recordID: row.id,
+          warnings: &warnings)
+      else {
+        continue
+      }
+      guard payload.version == 1 else {
+        warn("unsupported_version", "Unsupported workspace payload version", row.id, &warnings)
+        continue
+      }
+      guard row.id == payload.workspaceID else {
+        warn("workspace_id_mismatch", "Workspace row ID does not match payload", row.id, &warnings)
+        continue
+      }
+      let id = normalizeWorkspaceID(row.id)
+      let workspace = PlannedWorkspace(
+        id: id, rowID: row.id, payload: payload, position: row.position)
+      if let existingIndex = workspaceIndexByID[id] {
+        let code =
+          id == WorkspaceStore.defaultWorkspaceID
+          ? "duplicate_base_workspace" : "duplicate_workspace"
+        if id == WorkspaceStore.defaultWorkspaceID,
+          !isCanonicalBaseRowID(workspaces[existingIndex].rowID),
+          isCanonicalBaseRowID(row.id)
+        {
+          warn(code, "Duplicate workspace row pruned", workspaces[existingIndex].rowID, &warnings)
+          validRowIDs.remove(workspaces[existingIndex].rowID)
+          workspaces[existingIndex] = workspace
+          validRowIDs.insert(row.id)
+        } else {
+          warn(code, "Duplicate workspace row pruned", row.id, &warnings)
+        }
+        continue
+      }
+      workspaceIndexByID[id] = workspaces.count
+      validRowIDs.insert(row.id)
+      workspaces.append(workspace)
     }
-    return PlannedWindow(id: selectedRow.id, payload: payload)
+    return WorkspaceDecodeResult(
+      workspaces: workspaces,
+      validRowIDs: validRowIDs
+    )
   }
 
   private func decodeTabs(
     _ rows: [SessionWorkspaceTabRow],
+    workspaceValidation: WorkspaceTabValidation,
     warnings: inout [SessionRestoreWarning]
   ) -> [PlannedTab] {
     var seen = Set<WorkspaceTabID>()
     return rows.sorted { ordered($0.position, $0.id, $1.position, $1.id) }.compactMap { row in
       guard
-        let payload = decode(
-          SessionWorkspaceTabPayloadV1.self, from: row.payload, recordID: row.id,
-          warnings: &warnings)
+        let decodedPayload = decodeWorkspaceTabPayload(row, warnings: &warnings)
       else {
         return nil
       }
-      guard payload.version == 1 else {
-        warn("unsupported_version", "Unsupported workspace tab payload version", row.id, &warnings)
-        return nil
-      }
+      let payload = decodedPayload.payload
       guard row.id == payload.workspaceTabID else {
         warn("tab_id_mismatch", "Workspace tab row ID does not match payload", row.id, &warnings)
+        return nil
+      }
+      let rowWorkspaceID = normalizeWorkspaceID(row.workspaceID)
+      let payloadWorkspaceID = normalizeWorkspaceID(payload.workspaceID)
+      guard rowWorkspaceID == payloadWorkspaceID else {
+        warn(
+          "tab_workspace_mismatch", "Workspace tab row workspace does not match payload", row.id,
+          &warnings)
+        return nil
+      }
+      if tabReferencesMissingWorkspace(
+        row: row,
+        payload: payload,
+        payloadVersion: decodedPayload.version,
+        workspaceValidation: workspaceValidation
+      ) {
+        warn(
+          "tab_missing_workspace", "Workspace tab references a missing workspace", row.id, &warnings
+        )
         return nil
       }
       let id = WorkspaceTabID(row.id)
@@ -187,7 +263,12 @@ struct SessionRestorePlanner {
         warn("duplicate_tab", "Duplicate workspace tab row pruned", row.id, &warnings)
         return nil
       }
-      return PlannedTab(id: id, payload: payload, position: row.position)
+      return PlannedTab(
+        id: id,
+        workspaceID: payloadWorkspaceID,
+        payload: payload,
+        position: row.position
+      )
     }
   }
 
@@ -406,8 +487,247 @@ struct SessionRestorePlanner {
     )
   }
 
+  private func recoveredTab(for workspaceID: WorkspaceID) -> PlannedTab {
+    let tabID = WorkspaceTabID("recovered-tab-\(workspaceID.rawValue)")
+    let payload = SessionWorkspaceTabPayloadV2(
+      workspaceID: workspaceID.rawValue,
+      workspaceTabID: tabID.rawValue,
+      generatedTitle: "Tab 1",
+      lastProgramTitle: nil,
+      focusedPaneContentID: nil,
+      lastFocusedTerminalLikePaneContentID: nil,
+      focusHistory: [],
+      sidebarState: SessionRightSidebarPayloadV1(RightSidebarTabState()),
+      createdAt: Date(timeIntervalSince1970: 0),
+      updatedAt: Date(timeIntervalSince1970: 0)
+    )
+    return PlannedTab(id: tabID, workspaceID: workspaceID, payload: payload, position: 1)
+  }
+
+  private func baseWorkspace(
+    selectedTabID: String?,
+    tabs: [WorkspaceTabRecord]
+  ) -> RestoredSessionWorkspace {
+    RestoredSessionWorkspace(
+      id: WorkspaceStore.defaultWorkspaceID,
+      displayIndex: 1,
+      name: "base",
+      isDefault: true,
+      selectedTabID: selectedTabID.flatMap { rawID in
+        let id = WorkspaceTabID(rawID)
+        return tabs.contains { $0.id == id } ? id : tabs.first?.id
+      } ?? tabs.first?.id,
+      tabs: tabs,
+      warnings: [],
+      createdAt: Date(timeIntervalSince1970: 0),
+      updatedAt: Date(timeIntervalSince1970: 0)
+    )
+  }
+
+  private func recoveredBaseWorkspace() -> PlannedWorkspace {
+    PlannedWorkspace(
+      id: WorkspaceStore.defaultWorkspaceID,
+      rowID: WorkspaceStore.defaultWorkspaceID.rawValue,
+      payload: SessionWorkspacePayloadV1(
+        workspaceID: WorkspaceStore.defaultWorkspaceID.rawValue,
+        name: "base",
+        isDefault: true,
+        selectedWorkspaceTabID: nil,
+        createdAt: Date(timeIntervalSince1970: 0),
+        updatedAt: Date(timeIntervalSince1970: 0)
+      ),
+      position: 1
+    )
+  }
+
+  private func buildWorkspaces(
+    _ workspaces: [PlannedWorkspace],
+    tabs: [PlannedTab],
+    panes: [PlannedPane],
+    layouts: [WorkspaceTabID: WorkspaceTabLayoutState],
+    window: PlannedWindow?,
+    rowSelectedWorkspaceID: WorkspaceID?,
+    workspaceRowsPresent: Bool,
+    warnings: inout [SessionRestoreWarning]
+  ) -> [RestoredSessionWorkspace] {
+    let tabsByWorkspace = Dictionary(grouping: tabs) { tab in
+      tab.workspaceID
+    }
+    if !workspaceRowsPresent {
+      let tabRecords = buildTabRecords(
+        tabs,
+        panes: panes,
+        layouts: layouts,
+        warnings: &warnings
+      )
+      if tabRecords.isEmpty {
+        warn("missing_base_workspace", "Base workspace recovered", "base", &warnings)
+        return [
+          baseWorkspace(
+            selectedTabID: nil,
+            tabs: [
+              buildTab(
+                recoveredTab(for: WorkspaceStore.defaultWorkspaceID),
+                displayIndex: 1,
+                panes: [],
+                layout: nil,
+                warnings: &warnings
+              )
+            ])
+        ]
+      }
+      warn(
+        "legacy_workspace_recovered", "Legacy rows restored into recovered base workspace",
+        "base", &warnings)
+      return [baseWorkspace(selectedTabID: window?.legacySelectedWorkspaceTabID, tabs: tabRecords)]
+    }
+
+    var orderedWorkspaces = workspaces
+    if !orderedWorkspaces.contains(where: { $0.id == WorkspaceStore.defaultWorkspaceID }) {
+      warn(
+        "missing_base_workspace", "Base workspace recovered",
+        WorkspaceStore.defaultWorkspaceID.rawValue, &warnings)
+      orderedWorkspaces.insert(recoveredBaseWorkspace(), at: 0)
+    }
+    orderedWorkspaces.sort { lhs, rhs in
+      if lhs.id == WorkspaceStore.defaultWorkspaceID {
+        return true
+      }
+      if rhs.id == WorkspaceStore.defaultWorkspaceID {
+        return false
+      }
+      return ordered(lhs.position, lhs.rowID, rhs.position, rhs.rowID)
+    }
+
+    return orderedWorkspaces.enumerated().map { index, workspace in
+      var workspaceTabs = buildTabRecords(
+        tabsByWorkspace[workspace.id] ?? [],
+        panes: panes,
+        layouts: layouts,
+        warnings: &warnings
+      )
+      if workspaceTabs.isEmpty {
+        warn(
+          "workspace_missing_tabs", "Workspace has no usable tabs", workspace.id.rawValue, &warnings
+        )
+        workspaceTabs = [
+          buildTab(
+            recoveredTab(for: workspace.id),
+            displayIndex: 1,
+            panes: [],
+            layout: nil,
+            warnings: &warnings
+          )
+        ]
+      }
+      return RestoredSessionWorkspace(
+        id: workspace.id,
+        displayIndex: index + 1,
+        name: workspace.id == WorkspaceStore.defaultWorkspaceID ? "base" : workspace.payload.name,
+        isDefault: workspace.id == WorkspaceStore.defaultWorkspaceID,
+        selectedTabID: selectedTab(
+          workspace.payload.selectedWorkspaceTabID,
+          tabs: workspaceTabs,
+          recordID: workspace.id.rawValue,
+          warnings: &warnings
+        ),
+        tabs: workspaceTabs,
+        warnings: [],
+        createdAt: workspace.payload.createdAt,
+        updatedAt: workspace.payload.updatedAt
+      )
+    }
+  }
+
+  private func attributeWarnings(
+    _ warnings: [SessionRestoreWarning],
+    to workspaces: [RestoredSessionWorkspace]
+  ) -> [RestoredSessionWorkspace] {
+    workspaces.map { workspace in
+      var workspace = workspace
+      workspace.warnings = warnings.filter { warning in
+        guard let recordID = warning.recordID else {
+          return false
+        }
+        return workspaceWarningRecordIDs(for: workspace).contains(recordID)
+      }
+      return workspace
+    }
+  }
+
+  private func workspaceWarningRecordIDs(for workspace: RestoredSessionWorkspace) -> Set<String> {
+    var recordIDs = Set<String>()
+    recordIDs.insert(workspace.id.rawValue)
+    for tab in workspace.tabs {
+      recordIDs.insert(tab.id.rawValue)
+      for pane in tab.paneContents {
+        recordIDs.insert(pane.id.rawValue)
+      }
+    }
+    return recordIDs
+  }
+
+  private func resolvedSelectedWorkspaceID(
+    window: PlannedWindow?,
+    rowSelectedWorkspaceID: WorkspaceID?,
+    workspaces: [RestoredSessionWorkspace],
+    warnings: inout [SessionRestoreWarning]
+  ) -> WorkspaceID? {
+    let validIDs = Set(workspaces.map(\.id))
+    if let rowSelectedWorkspaceID,
+      validIDs.contains(rowSelectedWorkspaceID)
+    {
+      return rowSelectedWorkspaceID
+    }
+    if let payloadSelectedWorkspaceID = window?.payloadSelectedWorkspaceID,
+      validIDs.contains(payloadSelectedWorkspaceID)
+    {
+      return payloadSelectedWorkspaceID
+    }
+    if window != nil {
+      warn("selected_workspace_missing", "Selected workspace was recovered to base", nil, &warnings)
+    }
+    return validIDs.contains(WorkspaceStore.defaultWorkspaceID)
+      ? WorkspaceStore.defaultWorkspaceID
+      : workspaces.first?.id
+  }
+
+  private func buildTabRecords(
+    _ tabs: [PlannedTab],
+    panes: [PlannedPane],
+    layouts: [WorkspaceTabID: WorkspaceTabLayoutState],
+    warnings: inout [SessionRestoreWarning]
+  ) -> [WorkspaceTabRecord] {
+    tabs.enumerated().map { index, tab in
+      buildTab(
+        tab,
+        displayIndex: index + 1,
+        panes: panes.filter { $0.workspaceTabID == tab.id },
+        layout: layouts[tab.id],
+        warnings: &warnings
+      )
+    }
+  }
+
+  private func selectedTab(
+    _ rawSelectedTabID: String?,
+    tabs: [WorkspaceTabRecord],
+    recordID: String? = nil,
+    warnings: inout [SessionRestoreWarning]
+  ) -> WorkspaceTabID? {
+    if let selectedID = rawSelectedTabID.map({ WorkspaceTabID($0) }),
+      tabs.contains(where: { $0.id == selectedID })
+    {
+      return selectedID
+    }
+    if rawSelectedTabID != nil {
+      warn("selected_tab_missing", "Selected workspace tab was recovered", recordID, &warnings)
+    }
+    return tabs.first?.id
+  }
+
   private func focusState(
-    payload: SessionWorkspaceTabPayloadV1,
+    payload: SessionWorkspaceTabPayloadV2,
     paneRecords: [PaneContentRecord]
   ) -> WorkspaceTabFocusState {
     let validPaneIDs = Set(paneRecords.map(\.id))
@@ -443,37 +763,23 @@ struct SessionRestorePlanner {
     )
   }
 
-  private func selectedTab(
-    window: SessionWindowPayloadV1?,
-    tabs: [WorkspaceTabRecord]
-  ) -> SelectedTabResolution {
-    if let selectedID = window?.selectedWorkspaceTabID.map({ WorkspaceTabID($0) }),
-      tabs.contains(where: { $0.id == selectedID })
-    {
-      return SelectedTabResolution(id: selectedID)
-    }
-    return SelectedTabResolution(id: tabs.first?.id)
-  }
-
   private func restoredWindow(
-    from window: PlannedWindow?,
-    selectedTabID: WorkspaceTabID?
+    from window: PlannedWindow?
   ) -> RestoredSessionWindow? {
-    guard let window, let selectedTabID else {
+    guard let window, let payload = window.payload else {
       return nil
     }
     return RestoredSessionWindow(
       id: window.id,
-      selectedTabID: selectedTabID,
-      frame: window.payload.windowFrame.map {
+      frame: payload.windowFrame.map {
         CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
       },
-      isMiniaturized: window.payload.isMiniaturized,
-      isFullscreen: window.payload.isFullscreen
+      isMiniaturized: payload.isMiniaturized,
+      isFullscreen: payload.isFullscreen
     )
   }
 
-  private func tabFallbackTitle(_ payload: SessionWorkspaceTabPayloadV1, displayIndex: Int)
+  private func tabFallbackTitle(_ payload: SessionWorkspaceTabPayloadV2, displayIndex: Int)
     -> String
   {
     payload.lastProgramTitle
@@ -523,6 +829,146 @@ struct SessionRestorePlanner {
     }
   }
 
+  private func decodeWindowPayload(
+    _ row: SessionWindowRow,
+    warnings: inout [SessionRestoreWarning]
+  ) -> DecodedWindowPayload? {
+    guard
+      let version = decode(
+        PayloadVersion.self,
+        from: row.payload,
+        recordID: row.id,
+        warnings: &warnings
+      )
+    else {
+      return nil
+    }
+    switch version.version {
+    case 1:
+      guard
+        let payload = decode(
+          SessionWindowPayloadV1.self, from: row.payload, recordID: row.id, warnings: &warnings)
+      else {
+        return nil
+      }
+      let workspaceID = normalizeWorkspaceID(payload.workspaceID)
+      return DecodedWindowPayload(
+        payload: SessionWindowPayloadV2(
+          selectedWorkspaceID: workspaceID.rawValue,
+          windowFrame: payload.windowFrame,
+          isMiniaturized: payload.isMiniaturized,
+          isFullscreen: payload.isFullscreen,
+          updatedAt: payload.updatedAt
+        ),
+        payloadSelectedWorkspaceID: workspaceID,
+        legacySelectedWorkspaceTabID: payload.selectedWorkspaceTabID
+      )
+    case 2:
+      guard
+        var payload = decode(
+          SessionWindowPayloadV2.self, from: row.payload, recordID: row.id, warnings: &warnings)
+      else {
+        return nil
+      }
+      let selectedWorkspaceID = normalizeWorkspaceID(payload.selectedWorkspaceID)
+      payload.selectedWorkspaceID = selectedWorkspaceID.rawValue
+      let rowSelectedWorkspaceID = normalizeWorkspaceID(row.selectedWorkspaceID)
+      if rowSelectedWorkspaceID != selectedWorkspaceID {
+        warn(
+          "window_selected_workspace_mismatch",
+          "Window row selected workspace does not match payload",
+          row.id,
+          &warnings
+        )
+      }
+      return DecodedWindowPayload(
+        payload: payload,
+        payloadSelectedWorkspaceID: selectedWorkspaceID,
+        legacySelectedWorkspaceTabID: nil
+      )
+    default:
+      warn("unsupported_version", "Unsupported window payload version", row.id, &warnings)
+      return nil
+    }
+  }
+
+  private func decodeWorkspaceTabPayload(
+    _ row: SessionWorkspaceTabRow,
+    warnings: inout [SessionRestoreWarning]
+  ) -> DecodedWorkspaceTabPayload? {
+    guard
+      let version = decode(
+        PayloadVersion.self,
+        from: row.payload,
+        recordID: row.id,
+        warnings: &warnings
+      )
+    else {
+      return nil
+    }
+    switch version.version {
+    case 1:
+      guard
+        let payload = decode(
+          SessionWorkspaceTabPayloadV1.self, from: row.payload, recordID: row.id,
+          warnings: &warnings)
+      else {
+        return nil
+      }
+      return DecodedWorkspaceTabPayload(
+        payload: SessionWorkspaceTabPayloadV2(
+          payload,
+          workspaceID: payload.workspaceID
+        ),
+        version: 1
+      )
+    case 2:
+      guard
+        let payload = decode(
+          SessionWorkspaceTabPayloadV2.self, from: row.payload, recordID: row.id,
+          warnings: &warnings)
+      else {
+        return nil
+      }
+      return DecodedWorkspaceTabPayload(payload: payload, version: 2)
+    default:
+      warn("unsupported_version", "Unsupported workspace tab payload version", row.id, &warnings)
+      return nil
+    }
+  }
+
+  private func tabReferencesMissingWorkspace(
+    row: SessionWorkspaceTabRow,
+    payload: SessionWorkspaceTabPayloadV2,
+    payloadVersion: Int,
+    workspaceValidation: WorkspaceTabValidation
+  ) -> Bool {
+    switch workspaceValidation {
+    case .workspaceRows(let validWorkspaceRowIDs):
+      return !validWorkspaceRowIDs.contains(row.workspaceID)
+    case .missingWorkspaceRows:
+      return !isLegacyBaseTab(row: row, payload: payload, payloadVersion: payloadVersion)
+    }
+  }
+
+  private func isLegacyBaseTab(
+    row: SessionWorkspaceTabRow,
+    payload: SessionWorkspaceTabPayloadV2,
+    payloadVersion: Int
+  ) -> Bool {
+    payloadVersion == 1
+      && normalizeWorkspaceID(row.workspaceID) == WorkspaceStore.defaultWorkspaceID
+      && normalizeWorkspaceID(payload.workspaceID) == WorkspaceStore.defaultWorkspaceID
+  }
+
+  private func normalizeWorkspaceID(_ rawValue: String) -> WorkspaceID {
+    rawValue == "default" ? WorkspaceStore.defaultWorkspaceID : WorkspaceID(rawValue)
+  }
+
+  private func isCanonicalBaseRowID(_ rawValue: String) -> Bool {
+    rawValue == WorkspaceStore.defaultWorkspaceID.rawValue
+  }
+
   private func warn(
     _ code: String,
     _ message: String,
@@ -542,10 +988,15 @@ struct SessionRestorePlanner {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .custom { decoder in
       let container = try decoder.singleValueContainer()
-      if let text = try? container.decode(String.self),
-        let date = ISO8601DateFormatter().date(from: text)
-      {
-        return date
+      if let text = try? container.decode(String.self) {
+        let fractionalFormatter = ISO8601DateFormatter()
+        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractionalFormatter.date(from: text) {
+          return date
+        }
+        if let date = ISO8601DateFormatter().date(from: text) {
+          return date
+        }
       }
       return try Date(timeIntervalSince1970: container.decode(Double.self))
     }
@@ -555,17 +1006,45 @@ struct SessionRestorePlanner {
 
 private struct PlannedWindow {
   var id: String
-  var payload: SessionWindowPayloadV1
+  var payload: SessionWindowPayloadV2?
+  var rowSelectedWorkspaceID: WorkspaceID
+  var payloadSelectedWorkspaceID: WorkspaceID?
+  var legacySelectedWorkspaceTabID: String?
+}
+
+private struct DecodedWindowPayload {
+  var payload: SessionWindowPayloadV2
+  var payloadSelectedWorkspaceID: WorkspaceID
+  var legacySelectedWorkspaceTabID: String?
+}
+
+private struct DecodedWorkspaceTabPayload {
+  var payload: SessionWorkspaceTabPayloadV2
+  var version: Int
+}
+
+private enum WorkspaceTabValidation {
+  case workspaceRows(Set<String>)
+  case missingWorkspaceRows
+}
+
+private struct WorkspaceDecodeResult {
+  var workspaces: [PlannedWorkspace]
+  var validRowIDs: Set<String>
+}
+
+private struct PlannedWorkspace {
+  var id: WorkspaceID
+  var rowID: String
+  var payload: SessionWorkspacePayloadV1
+  var position: Int
 }
 
 private struct PlannedTab {
   var id: WorkspaceTabID
-  var payload: SessionWorkspaceTabPayloadV1
+  var workspaceID: WorkspaceID
+  var payload: SessionWorkspaceTabPayloadV2
   var position: Int
-}
-
-private struct SelectedTabResolution {
-  var id: WorkspaceTabID?
 }
 
 private enum RestoredPaneSource {
@@ -579,4 +1058,8 @@ private struct PlannedPane {
   var payload: SessionPanePayloadV1
   var position: Int
   var source: RestoredPaneSource
+}
+
+private struct PayloadVersion: Decodable {
+  var version: Int
 }

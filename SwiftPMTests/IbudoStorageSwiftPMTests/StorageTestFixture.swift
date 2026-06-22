@@ -6,9 +6,7 @@ enum StorageTestFixture {
   static func migratedDatabase() throws -> AppDatabase {
     let databaseURL = temporaryDatabaseURL()
     let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     return database
   }
 

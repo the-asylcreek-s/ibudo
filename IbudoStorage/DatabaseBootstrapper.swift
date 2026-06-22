@@ -8,9 +8,8 @@ public struct DatabaseBootstrapper {
 
   public init(
     pathResolver: DatabasePathResolver = .production(),
-    migrationRunner: MigrationRunner = MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema,
-    ]),
+    migrationRunner: MigrationRunner = MigrationRunner(
+      migrations: DatabaseMigration.defaultMigrations),
     recovery: DatabaseRecovery = DatabaseRecovery()
   ) {
     self.pathResolver = pathResolver

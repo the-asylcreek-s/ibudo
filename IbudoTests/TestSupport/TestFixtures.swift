@@ -45,7 +45,7 @@ enum StorageTestFixture {
       .appendingPathExtension("sqlite")
     let database = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema,
+      .initialSchema, .commandUsageSchema, .activityEventsSchema, .workspaceSessionSchema,
     ]).migrate(database)
     return database
   }

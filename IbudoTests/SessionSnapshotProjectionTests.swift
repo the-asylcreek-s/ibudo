@@ -5,6 +5,57 @@ import XCTest
 
 @MainActor
 final class SessionSnapshotProjectionTests: XCTestCase {
+  func testProjectionWritesFullWorkspaceStoreSnapshot() throws {
+    let workspaceStore = WorkspaceStore(
+      idGenerator: .deterministic(prefix: "workspace"),
+      tabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/repo",
+      now: Date(timeIntervalSince1970: 10)
+    )
+    let baseTabID = workspaceStore.selectedTabStore.selectedTabID.rawValue
+    _ = workspaceStore.createWorkspace(name: "Feature", now: Date(timeIntervalSince1970: 20))
+    _ = workspaceStore.selectedTabStore.createTab(now: Date(timeIntervalSince1970: 21))
+    _ = workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: workspaceStore,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 30)
+    )
+
+    XCTAssertEqual(snapshot.windows.map(\.id), ["main-window"])
+    XCTAssertEqual(snapshot.windows.map(\.selectedWorkspaceID), ["base"])
+    XCTAssertEqual(snapshot.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(snapshot.workspaces.map(\.position), [1, 2])
+    XCTAssertEqual(
+      snapshot.workspaceTabs.map(\.workspaceID), ["base", "workspace-1", "workspace-1"])
+    XCTAssertEqual(snapshot.workspaceTabs.map(\.id), [baseTabID, "tab-2", "tab-3"])
+    XCTAssertEqual(snapshot.paneTabs.map(\.workspaceTabID), [baseTabID, "tab-2", "tab-3"])
+    XCTAssertEqual(snapshot.layoutSnapshots.map(\.workspaceTabID), [baseTabID, "tab-2", "tab-3"])
+
+    let workspacePayloads = try snapshot.workspaces.map {
+      try projectionDecoder().decode(
+        SessionWorkspacePayloadV1.self,
+        from: Data($0.payload.utf8)
+      )
+    }
+    XCTAssertEqual(workspacePayloads.map(\.name), ["base", "Feature"])
+    XCTAssertEqual(workspacePayloads.map(\.isDefault), [true, false])
+    XCTAssertEqual(workspacePayloads.map(\.selectedWorkspaceTabID), [baseTabID, "tab-3"])
+    XCTAssertEqual(
+      workspacePayloads.map(\.createdAt),
+      [
+        Date(timeIntervalSince1970: 10),
+        Date(timeIntervalSince1970: 20),
+      ])
+    XCTAssertEqual(
+      workspacePayloads.map(\.updatedAt),
+      [
+        Date(timeIntervalSince1970: 10),
+        Date(timeIntervalSince1970: 20),
+      ])
+  }
+
   func testProjectionWritesOnlyLayoutReferencedPanes() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
@@ -15,7 +66,16 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     )
 
     XCTAssertEqual(snapshot.windows.map(\.id), ["main-window"])
+    XCTAssertEqual(
+      snapshot.windows.map(\.selectedWorkspaceID),
+      [WorkspaceStore.defaultWorkspaceID.rawValue]
+    )
+    XCTAssertEqual(snapshot.workspaces.map(\.id), [WorkspaceStore.defaultWorkspaceID.rawValue])
     XCTAssertEqual(snapshot.workspaceTabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(
+      snapshot.workspaceTabs.map(\.workspaceID),
+      [WorkspaceStore.defaultWorkspaceID.rawValue]
+    )
     XCTAssertEqual(snapshot.paneTabs.map(\.id), ["pane-1"])
     XCTAssertEqual(snapshot.layoutSnapshots.map(\.workspaceTabID), ["tab-1"])
     XCTAssertEqual(snapshot.layoutSnapshots.first?.layoutVersion, 1)
@@ -49,6 +109,37 @@ final class SessionSnapshotProjectionTests: XCTestCase {
 
     XCTAssertTrue(snapshot.windows[0].payload.contains(#""windowFrame""#))
     XCTAssertTrue(snapshot.windows[0].payload.contains(#""isFullscreen":true"#))
+    XCTAssertFalse(snapshot.windows[0].payload.contains(#""workspaceID":"default""#))
+    XCTAssertFalse(snapshot.windows[0].payload.contains(#""selectedWorkspaceTabID""#))
+    let windowPayload = try projectionDecoder().decode(
+      SessionWindowPayloadV2.self,
+      from: Data(snapshot.windows[0].payload.utf8)
+    )
+    XCTAssertEqual(windowPayload.selectedWorkspaceID, WorkspaceStore.defaultWorkspaceID.rawValue)
+  }
+
+  func testProjectionWritesWorkspaceAwarePayloadRows() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let workspacePayload = try projectionDecoder().decode(
+      SessionWorkspacePayloadV1.self,
+      from: Data(try XCTUnwrap(snapshot.workspaces.first?.payload).utf8)
+    )
+    let tabPayload = try projectionDecoder().decode(
+      SessionWorkspaceTabPayloadV2.self,
+      from: Data(try XCTUnwrap(snapshot.workspaceTabs.first?.payload).utf8)
+    )
+
+    XCTAssertEqual(workspacePayload.workspaceID, WorkspaceStore.defaultWorkspaceID.rawValue)
+    XCTAssertEqual(workspacePayload.selectedWorkspaceTabID, "tab-1")
+    XCTAssertEqual(tabPayload.workspaceID, WorkspaceStore.defaultWorkspaceID.rawValue)
+    XCTAssertEqual(tabPayload.workspaceTabID, "tab-1")
   }
 
   func testProjectionPersistsPanePositionsFromLayoutTreeOrder() throws {
@@ -119,8 +210,10 @@ final class SessionSnapshotProjectionTests: XCTestCase {
       restoreOnStartup: .lastSession
     )
 
-    XCTAssertEqual(plan.tabs[0].paneContents[0].terminalContext?.environmentOverrides, [:])
-    XCTAssertEqual(plan.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
+    let workspace = try restoredWorkspace(plan)
+    XCTAssertEqual(workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides, [:])
+    XCTAssertEqual(
+      workspace.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
   }
 
   func testProjectedLayoutPayloadDecodesIntoRuntimeLayoutState() throws {
@@ -163,12 +256,13 @@ final class SessionSnapshotProjectionTests: XCTestCase {
 
     XCTAssertFalse(plan.warnings.contains { $0.code == "layout_missing_panes" })
     XCTAssertEqual(
-      plan.tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
+      try restoredWorkspace(plan).tabs[0].layoutState.root.leafSlotIDs.map(\.rawValue),
       [
         "slot-layout-first", "slot-layout-second",
       ])
     XCTAssertEqual(
-      plan.tabs[0].paneContents.map(\.id.rawValue), ["pane-layout-first", "pane-layout-second"])
+      try restoredWorkspace(plan).tabs[0].paneContents.map(\.id.rawValue),
+      ["pane-layout-first", "pane-layout-second"])
   }
 }
 
@@ -176,6 +270,10 @@ private func projectionDecoder() -> JSONDecoder {
   let decoder = JSONDecoder()
   decoder.dateDecodingStrategy = .iso8601
   return decoder
+}
+
+private func restoredWorkspace(_ plan: SessionRestorePlan) throws -> RestoredSessionWorkspace {
+  try XCTUnwrap(plan.workspaces.first)
 }
 
 extension WorkspaceTabStore {

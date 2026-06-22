@@ -9,7 +9,8 @@ public struct MigrationRunner {
   }
 
   public func migrate(_ database: AppDatabase) throws -> MigrationResult {
-    try database.queue.write { db in
+    var result: MigrationResult?
+    try database.queue.inTransaction { db in
       try db.execute(sql: Self.schemaMigrationsSQL)
 
       let appliedVersions = Set(
@@ -39,12 +40,14 @@ public struct MigrationRunner {
           sql: "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
         ) ?? 0
 
-      return MigrationResult(
+      result = MigrationResult(
         schemaVersion: schemaVersion,
         appliedMigrations: pendingMigrations,
         pendingMigrations: []
       )
+      return .commit
     }
+    return result ?? MigrationResult(schemaVersion: 0, appliedMigrations: [], pendingMigrations: [])
   }
 
   private static let schemaMigrationsSQL = """

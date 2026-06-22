@@ -2,21 +2,33 @@ import Foundation
 
 public struct SessionWindowRow: Equatable, Sendable {
   public let id: String
+  public let selectedWorkspaceID: String
   public let payload: String
   public let updatedAt: Date
 
-  public init(id: String, payload: String, updatedAt: Date) {
+  public init(
+    id: String,
+    selectedWorkspaceID: String = "base",
+    payload: String,
+    updatedAt: Date
+  ) {
     self.id = id
+    self.selectedWorkspaceID = selectedWorkspaceID
     self.payload = payload
     self.updatedAt = updatedAt
   }
 
   public func withUpdatedAt(_ updatedAt: Date) -> SessionWindowRow {
-    SessionWindowRow(id: id, payload: payload, updatedAt: updatedAt)
+    SessionWindowRow(
+      id: id,
+      selectedWorkspaceID: selectedWorkspaceID,
+      payload: payload,
+      updatedAt: updatedAt
+    )
   }
 }
 
-public struct SessionWorkspaceTabRow: Equatable, Sendable {
+public struct SessionWorkspaceRow: Equatable, Sendable {
   public let id: String
   public let windowID: String
   public let position: Int
@@ -37,10 +49,46 @@ public struct SessionWorkspaceTabRow: Equatable, Sendable {
     self.updatedAt = updatedAt
   }
 
+  public func withUpdatedAt(_ updatedAt: Date) -> SessionWorkspaceRow {
+    SessionWorkspaceRow(
+      id: id,
+      windowID: windowID,
+      position: position,
+      payload: payload,
+      updatedAt: updatedAt
+    )
+  }
+}
+
+public struct SessionWorkspaceTabRow: Equatable, Sendable {
+  public let id: String
+  public let windowID: String
+  public let workspaceID: String
+  public let position: Int
+  public let payload: String
+  public let updatedAt: Date
+
+  public init(
+    id: String,
+    windowID: String,
+    workspaceID: String = "base",
+    position: Int,
+    payload: String,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.windowID = windowID
+    self.workspaceID = workspaceID
+    self.position = position
+    self.payload = payload
+    self.updatedAt = updatedAt
+  }
+
   public func withUpdatedAt(_ updatedAt: Date) -> SessionWorkspaceTabRow {
     SessionWorkspaceTabRow(
       id: id,
       windowID: windowID,
+      workspaceID: workspaceID,
       position: position,
       payload: payload,
       updatedAt: updatedAt
@@ -114,6 +162,7 @@ public struct SessionLayoutSnapshotRow: Equatable, Sendable {
 
 public struct SessionRowSnapshot: Equatable, Sendable {
   public var windows: [SessionWindowRow]
+  public var workspaces: [SessionWorkspaceRow]
   public var workspaceTabs: [SessionWorkspaceTabRow]
   public var paneTabs: [SessionPaneTabRow]
   public var layoutSnapshots: [SessionLayoutSnapshotRow]
@@ -121,12 +170,14 @@ public struct SessionRowSnapshot: Equatable, Sendable {
 
   public init(
     windows: [SessionWindowRow],
+    workspaces: [SessionWorkspaceRow] = [],
     workspaceTabs: [SessionWorkspaceTabRow],
     paneTabs: [SessionPaneTabRow],
     layoutSnapshots: [SessionLayoutSnapshotRow],
     updatedAt: Date
   ) {
     self.windows = windows
+    self.workspaces = workspaces
     self.workspaceTabs = workspaceTabs
     self.paneTabs = paneTabs
     self.layoutSnapshots = layoutSnapshots
@@ -136,6 +187,7 @@ public struct SessionRowSnapshot: Equatable, Sendable {
   public func withUpdatedAt(_ updatedAt: Date) -> SessionRowSnapshot {
     SessionRowSnapshot(
       windows: windows.map { $0.withUpdatedAt(updatedAt) },
+      workspaces: workspaces.map { $0.withUpdatedAt(updatedAt) },
       workspaceTabs: workspaceTabs.map { $0.withUpdatedAt(updatedAt) },
       paneTabs: paneTabs.map { $0.withUpdatedAt(updatedAt) },
       layoutSnapshots: layoutSnapshots.map { $0.withUpdatedAt(updatedAt) },

@@ -15,6 +15,7 @@ public struct DatabaseSummaryStore {
     "schema_migrations",
     "storage_recovery_events",
     "session_windows",
+    "session_workspaces",
     "session_workspace_tabs",
     "session_pane_tabs",
     "session_layout_snapshots",

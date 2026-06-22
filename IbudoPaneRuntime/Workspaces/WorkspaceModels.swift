@@ -27,6 +27,10 @@ public struct WorkspaceIDGenerator: Sendable {
     nextIndex += 1
     return id
   }
+
+  public mutating func advance(toNextIndex minimumNextIndex: Int) {
+    nextIndex = max(nextIndex, minimumNextIndex)
+  }
 }
 
 public struct PaneContentIDGenerator: Sendable {
@@ -141,6 +145,37 @@ public enum WorkspaceStoreDeleteResult: Equatable, Sendable {
   case planned(WorkspaceDeletionPlan)
   case protectedDefault(WorkspaceID)
   case notFound(WorkspaceID)
+}
+
+public struct RestoredWorkspaceRecord: Equatable, Sendable, Identifiable {
+  public var id: WorkspaceID
+  public var displayIndex: Int
+  public var name: String
+  public var isDefault: Bool
+  public var selectedTabID: WorkspaceTabID
+  public var tabs: [WorkspaceTabRecord]
+  public var createdAt: Date
+  public var updatedAt: Date
+
+  public init(
+    id: WorkspaceID,
+    displayIndex: Int,
+    name: String,
+    isDefault: Bool,
+    selectedTabID: WorkspaceTabID,
+    tabs: [WorkspaceTabRecord],
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.id = id
+    self.displayIndex = displayIndex
+    self.name = name
+    self.isDefault = isDefault
+    self.selectedTabID = selectedTabID
+    self.tabs = tabs
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
 }
 
 public enum WorkspaceDeletionResult: Equatable, Sendable {

@@ -525,11 +525,7 @@ enum RuntimeLaunchBootstrap {
       let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
         sessionStore: SessionStore(database: database),
         writeSnapshotProvider: {
-          SessionPersistenceWriteSnapshot(
-            workspaceTabStore: workspaceStore.selectedTabStore,
-            isBaseCompatible: workspaceStore.selectedWorkspaceID
-              == WorkspaceStore.defaultWorkspaceID
-          )
+          SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
         },
         actionRegistry: registry,
         windowMetadataProvider: windowMetadataProvider,

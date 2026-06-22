@@ -92,7 +92,16 @@ session-restore-sqlite-inspection-test db_path="$HOME/Library/Caches/ibudo-sessi
     printf '%s\n' "$db_path" > "$marker_path"
     trap 'rm -f "$marker_path"' EXIT
     xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoComponentTests/SessionPersistenceCoordinatorTests/testSQLiteInspectionHarnessPersistsProductionDispatchSnapshot
-    sqlite3 "$db_path" "select 'session_windows', count(*) from session_windows union all select 'session_workspace_tabs', count(*) from session_workspace_tabs union all select 'session_pane_tabs', count(*) from session_pane_tabs union all select 'session_layout_snapshots', count(*) from session_layout_snapshots; select workspace_tab_id, layout_version, substr(payload, 1, 200) from session_layout_snapshots order by workspace_tab_id;"
+    sqlite3 "$db_path" <<'SQL'
+    select count(*) from session_windows;
+    select count(*) from session_workspaces;
+    select count(*) from session_workspace_tabs;
+    select count(*) from session_pane_tabs;
+    select count(*) from session_layout_snapshots;
+    select id, selected_workspace_id from session_windows order by id;
+    select id, position, substr(payload, 1, 200) from session_workspaces order by position;
+    select id, workspace_id, position from session_workspace_tabs order by workspace_id, position;
+    SQL
 
 slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop/ibudo-tests.xcresult": generate
     rm -rf "{{result_bundle}}"

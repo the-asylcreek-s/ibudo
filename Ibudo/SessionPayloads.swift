@@ -82,6 +82,59 @@ struct SessionWindowPayloadV1: Codable, Equatable {
   }
 }
 
+struct SessionWorkspacePayloadV1: Codable, Equatable {
+  var version: Int
+  var workspaceID: String
+  var name: String
+  var isDefault: Bool
+  var selectedWorkspaceTabID: String?
+  var createdAt: Date
+  var updatedAt: Date
+
+  init(
+    version: Int = 1,
+    workspaceID: String,
+    name: String,
+    isDefault: Bool,
+    selectedWorkspaceTabID: String?,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.version = version
+    self.workspaceID = workspaceID
+    self.name = name
+    self.isDefault = isDefault
+    self.selectedWorkspaceTabID = selectedWorkspaceTabID
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+}
+
+struct SessionWindowPayloadV2: Codable, Equatable {
+  var version: Int
+  var selectedWorkspaceID: String
+  var windowFrame: SessionWindowFramePayloadV1?
+  var isMiniaturized: Bool
+  var isFullscreen: Bool
+  var updatedAt: Date
+
+  init(
+    version: Int = 2,
+    selectedWorkspaceID: String,
+    windowFrame: SessionWindowFramePayloadV1?,
+    isMiniaturized: Bool,
+    isFullscreen: Bool,
+    updatedAt: Date
+  ) {
+    self.version = version
+    self.selectedWorkspaceID = selectedWorkspaceID
+    self.windowFrame = windowFrame
+    self.isMiniaturized = isMiniaturized
+    self.isFullscreen = isFullscreen
+    self.updatedAt = updatedAt
+  }
+}
+
 struct SessionWindowFramePayloadV1: Codable, Equatable {
   var x: Double
   var y: Double
@@ -142,6 +195,61 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       sidebarState: SessionRightSidebarPayloadV1(tab.sidebarState),
       createdAt: tab.createdAt,
       updatedAt: tab.updatedAt
+    )
+  }
+}
+
+struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
+  var version: Int
+  var workspaceID: String
+  var workspaceTabID: String
+  var generatedTitle: String
+  var lastProgramTitle: String?
+  var focusedPaneContentID: String?
+  var lastFocusedTerminalLikePaneContentID: String?
+  var focusHistory: [String]
+  var sidebarState: SessionRightSidebarPayloadV1
+  var createdAt: Date
+  var updatedAt: Date
+
+  init(
+    version: Int = 2,
+    workspaceID: String,
+    workspaceTabID: String,
+    generatedTitle: String,
+    lastProgramTitle: String?,
+    focusedPaneContentID: String?,
+    lastFocusedTerminalLikePaneContentID: String?,
+    focusHistory: [String],
+    sidebarState: SessionRightSidebarPayloadV1,
+    createdAt: Date,
+    updatedAt: Date
+  ) {
+    self.version = version
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
+    self.generatedTitle = generatedTitle
+    self.lastProgramTitle = lastProgramTitle
+    self.focusedPaneContentID = focusedPaneContentID
+    self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
+    self.focusHistory = focusHistory
+    self.sidebarState = sidebarState
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+  }
+
+  init(_ payload: SessionWorkspaceTabPayloadV1, workspaceID: String) {
+    self.init(
+      workspaceID: workspaceID,
+      workspaceTabID: payload.workspaceTabID,
+      generatedTitle: payload.generatedTitle,
+      lastProgramTitle: payload.lastProgramTitle,
+      focusedPaneContentID: payload.focusedPaneContentID,
+      lastFocusedTerminalLikePaneContentID: payload.lastFocusedTerminalLikePaneContentID,
+      focusHistory: payload.focusHistory,
+      sidebarState: payload.sidebarState,
+      createdAt: payload.createdAt,
+      updatedAt: payload.updatedAt
     )
   }
 }

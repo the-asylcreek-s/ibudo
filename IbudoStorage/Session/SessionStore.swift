@@ -25,17 +25,25 @@ public struct SessionStore: Sendable {
       let windows = try Row.fetchAll(
         db,
         sql: """
-          SELECT id, payload, updated_at
+          SELECT id, selected_workspace_id, payload, updated_at
           FROM session_windows
           ORDER BY id ASC
           """
       ).map(Self.windowRow(from:))
-      let workspaceTabs = try Row.fetchAll(
+      let workspaces = try Row.fetchAll(
         db,
         sql: """
           SELECT id, window_id, position, payload, updated_at
-          FROM session_workspace_tabs
+          FROM session_workspaces
           ORDER BY window_id ASC, position ASC, id ASC
+          """
+      ).map(Self.workspaceRow(from:))
+      let workspaceTabs = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT id, window_id, workspace_id, position, payload, updated_at
+          FROM session_workspace_tabs
+          ORDER BY workspace_id ASC, position ASC, id ASC
           """
       ).map(Self.workspaceTabRow(from:))
       let paneTabs = try Row.fetchAll(
@@ -57,11 +65,13 @@ public struct SessionStore: Sendable {
 
       return SessionRowSnapshot(
         windows: windows,
+        workspaces: workspaces,
         workspaceTabs: workspaceTabs,
         paneTabs: paneTabs,
         layoutSnapshots: layoutSnapshots,
         updatedAt: Self.maxUpdatedAt(
           windows: windows,
+          workspaces: workspaces,
           workspaceTabs: workspaceTabs,
           paneTabs: paneTabs,
           layoutSnapshots: layoutSnapshots
@@ -81,14 +91,41 @@ public struct SessionStore: Sendable {
     try db.execute(sql: "DELETE FROM session_layout_snapshots")
     try db.execute(sql: "DELETE FROM session_pane_tabs")
     try db.execute(sql: "DELETE FROM session_workspace_tabs")
+    try db.execute(sql: "DELETE FROM session_workspaces")
     try db.execute(sql: "DELETE FROM session_windows")
   }
 
   private static func insert(_ snapshot: SessionRowSnapshot, in db: Database) throws {
     for window in snapshot.windows {
       try db.execute(
-        sql: "INSERT INTO session_windows (id, payload, updated_at) VALUES (?, ?, ?)",
-        arguments: [window.id, window.payload, timestamp(window.updatedAt)]
+        sql: """
+          INSERT INTO session_windows (
+            id, selected_workspace_id, payload, updated_at
+          ) VALUES (?, ?, ?, ?)
+          """,
+        arguments: [
+          window.id,
+          window.selectedWorkspaceID,
+          window.payload,
+          timestamp(window.updatedAt),
+        ]
+      )
+    }
+
+    for workspace in snapshot.workspaces {
+      try db.execute(
+        sql: """
+          INSERT INTO session_workspaces (
+            id, window_id, position, payload, updated_at
+          ) VALUES (?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          workspace.id,
+          workspace.windowID,
+          workspace.position,
+          workspace.payload,
+          timestamp(workspace.updatedAt),
+        ]
       )
     }
 
@@ -96,12 +133,13 @@ public struct SessionStore: Sendable {
       try db.execute(
         sql: """
           INSERT INTO session_workspace_tabs (
-            id, window_id, position, payload, updated_at
-          ) VALUES (?, ?, ?, ?, ?)
+            id, window_id, workspace_id, position, payload, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?)
           """,
         arguments: [
           workspaceTab.id,
           workspaceTab.windowID,
+          workspaceTab.workspaceID,
           workspaceTab.position,
           workspaceTab.payload,
           timestamp(workspaceTab.updatedAt),
@@ -147,6 +185,17 @@ public struct SessionStore: Sendable {
   private static func windowRow(from row: Row) -> SessionWindowRow {
     SessionWindowRow(
       id: row["id"],
+      selectedWorkspaceID: row["selected_workspace_id"],
+      payload: row["payload"],
+      updatedAt: date(from: row["updated_at"])
+    )
+  }
+
+  private static func workspaceRow(from row: Row) -> SessionWorkspaceRow {
+    SessionWorkspaceRow(
+      id: row["id"],
+      windowID: row["window_id"],
+      position: row["position"],
       payload: row["payload"],
       updatedAt: date(from: row["updated_at"])
     )
@@ -156,6 +205,7 @@ public struct SessionStore: Sendable {
     SessionWorkspaceTabRow(
       id: row["id"],
       windowID: row["window_id"],
+      workspaceID: row["workspace_id"],
       position: row["position"],
       payload: row["payload"],
       updatedAt: date(from: row["updated_at"])
@@ -184,12 +234,14 @@ public struct SessionStore: Sendable {
 
   private static func maxUpdatedAt(
     windows: [SessionWindowRow],
+    workspaces: [SessionWorkspaceRow],
     workspaceTabs: [SessionWorkspaceTabRow],
     paneTabs: [SessionPaneTabRow],
     layoutSnapshots: [SessionLayoutSnapshotRow]
   ) -> Date {
     let dates =
       windows.map(\.updatedAt)
+      + workspaces.map(\.updatedAt)
       + workspaceTabs.map(\.updatedAt)
       + paneTabs.map(\.updatedAt)
       + layoutSnapshots.map(\.updatedAt)

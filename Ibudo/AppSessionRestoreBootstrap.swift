@@ -52,18 +52,25 @@ enum AppSessionRestoreBootstrap {
     plan: SessionRestorePlan,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) -> RuntimeTraceContext? {
+    let workspaceTabs = plan.workspaces.flatMap(\.tabs)
     let span = runtimeTraceRecorder?.startSpan(
       name: "storage.session.restore_plan",
       category: .storage,
       attributes: [
         "session.row_count": .number(Double(rowCount(rows))),
         "session.window_count": .number(Double(rows.windows.count)),
+        "session.workspace_row_count": .number(Double(rows.workspaces.count)),
+        "session.selected_workspace_id": .string(
+          plan.selectedWorkspaceID?.rawValue ?? rows.windows.first?.selectedWorkspaceID ?? ""
+        ),
+        "session.workspace_count": .number(Double(plan.workspaces.count)),
         "session.workspace_tab_row_count": .number(Double(rows.workspaceTabs.count)),
         "session.pane_row_count": .number(Double(rows.paneTabs.count)),
         "session.layout_row_count": .number(Double(rows.layoutSnapshots.count)),
-        "session.tab_count": .number(Double(plan.tabs.count)),
-        "session.pane_count": .number(Double(plan.tabs.flatMap(\.paneContents).count)),
-        "session.layout_count": .number(Double(plan.tabs.count)),
+        "session.workspace_tab_count": .number(Double(workspaceTabs.count)),
+        "session.tab_count": .number(Double(workspaceTabs.count)),
+        "session.pane_count": .number(Double(workspaceTabs.flatMap(\.paneContents).count)),
+        "session.layout_count": .number(Double(workspaceTabs.count)),
         "session.restore_mode": .string(traceMode(plan.mode)),
         "session.warning_count": .number(Double(plan.warnings.count)),
       ]
@@ -96,7 +103,9 @@ enum AppSessionRestoreBootstrap {
     _ plan: SessionRestorePlan,
     runtimeTraceRecorder: RuntimeTraceRecorder?
   ) {
-    guard plan.mode == .recoveredDefault || plan.tabs.contains(where: usesRecoveredDefaultLayout)
+    let workspaceTabs = plan.workspaces.flatMap(\.tabs)
+    guard
+      plan.mode == .recoveredDefault || workspaceTabs.contains(where: usesRecoveredDefaultLayout)
     else {
       return
     }
@@ -177,7 +186,8 @@ enum AppSessionRestoreBootstrap {
   }
 
   private static func rowCount(_ rows: SessionRowSnapshot) -> Int {
-    rows.windows.count + rows.workspaceTabs.count + rows.paneTabs.count + rows.layoutSnapshots.count
+    rows.windows.count + rows.workspaces.count + rows.workspaceTabs.count + rows.paneTabs.count
+      + rows.layoutSnapshots.count
   }
 
   private static func traceMode(_ mode: SessionRestoreMode) -> String {
@@ -213,6 +223,15 @@ enum AppSessionRestoreBootstrap {
     "invalid_json",
     "tab_id_mismatch",
     "duplicate_tab",
+    "duplicate_workspace",
+    "workspace_id_mismatch",
+    "duplicate_base_workspace",
+    "tab_workspace_mismatch",
+    "tab_missing_workspace",
+    "missing_base_workspace",
+    "workspace_missing_tabs",
+    "selected_workspace_missing",
+    "selected_tab_missing",
     "missing_tab",
     "pane_id_mismatch",
     "pane_tab_mismatch",

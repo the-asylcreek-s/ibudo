@@ -130,7 +130,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertTrue(writeTrace.contains("layout_count"))
   }
 
-  func testWriteSkipsSelectedNonBaseWorkspaceTabStore() throws {
+  func testWritePersistsFullSnapshotFromSelectedNonBaseWorkspace() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
     let traceLines = TraceLineSink()
@@ -142,10 +142,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let coordinator = SessionPersistenceCoordinator(
       sessionStore: sessionStore,
       writeSnapshotProvider: {
-        SessionPersistenceWriteSnapshot(
-          workspaceTabStore: workspaceStore.selectedTabStore,
-          isBaseCompatible: workspaceStore.selectedWorkspaceID == WorkspaceStore.defaultWorkspaceID
-        )
+        SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
       },
       actionRegistry: try ActionRegistry.builtIns(),
       scheduler: TestSessionPersistenceScheduler(),
@@ -154,9 +151,12 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
 
     coordinator.writeNow(reason: "window.metadata")
 
-    try Self.assertEmptySessionRows(sessionStore.currentSessionRows())
-    XCTAssertEqual(traceLines.records(named: "storage.session.write_skipped").count, 1)
-    XCTAssertTrue(traceLines.contains("non_base_workspace_legacy_session_write"))
+    let rows = try sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-1"])
+    XCTAssertEqual(traceLines.records(named: "storage.session.write").count, 1)
+    XCTAssertFalse(traceLines.contains("non_base_workspace_legacy_session_write"))
   }
 
   func testDebouncedBaseOriginWritePersistsCapturedBaseSnapshotAfterSelectionChanges() throws {
@@ -174,10 +174,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let coordinator = SessionPersistenceCoordinator(
       sessionStore: sessionStore,
       writeSnapshotProvider: {
-        SessionPersistenceWriteSnapshot(
-          workspaceTabStore: workspaceStore.selectedTabStore,
-          isBaseCompatible: workspaceStore.selectedWorkspaceID == WorkspaceStore.defaultWorkspaceID
-        )
+        SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
       },
       actionRegistry: try ActionRegistry.builtIns(),
       scheduler: scheduler,
@@ -189,13 +186,13 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     scheduler.runScheduled()
 
     let rows = try sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID])
-    XCTAssertEqual(try Self.decodedWindowPayload(from: rows).workspaceID, "default")
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID, "tab-2"])
   }
 
-  func testNonBaseDebouncedMetadataDoesNotSupersedePendingBaseOriginWrite() throws {
+  func testNonBaseDebouncedMetadataSupersedesWithCapturedFullSnapshot() throws {
     let harness = try Self.multiWorkspaceHarness()
-    let baseTabID = harness.workspaceStore.selectedTabStore.selectedTabID.rawValue
 
     harness.coordinator.scheduleDebouncedWrite(reason: "base.terminal.metadata")
     _ = harness.workspaceStore.createWorkspace(name: "Feature")
@@ -203,14 +200,18 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.scheduler.runScheduled()
 
     let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID])
-    XCTAssertEqual(try Self.decodedWindowPayload(from: rows).workspaceID, "default")
-    XCTAssertEqual(try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID), ["default"])
-    XCTAssertTrue(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
-    XCTAssertFalse(harness.traceLines.contains("superseded"))
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(
+      try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
+      [
+        "base", "workspace-1",
+      ])
+    XCTAssertFalse(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
+    XCTAssertTrue(harness.traceLines.contains("superseded"))
   }
 
-  func testDebouncedNonBaseOriginWriteStaysBlockedAfterSelectionReturnsToBase() throws {
+  func testDebouncedNonBaseOriginWritePersistsCapturedSnapshotAfterSelectionReturnsToBase() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
     let scheduler = TestSessionPersistenceScheduler()
@@ -223,10 +224,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let coordinator = SessionPersistenceCoordinator(
       sessionStore: sessionStore,
       writeSnapshotProvider: {
-        SessionPersistenceWriteSnapshot(
-          workspaceTabStore: workspaceStore.selectedTabStore,
-          isBaseCompatible: workspaceStore.selectedWorkspaceID == WorkspaceStore.defaultWorkspaceID
-        )
+        SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
       },
       actionRegistry: try ActionRegistry.builtIns(),
       scheduler: scheduler,
@@ -237,8 +235,10 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     _ = workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
     scheduler.runScheduled()
 
-    try Self.assertEmptySessionRows(sessionStore.currentSessionRows())
-    XCTAssertTrue(traceLines.contains("non_base_workspace_legacy_session_write"))
+    let rows = try sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertFalse(traceLines.contains("non_base_workspace_legacy_session_write"))
   }
 
   func testTerminalMetadataDebouncedWriteWaitsForSchedulerBeforePersistingRows() throws {
@@ -251,6 +251,37 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.scheduler.runScheduled()
 
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows.map(\.id), ["main-window"])
+  }
+
+  func testFailedDebouncedProjectionClearsEarlierPendingSnapshot() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let sessionStore = SessionStore(database: database)
+    let savedRows = try SessionRestoreFixture.validTwoTabRows()
+    try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
+    let scheduler = TestSessionPersistenceScheduler()
+    let traceLines = TraceLineSink()
+    let windowMetadataProvider = TestSessionWindowMetadataProvider()
+    let coordinator = SessionPersistenceCoordinator(
+      sessionStore: sessionStore,
+      workspaceTabStore: WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab")),
+      actionRegistry: try ActionRegistry.builtIns(),
+      windowMetadataProvider: windowMetadataProvider.snapshot,
+      scheduler: scheduler,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
+    )
+
+    coordinator.scheduleDebouncedWrite(reason: "terminal.metadata.valid")
+    windowMetadataProvider.metadata = SessionWindowMetadata(
+      frame: SessionWindowFramePayloadV1(x: .infinity, y: 20, width: 900, height: 600),
+      isMiniaturized: false,
+      isFullscreen: false
+    )
+    coordinator.scheduleDebouncedWrite(reason: "terminal.metadata.invalid")
+    scheduler.runScheduled()
+
+    XCTAssertEqual(try sessionStore.currentSessionRows(), savedRows)
+    XCTAssertEqual(traceLines.records(named: "storage.session.write").count, 0)
+    XCTAssertEqual(traceLines.records(named: "storage.session.write_failed").count, 1)
   }
 
   func testObservedFocusMutationWritesImmediately() throws {
@@ -268,12 +299,12 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
 
     let rows = try harness.sessionStore.currentSessionRows()
     XCTAssertEqual(
-      try Self.decodedWindowPayload(from: rows).workspaceID,
-      "default"
+      try Self.decodedWindowPayload(from: rows).selectedWorkspaceID,
+      "base"
     )
     XCTAssertEqual(
       try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
-      ["default"]
+      ["base"]
     )
   }
 
@@ -331,7 +362,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows.map(\.id), ["main-window"])
   }
 
-  func testNonBaseOriginWriteEntrypointsSkipLegacyRows() throws {
+  func testNonBaseOriginWriteEntrypointsPersistFullSnapshotRows() throws {
     let harness = try Self.nonBaseWorkspaceHarness()
 
     harness.coordinator.scheduleWrite(reason: "pane.layout")
@@ -341,12 +372,12 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.coordinator.flush(reason: "flush")
     harness.coordinator.flushForAppTermination()
 
-    try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 0)
-    XCTAssertGreaterThanOrEqual(
-      harness.traceLines.matching("non_base_workspace_legacy_session_write").count,
-      5
-    )
+    let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-1"])
+    XCTAssertGreaterThanOrEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+    XCTAssertFalse(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
   }
 
   func testBaseOriginPendingFlushPersistsCapturedBaseSnapshotAfterSelectionChanges() throws {
@@ -358,14 +389,18 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.coordinator.flush(reason: "flush")
 
     let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base"])
     XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID])
-    XCTAssertEqual(try Self.decodedWindowPayload(from: rows).workspaceID, "default")
-    XCTAssertEqual(try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID), ["default"])
+    XCTAssertEqual(
+      try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
+      [
+        "base"
+      ])
   }
 
-  func testNonBaseDurableMutationDoesNotDropPendingBaseDebouncedWrite() throws {
+  func testNonBaseDurableMutationWritesFullSnapshotAndSupersedesPendingDebouncedWrite() throws {
     let harness = try Self.multiWorkspaceHarness()
-    let baseTabID = harness.workspaceStore.selectedTabStore.selectedTabID.rawValue
 
     harness.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
     _ = harness.workspaceStore.createWorkspace(name: "Feature")
@@ -378,35 +413,62 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     harness.scheduler.runScheduled()
 
     let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID])
-    XCTAssertEqual(try Self.decodedWindowPayload(from: rows).workspaceID, "default")
-    XCTAssertEqual(try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID), ["default"])
-    XCTAssertTrue(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(
+      try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
+      [
+        "base", "workspace-1",
+      ])
+    XCTAssertFalse(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
   }
 
-  func testSkippedNonBaseDebouncedWriteDoesNotAffectTerminationFlushAfterSelectionReturnsToBase()
+  func testDurableDispatchSupersedesPendingDebouncedWrite() throws {
+    let harness = try Self.multiWorkspaceHarness()
+
+    harness.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
+    _ = harness.workspaceStore.createWorkspace(name: "Feature")
+    harness.coordinator.recordDispatch(
+      request: ActionRequest(id: "workspace.create"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace.create"))
+    )
+    harness.scheduler.runScheduled()
+
+    let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(
+      try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
+      [
+        "base", "workspace-1",
+      ])
+    XCTAssertTrue(harness.traceLines.contains("superseded"))
+  }
+
+  func testNonBaseDebouncedWriteFlushPersistsCapturedSnapshotAfterSelectionReturnsToBase()
     throws
   {
     let harness = try Self.multiWorkspaceHarness()
-    let baseTabID = harness.workspaceStore.selectedTabStore.selectedTabID.rawValue
     _ = harness.workspaceStore.createWorkspace(name: "Feature")
-    let featureTabID = harness.workspaceStore.selectedTabStore.selectedTabID.rawValue
 
     harness.coordinator.scheduleDebouncedWrite(reason: "terminal.metadata")
 
     try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 0)
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 0)
 
     _ = harness.workspaceStore.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
     harness.coordinator.flushForAppTermination()
 
     let rows = try harness.sessionStore.currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), [baseTabID])
-    XCTAssertFalse(rows.workspaceTabs.map(\.id).contains(featureTabID))
-    XCTAssertEqual(try Self.decodedWindowPayload(from: rows).workspaceID, "default")
-    XCTAssertEqual(try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID), ["default"])
-    XCTAssertTrue(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(
+      try Self.decodedWorkspaceTabPayloads(from: rows).map(\.workspaceID),
+      [
+        "base", "workspace-1",
+      ])
+    XCTAssertFalse(harness.traceLines.contains("non_base_workspace_legacy_session_write"))
   }
 
   func testWriteFailureUsesFailureTraceName() throws {
@@ -807,9 +869,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let databaseURL = try Self.sqliteInspectionDatabaseURL()
     try? FileManager.default.removeItem(at: databaseURL)
     let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: [
-      .initialSchema, .commandUsageSchema, .activityEventsSchema,
-    ]).migrate(database)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
@@ -856,12 +916,29 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
       recoveryState: .opened
     )
     XCTAssertEqual(summary.rowCounts["session_windows"], 1)
+    XCTAssertEqual(summary.rowCounts["session_workspaces"], 1)
     XCTAssertEqual(summary.rowCounts["session_workspace_tabs"], 2)
     XCTAssertEqual(summary.rowCounts["session_pane_tabs"], 3)
     XCTAssertEqual(summary.rowCounts["session_layout_snapshots"], 2)
     let workspaceTableName = ["session", "workspaces"].joined(separator: "_")
-    XCTAssertNil(summary.rowCounts[workspaceTableName])
-    XCTAssertFalse(try database.tableExists(workspaceTableName))
+    XCTAssertTrue(try database.tableExists(workspaceTableName))
+
+    let rows = try SessionStore(database: database).currentSessionRows()
+    XCTAssertEqual(
+      rows.windows.map(\.selectedWorkspaceID),
+      [WorkspaceStore.defaultWorkspaceID.rawValue]
+    )
+    XCTAssertEqual(
+      rows.workspaces.map(\.id),
+      [WorkspaceStore.defaultWorkspaceID.rawValue]
+    )
+    XCTAssertEqual(
+      rows.workspaceTabs.map(\.workspaceID),
+      [
+        WorkspaceStore.defaultWorkspaceID.rawValue, WorkspaceStore.defaultWorkspaceID.rawValue,
+      ])
+    XCTAssertEqual(rows.paneTabs.count, 3)
+    XCTAssertEqual(rows.layoutSnapshots.count, 2)
   }
 
   private static func harness(
@@ -905,10 +982,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     let coordinator = SessionPersistenceCoordinator(
       sessionStore: sessionStore,
       writeSnapshotProvider: {
-        SessionPersistenceWriteSnapshot(
-          workspaceTabStore: workspaceStore.selectedTabStore,
-          isBaseCompatible: workspaceStore.selectedWorkspaceID == WorkspaceStore.defaultWorkspaceID
-        )
+        SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
       },
       actionRegistry: try ActionRegistry.builtIns(),
       scheduler: scheduler,
@@ -935,6 +1009,7 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     line: UInt = #line
   ) throws {
     XCTAssertEqual(rows.windows, [], file: file, line: line)
+    XCTAssertEqual(rows.workspaces, [], file: file, line: line)
     XCTAssertEqual(rows.workspaceTabs, [], file: file, line: line)
     XCTAssertEqual(rows.paneTabs, [], file: file, line: line)
     XCTAssertEqual(rows.layoutSnapshots, [], file: file, line: line)
@@ -958,14 +1033,14 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     return URL(fileURLWithPath: markerPath)
   }
 
-  private static func decodeWindowPayload(_ payload: String) throws -> SessionWindowPayloadV1 {
+  private static func decodeWindowPayload(_ payload: String) throws -> SessionWindowPayloadV2 {
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
-    return try decoder.decode(SessionWindowPayloadV1.self, from: Data(payload.utf8))
+    return try decoder.decode(SessionWindowPayloadV2.self, from: Data(payload.utf8))
   }
 
   private static func decodedWindowPayload(from rows: SessionRowSnapshot) throws
-    -> SessionWindowPayloadV1
+    -> SessionWindowPayloadV2
   {
     try decodeWindowPayload(try XCTUnwrap(rows.windows.first?.payload))
   }
@@ -998,6 +1073,19 @@ private struct WorkspaceHarness {
   let coordinator: SessionPersistenceCoordinator
   let scheduler: TestSessionPersistenceScheduler
   let traceLines: TraceLineSink
+}
+
+@MainActor
+private final class TestSessionWindowMetadataProvider {
+  var metadata = SessionWindowMetadata(
+    frame: SessionWindowFramePayloadV1(x: 10, y: 20, width: 900, height: 600),
+    isMiniaturized: false,
+    isFullscreen: false
+  )
+
+  func snapshot() -> SessionPersistenceWindowSnapshotContext {
+    SessionPersistenceWindowSnapshotContext(windowID: "main-window", metadata: metadata)
+  }
 }
 
 @MainActor

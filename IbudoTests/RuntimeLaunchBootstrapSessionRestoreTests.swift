@@ -13,6 +13,11 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
     XCTAssertEqual(harness.plan.mode, .restored)
+    XCTAssertEqual(harness.plan.selectedWorkspaceID?.rawValue, "workspace-main")
+    XCTAssertEqual(harness.plan.workspaces.map(\.id.rawValue), ["base", "workspace-main"])
+    XCTAssertEqual(harness.plan.workspaces.flatMap(\.tabs).map(\.id.rawValue), ["tab-a", "tab-b"])
+    XCTAssertEqual(harness.runtime.workspaceStore.selectedWorkspaceID.rawValue, "base")
+    XCTAssertEqual(harness.runtime.workspaceStore.workspaces.map(\.id.rawValue), ["base"])
     XCTAssertEqual(harness.runtime.workspaceTabStore.tabs.map(\.id.rawValue), ["tab-1"])
     XCTAssertEqual(
       harness.runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) },
@@ -100,7 +105,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
-    let savedRows = try SessionRestoreFixture.validTwoTabRows()
+    let savedRows = try Self.multiWorkspaceRows()
     try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
@@ -149,6 +154,68 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       configState: .loaded,
       keymapState: .loaded,
       diagnostics: []
+    )
+  }
+
+  private static func multiWorkspaceRows() throws -> SessionRowSnapshot {
+    let baseWorkspaceID = WorkspaceStore.defaultWorkspaceID
+    let restoredWorkspaceID = SessionRestoreFixture.workspaceID
+    let tabA = WorkspaceTabID("tab-a")
+    let tabB = WorkspaceTabID("tab-b")
+    let paneA = PaneContentID("pane-a")
+    let paneB = PaneContentID("pane-b")
+    let paneC = PaneContentID("pane-c")
+
+    return try SessionRestoreFixture.rows(
+      selectedTabID: tabB,
+      selectedWorkspaceID: restoredWorkspaceID,
+      workspaceRows: [
+        SessionRestoreFixture.workspaceRow(
+          id: baseWorkspaceID,
+          position: 0,
+          name: "base",
+          isDefault: true,
+          selectedTabID: tabA
+        ),
+        SessionRestoreFixture.workspaceRow(
+          id: restoredWorkspaceID,
+          position: 1,
+          name: "Feature",
+          selectedTabID: tabB
+        ),
+      ],
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: tabA,
+          generatedTitle: "Base",
+          focusedPaneID: paneA,
+          lastFocusedTerminalLikePaneID: paneB,
+          focusHistory: [paneA, paneB]
+        ),
+        SessionRestoreFixture.tabPayload(
+          id: tabB,
+          generatedTitle: "Feature",
+          focusedPaneID: paneC
+        ),
+      ],
+      tabWorkspaceIDs: [baseWorkspaceID, restoredWorkspaceID],
+      panes: [
+        SessionRestoreFixture.panePayload(id: paneA, tabID: tabA),
+        SessionRestoreFixture.panePayload(id: paneB, tabID: tabA),
+        SessionRestoreFixture.panePayload(id: paneC, tabID: tabB),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabA,
+          paneIDs: [paneA, paneB],
+          slotIDs: ["stable-slot-a", "stable-slot-b"]
+        ),
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabB,
+          paneIDs: [paneC],
+          slotIDs: ["stable-slot-c"]
+        ),
+      ]
     )
   }
 }

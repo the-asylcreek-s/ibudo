@@ -18,20 +18,46 @@ struct SessionRestoreWarning: Equatable {
 
 struct RestoredSessionWindow: Equatable {
   var id: String
-  var selectedTabID: WorkspaceTabID
   var frame: CGRect?
   var isMiniaturized: Bool
   var isFullscreen: Bool
 }
 
+struct RestoredSessionWorkspace: Equatable {
+  var id: WorkspaceID
+  var displayIndex: Int
+  var name: String
+  var isDefault: Bool
+  var selectedTabID: WorkspaceTabID?
+  var tabs: [WorkspaceTabRecord]
+  var warnings: [SessionRestoreWarning]
+  var createdAt: Date
+  var updatedAt: Date
+}
+
 struct SessionRestorePlan: Equatable {
   var mode: SessionRestoreMode
   var window: RestoredSessionWindow?
-  var selectedTabID: WorkspaceTabID?
-  var tabs: [WorkspaceTabRecord]
+  var selectedWorkspaceID: WorkspaceID?
+  var workspaces: [RestoredSessionWorkspace]
   var restoredTerminalPaneIDs: [PaneContentID]
   var warnings: [SessionRestoreWarning]
   var preservesExistingRowsOnFreshStartup: Bool
+
+  var selectedTabID: WorkspaceTabID? {
+    selectedWorkspace?.selectedTabID
+  }
+
+  var tabs: [WorkspaceTabRecord] {
+    selectedWorkspace?.tabs ?? []
+  }
+
+  private var selectedWorkspace: RestoredSessionWorkspace? {
+    guard let selectedWorkspaceID else {
+      return nil
+    }
+    return workspaces.first { $0.id == selectedWorkspaceID } ?? workspaces.first
+  }
 
   var containsRestorableStructure: Bool {
     switch mode {
@@ -46,8 +72,8 @@ struct SessionRestorePlan: Equatable {
     SessionRestorePlan(
       mode: .disabled,
       window: nil,
-      selectedTabID: nil,
-      tabs: [],
+      selectedWorkspaceID: nil,
+      workspaces: [],
       restoredTerminalPaneIDs: [],
       warnings: warnings,
       preservesExistingRowsOnFreshStartup: false
@@ -64,11 +90,24 @@ struct SessionRestorePlan: Equatable {
       mode == .recoveredDefault
       ? WorkspaceTabStore(defaultTerminalCWD: defaultTerminalCWD)
       : nil
+    let workspace = store.map {
+      RestoredSessionWorkspace(
+        id: WorkspaceStore.defaultWorkspaceID,
+        displayIndex: 1,
+        name: "base",
+        isDefault: true,
+        selectedTabID: $0.selectedTabID,
+        tabs: $0.tabs,
+        warnings: warnings,
+        createdAt: Date(timeIntervalSince1970: 0),
+        updatedAt: Date(timeIntervalSince1970: 0)
+      )
+    }
     return SessionRestorePlan(
       mode: mode,
       window: nil,
-      selectedTabID: store?.selectedTabID,
-      tabs: store?.tabs ?? [],
+      selectedWorkspaceID: workspace?.id,
+      workspaces: workspace.map { [$0] } ?? [],
       restoredTerminalPaneIDs: [],
       warnings: warnings,
       preservesExistingRowsOnFreshStartup: false

@@ -12,69 +12,149 @@ struct SessionSnapshotProjection {
 
   @MainActor
   func snapshot(
+    from workspaceStore: WorkspaceStore,
+    selectedWindowID: String,
+    windowMetadata: SessionWindowMetadata? = nil,
+    now: Date
+  ) throws -> SessionRowSnapshot {
+    try snapshot(
+      from: workspaceStore.workspaces,
+      selectedWorkspaceID: workspaceStore.selectedWorkspaceID,
+      selectedWindowID: selectedWindowID,
+      windowMetadata: windowMetadata,
+      now: now
+    )
+  }
+
+  @MainActor
+  func snapshot(
     from store: WorkspaceTabStore,
     selectedWindowID: String,
     windowMetadata: SessionWindowMetadata? = nil,
     now: Date
   ) throws -> SessionRowSnapshot {
-    let selectedTabID = store.selectedTabID.rawValue
+    let workspaceID = WorkspaceStore.defaultWorkspaceID
+    let workspace = WorkspaceRecord(
+      id: workspaceID,
+      displayIndex: 1,
+      name: "base",
+      isDefault: true,
+      tabStore: store,
+      createdAt: now,
+      updatedAt: now
+    )
+    return try snapshot(
+      from: [workspace],
+      selectedWorkspaceID: workspaceID,
+      selectedWindowID: selectedWindowID,
+      windowMetadata: windowMetadata,
+      now: now
+    )
+  }
+
+  @MainActor
+  private func snapshot(
+    from workspaces: [WorkspaceRecord],
+    selectedWorkspaceID: WorkspaceID,
+    selectedWindowID: String,
+    windowMetadata: SessionWindowMetadata?,
+    now: Date
+  ) throws -> SessionRowSnapshot {
     let windowPayload = try encode(
-      SessionWindowPayloadV1(
-        workspaceID: "default",
-        selectedWorkspaceTabID: selectedTabID,
+      SessionWindowPayloadV2(
+        selectedWorkspaceID: selectedWorkspaceID.rawValue,
         windowFrame: windowMetadata?.frame,
         isMiniaturized: windowMetadata?.isMiniaturized ?? false,
         isFullscreen: windowMetadata?.isFullscreen ?? false,
         updatedAt: now
       )
     )
-    let tabs = try store.tabs.enumerated().map { position, tab in
-      SessionWorkspaceTabRow(
-        id: tab.id.rawValue,
+    let workspaceRows = try workspaces.enumerated().map { position, workspace in
+      SessionWorkspaceRow(
+        id: workspace.id.rawValue,
         windowID: selectedWindowID,
-        position: position,
-        payload: try encode(SessionWorkspaceTabPayloadV1(tab: tab)),
-        updatedAt: now
-      )
-    }
-    let panes: [SessionPaneTabRow] = try store.tabs.flatMap { tab -> [SessionPaneTabRow] in
-      let paneByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
-      let layoutState = projectedLayoutState(from: tab.layoutState)
-      let slotByID = Dictionary(uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
-      let orderedPaneIDs = layoutState.root.leafSlotIDs.flatMap { slotID in
-        slotByID[slotID]?.contentIDs ?? []
-      }
-      return try orderedPaneIDs.enumerated().compactMap { position, paneID in
-        guard let pane = paneByID[paneID] else {
-          return nil
-        }
-        return SessionPaneTabRow(
-          id: pane.id.rawValue,
-          workspaceTabID: tab.id.rawValue,
-          position: position,
-          kind: pane.kind.rawValue,
-          payload: try encode(SessionPanePayloadV1(tabID: tab.id, pane: pane)),
-          updatedAt: now
-        )
-      }
-    }
-    let layouts = try store.tabs.map { tab in
-      let layoutState = projectedLayoutState(from: tab.layoutState)
-      return SessionLayoutSnapshotRow(
-        workspaceTabID: tab.id.rawValue,
-        layoutVersion: layoutState.version,
+        position: position + 1,
         payload: try encode(
-          SessionLayoutPayloadV1(
-            version: 1,
-            workspaceTabID: tab.id.rawValue,
-            layoutState: layoutState
+          SessionWorkspacePayloadV1(
+            workspaceID: workspace.id.rawValue,
+            name: workspace.name,
+            isDefault: workspace.isDefault,
+            selectedWorkspaceTabID: workspace.tabStore.selectedTabID.rawValue,
+            createdAt: workspace.createdAt,
+            updatedAt: workspace.updatedAt
           )
         ),
         updatedAt: now
       )
     }
+    let tabs = try workspaces.flatMap { workspace in
+      try workspace.tabStore.tabs.enumerated().map { position, tab in
+        SessionWorkspaceTabRow(
+          id: tab.id.rawValue,
+          windowID: selectedWindowID,
+          workspaceID: workspace.id.rawValue,
+          position: position,
+          payload: try encode(
+            SessionWorkspaceTabPayloadV2(
+              SessionWorkspaceTabPayloadV1(tab: tab),
+              workspaceID: workspace.id.rawValue
+            )
+          ),
+          updatedAt: now
+        )
+      }
+    }
+    let panes: [SessionPaneTabRow] = try workspaces.flatMap { workspace in
+      try workspace.tabStore.tabs.flatMap { tab -> [SessionPaneTabRow] in
+        let paneByID = Dictionary(uniqueKeysWithValues: tab.paneContents.map { ($0.id, $0) })
+        let layoutState = projectedLayoutState(from: tab.layoutState)
+        let slotByID = Dictionary(
+          uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
+        let orderedPaneIDs = layoutState.root.leafSlotIDs.flatMap { slotID in
+          slotByID[slotID]?.contentIDs ?? []
+        }
+        return try orderedPaneIDs.enumerated().compactMap { position, paneID in
+          guard let pane = paneByID[paneID] else {
+            return nil
+          }
+          return SessionPaneTabRow(
+            id: pane.id.rawValue,
+            workspaceTabID: tab.id.rawValue,
+            position: position,
+            kind: pane.kind.rawValue,
+            payload: try encode(SessionPanePayloadV1(tabID: tab.id, pane: pane)),
+            updatedAt: now
+          )
+        }
+      }
+    }
+    let layouts = try workspaces.flatMap { workspace in
+      try workspace.tabStore.tabs.map { tab in
+        let layoutState = projectedLayoutState(from: tab.layoutState)
+        return SessionLayoutSnapshotRow(
+          workspaceTabID: tab.id.rawValue,
+          layoutVersion: layoutState.version,
+          payload: try encode(
+            SessionLayoutPayloadV1(
+              version: 1,
+              workspaceTabID: tab.id.rawValue,
+              layoutState: layoutState
+            )
+          ),
+          updatedAt: now
+        )
+      }
+    }
     return SessionRowSnapshot(
-      windows: [SessionWindowRow(id: selectedWindowID, payload: windowPayload, updatedAt: now)],
+      windows: [
+        SessionWindowRow(
+          id: selectedWindowID,
+          selectedWorkspaceID: selectedWorkspaceID.rawValue,
+          payload: windowPayload,
+          updatedAt: now
+        )
+      ],
+      workspaces: workspaceRows,
       workspaceTabs: tabs,
       paneTabs: panes,
       layoutSnapshots: layouts,

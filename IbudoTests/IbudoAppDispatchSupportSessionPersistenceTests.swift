@@ -273,7 +273,7 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     )
   }
 
-  func testWorkspaceActionsDoNotWriteDurableSessionRows() throws {
+  func testWorkspaceActionsWriteDurableSessionRowsOnceAfterSuccess() throws {
     let harness = try Self.runtimeHarness()
     let observer = try XCTUnwrap(harness.runtime.postDispatchObserver)
 
@@ -294,6 +294,11 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     let createdWorkspaceID = try XCTUnwrap(
       harness.runtime.workspaceStore.workspaces.last?.id.rawValue
     )
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+    XCTAssertEqual(
+      try SessionStore(database: harness.database).currentSessionRows().workspaces.map(\.id),
+      ["base", createdWorkspaceID]
+    )
     dispatch(ActionRequest(id: "workspace.select", payload: ["workspace_id": .string("base")]))
     dispatch(
       ActionRequest(
@@ -307,8 +312,11 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       ActionRequest(id: "workspace.delete", payload: ["workspace_id": .string(createdWorkspaceID)])
     )
 
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 0)
-    XCTAssertEqual(try SessionStore(database: harness.database).currentSessionRows().windows, [])
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 6)
+    let rows = try SessionStore(database: harness.database).currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["base"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base"])
   }
 
   private func assertPaneMutationWritesOnce(

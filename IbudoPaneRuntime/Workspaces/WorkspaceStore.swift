@@ -67,6 +67,71 @@ public final class WorkspaceStore {
     self.selectedWorkspaceID = Self.defaultWorkspaceID
   }
 
+  public init(
+    restoredWorkspaces: [RestoredWorkspaceRecord],
+    selectedWorkspaceID: WorkspaceID,
+    idGenerator: WorkspaceIDGenerator = .uuid(),
+    tabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
+    paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
+    defaultTerminalCWD: String = NSHomeDirectory(),
+    now: Date = Date(),
+    lifecycleRecorder: WorkspaceTabLifecycleRecording? = nil,
+    workspaceLifecycleRecorder: WorkspaceLifecycleRecording? = nil,
+    paneLifecycleRecorder: PaneContentLifecycleRecording? = nil
+  ) {
+    let restoredShape = Self.normalizedRestoredShape(
+      from: restoredWorkspaces,
+      selectedWorkspaceID: selectedWorkspaceID,
+      defaultTerminalCWD: defaultTerminalCWD,
+      now: now
+    )
+    var workspaceIDGenerator = idGenerator
+    workspaceIDGenerator.advance(
+      toNextIndex: Self.nextNumericSuffix(
+        after: restoredShape.workspaces.map(\.id.rawValue),
+        prefix: "workspace-"
+      )
+    )
+    self.idGenerator = workspaceIDGenerator
+    self.lifecycleRecorder = lifecycleRecorder
+    self.workspaceLifecycleRecorder = workspaceLifecycleRecorder
+    self.paneLifecycleRecorder = paneLifecycleRecorder
+    let ownedIDAllocator = WorkspaceStoreOwnedIDAllocator(
+      tabIDGenerator: tabIDGenerator,
+      paneContentIDGenerator: paneContentIDGenerator
+    )
+    ownedIDAllocator.register(restoredWorkspaces: restoredShape.workspaces)
+    self.ownedIDAllocator = ownedIDAllocator
+    self.defaultTerminalCWD = defaultTerminalCWD
+
+    self.workspaces = restoredShape.workspaces.map { restoredWorkspace in
+      let tabStore = WorkspaceTabStore(
+        restoredTabs: restoredWorkspace.tabs,
+        selectedTabID: restoredWorkspace.selectedTabID,
+        workspaceTabIDAllocator: { [ownedIDAllocator] in
+          ownedIDAllocator.nextWorkspaceTabID()
+        },
+        paneContentIDAllocator: { [ownedIDAllocator] in
+          ownedIDAllocator.nextPaneContentID()
+        },
+        defaultTerminalCWD: defaultTerminalCWD,
+        now: now,
+        lifecycleRecorder: lifecycleRecorder,
+        paneLifecycleRecorder: paneLifecycleRecorder
+      )
+      return WorkspaceRecord(
+        id: restoredWorkspace.id,
+        displayIndex: restoredWorkspace.displayIndex,
+        name: restoredWorkspace.name,
+        isDefault: restoredWorkspace.isDefault,
+        tabStore: tabStore,
+        createdAt: restoredWorkspace.createdAt,
+        updatedAt: restoredWorkspace.updatedAt
+      )
+    }
+    self.selectedWorkspaceID = restoredShape.selectedWorkspaceID
+  }
+
   @discardableResult
   public func createWorkspace(
     name: String? = nil,
@@ -244,7 +309,8 @@ public final class WorkspaceStore {
     return nil
   }
 
-  public func workspace(containingPaneContentID paneContentID: PaneContentID) -> WorkspaceRuntimeOwner?
+  public func workspace(containingPaneContentID paneContentID: PaneContentID)
+    -> WorkspaceRuntimeOwner?
   {
     for workspace in workspaces {
       for tab in workspace.tabStore.tabs {
@@ -331,6 +397,212 @@ public final class WorkspaceStore {
     }
   }
 
+  private static func normalizedRestoredShape(
+    from restoredWorkspaces: [RestoredWorkspaceRecord],
+    selectedWorkspaceID: WorkspaceID,
+    defaultTerminalCWD: String,
+    now: Date
+  ) -> (workspaces: [RestoredWorkspaceRecord], selectedWorkspaceID: WorkspaceID) {
+    let base = canonicalBase(
+      from: restoredWorkspaces,
+      defaultTerminalCWD: defaultTerminalCWD,
+      now: now
+    )
+    var usedIDs: Set<WorkspaceID> = [base.id]
+    let nonDefaultWorkspaces =
+      restoredWorkspaces
+      .filter { $0.id != Self.defaultWorkspaceID && !$0.isDefault }
+      .sorted { lhs, rhs in
+        if lhs.displayIndex == rhs.displayIndex {
+          return lhs.id.rawValue < rhs.id.rawValue
+        }
+        return lhs.displayIndex < rhs.displayIndex
+      }
+      .compactMap { workspace -> RestoredWorkspaceRecord? in
+        guard usedIDs.insert(workspace.id).inserted else {
+          return nil
+        }
+        return nonDefaultWorkspace(
+          from: workspace,
+          displayIndex: workspace.displayIndex,
+          defaultTerminalCWD: defaultTerminalCWD,
+          now: now
+        )
+      }
+    let compacted = ([base] + nonDefaultWorkspaces)
+      .enumerated()
+      .map { offset, workspace in
+        restoredWorkspace(workspace, displayIndex: offset + 1)
+      }
+    let validSelection =
+      compacted.contains { $0.id == selectedWorkspaceID }
+      ? selectedWorkspaceID : Self.defaultWorkspaceID
+    return (compacted, validSelection)
+  }
+
+  private static func canonicalBase(
+    from restoredWorkspaces: [RestoredWorkspaceRecord],
+    defaultTerminalCWD: String,
+    now: Date
+  ) -> RestoredWorkspaceRecord {
+    if let base = restoredWorkspaces.first(where: { $0.id == Self.defaultWorkspaceID }) {
+      return baseWorkspace(from: base, defaultTerminalCWD: defaultTerminalCWD, now: now)
+    }
+    if let flaggedBase = restoredWorkspaces.first(where: \.isDefault) {
+      return baseWorkspace(
+        from: flaggedBase,
+        defaultTerminalCWD: defaultTerminalCWD,
+        now: now
+      )
+    }
+    return baseWorkspace(defaultTerminalCWD: defaultTerminalCWD, now: now)
+  }
+
+  private static func baseWorkspace(
+    from restoredWorkspace: RestoredWorkspaceRecord,
+    defaultTerminalCWD: String,
+    now: Date
+  )
+    -> RestoredWorkspaceRecord
+  {
+    let fallback = baseWorkspace(defaultTerminalCWD: defaultTerminalCWD, now: now)
+    return RestoredWorkspaceRecord(
+      id: Self.defaultWorkspaceID,
+      displayIndex: 1,
+      name: "base",
+      isDefault: true,
+      selectedTabID: restoredWorkspace.tabs.isEmpty
+        ? fallback.selectedTabID : restoredWorkspace.selectedTabID,
+      tabs: restoredWorkspace.tabs.isEmpty ? fallback.tabs : restoredWorkspace.tabs,
+      createdAt: restoredWorkspace.createdAt,
+      updatedAt: restoredWorkspace.updatedAt
+    )
+  }
+
+  private static func baseWorkspace(
+    defaultTerminalCWD: String,
+    now: Date
+  ) -> RestoredWorkspaceRecord {
+    emptyWorkspace(
+      id: Self.defaultWorkspaceID,
+      displayIndex: 1,
+      name: "base",
+      isDefault: true,
+      defaultTerminalCWD: defaultTerminalCWD,
+      now: now
+    )
+  }
+
+  private static func nonDefaultWorkspace(
+    from restoredWorkspace: RestoredWorkspaceRecord,
+    displayIndex: Int,
+    defaultTerminalCWD: String,
+    now: Date
+  ) -> RestoredWorkspaceRecord {
+    let fallback = emptyWorkspace(
+      id: restoredWorkspace.id,
+      displayIndex: displayIndex,
+      name: "Workspace \(displayIndex)",
+      isDefault: false,
+      defaultTerminalCWD: defaultTerminalCWD,
+      now: now
+    )
+    return RestoredWorkspaceRecord(
+      id: restoredWorkspace.id,
+      displayIndex: displayIndex,
+      name: restoredWorkspace.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ? fallback.name : restoredWorkspace.name,
+      isDefault: false,
+      selectedTabID: restoredWorkspace.tabs.isEmpty
+        ? fallback.selectedTabID : restoredWorkspace.selectedTabID,
+      tabs: restoredWorkspace.tabs.isEmpty ? fallback.tabs : restoredWorkspace.tabs,
+      createdAt: restoredWorkspace.createdAt,
+      updatedAt: restoredWorkspace.updatedAt
+    )
+  }
+
+  private static func emptyWorkspace(
+    id: WorkspaceID,
+    displayIndex: Int,
+    name: String,
+    isDefault: Bool,
+    defaultTerminalCWD: String,
+    now: Date
+  ) -> RestoredWorkspaceRecord {
+    let identity = restoredIdentitySuffix(for: id)
+    let paneID = PaneContentID("pane-restored-\(identity)")
+    let tabID = WorkspaceTabID("tab-restored-\(identity)")
+    let slotID = PaneSlotID("slot-restored-\(identity)")
+    let tab = WorkspaceTabRecord(
+      id: tabID,
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: slotID, paneContentID: paneID, now: now),
+      paneContents: [
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: 1,
+          kind: .terminal,
+          terminalContext: TerminalPaneContext(requestedCWD: defaultTerminalCWD),
+          fallbackTitle: "Terminal 1"
+        )
+      ],
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: paneID,
+        lastFocusedTerminalLikePaneContentID: paneID,
+        focusHistory: [paneID]
+      ),
+      createdAt: now,
+      updatedAt: now
+    )
+    return RestoredWorkspaceRecord(
+      id: id,
+      displayIndex: displayIndex,
+      name: name,
+      isDefault: isDefault,
+      selectedTabID: tabID,
+      tabs: [tab],
+      createdAt: now,
+      updatedAt: now
+    )
+  }
+
+  private static func restoredIdentitySuffix(for id: WorkspaceID) -> String {
+    let hexadecimalCharacters = Array("0123456789abcdef")
+    let encoded = id.rawValue.utf8.flatMap { byte -> [Character] in
+      [
+        hexadecimalCharacters[Int(byte >> 4)],
+        hexadecimalCharacters[Int(byte & 0x0f)],
+      ]
+    }
+    return encoded.isEmpty ? "empty" : String(encoded)
+  }
+
+  private static func restoredWorkspace(
+    _ workspace: RestoredWorkspaceRecord,
+    displayIndex: Int
+  ) -> RestoredWorkspaceRecord {
+    RestoredWorkspaceRecord(
+      id: workspace.id,
+      displayIndex: displayIndex,
+      name: workspace.name,
+      isDefault: workspace.id == Self.defaultWorkspaceID,
+      selectedTabID: workspace.selectedTabID,
+      tabs: workspace.tabs,
+      createdAt: workspace.createdAt,
+      updatedAt: workspace.updatedAt
+    )
+  }
+
+  fileprivate static func nextNumericSuffix(after ids: [String], prefix: String) -> Int {
+    let maxSuffix =
+      ids.compactMap { id -> Int? in
+        guard id.hasPrefix(prefix) else { return nil }
+        return Int(id.dropFirst(prefix.count))
+      }.max() ?? 0
+    return maxSuffix + 1
+  }
+
 }
 
 public enum WorkspaceDeletionCommitResult: Equatable, Sendable {
@@ -354,6 +626,28 @@ private final class WorkspaceStoreOwnedIDAllocator {
   ) {
     self.tabIDGenerator = tabIDGenerator
     self.paneContentIDGenerator = paneContentIDGenerator
+  }
+
+  func register(restoredWorkspaces: [RestoredWorkspaceRecord]) {
+    let restoredTabs = restoredWorkspaces.flatMap(\.tabs)
+    for tab in restoredTabs {
+      usedWorkspaceTabIDs.insert(tab.id)
+    }
+    for paneID in restoredTabs.flatMap({ $0.paneContents.map(\.id) }) {
+      usedPaneContentIDs.insert(paneID)
+    }
+    tabIDGenerator.advance(
+      toNextIndex: WorkspaceStore.nextNumericSuffix(
+        after: restoredTabs.map(\.id.rawValue),
+        prefix: "tab-"
+      )
+    )
+    paneContentIDGenerator.advance(
+      toNextIndex: WorkspaceStore.nextNumericSuffix(
+        after: restoredTabs.flatMap { $0.paneContents.map(\.id.rawValue) },
+        prefix: "pane-"
+      )
+    )
   }
 
   func nextWorkspaceTabID() -> WorkspaceTabID {

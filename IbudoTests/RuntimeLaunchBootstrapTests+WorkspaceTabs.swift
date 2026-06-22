@@ -484,7 +484,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
   }
 
-  func testRuntimeSessionPersistenceSkipsSelectedNonBaseLegacyWrites() throws {
+  func testRuntimeSessionPersistenceWritesSelectedNonBaseWorkspaceSnapshot() throws {
     let lines = InMemoryTraceLineSink()
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -500,16 +500,23 @@ extension RuntimeLaunchBootstrapTests {
 
     runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
 
-    XCTAssertEqual(try SessionStore(database: database).currentSessionRows().windows, [])
+    let rows = try SessionStore(database: database).currentSessionRows()
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-1"])
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-1"])
     let record = try Self.parseTraceObject(
       from: lines.lines,
-      named: "storage.session.write_skipped"
+      named: "storage.session.write"
     )
     let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      attributes["diagnostic.code"] as? String,
-      "non_base_workspace_legacy_session_write"
-    )
+    XCTAssertEqual(attributes["workspace_row_count"] as? Double, 2)
+    XCTAssertEqual(attributes["selected_workspace_id"] as? String, "workspace-1")
+    XCTAssertEqual(attributes["workspace_count"] as? Double, 2)
+    XCTAssertEqual(attributes["workspace_tab_count"] as? Double, 2)
+    XCTAssertEqual(attributes["pane_count"] as? Double, 2)
+    XCTAssertEqual(attributes["layout_count"] as? Double, 2)
+    XCTAssertEqual(attributes["warning_count"] as? Double, 0)
+    XCTAssertFalse(lines.lines.contains { $0.contains("non_base_workspace_legacy_session_write") })
   }
 
   func testWorkspaceActionAvailabilityReflectsRuntimeState() throws {

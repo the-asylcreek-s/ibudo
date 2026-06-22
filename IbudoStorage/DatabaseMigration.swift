@@ -10,6 +10,13 @@ public struct DatabaseMigration: Equatable, Sendable {
     self.identifier = identifier
     self.statements = statements
   }
+
+  public static let defaultMigrations: [DatabaseMigration] = [
+    .initialSchema,
+    .commandUsageSchema,
+    .activityEventsSchema,
+    .workspaceSessionSchema,
+  ]
 }
 
 public struct MigrationResult: Equatable, Sendable {

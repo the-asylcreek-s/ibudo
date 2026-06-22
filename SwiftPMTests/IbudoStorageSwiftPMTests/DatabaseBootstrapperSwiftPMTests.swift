@@ -29,13 +29,14 @@ struct DatabaseBootstrapperSwiftPMTests {
 
     let result = try bootstrapper.bootstrap()
 
-    #expect(result.schemaVersion == 3)
-    #expect(result.appliedMigrations.map(\.version) == [1, 2, 3])
+    #expect(result.schemaVersion == 4)
+    #expect(result.appliedMigrations.map(\.version) == [1, 2, 3, 4])
     #expect(try result.database.tableExists("command_usage"))
+    #expect(try result.database.tableExists("session_workspaces"))
   }
 
   @Test
-  func defaultBootstrapMigratesExistingInitialSchemaDatabaseToCommandUsage() throws {
+  func defaultBootstrapMigratesExistingInitialSchemaDatabaseToLatestSchema() throws {
     let databaseURL = StorageTestFixture.temporaryDatabaseURL()
     let v1Database: AppDatabase = try AppDatabase.open(at: databaseURL)
     _ = try MigrationRunner(migrations: [.initialSchema]).migrate(v1Database)
@@ -45,8 +46,9 @@ struct DatabaseBootstrapperSwiftPMTests {
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
 
-    #expect(result.schemaVersion == 3)
-    #expect(result.appliedMigrations.map(\.version) == [2, 3])
+    #expect(result.schemaVersion == 4)
+    #expect(result.appliedMigrations.map(\.version) == [2, 3, 4])
     #expect(try result.database.tableExists("command_usage"))
+    #expect(try result.database.tableExists("session_workspaces"))
   }
 }
