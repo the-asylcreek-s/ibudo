@@ -82,7 +82,7 @@ Status values:
 | --- | --- | --- | --- | --- |
 | `storage-restore.02` | Structural Session Persistence | Storage and Restore | Complete | `docs/specs/2026-06-19-ibudo-storage-restore-02-design.md`; `docs/plans/2026-06-19-ibudo-storage-restore-02.md`; `docs/specs/2026-06-19-ibudo-storage-restore-02-completion.md` |
 | `workspace.03` | Workspace Session Persistence | Storage and Restore | Complete | `docs/specs/2026-06-21-ibudo-workspace-03-design.md`; `docs/plans/2026-06-21-ibudo-workspace-03.md`; `docs/specs/2026-06-21-ibudo-workspace-03-completion.md` |
-| `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Not started |  |
+| `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Complete | `docs/specs/2026-06-22-ibudo-storage-restore-03-design.md`; `docs/plans/2026-06-22-ibudo-storage-restore-03.md`; `docs/specs/2026-06-22-ibudo-storage-restore-03-completion.md` |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |

@@ -316,7 +316,7 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       })
   }
 
-  func testStartupPlanPassedToRuntimeKeepsFreshDefaultStoreAndPreservesSavedRows() throws {
+  func testStartupPlanPassedToRuntimeAppliesRestoredStoreAndPreservesSavedRows() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
     let adapter = RecordingAppSessionRestoreTerminalAdapter()
     let scheduler = TestSessionPersistenceScheduler()
@@ -343,17 +343,33 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
-    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id.rawValue), ["tab-1"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID.rawValue, "workspace-main")
     XCTAssertEqual(
-      runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, ["pane-1"])
-    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a"))
-    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b"))
-    XCTAssertNil(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c"))
-    XCTAssertFalse(adapter.prepareRequests.map(\.paneContentID.rawValue).contains("pane-a"))
+      runtime.workspaceStore.workspaces.map(\.id.rawValue), ["base", "workspace-main"])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.displayIndex), [1, 2])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.name), ["base", "Feature"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID.rawValue, "tab-b")
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id.rawValue), ["tab-b"])
+    XCTAssertEqual(
+      runtime.workspaceTabStore.tabs.flatMap { $0.paneContents.map(\.id.rawValue) }, ["pane-c"])
+    XCTAssertEqual(
+      adapter.prepareRequests.map(\.paneContentID.rawValue), ["pane-a", "pane-b", "pane-c"])
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-a")?.state, .running)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-b")?.state, .running)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-c")?.state, .running)
 
     runtime.sessionPersistenceCoordinator?.writeNow(reason: "window.metadata")
-    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
-    XCTAssertTrue(harness.traceLines.contains("startup_preserving_saved_rows"))
+    let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.workspaces.map(\.id), ["base", "workspace-main"])
+    XCTAssertEqual(rows.windows.map(\.selectedWorkspaceID), ["workspace-main"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.workspaceID), ["base", "workspace-main"])
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-a", "tab-b"])
+    XCTAssertEqual(rows.paneTabs.map(\.id), ["pane-a", "pane-b", "pane-c"])
+    XCTAssertEqual(rows.layoutSnapshots.map(\.workspaceTabID), ["tab-a", "tab-b"])
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
   }
 
   private static func harness(

@@ -360,6 +360,237 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertNil(event.metadata["GITHUB_TOKEN"])
   }
 
+  func testRestoredTerminalLaunchUsesHydratedCWDAndFallsBackWhenInvalid() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let defaultCWD = try Self.temporaryDirectory()
+    let restoredCWD = defaultCWD.appendingPathComponent("restored")
+    try FileManager.default.createDirectory(at: restoredCWD, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: defaultCWD) }
+    let lines = RuntimeTraceLineSink()
+    let activityEventStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: defaultCWD.path,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: activityEventStore,
+      cwdResolver: TerminalLaunchCWDResolver(
+        defaultTerminalCWD: defaultCWD.path,
+        warningRecorder: { warning in
+          TerminalRuntimeBootstrap.recordTraceEvent(
+            TerminalRuntimeTraceEvent(
+              name: "terminal.cwd.invalid_fallback",
+              workspaceTabID: warning.workspaceTabID,
+              paneContentID: warning.paneContentID,
+              requestedCWD: nil,
+              state: .recorded,
+              metadataAttributes: ["diagnostic.code": warning.diagnosticCode]
+            ),
+            runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+            activityEventStore: activityEventStore
+          )
+        }
+      )
+    )
+    let allowedPaneIDs: Set<PaneContentID> = ["pane-restored-valid", "pane-restored-invalid"]
+    let workspaces = [
+      Self.restoredWorkspace(
+        id: "base",
+        selectedTabID: "tab-restored-a",
+        tabs: [
+          Self.restoredTab(
+            id: "tab-restored-a",
+            panes: [
+              Self.restoredPane(
+                id: "pane-restored-valid",
+                displayIndex: 1,
+                requestedCWD: restoredCWD.path,
+                environmentOverrides: ["CUSTOM_VALUE": "restored"],
+                profileID: "profile-saved"
+              ),
+              Self.restoredPane(
+                id: "pane-restored-omitted",
+                displayIndex: 2,
+                requestedCWD: restoredCWD.path
+              ),
+            ])
+        ]),
+      Self.restoredWorkspace(
+        id: "workspace-secondary",
+        selectedTabID: "tab-restored-b",
+        tabs: [
+          Self.restoredTab(
+            id: "tab-restored-b",
+            panes: [
+              Self.restoredPane(
+                id: "pane-restored-invalid",
+                displayIndex: 1,
+                requestedCWD: "relative/path",
+                environmentOverrides: ["SAFE_FLAG": "1"],
+                profileID: "profile-invalid"
+              )
+            ])
+        ]),
+    ]
+
+    bootstrap.prepareRestoredLocalTerminals(
+      in: workspaces,
+      restoredTerminalPaneIDs: allowedPaneIDs
+    )
+    bootstrap.prepareRestoredLocalTerminals(
+      in: workspaces,
+      restoredTerminalPaneIDs: allowedPaneIDs
+    )
+
+    XCTAssertEqual(
+      adapter.prepareRequests.map(\.paneContentID),
+      ["pane-restored-valid", "pane-restored-invalid"])
+    XCTAssertEqual(adapter.prepareRequests[0].workspaceTabID, "tab-restored-a")
+    XCTAssertEqual(adapter.prepareRequests[0].requestedCWD, restoredCWD.path)
+    XCTAssertEqual(adapter.prepareRequests[0].profileID, "profile-saved")
+    XCTAssertEqual(adapter.prepareRequests[0].environment["CUSTOM_VALUE"], "restored")
+    XCTAssertEqual(
+      adapter.prepareRequests[0].environment["IBUDO_WORKSPACE_TAB_ID"], "tab-restored-a")
+    XCTAssertEqual(adapter.prepareRequests[1].workspaceTabID, "tab-restored-b")
+    XCTAssertEqual(adapter.prepareRequests[1].requestedCWD, defaultCWD.path)
+    XCTAssertEqual(adapter.prepareRequests[1].profileID, "profile-invalid")
+    XCTAssertEqual(adapter.prepareRequests[1].environment["SAFE_FLAG"], "1")
+    XCTAssertNil(registry.debugSnapshot(for: "pane-restored-omitted"))
+    XCTAssertEqual(
+      registry.debugSnapshot(for: "pane-restored-valid")?.requestedCWD, restoredCWD.path)
+    XCTAssertEqual(
+      registry.debugSnapshot(for: "pane-restored-valid")?.environmentKeys.sorted(),
+      [
+        "CUSTOM_VALUE",
+        "IBUDO_PANE_ID",
+        "IBUDO_PANE_INDEX",
+        "IBUDO_WORKSPACE_TAB_ID",
+      ])
+    XCTAssertEqual(
+      registry.debugSnapshot(for: "pane-restored-invalid")?.requestedCWD, defaultCWD.path)
+    let fallback = try XCTUnwrap(lines.record(named: "terminal.cwd.invalid_fallback"))
+    let attributes = try XCTUnwrap(fallback["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-restored-b")
+    XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-restored-invalid")
+    XCTAssertNil(attributes["environment"])
+
+    let restoreFallback = try XCTUnwrap(lines.record(named: "terminal.restore.cwd_fallback"))
+    let restoreFallbackAttributes = try XCTUnwrap(restoreFallback["attributes"] as? [String: Any])
+    XCTAssertEqual(restoreFallbackAttributes["workspace_tab_id"] as? String, "tab-restored-b")
+    XCTAssertEqual(restoreFallbackAttributes["pane_content_id"] as? String, "pane-restored-invalid")
+    XCTAssertEqual(restoreFallbackAttributes["effective_cwd"] as? String, defaultCWD.path)
+    XCTAssertNil(restoreFallbackAttributes["environment"])
+
+    let launchRecords = try lines.records(named: "terminal.restore.launch")
+    XCTAssertEqual(launchRecords.count, 2)
+    XCTAssertFalse(String(describing: launchRecords).contains("CUSTOM_VALUE"))
+    XCTAssertFalse(String(describing: launchRecords).contains("SAFE_FLAG"))
+
+    let event = try XCTUnwrap(try activityEventStore.recent(limit: 1).first?.draft)
+    XCTAssertEqual(event.eventType, "terminal.restore.cwd_fallback")
+    XCTAssertEqual(event.context.workspaceTabID, "tab-restored-b")
+    XCTAssertEqual(event.context.paneID, "pane-restored-invalid")
+    XCTAssertEqual(event.context.cwd, defaultCWD.path)
+    XCTAssertNil(event.metadata["environment"])
+  }
+
+  func testRestoredLaunchDiagnosticsDoNotIncludeRawEnvironmentOrCommandText() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    adapter.prepareResult = .failed(
+      TerminalRuntimeFailure(
+        code: .terminalRuntimeUnavailable,
+        paneContentID: "pane-restored-secret"
+      )
+    )
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let lines = RuntimeTraceLineSink()
+    let activityEventStore = ActivityEventStore(database: try StorageTestFixture.migratedDatabase())
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: "/Users/example",
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      activityEventStore: activityEventStore
+    )
+
+    bootstrap.prepareRestoredLocalTerminals(
+      in: [
+        Self.restoredWorkspace(
+          id: "base",
+          selectedTabID: "tab-restored",
+          tabs: [
+            Self.restoredTab(
+              id: "tab-restored",
+              panes: [
+                Self.restoredPane(
+                  id: "pane-restored-secret",
+                  displayIndex: 1,
+                  requestedCWD: "/Users/example",
+                  environmentOverrides: [
+                    "SAFE_FLAG": "1",
+                    "SECRET_TOKEN": "raw-secret",
+                  ],
+                  profileID: "profile-restored"
+                )
+              ])
+          ])
+      ],
+      restoredTerminalPaneIDs: ["pane-restored-secret"]
+    )
+
+    let launchFailure = try XCTUnwrap(lines.record(named: "terminal.restore.launch_failed"))
+    let attributes = try XCTUnwrap(launchFailure["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["workspace_tab_id"] as? String, "tab-restored")
+    XCTAssertEqual(attributes["pane_content_id"] as? String, "pane-restored-secret")
+    XCTAssertEqual(attributes["diagnostic.code"] as? String, "terminalRuntimeUnavailable")
+    XCTAssertNil(attributes["environment"])
+    XCTAssertNil(attributes["command_text"])
+    XCTAssertFalse(String(describing: launchFailure).contains("raw-secret"))
+    XCTAssertFalse(String(describing: launchFailure).contains("SECRET_TOKEN"))
+
+    let event = try XCTUnwrap(try activityEventStore.recent(limit: 1).first?.draft)
+    XCTAssertEqual(event.eventType, "terminal.restore.launch.failed")
+    XCTAssertEqual(event.context.workspaceTabID, "tab-restored")
+    XCTAssertEqual(event.context.paneID, "pane-restored-secret")
+    XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
+    XCTAssertNil(event.metadata["environment"])
+    XCTAssertNil(event.metadata["command_text"])
+    XCTAssertNil(event.metadata["SECRET_TOKEN"])
+  }
+
+  func testRestoredLaunchTracesDoNotRequireActivityEventStore() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let lines = RuntimeTraceLineSink()
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: "/Users/example",
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+
+    bootstrap.prepareRestoredLocalTerminals(
+      in: [
+        Self.restoredWorkspace(
+          id: "base",
+          selectedTabID: "tab-restored",
+          tabs: [
+            Self.restoredTab(
+              id: "tab-restored",
+              panes: [
+                Self.restoredPane(
+                  id: "pane-restored",
+                  displayIndex: 1,
+                  requestedCWD: "relative/path"
+                )
+              ])
+          ])
+      ],
+      restoredTerminalPaneIDs: ["pane-restored"]
+    )
+
+    XCTAssertNotNil(try lines.record(named: "terminal.restore.cwd_fallback"))
+    XCTAssertNotNil(try lines.record(named: "terminal.restore.launch"))
+  }
+
   func testTerminalHostContainerSwapsHostedViewWhenPaneContentIDChanges() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -518,6 +749,68 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
   }
 
+  private static func restoredWorkspace(
+    id: WorkspaceID,
+    selectedTabID: WorkspaceTabID,
+    tabs: [WorkspaceTabRecord]
+  ) -> RestoredWorkspaceRecord {
+    RestoredWorkspaceRecord(
+      id: id,
+      displayIndex: id == WorkspaceStore.defaultWorkspaceID ? 1 : 2,
+      name: id == WorkspaceStore.defaultWorkspaceID ? "base" : "Secondary",
+      isDefault: id == WorkspaceStore.defaultWorkspaceID,
+      selectedTabID: selectedTabID,
+      tabs: tabs,
+      createdAt: SessionRestoreFixture.now,
+      updatedAt: SessionRestoreFixture.now
+    )
+  }
+
+  private static func restoredTab(
+    id: WorkspaceTabID,
+    panes: [PaneContentRecord]
+  ) -> WorkspaceTabRecord {
+    WorkspaceTabRecord(
+      id: id,
+      displayIndex: 1,
+      fallbackTitle: "Restored",
+      layoutState: SessionRestoreFixture.layoutState(
+        paneIDs: panes.map(\.id),
+        slotIDs: panes.map { "slot-\($0.id.rawValue)" }
+      ),
+      paneContents: panes,
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: panes.first?.id,
+        lastFocusedTerminalLikePaneContentID: panes.first?.id,
+        focusHistory: panes.first.map { [$0.id] } ?? []
+      ),
+      createdAt: SessionRestoreFixture.now,
+      updatedAt: SessionRestoreFixture.now
+    )
+  }
+
+  private static func restoredPane(
+    id: PaneContentID,
+    displayIndex: Int,
+    requestedCWD: String,
+    environmentOverrides: [String: String] = [:],
+    profileID: String? = nil
+  ) -> PaneContentRecord {
+    PaneContentRecord(
+      id: id,
+      displayIndex: displayIndex,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(
+        requestedCWD: requestedCWD,
+        reportedCWD: nil,
+        environmentOverrides: environmentOverrides,
+        terminalProfileID: profileID,
+        startupIntent: .localShell
+      ),
+      fallbackTitle: "Terminal \(displayIndex)"
+    )
+  }
+
   private static func dispatchPaneFocus(_ paneContentID: PaneContentID, in runtime: IbudoRuntime) {
     guard
       let tabID = runtime.workspaceTabStore.tabs.first(where: { tab in
@@ -574,6 +867,10 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
       )
     }
   }
+
+  func records(named name: String) throws -> [[String: Any]] {
+    try records().filter { $0["name"] as? String == name }
+  }
 }
 
 @MainActor
@@ -584,6 +881,7 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
 {
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
   private(set) var resizeRequests: [BootstrapResizeRequest] = []
@@ -594,6 +892,7 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
+    environmentKeys[request.paneContentID] = request.environment.keys.sorted()
     return prepareResult ?? .running(request.paneContentID)
   }
 
@@ -629,7 +928,14 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
   func destroy(_ paneContentID: PaneContentID) {}
 
   func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
-    nil
+    guard let keys = environmentKeys[paneContentID] else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(
+      paneContentID: paneContentID,
+      state: .running,
+      environmentKeys: keys
+    )
   }
 
   func emitFocusChange(_ paneContentID: PaneContentID, focused: Bool) {

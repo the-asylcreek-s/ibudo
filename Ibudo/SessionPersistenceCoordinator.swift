@@ -120,6 +120,8 @@ final class SessionPersistenceCoordinator {
     scheduler: SessionPersistenceScheduling = SessionPersistenceDispatchScheduler(),
     activityEventStore: ActivityEventStore? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    startsApplyingRestore: Bool = false,
+    startsPreservingStartupRows: Bool = false,
     now: @escaping () -> Date = Date.init
   ) {
     self.sessionStore = sessionStore
@@ -131,6 +133,8 @@ final class SessionPersistenceCoordinator {
     self.activityEventStore = activityEventStore
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.now = now
+    applyingRestore = startsApplyingRestore
+    preservingStartupRows = startsPreservingStartupRows
   }
 
   convenience init(
@@ -284,6 +288,19 @@ final class SessionPersistenceCoordinator {
 
   func finishApplyingRestore() {
     applyingRestore = false
+  }
+
+  func withApplyingRestore<Result>(
+    when shouldApply: Bool,
+    perform: () throws -> Result
+  ) rethrows -> Result {
+    guard shouldApply else {
+      return try perform()
+    }
+    let wasApplyingRestore = applyingRestore
+    applyingRestore = true
+    defer { applyingRestore = wasApplyingRestore }
+    return try perform()
   }
 
   func beginStartupPreservingSavedSessionRows() {

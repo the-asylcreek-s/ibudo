@@ -111,6 +111,40 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 0)
   }
 
+  func testScopedRestoreApplicationSuppressesWritesThenReopensDurableWrites() throws {
+    let harness = try Self.harness()
+
+    harness.coordinator.withApplyingRestore(when: true) {
+      harness.coordinator.scheduleWrite(reason: "restore.metadata")
+      harness.coordinator.writeNow(reason: "restore.write_now")
+    }
+    harness.coordinator.recordDispatch(
+      request: ActionRequest(id: "workspace_tab.create"),
+      result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create"))
+    )
+
+    let rows = try harness.sessionStore.currentSessionRows()
+    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-1"])
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 2)
+    XCTAssertTrue(harness.traceLines.contains("restore_applying"))
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+  }
+
+  func testScopedRestoreApplicationPreservesOuterApplyGuard() throws {
+    let harness = try Self.harness()
+
+    harness.coordinator.beginApplyingRestore()
+    harness.coordinator.withApplyingRestore(when: true) {
+      harness.coordinator.scheduleWrite(reason: "inner_restore")
+    }
+    harness.coordinator.writeNow(reason: "outer_restore")
+
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows, [])
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 2)
+    XCTAssertGreaterThanOrEqual(harness.traceLines.matching("restore_applying").count, 2)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 0)
+  }
+
   func testDebouncedWritesCoalesceToLatestReasonAndTraceCounts() throws {
     let harness = try Self.harness()
 

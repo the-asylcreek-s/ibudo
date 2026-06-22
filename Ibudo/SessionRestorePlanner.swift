@@ -330,7 +330,8 @@ struct SessionRestorePlanner {
       terminalContext.requestedCWD = terminalContext.reportedCWD ?? terminalContext.requestedCWD
       terminalContext.reportedCWD = nil
       terminalContext.shellIntegrationStatus = .requested
-      terminalContext.environmentOverrides = [:]
+      terminalContext.environmentOverrides = SessionEnvironmentSanitizer.sanitized(
+        payload.sanitizedEnvironmentOverrides)
 
       let record = PaneContentRecord(
         id: paneID,

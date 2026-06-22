@@ -1040,9 +1040,9 @@ final class SessionRestorePlannerTests: XCTestCase {
       plan.warnings.contains { $0.code == "layout_missing_panes" && $0.recordID == "tab-a" })
   }
 
-  func testPlannerClearsRestoredTerminalEnvironmentOverrides() throws {
+  func testPlannerRevalidatesPersistedSanitizedEnvironmentOverridesForRestoredTerminals() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let denied = [
+    let rawEnvironment = [
       "IBUDO_WORKSPACE_ID": "workspace-main",
       "IBUDO_WORKSPACE_TAB_ID": "tab-a",
       "IBUDO_PANE_ID": "pane-a",
@@ -1052,6 +1052,13 @@ final class SessionRestorePlannerTests: XCTestCase {
       "SECRET_TOKEN": "secret",
       "SHELL": "/bin/zsh",
       "CUSTOM_VALUE": "kept-by-storage-not-restore",
+    ]
+    let persistedSanitizedEnvironment = [
+      "CUSTOM_VALUE": "restored",
+      "IBUDO_SOCKET_PATH": "/tmp/socket",
+      "PATH": "/custom",
+      "SAFE_FLAG": "1",
+      "SECRET_TOKEN": "secret",
     ]
     let rows = try SessionRestoreFixture.validTwoTabRows(reportedCWD: "/repo")
     let pane = rows.paneTabs[0]
@@ -1063,13 +1070,27 @@ final class SessionRestorePlannerTests: XCTestCase {
       payloadTabID: pane.workspaceTabID,
       rowKind: .terminal,
       payloadKind: .terminal,
-      context: SessionRestoreFixture.terminalContext(environmentOverrides: denied)
+      context: SessionRestoreFixture.terminalContext(environmentOverrides: rawEnvironment),
+      sanitizedEnvironmentOverrides: persistedSanitizedEnvironment
     )
 
     let plan = try planner.plan(from: mutableRows, restoreOnStartup: .lastSession)
 
     let workspace = try restoredWorkspace(plan)
-    XCTAssertEqual(workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides, [:])
+    XCTAssertEqual(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides,
+      [:])
+    XCTAssertNil(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides["CUSTOM_VALUE"])
+    XCTAssertNil(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides["SECRET_TOKEN"])
+    XCTAssertNil(workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides["PATH"])
+    XCTAssertNil(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides[
+        "IBUDO_WORKSPACE_TAB_ID"])
+    XCTAssertNil(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides[
+        "IBUDO_SOCKET_PATH"])
     XCTAssertEqual(
       workspace.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
   }
@@ -1334,7 +1355,8 @@ final class SessionRestorePlannerTests: XCTestCase {
     payloadTabID: String,
     rowKind: PaneKind,
     payloadKind: PaneKind,
-    context: TerminalPaneContext? = SessionRestoreFixture.terminalContext()
+    context: TerminalPaneContext? = SessionRestoreFixture.terminalContext(),
+    sanitizedEnvironmentOverrides: [String: String] = [:]
   ) throws -> SessionPaneTabRow {
     SessionPaneTabRow(
       id: id,
@@ -1346,7 +1368,8 @@ final class SessionRestorePlannerTests: XCTestCase {
           id: PaneContentID(payloadPaneID),
           tabID: WorkspaceTabID(payloadTabID),
           kind: payloadKind,
-          terminalContext: context
+          terminalContext: context,
+          sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides
         )
       ),
       updatedAt: SessionRestoreFixture.now

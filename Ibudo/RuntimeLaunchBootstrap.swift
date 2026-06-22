@@ -337,6 +337,26 @@ final class IbudoRuntime {
 }
 
 @MainActor
+private struct WorkspaceStoreLaunchState {
+  let workspaceStore: WorkspaceStore
+  let initialTerminalLaunchMode: ExistingTerminalLaunchMode
+  let didApplyRestoredState: Bool
+}
+
+private struct SessionRestoreApplyFailure: LocalizedError {
+  let reason: String
+
+  var errorDescription: String? {
+    reason
+  }
+}
+
+private struct StartupRestoreApplicationState {
+  let appliesRestore: Bool
+  let preservesSavedRows: Bool
+}
+
+@MainActor
 enum RuntimeLaunchBootstrap {
   static func runtime(
     configuration: ConfigurationBootstrapResult?,
@@ -373,6 +393,7 @@ enum RuntimeLaunchBootstrap {
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     terminalMetadataVisiblePaneSync:
       (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
+    restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid()
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
@@ -400,15 +421,14 @@ enum RuntimeLaunchBootstrap {
       let workspaceTabLifecycleRecorder = WorkspaceTabTraceRecorder(
         runtimeTraceRecorder: runtimeTraceRecorder
       )
-      let workspaceStore = WorkspaceStore(
-        idGenerator: workspaceIDGenerator,
-        tabIDGenerator: workspaceTabIDGenerator,
-        defaultTerminalCWD: defaultTerminalCWD,
-        lifecycleRecorder: workspaceTabLifecycleRecorder,
-        workspaceLifecycleRecorder: workspaceTabLifecycleRecorder,
-        paneLifecycleRecorder: workspaceTabLifecycleRecorder
-      )
-      let workspaceTabStore = workspaceStore.selectedTabStore
+      let startupRestoreApplication = startupRestoreApplicationState(for: restorePlan)
+      var workspaceStore: WorkspaceStore?
+      func resolvedWorkspaceStore() -> WorkspaceStore {
+        guard let workspaceStore else {
+          preconditionFailure("Workspace store is not initialized.")
+        }
+        return workspaceStore
+      }
       let terminalRuntimeRegistry = TerminalRuntimeBootstrap.registry(
         configuration: configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
@@ -424,54 +444,20 @@ enum RuntimeLaunchBootstrap {
       let terminalRuntimeBootstrap = TerminalRuntimeBootstrap(
         registry: terminalRuntimeRegistry,
         defaultTerminalCWD: defaultTerminalCWD,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
         cwdResolver: terminalLaunchCWDResolver,
         configuration: configuration,
         configResolver: TerminalConfigRuntimeBridge().resolve
       )
       var sessionPersistenceCoordinator: SessionPersistenceCoordinator?
-      let terminalMetadataCoordinator = TerminalMetadataCoordinator(
-        workspaceTabStore: workspaceTabStore,
-        terminalRuntimeRegistry: terminalRuntimeRegistry,
-        traceRecorder: { event in
-          TerminalRuntimeBootstrap.recordTraceEvent(
-            event,
-            runtimeTraceRecorder: runtimeTraceRecorder,
-            activityEventStore: activityEventStore
-          )
-        },
-        activityEventStore: activityEventStore,
-        scheduler: terminalMetadataScheduler,
-        paneOwnerProvider: { paneContentID in
-          workspaceStore.workspace(containingPaneContentID: paneContentID)
-        },
-        selectedWorkspaceTabStoreProvider: {
-          workspaceStore.selectedTabStore
-        },
-        onSessionMetadataChanged: {
-          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "terminal.metadata")
-        },
-        onProjectionInvalidated: {
-          terminalMetadataProjectionInvalidationObserver?()
-        },
-        syncVisiblePaneContent: { workspaceTabID, paneContent in
-          terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
-        }
-      )
-      terminalRuntimeRegistry.bindMetadataHandler {
-        [weak terminalMetadataCoordinator] paneContentID, signal in
-        terminalMetadataCoordinator?.handle(signal, for: paneContentID)
-      }
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
-      let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
-        workspaceStore: workspaceStore,
-        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
-      )
       let terminalConfigReloadCoordinator = TerminalConfigReloadCoordinator(
         storeProvider: {
-          workspaceStore.selectedTabStore
+          resolvedWorkspaceStore().selectedTabStore
         },
         allStoreProvider: {
-          workspaceStore.workspaces.map(\.tabStore)
+          resolvedWorkspaceStore().workspaces.map(\.tabStore)
         },
         registry: terminalRuntimeRegistry,
         activityEventStore: activityEventStore
@@ -486,12 +472,12 @@ enum RuntimeLaunchBootstrap {
           runtimeBox.runtime
         },
         workspaceTabActions: .storeBacked(
-          storeProvider: { workspaceStore.selectedTabStore },
+          storeProvider: { resolvedWorkspaceStore().selectedTabStore },
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
           terminalRuntimeRegistry: terminalRuntimeRegistry
         ),
         paneActions: .storeBacked(
-          storeProvider: { workspaceStore.selectedTabStore },
+          storeProvider: { resolvedWorkspaceStore().selectedTabStore },
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
@@ -525,19 +511,73 @@ enum RuntimeLaunchBootstrap {
       let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
         sessionStore: SessionStore(database: database),
         writeSnapshotProvider: {
-          SessionPersistenceWriteSnapshot(workspaceStore: workspaceStore)
+          SessionPersistenceWriteSnapshot(workspaceStore: resolvedWorkspaceStore())
         },
         actionRegistry: registry,
         windowMetadataProvider: windowMetadataProvider,
         scheduler: sessionPersistenceScheduler,
         activityEventStore: activityEventStore,
-        runtimeTraceRecorder: runtimeTraceRecorder
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        startsApplyingRestore: startupRestoreApplication.appliesRestore,
+        startsPreservingStartupRows: startupRestoreApplication.preservesSavedRows
       )
       sessionPersistenceCoordinator = initializedSessionPersistenceCoordinator
       sessionPersistenceCoordinatorBox.coordinator = initializedSessionPersistenceCoordinator
-      if restorePlan?.preservesExistingRowsOnFreshStartup == true {
-        initializedSessionPersistenceCoordinator.beginStartupPreservingSavedSessionRows()
+      restoreApplicationCoordinatorHook?(initializedSessionPersistenceCoordinator)
+      let shouldFinishStartupRestoreApplication = startupRestoreApplication.appliesRestore
+      defer {
+        if shouldFinishStartupRestoreApplication {
+          initializedSessionPersistenceCoordinator.finishApplyingRestore()
+        }
       }
+      let workspaceLaunchState = workspaceStoreLaunchState(
+        restorePlan: restorePlan,
+        workspaceIDGenerator: workspaceIDGenerator,
+        workspaceTabIDGenerator: workspaceTabIDGenerator,
+        defaultTerminalCWD: defaultTerminalCWD,
+        workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore
+      )
+      workspaceStore = workspaceLaunchState.workspaceStore
+      let activeWorkspaceStore = resolvedWorkspaceStore()
+      let workspaceTabStore = activeWorkspaceStore.selectedTabStore
+      let terminalMetadataCoordinator = TerminalMetadataCoordinator(
+        workspaceTabStore: workspaceTabStore,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        traceRecorder: { event in
+          TerminalRuntimeBootstrap.recordTraceEvent(
+            event,
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            activityEventStore: activityEventStore
+          )
+        },
+        activityEventStore: activityEventStore,
+        scheduler: terminalMetadataScheduler,
+        paneOwnerProvider: { paneContentID in
+          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
+        },
+        selectedWorkspaceTabStoreProvider: {
+          resolvedWorkspaceStore().selectedTabStore
+        },
+        onSessionMetadataChanged: {
+          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "terminal.metadata")
+        },
+        onProjectionInvalidated: {
+          terminalMetadataProjectionInvalidationObserver?()
+        },
+        syncVisiblePaneContent: { workspaceTabID, paneContent in
+          terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
+        }
+      )
+      terminalRuntimeRegistry.bindMetadataHandler {
+        [weak terminalMetadataCoordinator] paneContentID, signal in
+        terminalMetadataCoordinator?.handle(signal, for: paneContentID)
+      }
+      let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
+        workspaceStore: activeWorkspaceStore,
+        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
+      )
       let effectivePostDispatchObserver = composeActionPostDispatchObservers(
         postDispatchObserver,
         { request, result in
@@ -559,10 +599,10 @@ enum RuntimeLaunchBootstrap {
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
         paneOwnerProvider: { paneContentID in
-          workspaceStore.workspace(containingPaneContentID: paneContentID)
+          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
         },
         selectedWorkspaceTabStoreProvider: {
-          workspaceStore.selectedTabStore
+          resolvedWorkspaceStore().selectedTabStore
         },
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver
       )
@@ -571,7 +611,19 @@ enum RuntimeLaunchBootstrap {
         terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
       }
       terminalRuntimeBootstrap.prepareExistingTerminals(
-        in: workspaceTabStore, launchMode: .freshRuntime)
+        in: workspaceTabStore, launchMode: workspaceLaunchState.initialTerminalLaunchMode)
+      if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
+        let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
+      {
+        terminalRuntimeBootstrap.prepareRestoredLocalTerminals(
+          in: restoredWorkspaces,
+          restoredTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? [])
+        )
+      }
+      bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
+        to: workspaceTabStore.selectedTabID,
+        activeTabIDs: Set(workspaceTabStore.tabs.map(\.id))
+      )
       let actionDispatcher = ActionDispatcher(
         registry: registry,
         availabilityRejectionObserver: { request, context, unavailable in
@@ -634,7 +686,7 @@ enum RuntimeLaunchBootstrap {
         runtimeTraceRecorder: runtimeTraceRecorder,
         commandRoutingRuntime: commandRoutingRuntime,
         workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
-        workspaceStore: workspaceStore,
+        workspaceStore: activeWorkspaceStore,
         workspaceRuntimeAccess: workspaceRuntimeAccess,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         terminalRuntimeBootstrap: terminalRuntimeBootstrap,
@@ -649,6 +701,9 @@ enum RuntimeLaunchBootstrap {
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
       )
       runtimeBox.runtime = runtime
+      if workspaceLaunchState.didApplyRestoredState {
+        initializedSessionPersistenceCoordinator.finishStartupPreservation()
+      }
       return runtime
     } catch let cancellation as CancellationError {
       runtimeSpan.cancel()
@@ -664,6 +719,220 @@ enum RuntimeLaunchBootstrap {
       writer: RuntimeTraceFileWriter(
         traceURL: AppDiagnosticsBootstrap.runtimeTraceURL()
       ))
+  }
+
+  private static func workspaceStoreLaunchState(
+    restorePlan: SessionRestorePlan?,
+    workspaceIDGenerator: WorkspaceIDGenerator,
+    workspaceTabIDGenerator: WorkspaceTabIDGenerator,
+    defaultTerminalCWD: String,
+    workspaceTabLifecycleRecorder: WorkspaceTabTraceRecorder,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) -> WorkspaceStoreLaunchState {
+    guard
+      let restoredState = restoredWorkspaceStoreLaunchState(
+        restorePlan: restorePlan,
+        workspaceIDGenerator: workspaceIDGenerator,
+        workspaceTabIDGenerator: workspaceTabIDGenerator,
+        defaultTerminalCWD: defaultTerminalCWD,
+        workspaceTabLifecycleRecorder: workspaceTabLifecycleRecorder,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore
+      )
+    else {
+      return WorkspaceStoreLaunchState(
+        workspaceStore: WorkspaceStore(
+          idGenerator: workspaceIDGenerator,
+          tabIDGenerator: workspaceTabIDGenerator,
+          defaultTerminalCWD: defaultTerminalCWD,
+          lifecycleRecorder: workspaceTabLifecycleRecorder,
+          workspaceLifecycleRecorder: workspaceTabLifecycleRecorder,
+          paneLifecycleRecorder: workspaceTabLifecycleRecorder
+        ),
+        initialTerminalLaunchMode: .freshRuntime,
+        didApplyRestoredState: false
+      )
+    }
+    return restoredState
+  }
+
+  private static func startupRestoreApplicationState(
+    for restorePlan: SessionRestorePlan?
+  ) -> StartupRestoreApplicationState {
+    let preservesSavedRows = restorePlan?.preservesExistingRowsOnFreshStartup == true
+    return StartupRestoreApplicationState(
+      appliesRestore: restorePlan?.containsRestorableStructure == true && preservesSavedRows,
+      preservesSavedRows: preservesSavedRows
+    )
+  }
+
+  private static func restoredWorkspaceStoreLaunchState(
+    restorePlan: SessionRestorePlan?,
+    workspaceIDGenerator: WorkspaceIDGenerator,
+    workspaceTabIDGenerator: WorkspaceTabIDGenerator,
+    defaultTerminalCWD: String,
+    workspaceTabLifecycleRecorder: WorkspaceTabTraceRecorder,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) -> WorkspaceStoreLaunchState? {
+    guard let restorePlan, restorePlan.containsRestorableStructure else {
+      return nil
+    }
+    guard let selectedWorkspaceID = restorePlan.selectedWorkspaceID else {
+      recordRestoreApplyFailure(
+        reason: "missing_selected_workspace",
+        restorePlan: restorePlan,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore
+      )
+      return nil
+    }
+    guard let restoredWorkspaces = restoredWorkspaceRecords(from: restorePlan) else {
+      recordRestoreApplyFailure(
+        reason: "invalid_restored_workspace_records",
+        restorePlan: restorePlan,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore
+      )
+      return nil
+    }
+    guard restoredWorkspaces.contains(where: { $0.id == selectedWorkspaceID }) else {
+      recordRestoreApplyFailure(
+        reason: "missing_selected_workspace",
+        restorePlan: restorePlan,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore
+      )
+      return nil
+    }
+    recordRestoreApply(
+      restorePlan: restorePlan,
+      restoredWorkspaces: restoredWorkspaces,
+      runtimeTraceRecorder: runtimeTraceRecorder
+    )
+
+    let launchMode: ExistingTerminalLaunchMode =
+      restorePlan.mode == .restored ? .deferRestoredSession : .freshRuntime
+    return WorkspaceStoreLaunchState(
+      workspaceStore: WorkspaceStore(
+        restoredWorkspaces: restoredWorkspaces,
+        selectedWorkspaceID: selectedWorkspaceID,
+        idGenerator: workspaceIDGenerator,
+        tabIDGenerator: workspaceTabIDGenerator,
+        defaultTerminalCWD: defaultTerminalCWD,
+        lifecycleRecorder: workspaceTabLifecycleRecorder,
+        workspaceLifecycleRecorder: workspaceTabLifecycleRecorder,
+        paneLifecycleRecorder: workspaceTabLifecycleRecorder
+      ),
+      initialTerminalLaunchMode: launchMode,
+      didApplyRestoredState: true
+    )
+  }
+
+  private static func restoredWorkspaceRecords(
+    from restorePlan: SessionRestorePlan
+  ) -> [RestoredWorkspaceRecord]? {
+    let records = restorePlan.workspaces.compactMap(restoredWorkspaceRecord)
+    guard records.count == restorePlan.workspaces.count, !records.isEmpty else {
+      return nil
+    }
+    return records
+  }
+
+  private static func restoredWorkspaceRecord(
+    from workspace: RestoredSessionWorkspace
+  ) -> RestoredWorkspaceRecord? {
+    guard let selectedTabID = workspace.selectedTabID ?? workspace.tabs.first?.id else {
+      return nil
+    }
+    return RestoredWorkspaceRecord(
+      id: workspace.id,
+      displayIndex: workspace.displayIndex,
+      name: workspace.name,
+      isDefault: workspace.isDefault,
+      selectedTabID: selectedTabID,
+      tabs: workspace.tabs,
+      createdAt: workspace.createdAt,
+      updatedAt: workspace.updatedAt
+    )
+  }
+
+  private static func recordRestoreApplyFailure(
+    reason: String,
+    restorePlan: SessionRestorePlan,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) {
+    let span = runtimeTraceRecorder.startSpan(
+      name: "storage.session.restore_apply_failed",
+      category: .startup,
+      attributes: [
+        "diagnostic.code": .string("session_restore_apply_failed"),
+        "diagnostic.reason": .string(reason),
+        "restore.mode": .string(traceModeName(restorePlan.mode)),
+        "selected_workspace_id": restorePlan.selectedWorkspaceID.map { .string($0.rawValue) }
+          ?? .null,
+      ]
+    )
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .storage,
+        eventType: "storage.session.restore_apply.failed",
+        severity: .error,
+        status: .failed,
+        summary: "Session restore application failed",
+        diagnosticCode: reason,
+        recovery: .retryable,
+        context: ActivityEventContext(
+          workspaceID: restorePlan.selectedWorkspaceID,
+          scopeType: .app,
+          scopeID: "session_restore"
+        ),
+        traceID: span.context.traceID,
+        spanID: span.context.spanID
+      )
+    )
+    span.fail(error: SessionRestoreApplyFailure(reason: reason))
+  }
+
+  private static func recordRestoreApply(
+    restorePlan: SessionRestorePlan,
+    restoredWorkspaces: [RestoredWorkspaceRecord],
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    let workspaceTabs = restoredWorkspaces.flatMap(\.tabs)
+    let paneCount = workspaceTabs.flatMap(\.paneContents).count
+    let span = runtimeTraceRecorder.startSpan(
+      name: "storage.session.restore_apply",
+      category: .startup,
+      attributes: [
+        "session.restore_mode": .string(traceModeName(restorePlan.mode)),
+        "session.selected_workspace_id": restorePlan.selectedWorkspaceID.map {
+          .string($0.rawValue)
+        } ?? .null,
+        "session.workspace_count": .number(Double(restoredWorkspaces.count)),
+        "session.workspace_tab_count": .number(Double(workspaceTabs.count)),
+        "session.pane_count": .number(Double(paneCount)),
+        "session.restored_terminal_count": .number(
+          Double(restorePlan.restoredTerminalPaneIDs.count)
+        ),
+      ]
+    )
+    span.finish(status: .succeeded)
+  }
+
+  private static func traceModeName(_ mode: SessionRestoreMode) -> String {
+    switch mode {
+    case .restored:
+      return "restored"
+    case .emptyDefault:
+      return "emptyDefault"
+    case .disabled:
+      return "disabled"
+    case .recoveredDefault:
+      return "recoveredDefault"
+    }
   }
 
   nonisolated private static func sessionRestoreResetFailure(

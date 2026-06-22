@@ -32,6 +32,12 @@ struct TerminalCWDResolutionWarning: Equatable {
   let workspaceTabID: WorkspaceTabID
   let paneContentID: PaneContentID
   let diagnosticCode: String
+  let resolvedCWD: String
+}
+
+private struct TerminalCWDResolution {
+  let resolvedCWD: String
+  let warning: TerminalCWDResolutionWarning?
 }
 
 @MainActor
@@ -63,7 +69,8 @@ final class TerminalLaunchCWDResolver {
       TerminalCWDResolutionWarning(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
-        diagnosticCode: "invalid_inherited_cwd"
+        diagnosticCode: "invalid_inherited_cwd",
+        resolvedCWD: defaultTerminalCWD
       )
     )
     return defaultTerminalCWD
@@ -92,17 +99,24 @@ public final class TerminalRuntimeBootstrap {
   private let cwdResolver: TerminalLaunchCWDResolver
   private let configuration: ConfigurationBootstrapResult?
   private let configResolver: TerminalRuntimeConfigResolver?
+  private let runtimeTraceRecorder: RuntimeTraceRecorder?
+  private let activityEventStore: ActivityEventStore?
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
+  private var recordedRestoredLaunchPaneIDs = Set<PaneContentID>()
 
   init(
     registry: TerminalRuntimeRegistry,
     defaultTerminalCWD: String,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
     cwdResolver: TerminalLaunchCWDResolver? = nil,
     configuration: ConfigurationBootstrapResult? = nil,
     configResolver: TerminalRuntimeConfigResolver? = nil
   ) {
     self.registry = registry
     self.defaultTerminalCWD = defaultTerminalCWD
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+    self.activityEventStore = activityEventStore
     self.configuration = configuration
     self.configResolver = configResolver
     self.cwdResolver =
@@ -126,23 +140,63 @@ public final class TerminalRuntimeBootstrap {
     }
   }
 
+  func prepareRestoredLocalTerminals(
+    in workspaces: [RestoredWorkspaceRecord],
+    restoredTerminalPaneIDs: Set<PaneContentID>
+  ) {
+    var launchedPaneIDs = Set<PaneContentID>()
+    for workspace in workspaces {
+      for tab in workspace.tabs {
+        for paneContent in tab.paneContents
+        where paneContent.kind == .terminal
+          && restoredTerminalPaneIDs.contains(paneContent.id)
+          && launchedPaneIDs.insert(paneContent.id).inserted
+        {
+          prepare(paneContent, in: tab.id, isRestoredLaunch: true)
+        }
+      }
+    }
+  }
+
   func prepare(_ paneContent: PaneContentRecord, in workspaceTabID: WorkspaceTabID) {
+    prepare(paneContent, in: workspaceTabID, isRestoredLaunch: false)
+  }
+
+  private func prepare(
+    _ paneContent: PaneContentRecord,
+    in workspaceTabID: WorkspaceTabID,
+    isRestoredLaunch: Bool
+  ) {
     guard paneContent.kind == .terminal else {
       return
     }
 
     let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
-    _ = registry.prepareLocalTerminal(
+    let cwdResolution = terminalCWD(for: paneContent, in: workspaceTabID)
+    let shouldRecordRestoredLaunch =
+      isRestoredLaunch && recordedRestoredLaunchPaneIDs.insert(paneContent.id).inserted
+    if shouldRecordRestoredLaunch, let warning = cwdResolution.warning {
+      recordRestoreCWDFallback(warning)
+    }
+    let result = registry.prepareLocalTerminal(
       LocalTerminalLaunchRequest(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
         paneIndex: paneContent.displayIndex,
-        requestedCWD: terminalCWD(for: paneContent, in: workspaceTabID),
+        requestedCWD: cwdResolution.resolvedCWD,
         environment: environment,
         profileID: paneContent.terminalContext?.terminalProfileID,
         effectiveConfiguration: configResolver?(paneContent, environment, configuration)
       )
     )
+    if shouldRecordRestoredLaunch {
+      recordRestoredLaunch(
+        result,
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContent.id,
+        requestedCWD: cwdResolution.resolvedCWD
+      )
+    }
   }
 
   func paneContentRenderer(
@@ -186,7 +240,7 @@ public final class TerminalRuntimeBootstrap {
   static func recordTraceEvent(
     _ event: TerminalRuntimeTraceEvent,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    activityEventStore: ActivityEventStore
+    activityEventStore: ActivityEventStore?
   ) {
     let attributes = event.attributes.reduce(
       into: [String: RuntimeTraceAttributeValue]()
@@ -198,17 +252,24 @@ public final class TerminalRuntimeBootstrap {
       category: .paneLifecycle,
       attributes: attributes
     )
-    recordActivityEventIfNeeded(
-      for: event,
-      spanContext: span.context,
-      activityEventStore: activityEventStore
-    )
+    if let activityEventStore {
+      recordActivityEventIfNeeded(
+        for: event,
+        spanContext: span.context,
+        activityEventStore: activityEventStore
+      )
+    }
     span.finish(status: runtimeTraceStatus(for: event))
   }
 
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus
   {
-    event.name == "terminal.lifecycle.surface_failed" ? .failed : .succeeded
+    switch event.name {
+    case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed":
+      .failed
+    default:
+      .succeeded
+    }
   }
 
   private static func recordActivityEventIfNeeded(
@@ -216,10 +277,35 @@ public final class TerminalRuntimeBootstrap {
     spanContext: RuntimeTraceContext,
     activityEventStore: ActivityEventStore
   ) {
-    guard event.name == "terminal.lifecycle.surface_failed" else {
+    switch event.name {
+    case "terminal.lifecycle.surface_failed":
+      recordTerminalSurfaceFailureActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
+    case "terminal.restore.cwd_fallback":
+      recordRestoreCWDFallbackActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
+    case "terminal.restore.launch_failed":
+      recordRestoreLaunchFailureActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
+    default:
       return
     }
+  }
 
+  private static func recordTerminalSurfaceFailureActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
     let diagnosticCode = event.failureCode?.rawValue ?? "terminal_surface_failed"
     _ = try? activityEventStore.append(
       ActivityEventDraft(
@@ -244,19 +330,86 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
+  private static func recordRestoreCWDFallbackActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .terminal,
+        eventType: "terminal.restore.cwd_fallback",
+        severity: .warning,
+        status: .recovered,
+        summary: "Restored terminal cwd fell back to default",
+        diagnosticCode: event.metadataAttributes["diagnostic.code"] ?? "invalid_inherited_cwd",
+        recovery: .autoRecovered,
+        context: ActivityEventContext(
+          workspaceTabID: event.workspaceTabID,
+          paneID: event.paneContentID,
+          paneKind: .terminal,
+          cwd: event.effectiveCWD,
+          scopeType: .pane,
+          scopeID: event.paneContentID.rawValue
+        ),
+        traceID: spanContext.traceID,
+        spanID: spanContext.spanID
+      )
+    )
+  }
+
+  private static func recordRestoreLaunchFailureActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    let diagnosticCode = event.failureCode?.rawValue ?? "terminal_restore_launch_failed"
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .terminal,
+        eventType: "terminal.restore.launch.failed",
+        severity: .error,
+        status: .failed,
+        summary: "Restored terminal launch failed",
+        diagnosticCode: diagnosticCode,
+        recovery: .retryable,
+        context: ActivityEventContext(
+          workspaceTabID: event.workspaceTabID,
+          paneID: event.paneContentID,
+          paneKind: .terminal,
+          cwd: event.requestedCWD,
+          scopeType: .pane,
+          scopeID: event.paneContentID.rawValue
+        ),
+        traceID: spanContext.traceID,
+        spanID: spanContext.spanID
+      )
+    )
+  }
+
   private func terminalCWD(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
-  ) -> String {
+  ) -> TerminalCWDResolution {
     let requestedCWD =
       paneContent.terminalContext?.effectiveCWD
       ?? paneContent.terminalContext?.requestedCWD
       ?? defaultTerminalCWD
-    return cwdResolver.resolve(
+    let resolvedCWD = cwdResolver.resolve(
       requestedCWD: requestedCWD,
       workspaceTabID: workspaceTabID,
       paneContentID: paneContent.id
     )
+    let warning =
+      resolvedCWD == requestedCWD
+      ? nil
+      : TerminalCWDResolutionWarning(
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContent.id,
+        diagnosticCode: "invalid_inherited_cwd",
+        resolvedCWD: resolvedCWD
+      )
+    return TerminalCWDResolution(resolvedCWD: resolvedCWD, warning: warning)
   }
 
   static func terminalEnvironment(
@@ -268,6 +421,48 @@ public final class TerminalRuntimeBootstrap {
     environment["IBUDO_PANE_ID"] = paneContent.id.rawValue
     environment["IBUDO_PANE_INDEX"] = "\(paneContent.displayIndex)"
     return environment
+  }
+
+  private func recordRestoreCWDFallback(_ warning: TerminalCWDResolutionWarning) {
+    guard let runtimeTraceRecorder else {
+      return
+    }
+    Self.recordTraceEvent(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.restore.cwd_fallback",
+        workspaceTabID: warning.workspaceTabID,
+        paneContentID: warning.paneContentID,
+        effectiveCWD: warning.resolvedCWD,
+        state: .recorded,
+        metadataAttributes: ["diagnostic.code": warning.diagnosticCode]
+      ),
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  private func recordRestoredLaunch(
+    _ result: TerminalPrepareResult,
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    requestedCWD: String
+  ) {
+    guard let runtimeTraceRecorder else {
+      return
+    }
+    Self.recordTraceEvent(
+      TerminalRuntimeTraceEvent(
+        name: result.failureCode == nil
+          ? "terminal.restore.launch" : "terminal.restore.launch_failed",
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: requestedCWD,
+        state: result.state,
+        failureCode: result.failureCode
+      ),
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore
+    )
   }
 }
 
