@@ -63,7 +63,7 @@ Status values:
 | `terminal.03` | Terminal Config Sandwich | Terminal | Complete | `docs/specs/2026-06-16-ibudo-terminal-03-design.md`; `docs/plans/2026-06-16-ibudo-terminal-03.md`; `docs/specs/2026-06-16-ibudo-terminal-03-completion.md` |
 | `settings-keymaps.04` | Config Watchers And Live Reload | Settings and Keymaps | Not started |  |
 | `terminal.04` | Terminal Key And Clipboard Behavior | Terminal | Complete | `docs/specs/2026-06-18-ibudo-terminal-04-completion.md`; `docs/specs/2026-06-17-host-shortcut-policy-design.md`; `docs/plans/2026-06-17-host-shortcut-policy.md` |
-| `settings-keymaps.05` | Leader Key Shortcut Sequences | Settings and Keymaps | Not started |  |
+| `settings-keymaps.05` | Leader Key Shortcut Sequences | Settings and Keymaps | Complete | `docs/specs/2026-06-22-ibudo-settings-keymaps-05-design.md`; `docs/plans/2026-06-22-ibudo-settings-keymaps-05.md`; `docs/specs/2026-06-22-ibudo-settings-keymaps-05-completion.md` |
 | `terminal.05` | Terminal Metadata Signals | Terminal | Complete | `docs/specs/2026-06-18-ibudo-terminal-05-design.md`; `docs/plans/2026-06-18-ibudo-terminal-05.md`; `docs/specs/2026-06-18-ibudo-terminal-05-completion.md` |
 | `ssh.01` | SSH Architecture Boundary | SSH | Not started |  |
 | `ssh.02` | SSH Terminal Pane | SSH | Not started |  |
