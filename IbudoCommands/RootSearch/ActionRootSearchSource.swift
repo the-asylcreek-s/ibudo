@@ -3,7 +3,7 @@ import IbudoCore
 
 public struct ActionRootSearchSource: Sendable {
   private let descriptors: [ActionDescriptor]
-  private let shortcutLabels: [ActionID: String]
+  private let shortcutLabel: @Sendable (ActionRequest) -> String?
   private let availability:
     (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)?
 
@@ -13,7 +13,17 @@ public struct ActionRootSearchSource: Sendable {
     availability: (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)? = nil
   ) {
     descriptors = registry.allDescriptors()
-    self.shortcutLabels = shortcutLabels
+    shortcutLabel = { request in shortcutLabels[request.id] }
+    self.availability = availability
+  }
+
+  public init(
+    registry: ActionRegistry,
+    shortcutLabel: @escaping @Sendable (ActionRequest) -> String?,
+    availability: (@Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability)? = nil
+  ) {
+    descriptors = registry.allDescriptors()
+    self.shortcutLabel = shortcutLabel
     self.availability = availability
   }
 
@@ -57,7 +67,7 @@ public struct ActionRootSearchSource: Sendable {
         typeLabel: RootSearchResultKind.action.typeLabel,
         actionID: descriptor.id,
         context: descriptor.context,
-        shortcutLabel: shortcutLabels[descriptor.id],
+        shortcutLabel: shortcutLabel(request),
         primaryAction: RootSearchAction(
           title: "Open Command", actionID: descriptor.id, enabled: true),
         secondaryActions: [RootSearchAction(title: "Actions", actionID: nil, enabled: false)]

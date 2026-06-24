@@ -3,6 +3,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
@@ -554,4 +555,790 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(store.tabs.map(\.id), ["tab-1", "tab-2"])
     XCTAssertEqual(store.selectedTabID, "tab-2")
   }
+
+  func testAppDispatchAdvancesPendingLeaderAndDispatchesMatchingSequence() throws {
+    let counter = DispatchCounter()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot()
+    )
+
+    let leaderDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 70),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context
+    )
+    let followUpDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 71),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: context
+    )
+
+    XCTAssertEqual(leaderDecision, .handled(.leader))
+    XCTAssertEqual(
+      followUpDecision,
+      .dispatch(ActionRequest(id: actionID), ActionContextSnapshot())
+    )
+    XCTAssertEqual(counter.count, 1)
+  }
+
+  func testNativeKeyEquivalentDoesNotCancelLeaderEventAlreadyHandledByMonitor() throws {
+    let counter = DispatchCounter()
+    let actionID = ActionID("workspace_tab.create")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["n"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let context = ShortcutRouteContext(
+      activeContexts: [.terminalPane, .workspaceTab, .workspace],
+      terminalFocused: true,
+      actionContext: ActionContextSnapshot()
+    )
+    let leaderEvent = keyEvent(
+      characters: ",",
+      modifierFlags: [.control],
+      keyCode: 43,
+      timestamp: 70
+    )
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: leaderEvent,
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .handled(.leader)
+    )
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+        event: leaderEvent,
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        runtime: runtime,
+        routeContext: context
+      )
+    )
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "n", modifierFlags: [], keyCode: 45, timestamp: 71),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("n"), isTextInput: true),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .dispatch(ActionRequest(id: actionID), ActionContextSnapshot())
+    )
+    XCTAssertEqual(counter.count, 1)
+  }
+
+  func testTerminalKeyDownDefersEventAlreadyHandledByMonitor() throws {
+    let actionID = ActionID("workspace_tab.create")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["n"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: DispatchCounter(), context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let context = ShortcutRouteContext(
+      activeContexts: [.terminalPane, .workspaceTab, .workspace],
+      terminalFocused: true,
+      actionContext: ActionContextSnapshot()
+    )
+    let leaderEvent = keyEvent(
+      characters: ",",
+      modifierFlags: [.control],
+      keyCode: 43,
+      timestamp: 70
+    )
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: leaderEvent,
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .handled(.leader)
+    )
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: leaderEvent,
+        runtime: runtime,
+        routeContext: context
+      )
+    )
+  }
+
+  func testLeaderPendingAndPrefixAdvanceScheduleAndRefreshTimeout() throws {
+    let previousCounter = DispatchCounter()
+    let nextCounter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let previousActionID = ActionID("pane.focus_left")
+    let nextActionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w"]),
+            value: .action(previousActionID, payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w", "c"]),
+            value: .action(nextActionID, payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: previousActionID, counter: previousCounter, context: .workspace),
+      actionDescriptor(id: nextActionID, counter: nextCounter, context: .workspace),
+    ])
+    var config = IbudoConfig.defaults
+    config.keymap.leaderTimeoutMilliseconds = 123
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(config: config, keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot()
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 80),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context
+    )
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "w", modifierFlags: [], keyCode: 13, timestamp: 81),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
+      runtime: runtime,
+      routeContext: context
+    )
+
+    XCTAssertEqual(scheduler.scheduledTimeouts.map(\.milliseconds), [123, 123])
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+
+    scheduler.fireTimeout(at: 0)
+    XCTAssertEqual(previousCounter.count, 0)
+    XCTAssertEqual(nextCounter.count, 0)
+
+    scheduler.fireTimeout(at: 1)
+    XCTAssertEqual(previousCounter.count, 1)
+    XCTAssertEqual(nextCounter.count, 0)
+  }
+
+  func testLeaderCancellationInvalidatesStaleTimeoutCallback() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    let changedFocusContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-2")
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 82),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+    let cancellationDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 83),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: changedFocusContext
+    )
+
+    XCTAssertEqual(cancellationDecision, .appKitPassthrough)
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+
+    scheduler.fireTimeout(at: 0)
+    XCTAssertEqual(counter.count, 0)
+  }
+
+  func testLeaderStaleFocusCancellationRoutesCurrentTerminalKey() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    let terminalContext = ShortcutRouteContext(
+      activeContexts: [.terminalPane, .workspaceTab, .workspace],
+      terminalFocused: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-2")
+    )
+    let terminalEvent = keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 83.5)
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 82.5),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+    let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: terminalEvent,
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: terminalContext
+    )
+
+    XCTAssertEqual(decision, .terminalPassthrough)
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+    XCTAssertFalse(
+      CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(terminalEvent))
+
+    scheduler.fireTimeout(at: 0)
+    XCTAssertEqual(counter.count, 0)
+  }
+
+  func testLeaderFollowUpAfterNativeInputTakeoverPassesToNativeInput() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    let nativeInputContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      nativeTextInputFocused: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 85),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+    let takeoverDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 86),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: nativeInputContext
+    )
+
+    XCTAssertEqual(takeoverDecision, .nativeInputPassthrough)
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+    XCTAssertEqual(counter.count, 0)
+  }
+
+  func testLeaderFollowUpAfterCommandPaletteTakeoverStaysWithCommandPalette() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["escape"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    let commandPaletteContext = ShortcutRouteContext(
+      activeContexts: [.workspace, .commandPalette],
+      commandPaletteOpen: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 86.1),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+    let takeoverDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, timestamp: 86.2),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut(ShortcutKeyName.escape), isTextInput: false),
+      runtime: runtime,
+      routeContext: commandPaletteContext
+    )
+
+    XCTAssertEqual(takeoverDecision, .handled(.commandPalette))
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+    XCTAssertEqual(counter.count, 0)
+  }
+
+  func testLeaderFollowUpAfterComposerTakeoverStaysWithComposer() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["escape"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    let composerContext = ShortcutRouteContext(
+      activeContexts: [.workspace, .composer],
+      composerFocused: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 86.3),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+    let takeoverDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, timestamp: 86.4),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut(ShortcutKeyName.escape), isTextInput: false),
+      runtime: runtime,
+      routeContext: composerContext
+    )
+
+    XCTAssertEqual(takeoverDecision, .handled(.composer))
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+    XCTAssertEqual(counter.count, 0)
+  }
+
+  func testLeaderTimeoutCancelsWhenCurrentContextIsTakenOver() throws {
+    let immediateCounter = DispatchCounter()
+    let longerCounter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let immediateActionID = ActionID("pane.focus_left")
+    let longerActionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(immediateActionID, payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x", "c"]),
+            value: .action(longerActionID, payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: immediateActionID, counter: immediateCounter, context: .workspace),
+      actionDescriptor(id: longerActionID, counter: longerCounter, context: .workspace),
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    var currentContext = workspaceContext
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 87),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 88),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+
+    currentContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      commandPaletteOpen: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    scheduler.fireTimeout(at: 1)
+
+    XCTAssertEqual(immediateCounter.count, 0)
+    XCTAssertEqual(longerCounter.count, 0)
+  }
+
+  func testNativeLeaderTimeoutCancelsWhenCurrentContextIsTakenOver() throws {
+    let immediateCounter = DispatchCounter()
+    let longerCounter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let immediateActionID = ActionID("pane.focus_left")
+    let longerActionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(immediateActionID, payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x", "c"]),
+            value: .action(longerActionID, payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: immediateActionID, counter: immediateCounter, context: .workspace),
+      actionDescriptor(id: longerActionID, counter: longerCounter, context: .workspace),
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    var currentContext = workspaceContext
+
+    _ = CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 87.1),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+    _ = CommandRoutingLaunchBootstrap.dispatchNativeKeyEquivalent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 87.2),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+
+    currentContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      commandPaletteOpen: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    scheduler.fireTimeout(at: 1)
+
+    XCTAssertEqual(immediateCounter.count, 0)
+    XCTAssertEqual(longerCounter.count, 0)
+  }
+
+  func testLeaderTimeoutCancelsWhenShortcutRecorderTakesOver() throws {
+    let immediateCounter = DispatchCounter()
+    let longerCounter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let immediateActionID = ActionID("pane.focus_left")
+    let longerActionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(immediateActionID, payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x", "c"]),
+            value: .action(longerActionID, payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: immediateActionID, counter: immediateCounter, context: .workspace),
+      actionDescriptor(id: longerActionID, counter: longerCounter, context: .workspace),
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    var currentContext = workspaceContext
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 88.1),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 88.2),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      runtime: runtime,
+      routeContext: workspaceContext,
+      pendingCancellationContext: { currentContext }
+    )
+
+    currentContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      shortcutRecorderActive: true,
+      actionContext: ActionContextSnapshot(focusedWindowID: "window-1")
+    )
+    scheduler.fireTimeout(at: 1)
+
+    XCTAssertEqual(immediateCounter.count, 0)
+    XCTAssertEqual(longerCounter.count, 0)
+  }
+
+  func testInstalledLeaderTimeoutCancellationObservesProviderTakeoverState() throws {
+    let immediateCounter = DispatchCounter()
+    let longerCounter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let immediateActionID = ActionID("pane.focus_left")
+    let longerActionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(immediateActionID, payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x", "c"]),
+            value: .action(longerActionID, payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: immediateActionID, counter: immediateCounter, context: .workspace),
+      actionDescriptor(id: longerActionID, counter: longerCounter, context: .workspace),
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let store = CommandRoutingMonitorStore()
+    var createdMonitor: FakeCommandRoutingMonitor?
+    var modalActive = false
+    var composerFocused = false
+    AppShellRouteContextProvider.currentActionContext = {
+      ActionContextSnapshot(
+        focusedWindowID: "window-1",
+        modalState: modalActive ? "test.modal" : nil
+      )
+    }
+    AppShellRouteContextProvider.isComposerFocused = { composerFocused }
+    defer {
+      AppShellRouteContextProvider.currentActionContext = { ActionContextSnapshot() }
+      AppShellRouteContextProvider.isComposerFocused = { false }
+    }
+
+    CommandRoutingLaunchBootstrap.install(
+      runtime: runtime,
+      monitorStore: store,
+      makeMonitor: { route, eventFilter in
+        let monitor = FakeCommandRoutingMonitor(route: route, eventFilter: eventFilter)
+        createdMonitor = monitor
+        return monitor
+      }
+    )
+    let monitor = try XCTUnwrap(createdMonitor)
+
+    _ = monitor.route(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 88.3),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false)
+    )
+    _ = monitor.route(
+      event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 88.4),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true)
+    )
+
+    modalActive = true
+    composerFocused = true
+    scheduler.fireTimeout(at: 1)
+
+    XCTAssertEqual(immediateCounter.count, 0)
+    XCTAssertEqual(longerCounter.count, 0)
+  }
+
+  func testLifecycleCancellationInvalidatesStaleTimeoutCallbackSynchronously() throws {
+    let counter = DispatchCounter()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let actionID = ActionID("pane.focus_right")
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, counter: counter, context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    runtime.leaderRoutingState.installLifecycleCancellation(router: runtime.router)
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 84),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.workspace],
+        actionContext: ActionContextSnapshot()
+      )
+    )
+
+    NotificationCenter.default.post(
+      name: NSApplication.didResignActiveNotification,
+      object: NSApp
+    )
+    XCTAssertTrue(scheduler.scheduledTimeouts[0].handle.isCancelled)
+
+    scheduler.fireTimeout(at: 0)
+    XCTAssertEqual(counter.count, 0)
+  }
+
 }

@@ -21,6 +21,7 @@ public enum ShortcutRouteOwner: Equatable, Sendable {
   case modal
   case commandPalette
   case composer
+  case leader
 }
 
 public struct ShortcutRouteContext: Equatable, Sendable {
@@ -65,14 +66,156 @@ public enum ShortcutRouteDecision: Equatable, Sendable {
   case appKitPassthrough
 }
 
+public enum ShortcutRouteEffect: Equatable, Sendable {
+  case scheduleLeaderTimeout
+  case cancelLeaderTimeout
+}
+
+public struct LeaderPendingState: Equatable, Sendable {
+  public let activeContexts: [KeymapContext]
+  public let enteredStrokes: [String]
+
+  public init(activeContexts: [KeymapContext], enteredStrokes: [String]) {
+    self.activeContexts = activeContexts
+    self.enteredStrokes = enteredStrokes
+  }
+}
+
+public struct ShortcutRouteResult: Equatable, Sendable {
+  public let decision: ShortcutRouteDecision
+  public let effects: [ShortcutRouteEffect]
+  public let pendingState: LeaderPendingState?
+
+  public init(
+    decision: ShortcutRouteDecision,
+    effects: [ShortcutRouteEffect] = [],
+    pendingState: LeaderPendingState? = nil
+  ) {
+    self.decision = decision
+    self.effects = effects
+    self.pendingState = pendingState
+  }
+}
+
+public struct LeaderRoutingSession: Equatable, Sendable {
+  public private(set) var pendingState: LeaderPendingState?
+
+  public init(pendingState: LeaderPendingState? = nil) {
+    self.pendingState = pendingState
+  }
+
+  fileprivate mutating func setPending(_ pendingState: LeaderPendingState?) {
+    self.pendingState = pendingState
+  }
+
+  fileprivate mutating func clearPending() {
+    pendingState = nil
+  }
+}
+
+public enum LeaderRoutingCancellationContext: Equatable, Sendable {
+  case focusChanged
+  case shortcutRecorderActivated
+  case modalActivated
+  case commandPaletteActivated
+  case nativeTextInputFocused
+  case firstResponderMarkedText
+  case activeContextsChanged
+  case appDeactivated
+  case keyWindowChanged
+}
+
 public struct ShortcutRouter: Sendable {
   private let map: EffectiveShortcutMap
+  private let configuredLeader: ConfiguredLeaderShortcut?
 
   public init(map: EffectiveShortcutMap) {
     self.map = map
+    configuredLeader = map.configuredLeader
   }
 
   public func route(
+    _ event: ShortcutKeyEvent,
+    context: ShortcutRouteContext
+  ) -> ShortcutRouteDecision {
+    preLeaderRoute(event, context: context)
+  }
+
+  public func route(
+    _ event: ShortcutKeyEvent,
+    context: ShortcutRouteContext,
+    session: inout LeaderRoutingSession
+  ) -> ShortcutRouteResult {
+    let preLeaderDecision = preLeaderRoute(event, context: context)
+
+    if let pendingState = session.pendingState {
+      return routePendingLeader(
+        event,
+        context: context,
+        pendingState: pendingState,
+        preLeaderDecision: preLeaderDecision,
+        session: &session
+      )
+    }
+
+    guard shouldStartLeader(for: event, context: context, preLeaderDecision: preLeaderDecision)
+    else {
+      return ShortcutRouteResult(decision: preLeaderDecision)
+    }
+
+    let pendingState = LeaderPendingState(
+      activeContexts: context.activeContexts,
+      enteredStrokes: []
+    )
+    session.setPending(pendingState)
+    return ShortcutRouteResult(
+      decision: .handled(.leader),
+      effects: [.scheduleLeaderTimeout],
+      pendingState: pendingState
+    )
+  }
+
+  public func timeout(
+    session: inout LeaderRoutingSession,
+    actionContext: ActionContextSnapshot
+  ) -> ShortcutRouteResult {
+    guard let pendingState = session.pendingState else {
+      return ShortcutRouteResult(decision: .appKitPassthrough)
+    }
+
+    session.clearPending()
+    if let binding = map.leaderBinding(
+      for: LeaderSequence(keys: pendingState.enteredStrokes),
+      in: pendingState.activeContexts
+    ) {
+      return ShortcutRouteResult(
+        decision: .dispatch(binding.request, actionContext),
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    return ShortcutRouteResult(
+      decision: .handled(.leader),
+      effects: [.cancelLeaderTimeout]
+    )
+  }
+
+  public func cancelPendingLeader(
+    because _: LeaderRoutingCancellationContext,
+    session: inout LeaderRoutingSession
+  ) -> ShortcutRouteResult {
+    guard session.pendingState != nil else {
+      return ShortcutRouteResult(decision: .appKitPassthrough)
+    }
+
+    session.clearPending()
+    return ShortcutRouteResult(
+      decision: .handled(.leader),
+      effects: [.cancelLeaderTimeout]
+    )
+  }
+
+  private func preLeaderRoute(
     _ event: ShortcutKeyEvent,
     context: ShortcutRouteContext
   ) -> ShortcutRouteDecision {
@@ -118,6 +261,14 @@ public struct ShortcutRouter: Sendable {
       return .nativeInputPassthrough
     }
 
+    if context.nativeTextInputFocused && configuredLeader?.shortcut == event.shortcut {
+      return .nativeInputPassthrough
+    }
+
+    if shouldPreviewLeader(for: event, context: context) {
+      return .handled(.leader)
+    }
+
     if let binding = map.binding(for: event.shortcut, in: context.activeContexts) {
       return .dispatch(binding.request, context.actionContext)
     }
@@ -127,6 +278,140 @@ public struct ShortcutRouter: Sendable {
     }
 
     return .appKitPassthrough
+  }
+
+  private func routePendingLeader(
+    _ event: ShortcutKeyEvent,
+    context: ShortcutRouteContext,
+    pendingState: LeaderPendingState,
+    preLeaderDecision: ShortcutRouteDecision,
+    session: inout LeaderRoutingSession
+  ) -> ShortcutRouteResult {
+    if context.firstResponderHasMarkedText || context.nativeTextInputFocused {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .nativeInputPassthrough,
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    if context.composerFocused && event.isTextInput {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .appKitPassthrough,
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    if let takeoverDecision = pendingLeaderTakeoverDecision(
+      context: context,
+      preLeaderDecision: preLeaderDecision
+    ) {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: takeoverDecision,
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    if event.shortcut == Shortcut(ShortcutKeyName.escape) {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    let strokes = pendingState.enteredStrokes + [event.shortcut.normalized]
+    let sequence = LeaderSequence(keys: strokes)
+    let exactBinding = map.leaderBinding(for: sequence, in: pendingState.activeContexts)
+    let hasLongerMatch = activeLeaderSequences(in: pendingState.activeContexts)
+      .contains { candidate in
+        candidate.keys.starts(with: strokes) && candidate.keys.count > strokes.count
+      }
+
+    if let exactBinding, !hasLongerMatch {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .dispatch(exactBinding.request, context.actionContext),
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    guard exactBinding != nil || hasLongerMatch else {
+      session.clearPending()
+      return ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.cancelLeaderTimeout]
+      )
+    }
+
+    let nextPendingState = LeaderPendingState(
+      activeContexts: pendingState.activeContexts,
+      enteredStrokes: strokes
+    )
+    session.setPending(nextPendingState)
+    return ShortcutRouteResult(
+      decision: .handled(.leader),
+      effects: [.scheduleLeaderTimeout],
+      pendingState: nextPendingState
+    )
+  }
+
+  private func pendingLeaderTakeoverDecision(
+    context: ShortcutRouteContext,
+    preLeaderDecision: ShortcutRouteDecision
+  ) -> ShortcutRouteDecision? {
+    switch preLeaderDecision {
+    case .handled(.shortcutRecorder),
+      .handled(.modal),
+      .handled(.commandPalette),
+      .handled(.composer):
+      return preLeaderDecision
+    case .appKitPassthrough where context.modalState == .active || context.commandPaletteOpen:
+      return preLeaderDecision
+    case .nativeInputPassthrough:
+      return preLeaderDecision
+    case .handled(.leader),
+      .dispatch,
+      .terminalPassthrough,
+      .appKitPassthrough:
+      return nil
+    }
+  }
+
+  private func shouldStartLeader(
+    for event: ShortcutKeyEvent,
+    context: ShortcutRouteContext,
+    preLeaderDecision: ShortcutRouteDecision
+  ) -> Bool {
+    guard preLeaderDecision == .handled(.leader) else {
+      return false
+    }
+    return shouldPreviewLeader(for: event, context: context)
+  }
+
+  private func shouldPreviewLeader(
+    for event: ShortcutKeyEvent,
+    context: ShortcutRouteContext
+  ) -> Bool {
+    guard configuredLeader?.shortcut == event.shortcut else {
+      return false
+    }
+    return !activeLeaderSequences(in: context.activeContexts).isEmpty
+  }
+
+  private func activeLeaderSequences(in contexts: [KeymapContext]) -> [LeaderSequence] {
+    var sequences: [LeaderSequence] = []
+    for binding in map.allLeaderBindings() {
+      guard map.leaderBinding(for: binding.sequence, in: contexts) != nil else {
+        continue
+      }
+      if !sequences.contains(binding.sequence) {
+        sequences.append(binding.sequence)
+      }
+    }
+    return sequences
   }
 
   private static let composerHandledShortcuts: Set<Shortcut> = [

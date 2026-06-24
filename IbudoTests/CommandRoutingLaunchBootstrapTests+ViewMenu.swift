@@ -72,6 +72,12 @@ extension CommandRoutingLaunchBootstrapTests {
       IbudoApp.shouldRefreshViewMenuAvailability(after: "diagnostics.copy_action_context"))
   }
 
+  func testKeyboardMenuShortcutSuppressesConsumedLeaderDecision() {
+    XCTAssertTrue(
+      IbudoApp.keyboardMenuShortcutSuppressesMenuAction(for: .handled(.leader))
+    )
+  }
+
   func testPostDispatchObserverRefreshesViewMenuAvailabilityAfterWorkspaceAction() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -351,6 +357,37 @@ extension CommandRoutingLaunchBootstrapTests {
     )
   }
 
+  func testNewTabMenuTitleIncludesLeaderOnlyShortcutSuffix() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace,
+              sequence: LeaderSequence(keys: ["w", "n"]),
+              value: .action("workspace_tab.create", payload: [:])
+            ))
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      IbudoApp.newTabMenuTitle(shortcutMap: runtime.shortcutMap),
+      "New Tab\t<leader> w n"
+    )
+  }
+
+  func testNewTabMenuTitleStaysCleanWithDefaultNativeShortcut() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults)
+    )
+
+    XCTAssertEqual(
+      IbudoApp.newTabMenuTitle(shortcutMap: runtime.shortcutMap),
+      "New Tab"
+    )
+  }
+
   func testNativeMenuShortcutDescriptorForCommandPUsesCommandModifier() throws {
     let runtime = try CommandRoutingLaunchBootstrap.runtime(
       configuration: bootstrapResult(keymap: .defaults)
@@ -534,6 +571,71 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertNil(
       IbudoApp.menuShortcutSuffix(
         for: "pane.move_left",
+        shortcutMap: runtime.shortcutMap
+      )
+    )
+  }
+
+  func testMenuShortcutSuffixUsesLeaderOnlySymbolicShortcutLabel() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .terminalPane,
+              sequence: LeaderSequence(keys: ["w", "c"]),
+              value: .action("pane.close", payload: [:])
+            ))
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuShortcutSuffix(
+        for: "pane.close",
+        shortcutMap: runtime.shortcutMap
+      ),
+      "<leader> w c"
+    )
+  }
+
+  func testMenuTitleIncludesLeaderOnlyShortcutSuffix() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .terminalPane,
+              sequence: LeaderSequence(keys: ["w", "c"]),
+              value: .action("pane.close", payload: [:])
+            ))
+        ])
+      )
+    )
+
+    XCTAssertEqual(
+      IbudoApp.menuTitle("Close Pane", for: "pane.close", shortcutMap: runtime.shortcutMap),
+      "Close Pane\t<leader> w c"
+    )
+  }
+
+  func testNativeMenuShortcutDescriptorReturnsNilForLeaderOnlyBinding() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .terminalPane,
+              sequence: LeaderSequence(keys: ["w", "c"]),
+              value: .action("pane.close", payload: [:])
+            ))
+        ])
+      )
+    )
+
+    XCTAssertNil(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "pane.close",
         shortcutMap: runtime.shortcutMap
       )
     )

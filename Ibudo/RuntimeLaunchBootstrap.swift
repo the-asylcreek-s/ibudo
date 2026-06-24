@@ -1034,7 +1034,9 @@ enum RuntimeLaunchBootstrap {
 
     let source = ActionRootSearchSource(
       registry: registry,
-      shortcutLabels: shortcutLabels(from: traceDependencies.commandRoutingRuntime.shortcutMap),
+      shortcutLabel: shortcutLabelLookup(
+        from: traceDependencies.commandRoutingRuntime.shortcutMap
+      ),
       availability: availability
     )
     let engine = RootSearchEngine()
@@ -1236,13 +1238,12 @@ enum RuntimeLaunchBootstrap {
     let postDispatchObserver: ActionPostDispatchObserver?
   }
 
-  private static func shortcutLabels(from map: EffectiveShortcutMap) -> [ActionID: String] {
-    Dictionary(
-      map.allBindings().map { binding in
-        (binding.actionID, binding.shortcut.normalized)
-      },
-      uniquingKeysWith: { existing, _ in existing }
-    )
+  private static func shortcutLabelLookup(
+    from map: EffectiveShortcutMap
+  ) -> @Sendable (ActionRequest) -> String? {
+    { request in
+      ShortcutDisplayLabel.actionLabel(for: request, from: map) { $0.normalized }
+    }
   }
 
   private nonisolated static func runOnMainActor(

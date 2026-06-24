@@ -320,6 +320,377 @@ struct EffectiveShortcutMapSwiftPMTests {
     )
   }
 
+  @Test
+  func leaderBindingsValidateAndResolveCanonicalActions() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w"]),
+            value: .action("pane.split_vertical", payload: [:])
+          ))
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: try ActionRegistry(
+        descriptors: [Self.descriptor(id: "pane.split_right")],
+        deprecatedAliases: ["pane.split_vertical": "pane.split_right"]
+      )
+    )
+
+    expectEqual(
+      result.map.leaderBinding(for: LeaderSequence(keys: ["w"]), in: .workspace)?.actionID,
+      "pane.split_right"
+    )
+    expectEqual(
+      result.diagnostics,
+      [
+        .deprecatedLeaderAlias(
+          alias: "pane.split_vertical",
+          canonicalID: "pane.split_right",
+          context: .workspace,
+          sequence: LeaderSequence(keys: ["w"])
+        )
+      ]
+    )
+  }
+
+  @Test
+  func invalidLeaderBindingsDoNotBecomeActive() throws {
+    let invalidPayloadSequence = LeaderSequence(keys: ["g"])
+    let unknownSequence = LeaderSequence(keys: ["x"])
+    let ineligibleSequence = LeaderSequence(keys: ["r"])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: invalidPayloadSequence,
+            value: .action("workspace_tab.goto", payload: ["index": .string("one")])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: unknownSequence,
+            value: .action("missing.action", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: ineligibleSequence,
+            value: .action("diagnostics.reset_session_restore", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectNil(result.map.leaderBinding(for: invalidPayloadSequence, in: .workspace))
+    expectNil(result.map.leaderBinding(for: unknownSequence, in: .workspace))
+    expectNil(result.map.leaderBinding(for: ineligibleSequence, in: .workspace))
+    expectEqual(
+      result.diagnostics,
+      [
+        .invalidLeaderPayload(
+          actionID: "workspace_tab.goto",
+          context: .workspace,
+          sequence: invalidPayloadSequence,
+          failure: .wrongPayloadType(
+            actionID: "workspace_tab.goto",
+            key: "index",
+            expected: .number
+          )
+        ),
+        .unknownLeaderActionID(
+          actionID: "missing.action",
+          context: .workspace,
+          sequence: unknownSequence
+        ),
+        .ineligibleLeaderActionID(
+          actionID: "diagnostics.reset_session_restore",
+          context: .workspace,
+          sequence: ineligibleSequence
+        ),
+      ])
+  }
+
+  @Test
+  func disabledTerminalLeaderBindingsBlockWorkspaceFallback() throws {
+    let sequence = LeaderSequence(keys: ["p"])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: sequence,
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: sequence,
+            value: .disabled
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .sshPane,
+            sequence: sequence,
+            value: .disabled
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectNil(result.map.leaderBinding(for: sequence, in: [.terminalPane, .workspace]))
+    expectNil(result.map.leaderBinding(for: sequence, in: [.sshPane, .terminalPane, .workspace]))
+    expectEqual(
+      result.map.leaderBinding(for: sequence, in: .workspace)?.request,
+      ActionRequest(id: "command_palette.open")
+    )
+    expectEqual(result.diagnostics, [])
+    expectEqual(result.conflictDiagnostics, [])
+  }
+
+  @Test
+  func exactLeaderSequenceConflictsOnlyAcrossOverlappingContexts() throws {
+    let sequence = LeaderSequence(keys: ["k"])
+    let registry = try ActionRegistry(
+      descriptors: [
+        Self.descriptor(id: "terminal.clear"),
+        Self.descriptor(id: "git.refresh"),
+        Self.descriptor(id: "command_palette.open"),
+      ])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: sequence,
+            value: .action("terminal.clear", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .gitPanel,
+            sequence: sequence,
+            value: .action("git.refresh", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("terminal.clear", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: registry
+    )
+
+    expectEqual(
+      result.map.leaderBinding(for: sequence, in: .terminalPane)?.actionID,
+      "terminal.clear",
+      "terminal leader route"
+    )
+    expectEqual(
+      result.map.leaderBinding(for: sequence, in: .gitPanel)?.actionID,
+      "git.refresh",
+      "git panel leader route"
+    )
+    expectEqual(
+      result.conflictDiagnostics,
+      [
+        .leaderConflict(
+          sequence: LeaderSequence(keys: ["x"]),
+          leftContext: .workspace,
+          rightContext: .terminalPane,
+          leftActionID: "command_palette.open",
+          rightActionID: "terminal.clear"
+        )
+      ],
+      String(describing: result.conflictDiagnostics)
+    )
+    expectNil(result.map.leaderBinding(for: LeaderSequence(keys: ["x"]), in: .workspace))
+    expectNil(result.map.leaderBinding(for: LeaderSequence(keys: ["x"]), in: .terminalPane))
+  }
+
+  @Test
+  func leaderPrefixOverlapIsValid() throws {
+    let shortSequence = LeaderSequence(keys: ["w"])
+    let longerSequence = LeaderSequence(keys: ["w", "c"])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: shortSequence,
+            value: .action("workspace_tab.next", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: longerSequence,
+            value: .action("workspace_tab.create", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.conflictDiagnostics, [])
+    expectEqual(
+      result.map.leaderBinding(for: shortSequence, in: .workspace)?.actionID, "workspace_tab.next")
+    expectEqual(
+      result.map.leaderBinding(for: longerSequence, in: .workspace)?.actionID,
+      "workspace_tab.create")
+  }
+
+  @Test
+  func regularShortcutForConfiguredLeaderConflictsWithOverlappingLeaderBindings() throws {
+    let leaderShortcut = Shortcut("space")
+    let sequence = LeaderSequence(keys: ["w"])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .regular(
+          KeymapBinding(
+            context: .workspace,
+            shortcut: leaderShortcut,
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: sequence,
+            value: .action("terminal.clear", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: leaderShortcut),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(
+      result.conflictDiagnostics,
+      [
+        .shortcutConflictWithConfiguredLeader(
+          shortcut: leaderShortcut,
+          regularContext: .workspace,
+          leaderContext: .terminalPane,
+          regularActionID: "command_palette.open",
+          leaderActionID: "terminal.clear",
+          leaderSequence: sequence
+        )
+      ]
+    )
+    expectNil(result.map.binding(for: leaderShortcut, in: .workspace))
+    expectNil(result.map.leaderBinding(for: sequence, in: .terminalPane))
+    expectNil(result.map.primaryBinding(for: "command_palette.open"))
+    expectNil(result.map.primaryBinding(for: "terminal.clear"))
+  }
+
+  @Test
+  func disabledTerminalLeaderOverridePreventsConfiguredLeaderConflict() throws {
+    let leaderShortcut = Shortcut("space")
+    let sequence = LeaderSequence(keys: ["p"])
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .regular(
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: leaderShortcut,
+            value: .action("terminal.clear", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: sequence,
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: sequence,
+            value: .disabled
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .sshPane,
+            sequence: sequence,
+            value: .disabled
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: leaderShortcut),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.conflictDiagnostics, [])
+    expectEqual(
+      result.map.binding(for: leaderShortcut, in: .terminalPane)?.request,
+      ActionRequest(id: "terminal.clear")
+    )
+    expectNil(result.map.leaderBinding(for: sequence, in: [.terminalPane, .workspace]))
+    expectNil(result.map.leaderBinding(for: sequence, in: [.sshPane, .terminalPane, .workspace]))
+    expectEqual(
+      result.map.leaderBinding(for: sequence, in: .workspace)?.request,
+      ActionRequest(id: "command_palette.open")
+    )
+  }
+
+  @Test
+  func sequenceAwarePrimaryLookupPrefersRegularShortcutThenLeaderSequence() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["p"]),
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["1"]),
+            value: .action("workspace_tab.goto", payload: ["index": .number(1)])
+          )),
+        .regular(
+          KeymapBinding(
+            context: .workspace,
+            shortcut: Shortcut("cmd-p"),
+            value: .action("command_palette.open", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("space")),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(
+      result.map.primaryBinding(for: "command_palette.open"),
+      .shortcut(
+        ResolvedShortcut(
+          context: .workspace,
+          shortcut: Shortcut("cmd-p"),
+          actionID: "command_palette.open",
+          payload: [:]
+        ))
+    )
+    expectEqual(
+      result.map.primaryBinding(
+        for: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
+      ),
+      .leader(
+        ResolvedLeaderShortcut(
+          context: .workspace,
+          sequence: LeaderSequence(keys: ["1"]),
+          actionID: "workspace_tab.goto",
+          payload: ["index": .number(1)]
+        ))
+    )
+  }
+
   private static func descriptor(
     id: ActionID,
     payloadSchema: ActionPayloadSchema = .empty

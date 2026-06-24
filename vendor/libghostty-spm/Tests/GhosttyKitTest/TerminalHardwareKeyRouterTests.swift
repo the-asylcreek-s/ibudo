@@ -191,6 +191,41 @@ struct TerminalHardwareKeyRouterTests {
         #expect(policyCallCount == 1)
     }
 
+    @MainActor
+    @Test
+    func `key down asks host policy before terminal input`() throws {
+        let previousPolicy = AppTerminalView.hostKeyEquivalentPolicy
+        defer {
+            AppTerminalView.hostKeyEquivalentPolicy = previousPolicy
+        }
+
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.control],
+                timestamp: 1,
+                windowNumber: 0,
+                context: nil,
+                characters: ",",
+                charactersIgnoringModifiers: ",",
+                isARepeat: false,
+                keyCode: 0x2B
+            )
+        )
+
+        var policyCallCount = 0
+        AppTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { received in
+            policyCallCount += 1
+            return received.keyCode == event.keyCode
+        }
+
+        let view = AppTerminalView(frame: .zero)
+        view.keyDown(with: event)
+
+        #expect(policyCallCount == 1)
+    }
+
     @Test
     func `control comma keeps printable text for terminal replay`() throws {
         let event = try #require(

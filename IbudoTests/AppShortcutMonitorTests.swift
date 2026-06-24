@@ -90,6 +90,123 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertTrue(context.terminalFocused)
   }
 
+  func testRouteContextReportsModalFromActionContext() throws {
+    let event = try keyDown(characters: "p", keyCode: 35, modifiers: .command)
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: {
+        ActionContextSnapshot(modalState: "confirmation")
+      })
+
+    XCTAssertEqual(context.modalState, .active)
+  }
+
+  func testRouteContextReportsWindowModalSurfaceState() throws {
+    let event = try keyDown(characters: "p", keyCode: 35, modifiers: .command)
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: {
+        ActionContextSnapshot()
+      },
+      firstResponder: nil,
+      focusedWindowID: nil,
+      windowHasModalSurface: true
+    )
+
+    XCTAssertEqual(context.modalState, .active)
+  }
+
+  func testRouteContextReportsInjectedComposerFocus() throws {
+    let event = try keyDown(characters: "p", keyCode: 35, modifiers: .command)
+    AppShellRouteContextProvider.isComposerFocused = { true }
+    defer {
+      AppShellRouteContextProvider.isComposerFocused = { false }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: {
+        ActionContextSnapshot()
+      })
+
+    XCTAssertTrue(context.composerFocused)
+  }
+
+  func testTerminalTextInputFirstResponderDoesNotReportNativeInputFocus() throws {
+    let firstResponder = TerminalTextInputResponder()
+    let event = try keyDown(characters: ",", keyCode: 43, modifiers: .control)
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: {
+        ActionContextSnapshot(
+          focusedPane: PaneActionContext(
+            id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+        )
+      },
+      firstResponder: firstResponder,
+      focusedWindowID: nil
+    )
+
+    XCTAssertTrue(context.terminalFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+  }
+
+  func testTerminalTextInputFirstResponderStartsAndAdvancesLeaderRouting() throws {
+    let firstResponder = TerminalTextInputResponder()
+    let actionID = ActionID("pane.focus_right")
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: actionID, context: .workspace)
+    ])
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action(actionID, payload: [:])
+          ))
+      ]
+    )
+    let map = EffectiveShortcutMap.build(
+      keymap: keymap,
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-,")),
+      registry: registry
+    ).map
+    let router = ShortcutRouter(map: map)
+    var session = LeaderRoutingSession()
+    let leaderEvent = try keyDown(characters: ",", keyCode: 43, modifiers: .control)
+    let followUpEvent = try keyDown(characters: "x", keyCode: 7)
+
+    let leaderContext = AppShellRouteContextProvider.routeContext(
+      for: leaderEvent,
+      currentActionContext: { terminalActionContext() },
+      firstResponder: firstResponder,
+      focusedWindowID: nil
+    )
+    let leaderResult = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      context: leaderContext,
+      session: &session
+    )
+    let followUpResult = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+      context: AppShellRouteContextProvider.routeContext(
+        for: followUpEvent,
+        currentActionContext: { terminalActionContext() },
+        firstResponder: firstResponder,
+        focusedWindowID: nil
+      ),
+      session: &session
+    )
+
+    XCTAssertEqual(leaderResult.decision, .handled(.leader))
+    XCTAssertEqual(
+      followUpResult.decision, .dispatch(ActionRequest(id: actionID), terminalActionContext()))
+  }
+
   private func keyDown(
     characters: String,
     keyCode: UInt16,
@@ -108,5 +225,77 @@ final class AppShortcutMonitorTests: XCTestCase {
         isARepeat: false,
         keyCode: keyCode
       ))
+  }
+
+  private func terminalActionContext() -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      focusedPane: PaneActionContext(
+        id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+    )
+  }
+
+  private func actionDescriptor(id: ActionID, context: ActionContext) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: id.rawValue,
+      category: .system,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      handler: { request, _, _ in .succeeded(ActionDispatchReceipt(actionID: request.id)) }
+    )
+  }
+}
+
+private final class TerminalTextInputResponder: NSResponder, @preconcurrency NSTextInputClient {
+  var currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  var currentSelectedRange = NSRange(location: 0, length: 0)
+
+  func insertText(_: Any, replacementRange _: NSRange) {}
+
+  override func doCommand(by _: Selector) {}
+
+  func setMarkedText(_: Any, selectedRange: NSRange, replacementRange _: NSRange) {
+    currentSelectedRange = selectedRange
+    currentMarkedRange = NSRange(location: 0, length: 1)
+  }
+
+  func unmarkText() {
+    currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  }
+
+  func selectedRange() -> NSRange {
+    currentSelectedRange
+  }
+
+  func markedRange() -> NSRange {
+    currentMarkedRange
+  }
+
+  func hasMarkedText() -> Bool {
+    currentMarkedRange.location != NSNotFound
+  }
+
+  func attributedSubstring(forProposedRange _: NSRange, actualRange: NSRangePointer?)
+    -> NSAttributedString?
+  {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return nil
+  }
+
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    []
+  }
+
+  func firstRect(forCharacterRange _: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return .zero
+  }
+
+  func characterIndex(for _: NSPoint) -> Int {
+    0
   }
 }

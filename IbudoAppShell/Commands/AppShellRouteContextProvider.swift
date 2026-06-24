@@ -4,6 +4,7 @@ import IbudoCore
 
 public enum AppShellRouteContextProvider {
   @MainActor public static var isCommandPaletteOpen: () -> Bool = { false }
+  @MainActor public static var isComposerFocused: () -> Bool = { false }
   @MainActor public static var currentActionContext: () -> ActionContextSnapshot = {
     ActionContextSnapshot()
   }
@@ -13,7 +14,14 @@ public enum AppShellRouteContextProvider {
 
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
-    routeContext(for: event, currentActionContext: currentActionContext)
+    let window = event.window
+    return routeContext(
+      for: event,
+      currentActionContext: currentActionContext,
+      firstResponder: window?.firstResponder,
+      focusedWindowID: window.map { String($0.windowNumber) },
+      windowHasModalSurface: windowHasModalSurface(window)
+    )
   }
 
   @MainActor
@@ -21,19 +29,40 @@ public enum AppShellRouteContextProvider {
     for event: NSEvent,
     currentActionContext: () -> ActionContextSnapshot
   ) -> ShortcutRouteContext {
+    routeContext(
+      for: event,
+      currentActionContext: currentActionContext,
+      firstResponder: nil,
+      focusedWindowID: nil,
+      windowHasModalSurface: false
+    )
+  }
+
+  @MainActor
+  static func routeContext(
+    for event: NSEvent,
+    currentActionContext: () -> ActionContextSnapshot,
+    firstResponder: NSResponder?,
+    focusedWindowID: String?,
+    windowHasModalSurface: Bool = false
+  ) -> ShortcutRouteContext {
     var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
-    actionContext.focusedWindowID = event.window.map { String($0.windowNumber) }
-    let firstResponder = event.window?.firstResponder
-    let nativeTextInputFocused = firstResponder is NSTextInputClient
-    let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
+    actionContext.focusedWindowID = focusedWindowID
     let activeContexts = activeContexts(for: actionContext)
+    let terminalFocused = actionContext.focusedPane?.kind.isTerminalLike == true
+    let nativeTextInputFocused = !terminalFocused && firstResponder is NSTextInputClient
+    let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
+    let modalState: ShortcutModalState =
+      actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
 
     let context = ShortcutRouteContext(
       activeContexts: activeContexts,
+      modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
+      composerFocused: isComposerFocused(),
       nativeTextInputFocused: nativeTextInputFocused,
       firstResponderHasMarkedText: firstResponderHasMarkedText,
-      terminalFocused: actionContext.focusedPane?.kind.isTerminalLike == true,
+      terminalFocused: terminalFocused,
       actionContext: actionContext
     )
     return context
@@ -52,5 +81,13 @@ public enum AppShellRouteContextProvider {
       contexts.append(context)
     }
     return contexts
+  }
+
+  @MainActor
+  private static func windowHasModalSurface(_ window: NSWindow?) -> Bool {
+    guard let window else {
+      return false
+    }
+    return window.attachedSheet != nil || window.sheetParent != nil
   }
 }

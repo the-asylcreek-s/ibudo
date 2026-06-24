@@ -27,6 +27,48 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func payloadSpecificShortcutLabelDoesNotLabelPayloadFreeRow() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "workspace_tab.goto",
+        title: "Go to Tab"
+      )
+    ])
+    let source = ActionRootSearchSource(
+      registry: registry,
+      shortcutLabel: { request in
+        request == ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
+          ? "<leader> 1"
+          : nil
+      }
+    )
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    expectEqual(rows.first?.shortcutLabel, nil)
+  }
+
+  @Test
+  func payloadFreeShortcutLabelStillLabelsPayloadFreeRow() throws {
+    let registry = try ActionRegistry(descriptors: [
+      Self.descriptor(
+        id: "workspace_tab.create",
+        title: "New Tab"
+      )
+    ])
+    let source = ActionRootSearchSource(
+      registry: registry,
+      shortcutLabel: { request in
+        request == ActionRequest(id: "workspace_tab.create") ? "<leader> n" : nil
+      }
+    )
+
+    let rows = source.rows(context: RootSearchContext.empty)
+
+    expectEqual(rows.first?.shortcutLabel, "<leader> n")
+  }
+
+  @Test
   func unavailableAndHiddenActionsAreExcluded() throws {
     let registry = try ActionRegistry(descriptors: [
       Self.descriptor(

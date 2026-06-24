@@ -295,6 +295,123 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
+  func mixedRegularAndLeaderBindingsPreserveOrderAndValues() throws {
+    let url = try writeKeymap(
+      """
+      [
+        {
+          "context": "Workspace",
+          "bindings": {
+            "cmd-p": "command_palette.open",
+            "<leader> g": "git.open",
+            "<leader> return x": ["workspace_tab.goto", { "index": 2 }],
+            "<leader> space": null
+          }
+        }
+      ]
+      """)
+
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.keymap.bindings.map(\.shortcut.normalized) == ["cmd-p"])
+    #expect(
+      result.keymap.leaderBindings.map(\.sequence.keys) == [
+        ["g"],
+        [ShortcutKeyName.returnKey, "x"],
+        [ShortcutKeyName.space],
+      ])
+    #expect(
+      result.keymap.bindingEntries.map(\.value.actionID) == [
+        ActionID("command_palette.open"),
+        ActionID("git.open"),
+        ActionID("workspace_tab.goto"),
+        nil,
+      ])
+    #expect(result.keymap.bindingEntries[2].value.payload["index"] == .number(2))
+    #expect(result.keymap.bindingEntries[3].value == .disabled)
+  }
+
+  @Test
+  func duplicateLeaderBindingKeepsLaterBindingAndWarns() throws {
+    let url = try writeKeymap(
+      """
+      [
+        {
+          "context": "Workspace",
+          "bindings": {
+            "<leader> enter": "command_palette.open",
+            "<leader> return": "settings.open"
+          }
+        }
+      ]
+      """)
+
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.keymap.bindings.isEmpty)
+    #expect(result.keymap.leaderBindings.count == 1)
+    #expect(result.keymap.leaderBindings.first?.sequence.keys == [ShortcutKeyName.returnKey])
+    #expect(result.keymap.leaderBindings.first?.value.actionID == ActionID("settings.open"))
+    #expect(result.diagnostics.first?.severity == .warning)
+  }
+
+  @Test
+  func regularAndLeaderBindingsRemainDistinctInSameContext() throws {
+    let url = try writeKeymap(
+      """
+      [
+        {
+          "context": "Workspace",
+          "bindings": {
+            "cmd-g": "command_palette.open",
+            "<leader> g": "settings.open"
+          }
+        }
+      ]
+      """)
+
+    let result = IbudoKeymapLoader().loadKeymap(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.diagnostics.isEmpty)
+    #expect(result.keymap.bindings.count == 1)
+    #expect(result.keymap.leaderBindings.count == 1)
+    #expect(result.keymap.bindingEntries.count == 2)
+  }
+
+  @Test
+  func invalidLeaderBindingKeysRejectKeymapAtRawLocation() throws {
+    for rawKey in [
+      "<leader>",
+      "<leader>   ",
+      "<leader> g x y",
+      "g <leader>",
+      "g h",
+      "<Leader> g",
+      "<leader> cmd-c",
+      "<leader> command-c",
+      "<leader> ctrl-x",
+      "<leader> shift-a",
+      "<leader> escape",
+    ] {
+      let url = try writeKeymap(
+        """
+        [
+          { "context": "Workspace", "bindings": { "\(rawKey)": "command_palette.open" } }
+        ]
+        """)
+
+      let result = IbudoKeymapLoader().loadKeymap(from: url)
+
+      #expect(result.state == .defaulted)
+      #expect(result.diagnostics.first?.location == rawKey)
+    }
+  }
+
+  @Test
   func emptyShortcutComponentsRejectKeymap() throws {
     let url = try writeKeymap(
       """

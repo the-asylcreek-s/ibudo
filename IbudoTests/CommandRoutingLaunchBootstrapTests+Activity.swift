@@ -207,4 +207,97 @@ extension CommandRoutingLaunchBootstrapTests {
     let events = try XCTUnwrap(dispatchRecord["events"] as? [[String: Any]])
     XCTAssertTrue(events.contains { $0["name"] as? String == "activity_event.append.failed" })
   }
+
+  func testLeaderTimeoutDispatchRecordsShortcutTraceAndActivityLinkage() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let scheduler = ManualLeaderTimeoutScheduler()
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w"]),
+            value: .action("command_palette.open", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w", "c"]),
+            value: .action("diagnostics.copy_action_context", payload: [:])
+          )),
+      ]
+    )
+    let registry = try ActionRegistry.builtIns(
+      shellActions: ShellActionHandlers(
+        openCommandPalette: { _ in
+          .unavailable(
+            ActionUnavailable(reason: "Missing UI", diagnosticCode: "missing_command_palette_ui")
+          )
+        },
+        copyActionContext: { _ in
+          .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+        }
+      )
+    )
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      leaderTimeoutScheduler: scheduler
+    )
+    let lines = InMemoryTraceLineSink()
+    let activityStore = ActivityEventStore(database: database)
+    let context = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: defaultShellActionContext()
+    )
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 100),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      recorder: InMemoryLifecycleRecorder(),
+      appendActivity: { result, request, context, traceContext in
+        ActivityLaunchRecorder.record(
+          result,
+          request: request,
+          context: context,
+          store: activityStore,
+          traceContext: traceContext
+        )
+      }
+    )
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "w", modifierFlags: [], keyCode: 13, timestamp: 101),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
+      runtime: runtime,
+      routeContext: context,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      recorder: InMemoryLifecycleRecorder(),
+      appendActivity: { result, request, context, traceContext in
+        ActivityLaunchRecorder.record(
+          result,
+          request: request,
+          context: context,
+          store: activityStore,
+          traceContext: traceContext
+        )
+      }
+    )
+
+    scheduler.fireTimeout(at: 1)
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+    let event = try XCTUnwrap(
+      try activityStore.recent(limit: 10)
+        .first(where: { $0.draft.eventType == "command.dispatch.unavailable" })
+    )
+
+    XCTAssertEqual(attributes["action.source"] as? String, "shortcut")
+    XCTAssertEqual(attributes["action.id"] as? String, "command_palette.open")
+    XCTAssertEqual(event.draft.traceID, dispatchRecord["traceId"] as? String)
+    XCTAssertEqual(event.draft.spanID, dispatchRecord["spanId"] as? String)
+  }
 }

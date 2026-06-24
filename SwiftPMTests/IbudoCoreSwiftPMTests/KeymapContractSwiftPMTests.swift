@@ -106,4 +106,101 @@ struct KeymapContractSwiftPMTests {
     #expect(value.actionID == "git.discard_selected")
     #expect(value.payload == ["target": .string("selection")])
   }
+
+  @Test
+  func keymapPreservesMixedBindingEntriesWhileExposingRegularBindings() {
+    let regular = KeymapBinding(
+      context: .workspace,
+      shortcut: Shortcut("cmd-p"),
+      value: .action("command_palette.open", payload: [:])
+    )
+    let leader = LeaderKeymapBinding(
+      context: .workspace,
+      sequence: LeaderSequence(keys: ["g", ShortcutKeyName.returnKey]),
+      value: .action("git.open", payload: ["target": .string("status")])
+    )
+    let keymap = IbudoKeymap(bindingEntries: [.regular(regular), .leader(leader)])
+
+    #expect(keymap.bindings == [regular])
+    #expect(keymap.leaderBindings == [leader])
+    #expect(keymap.bindingEntries == [.regular(regular), .leader(leader)])
+    #expect(
+      keymap.bindingEntries.map(\.trigger) == [
+        .shortcut(Shortcut("cmd-p")),
+        .leaderSequence(LeaderSequence(keys: ["g", ShortcutKeyName.returnKey])),
+      ])
+  }
+
+  @Test
+  func mutatingRegularBindingsRebuildsOrderedEntries() {
+    let original = KeymapBinding(
+      context: .workspace,
+      shortcut: Shortcut("cmd-p"),
+      value: .action("command_palette.open", payload: [:])
+    )
+    let leader = LeaderKeymapBinding(
+      context: .workspace,
+      sequence: LeaderSequence(keys: ["g", ShortcutKeyName.returnKey]),
+      value: .action("git.open", payload: [:])
+    )
+    let replacement = KeymapBinding(
+      context: .settings,
+      shortcut: Shortcut("cmd-,"),
+      value: .action("settings.open", payload: [:])
+    )
+    var keymap = IbudoKeymap(bindingEntries: [.regular(original), .leader(leader)])
+
+    keymap.bindings = [replacement]
+
+    #expect(keymap.bindings == [replacement])
+    #expect(keymap.leaderBindings == [])
+    #expect(keymap.bindingEntries == [.regular(replacement)])
+  }
+
+  @Test
+  func mutatingOrderedEntriesUpdatesDerivedBindings() {
+    let regular = KeymapBinding(
+      context: .workspace,
+      shortcut: Shortcut("cmd-p"),
+      value: .action("command_palette.open", payload: [:])
+    )
+    let leader = LeaderKeymapBinding(
+      context: .workspace,
+      sequence: LeaderSequence(keys: ["g", ShortcutKeyName.returnKey]),
+      value: .action("git.open", payload: [:])
+    )
+    var keymap = IbudoKeymap(bindings: [regular])
+
+    keymap.bindingEntries = [.leader(leader)]
+
+    #expect(keymap.bindings == [])
+    #expect(keymap.leaderBindings == [leader])
+    #expect(keymap.bindingEntries == [.leader(leader)])
+  }
+
+  @Test
+  func mutatingLeaderBindingsUpdatesOrderedEntries() {
+    let regular = KeymapBinding(
+      context: .workspace,
+      shortcut: Shortcut("cmd-p"),
+      value: .action("command_palette.open", payload: [:])
+    )
+    let originalLeader = LeaderKeymapBinding(
+      context: .workspace,
+      sequence: LeaderSequence(keys: ["g", ShortcutKeyName.returnKey]),
+      value: .action("git.open", payload: [:])
+    )
+    let replacementLeader = LeaderKeymapBinding(
+      context: .settings,
+      sequence: LeaderSequence(keys: ["s"]),
+      value: .action("settings.open", payload: [:])
+    )
+    var keymap = IbudoKeymap(bindingEntries: [.leader(originalLeader), .regular(regular)])
+
+    keymap.leaderBindings = [replacementLeader]
+
+    #expect(keymap.bindings == [regular])
+    #expect(keymap.leaderBindings == [replacementLeader])
+    #expect(keymap.bindingEntries == [.leader(replacementLeader), .regular(regular)])
+  }
 }

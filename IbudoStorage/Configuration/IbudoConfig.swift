@@ -5,6 +5,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public var appearance: Appearance
   public var ghostty: Ghostty
   public var terminal: Terminal
+  public var keymap: Keymap
   public var session: Session
   public var storage: Storage
   public var notifications: Notifications
@@ -13,6 +14,7 @@ public struct IbudoConfig: Equatable, Sendable {
     appearance: Appearance,
     ghostty: Ghostty,
     terminal: Terminal,
+    keymap: Keymap,
     session: Session,
     storage: Storage,
     notifications: Notifications
@@ -20,6 +22,7 @@ public struct IbudoConfig: Equatable, Sendable {
     self.appearance = appearance
     self.ghostty = ghostty
     self.terminal = terminal
+    self.keymap = keymap
     self.session = session
     self.storage = storage
     self.notifications = notifications
@@ -34,6 +37,7 @@ public struct IbudoConfig: Equatable, Sendable {
       perPane: Terminal.PerPane(enabled: true),
       whenLastPaneExits: .default
     ),
+    keymap: Keymap(leader: Shortcut("ctrl-,"), leaderTimeoutMilliseconds: 500),
     session: Session(
       restoreOnStartup: .lastSession, restoreTerminalScrollback: false,
       restoreComposerDraft: .crashOnly),
@@ -80,6 +84,11 @@ public struct IbudoConfig: Equatable, Sendable {
     public struct PerPane: Equatable, Sendable {
       public var enabled: Bool
     }
+  }
+
+  public struct Keymap: Equatable, Sendable {
+    public var leader: Shortcut
+    public var leaderTimeoutMilliseconds: Int
   }
 
   public struct Session: Equatable, Sendable {

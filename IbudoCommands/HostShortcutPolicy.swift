@@ -60,6 +60,7 @@ public enum HostShortcutOwner: Equatable, Sendable {
   case modal
   case commandPalette
   case composer
+  case leader
   case standardMacCommand(StandardMacCommand)
 }
 
@@ -96,6 +97,8 @@ extension HostShortcutOwner {
       self = .commandPalette
     case .composer:
       self = .composer
+    case .leader:
+      self = .leader
     }
   }
 }

@@ -33,6 +33,243 @@ typealias CommandRoutingMonitorFactory =
 typealias CommandRoutingRouteContextProvider = @MainActor (NSEvent) -> ShortcutRouteContext
 typealias CommandRoutingWindowNumberProvider = () -> Int?
 
+@MainActor
+protocol CommandRoutingLeaderTimeoutHandle: AnyObject, Sendable {
+  func cancel()
+}
+
+@MainActor
+protocol CommandRoutingLeaderTimeoutScheduling: AnyObject, Sendable {
+  func schedule(
+    afterMilliseconds milliseconds: Int,
+    fire: @escaping @MainActor () -> Void
+  ) -> CommandRoutingLeaderTimeoutHandle
+}
+
+@MainActor
+private final class TaskLeaderTimeoutHandle: CommandRoutingLeaderTimeoutHandle, @unchecked Sendable
+{
+  private let task: Task<Void, Never>
+
+  init(task: Task<Void, Never>) {
+    self.task = task
+  }
+
+  func cancel() {
+    task.cancel()
+  }
+}
+
+@MainActor
+private final class TaskLeaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling,
+  @unchecked Sendable
+{
+  func schedule(
+    afterMilliseconds milliseconds: Int,
+    fire: @escaping @MainActor () -> Void
+  ) -> CommandRoutingLeaderTimeoutHandle {
+    let task = Task { @MainActor in
+      let nanoseconds = UInt64(max(milliseconds, 0)) * 1_000_000
+      do {
+        try await Task.sleep(nanoseconds: nanoseconds)
+      } catch {
+        return
+      }
+      guard !Task.isCancelled else { return }
+      fire()
+    }
+    return TaskLeaderTimeoutHandle(task: task)
+  }
+}
+
+@MainActor
+final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
+  private var session = LeaderRoutingSession()
+  private var pendingRouteContext: ShortcutRouteContext?
+  private var timeoutHandle: CommandRoutingLeaderTimeoutHandle?
+  private var timeoutGeneration = 0
+  private var lifecycleObservers: [NSObjectProtocol] = []
+
+  func route(
+    router: ShortcutRouter,
+    event: ShortcutKeyEvent,
+    context: ShortcutRouteContext
+  ) -> ShortcutRouteResult {
+    if !pendingTakeoverSurfaceIsActive(context),
+      let cancellationContext = staleContextBeforePendingFollowUp(context)
+    {
+      let cancellationResult = cancelPending(router: router, because: cancellationContext)
+      let routedResult = router.route(event, context: context, session: &session)
+      let result = ShortcutRouteResult(
+        decision: routedResult.decision,
+        effects: cancellationResult.effects + routedResult.effects,
+        pendingState: routedResult.pendingState
+      )
+      updatePendingContext(after: result, context: context)
+      return result
+    }
+
+    let result = router.route(event, context: context, session: &session)
+    updatePendingContext(after: result, context: context)
+    return result
+  }
+
+  func previewRoute(
+    router: ShortcutRouter,
+    event: ShortcutKeyEvent,
+    context: ShortcutRouteContext
+  ) -> ShortcutRouteDecision {
+    if !pendingTakeoverSurfaceIsActive(context),
+      let cancellationContext = staleContextBeforePendingFollowUp(context)
+    {
+      var previewSession = session
+      _ = router.cancelPendingLeader(because: cancellationContext, session: &previewSession)
+      return router.route(event, context: context, session: &previewSession).decision
+    }
+
+    var previewSession = session
+    return router.route(event, context: context, session: &previewSession).decision
+  }
+
+  func timeout(
+    router: ShortcutRouter,
+    actionContext: ActionContextSnapshot
+  ) -> ShortcutRouteResult {
+    let result = router.timeout(session: &session, actionContext: actionContext)
+    pendingRouteContext = result.pendingState == nil ? nil : pendingRouteContext
+    cancelTimeout()
+    return result
+  }
+
+  func cancelPending(
+    router: ShortcutRouter,
+    because context: LeaderRoutingCancellationContext
+  ) -> ShortcutRouteResult {
+    let result = router.cancelPendingLeader(because: context, session: &session)
+    updatePendingContext(after: result, context: pendingRouteContext)
+    return result
+  }
+
+  func cancelPendingIfContextChanged(
+    router: ShortcutRouter,
+    context: ShortcutRouteContext
+  ) -> ShortcutRouteResult? {
+    guard let cancellationContext = cancellationContextBeforeTimeout(context) else {
+      return nil
+    }
+    return cancelPending(router: router, because: cancellationContext)
+  }
+
+  func scheduleTimeout(
+    milliseconds: Int,
+    scheduler: CommandRoutingLeaderTimeoutScheduling,
+    fire: @escaping @MainActor () -> Void
+  ) {
+    timeoutGeneration += 1
+    let generation = timeoutGeneration
+    timeoutHandle?.cancel()
+    timeoutHandle = scheduler.schedule(afterMilliseconds: milliseconds) { [weak self] in
+      guard let self, self.timeoutGeneration == generation else { return }
+      self.timeoutHandle = nil
+      fire()
+    }
+  }
+
+  func cancelTimeout() {
+    timeoutGeneration += 1
+    timeoutHandle?.cancel()
+    timeoutHandle = nil
+  }
+
+  func installLifecycleCancellation(router: ShortcutRouter) {
+    guard lifecycleObservers.isEmpty else { return }
+    let center = NotificationCenter.default
+    lifecycleObservers = [
+      center.addObserver(
+        forName: NSApplication.didResignActiveNotification,
+        object: NSApp,
+        queue: nil
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          _ = self?.cancelPending(router: router, because: .appDeactivated)
+          self?.cancelTimeout()
+        }
+      },
+      center.addObserver(
+        forName: NSWindow.didBecomeKeyNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          _ = self?.cancelPending(router: router, because: .keyWindowChanged)
+          self?.cancelTimeout()
+        }
+      },
+    ]
+  }
+
+  private func updatePendingContext(
+    after result: ShortcutRouteResult,
+    context: ShortcutRouteContext?
+  ) {
+    pendingRouteContext = result.pendingState == nil ? nil : context
+  }
+
+  private func staleContextBeforePendingFollowUp(
+    _ context: ShortcutRouteContext
+  ) -> LeaderRoutingCancellationContext? {
+    guard session.pendingState != nil, let pendingRouteContext else {
+      return nil
+    }
+
+    if context.activeContexts != pendingRouteContext.activeContexts {
+      return .activeContextsChanged
+    }
+    if context.composerFocused != pendingRouteContext.composerFocused
+      || context.terminalFocused != pendingRouteContext.terminalFocused
+      || context.actionContext.focusedWindowID != pendingRouteContext.actionContext.focusedWindowID
+      || context.actionContext.focusedPane != pendingRouteContext.actionContext.focusedPane
+    {
+      return .focusChanged
+    }
+    return nil
+  }
+
+  private func cancellationContextBeforeTimeout(
+    _ context: ShortcutRouteContext
+  ) -> LeaderRoutingCancellationContext? {
+    if let staleContext = staleContextBeforePendingFollowUp(context) {
+      return staleContext
+    }
+    if context.shortcutRecorderActive {
+      return .shortcutRecorderActivated
+    }
+    if context.modalState == .active {
+      return .modalActivated
+    }
+    if context.commandPaletteOpen {
+      return .commandPaletteActivated
+    }
+    if context.nativeTextInputFocused {
+      return .nativeTextInputFocused
+    }
+    if context.firstResponderHasMarkedText {
+      return .firstResponderMarkedText
+    }
+    return nil
+  }
+
+  private func pendingTakeoverSurfaceIsActive(_ context: ShortcutRouteContext) -> Bool {
+    guard session.pendingState != nil else { return false }
+    return context.shortcutRecorderActive
+      || context.modalState == .active
+      || context.commandPaletteOpen
+      || context.composerFocused
+      || context.nativeTextInputFocused
+      || context.firstResponderHasMarkedText
+  }
+}
+
 struct ShortcutKeyboardEventIdentity: Equatable {
   let shortcut: Shortcut
   let windowNumber: Int
@@ -93,7 +330,7 @@ private final class KeyboardMenuFallbackSuppressor {
 
   func consumeIfHandled(_ event: NSEvent) -> Bool {
     guard let identity = KeyboardMenuFallbackIdentity(event: event) else { return false }
-    return handled.remove(identity) != nil
+    return handled.contains(identity)
   }
 
   func reset() {
@@ -135,16 +372,21 @@ struct CommandRoutingRuntime {
   let router: ShortcutRouter
   let dispatcher: ActionDispatcher
   let keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator
+  let leaderRoutingState: CommandRoutingLeaderRoutingState
+  let leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling
   let diagnostics: [ShortcutResolutionDiagnostic]
   let conflictDiagnostics: [ShortcutConflictDiagnostic]
   private let actionObservationSuppressor: ActionObservationSuppressor?
 
+  @MainActor
   init(
     registry: ActionRegistry,
     shortcutMap: EffectiveShortcutMap,
     router: ShortcutRouter,
     dispatcher: ActionDispatcher,
     keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator,
+    leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
+    leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
     diagnostics: [ShortcutResolutionDiagnostic],
     conflictDiagnostics: [ShortcutConflictDiagnostic],
     actionObservationSuppressor: ActionObservationSuppressor? = nil
@@ -154,6 +396,8 @@ struct CommandRoutingRuntime {
     self.router = router
     self.dispatcher = dispatcher
     self.keyboardDispatchDeduplicator = keyboardDispatchDeduplicator
+    self.leaderRoutingState = leaderRoutingState
+    self.leaderTimeoutScheduler = leaderTimeoutScheduler
     self.diagnostics = diagnostics
     self.conflictDiagnostics = conflictDiagnostics
     self.actionObservationSuppressor = actionObservationSuppressor
@@ -194,10 +438,17 @@ enum CommandRoutingLaunchBootstrap {
     configuration: ConfigurationBootstrapResult?,
     registry: ActionRegistry,
     dispatcher: ActionDispatcher? = nil,
+    leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
+    leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
     actionObservationSuppressor: ActionObservationSuppressor? = nil
   ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
       keymap: configuration?.keymap ?? .defaults,
+      configuredLeader: ConfiguredLeaderShortcut(
+        shortcut: configuration?.config.keymap.leader ?? IbudoConfig.defaults.keymap.leader,
+        timeoutMilliseconds: configuration?.config.keymap.leaderTimeoutMilliseconds
+          ?? IbudoConfig.defaults.keymap.leaderTimeoutMilliseconds
+      ),
       registry: registry
     )
 
@@ -207,6 +458,8 @@ enum CommandRoutingLaunchBootstrap {
       router: ShortcutRouter(map: buildResult.map),
       dispatcher: dispatcher ?? ActionDispatcher(registry: registry),
       keyboardDispatchDeduplicator: ShortcutKeyboardDispatchDeduplicator(),
+      leaderRoutingState: leaderRoutingState,
+      leaderTimeoutScheduler: leaderTimeoutScheduler,
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics,
       actionObservationSuppressor: actionObservationSuppressor
@@ -257,6 +510,8 @@ enum CommandRoutingLaunchBootstrap {
       return
     }
 
+    runtime.leaderRoutingState.installLifecycleCancellation(router: runtime.router)
+
     let eventFilter = mainWindowEventFilter(
       initialWindowNumber: mainWindow?.windowNumber,
       windowNumberProvider: windowNumberProvider
@@ -269,6 +524,7 @@ enum CommandRoutingLaunchBootstrap {
           keyEvent: keyEvent,
           runtime: runtime,
           routeContext: routeContextSnapshot,
+          pendingCancellationContext: { routeContext(event) },
           runtimeTraceRecorder: runtimeTraceRecorder,
           recorder: recorder,
           recordActivity: recordActivity,
@@ -307,6 +563,7 @@ enum CommandRoutingLaunchBootstrap {
     keyEvent: ShortcutKeyEvent,
     runtime: CommandRoutingRuntime,
     routeContext: ShortcutRouteContext,
+    pendingCancellationContext: (() -> ShortcutRouteContext?)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
@@ -314,6 +571,10 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> Bool {
+    if keyboardMenuFallbackSuppressor.consumeIfHandled(event) {
+      return true
+    }
+
     var actionContext = routeContext.actionContext
     if actionContext.focusedWindowID == nil {
       let eventWindowNumber = event.windowNumber
@@ -339,6 +600,7 @@ enum CommandRoutingLaunchBootstrap {
       keyEvent: keyEvent,
       runtime: runtime,
       routeContext: routeContext,
+      pendingCancellationContext: pendingCancellationContext,
       runtimeTraceRecorder: runtimeTraceRecorder,
       recorder: recorder,
       recordActivity: recordActivity,
@@ -348,6 +610,9 @@ enum CommandRoutingLaunchBootstrap {
     )
 
     if case .dispatch = decision {
+      return true
+    }
+    if case .handled(.leader) = decision {
       return true
     }
     return false
@@ -384,8 +649,15 @@ enum CommandRoutingLaunchBootstrap {
     guard let keyEvent = ShortcutEventAdapter.keyEvent(from: event) else {
       return false
     }
+    if keyboardMenuFallbackSuppressor.consumeIfHandled(event) {
+      return true
+    }
 
-    let routeDecision = runtime.router.route(keyEvent, context: routeContext)
+    let routeDecision = runtime.leaderRoutingState.previewRoute(
+      router: runtime.router,
+      event: keyEvent,
+      context: routeContext
+    )
     let hostDecision = HostShortcutPolicy().resolve(
       HostShortcutRequest(
         keyEvent: keyEvent,
@@ -414,6 +686,7 @@ enum CommandRoutingLaunchBootstrap {
     event: NSEvent,
     runtime: CommandRoutingRuntime,
     routeContext: ShortcutRouteContext,
+    pendingCancellationContext: (() -> ShortcutRouteContext?)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
@@ -430,6 +703,7 @@ enum CommandRoutingLaunchBootstrap {
       keyEvent: keyEvent,
       runtime: runtime,
       routeContext: routeContext,
+      pendingCancellationContext: pendingCancellationContext,
       runtimeTraceRecorder: runtimeTraceRecorder,
       recorder: recorder,
       recordActivity: recordActivity,
@@ -451,6 +725,7 @@ enum CommandRoutingLaunchBootstrap {
     keyEvent: ShortcutKeyEvent,
     runtime: CommandRoutingRuntime,
     routeContext: ShortcutRouteContext,
+    pendingCancellationContext: (() -> ShortcutRouteContext?)? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
     recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
@@ -458,7 +733,30 @@ enum CommandRoutingLaunchBootstrap {
     confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
     postDispatchObserver: ActionPostDispatchObserver? = nil
   ) -> ShortcutRouteDecision {
-    let decision = runtime.router.route(keyEvent, context: routeContext)
+    let result = runtime.leaderRoutingState.route(
+      router: runtime.router,
+      event: keyEvent,
+      context: routeContext
+    )
+    applyLeaderRouteEffects(
+      result.effects,
+      runtime: runtime,
+      actionContext: routeContext.actionContext,
+      pendingCancellationContext: pendingCancellationContext,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      recorder: recorder,
+      recordActivity: recordActivity,
+      appendActivity: appendActivity,
+      confirmAction: confirmAction,
+      postDispatchObserver: postDispatchObserver
+    )
+
+    let decision = result.decision
+    if case .handled(.leader) = decision {
+      keyboardMenuFallbackSuppressor.recordHandled(event)
+      return decision
+    }
+
     guard case .dispatch(let request, let context) = decision else {
       return decision
     }
@@ -493,6 +791,161 @@ enum CommandRoutingLaunchBootstrap {
 
     keyboardMenuFallbackSuppressor.recordHandled(event)
     return decision
+  }
+
+  @MainActor
+  static func cancelPendingLeader(
+    runtime: CommandRoutingRuntime,
+    because context: LeaderRoutingCancellationContext
+  ) -> ShortcutRouteDecision {
+    let result = runtime.leaderRoutingState.cancelPending(
+      router: runtime.router,
+      because: context
+    )
+    applyLeaderRouteEffects(
+      result.effects,
+      runtime: runtime,
+      actionContext: ActionContextSnapshot()
+    )
+    return result.decision
+  }
+
+  private static func applyLeaderRouteEffects(
+    _ effects: [ShortcutRouteEffect],
+    runtime: CommandRoutingRuntime,
+    actionContext: ActionContextSnapshot,
+    pendingCancellationContext: (() -> ShortcutRouteContext?)? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared,
+    recordActivity: @escaping CommandRoutingActivityRecorder = { _ in },
+    appendActivity: @escaping CommandRoutingActivityAppender = { _, _, _, _ in nil },
+    confirmAction: @escaping CommandRoutingConfirmationRequester = { _, _, _ in false },
+    postDispatchObserver: ActionPostDispatchObserver? = nil
+  ) {
+    for effect in effects {
+      switch effect {
+      case .scheduleLeaderTimeout:
+        scheduleLeaderTimeout(
+          runtime: runtime,
+          actionContext: actionContext,
+          pendingCancellationContext: pendingCancellationContext,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          recorder: recorder,
+          recordActivity: recordActivity,
+          appendActivity: appendActivity,
+          confirmAction: confirmAction,
+          postDispatchObserver: postDispatchObserver
+        )
+      case .cancelLeaderTimeout:
+        runtime.leaderRoutingState.cancelTimeout()
+      }
+    }
+  }
+
+  private static func scheduleLeaderTimeout(
+    runtime: CommandRoutingRuntime,
+    actionContext: ActionContextSnapshot,
+    pendingCancellationContext: (() -> ShortcutRouteContext?)?,
+    runtimeTraceRecorder: RuntimeTraceRecorder?,
+    recorder: AppLifecycleRecording,
+    recordActivity: @escaping CommandRoutingActivityRecorder,
+    appendActivity: @escaping CommandRoutingActivityAppender,
+    confirmAction: @escaping CommandRoutingConfirmationRequester,
+    postDispatchObserver: ActionPostDispatchObserver?
+  ) {
+    let milliseconds =
+      runtime.shortcutMap.configuredLeader?.timeoutMilliseconds
+      ?? IbudoConfig.defaults.keymap.leaderTimeoutMilliseconds
+    runtime.leaderRoutingState.scheduleTimeout(
+      milliseconds: milliseconds,
+      scheduler: runtime.leaderTimeoutScheduler
+    ) {
+      if let context = pendingCancellationContext?(),
+        let result = runtime.leaderRoutingState.cancelPendingIfContextChanged(
+          router: runtime.router,
+          context: context
+        )
+      {
+        applyLeaderRouteEffects(
+          result.effects,
+          runtime: runtime,
+          actionContext: context.actionContext,
+          pendingCancellationContext: pendingCancellationContext,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          recorder: recorder,
+          recordActivity: recordActivity,
+          appendActivity: appendActivity,
+          confirmAction: confirmAction,
+          postDispatchObserver: postDispatchObserver
+        )
+        return
+      }
+      dispatchLeaderTimeout(
+        runtime: runtime,
+        actionContext: actionContext,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder,
+        recordActivity: recordActivity,
+        appendActivity: appendActivity,
+        confirmAction: confirmAction,
+        postDispatchObserver: postDispatchObserver
+      )
+    }
+  }
+
+  private static func dispatchLeaderTimeout(
+    runtime: CommandRoutingRuntime,
+    actionContext: ActionContextSnapshot,
+    runtimeTraceRecorder: RuntimeTraceRecorder?,
+    recorder: AppLifecycleRecording,
+    recordActivity: @escaping CommandRoutingActivityRecorder,
+    appendActivity: @escaping CommandRoutingActivityAppender,
+    confirmAction: @escaping CommandRoutingConfirmationRequester,
+    postDispatchObserver: ActionPostDispatchObserver?
+  ) {
+    let result = runtime.leaderRoutingState.timeout(
+      router: runtime.router,
+      actionContext: actionContext
+    )
+    applyLeaderRouteEffects(
+      result.effects,
+      runtime: runtime,
+      actionContext: actionContext,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      recorder: recorder,
+      recordActivity: recordActivity,
+      appendActivity: appendActivity,
+      confirmAction: confirmAction,
+      postDispatchObserver: postDispatchObserver
+    )
+
+    guard case .dispatch(let request, let context) = result.decision else {
+      return
+    }
+
+    _ = dispatchUserActionWithConfirmation(
+      request,
+      context: context,
+      runtime: runtime,
+      source: "shortcut",
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        recorder: recorder,
+        appendActivity: { result, request, context, traceContext in
+          recordDispatchResult(
+            result,
+            request: request,
+            context: context,
+            traceContext: traceContext,
+            recorder: recorder,
+            recordActivity: recordActivity
+          )
+          return appendActivity(result, request, context, traceContext)
+        }
+      ),
+      confirmAction: confirmAction,
+      postDispatchObserver: postDispatchObserver
+    )
   }
 
   @discardableResult
@@ -635,12 +1088,26 @@ enum CommandRoutingLaunchBootstrap {
         shortcut: shortcut,
         diagnosticCode: "unknown_action_id"
       )
+    case .unknownLeaderActionID(let actionID, let context, let sequence):
+      return leaderDiagnosticMessage(
+        actionID: actionID,
+        context: context,
+        sequence: sequence,
+        diagnosticCode: "invalid_leader_action_id"
+      )
     case .invalidPayload(let actionID, let context, let shortcut, let failure):
       return shortcutDiagnosticMessage(
         actionID: actionID,
         context: context,
         shortcut: shortcut,
         diagnosticCode: shortcutDiagnosticCode(for: failure)
+      )
+    case .invalidLeaderPayload(let actionID, let context, let sequence, _):
+      return leaderDiagnosticMessage(
+        actionID: actionID,
+        context: context,
+        sequence: sequence,
+        diagnosticCode: "invalid_leader_payload"
       )
     case .ineligibleActionID(let actionID, let context, let shortcut):
       return shortcutDiagnosticMessage(
@@ -649,10 +1116,21 @@ enum CommandRoutingLaunchBootstrap {
         shortcut: shortcut,
         diagnosticCode: "ineligible_action_id"
       )
+    case .ineligibleLeaderActionID(let actionID, let context, let sequence):
+      return leaderDiagnosticMessage(
+        actionID: actionID,
+        context: context,
+        sequence: sequence,
+        diagnosticCode: "ineligible_leader_action_id"
+      )
     case .deprecatedAlias(let alias, let canonicalID, let context, let shortcut):
       return "command_routing.shortcut.invalid action_id=\(canonicalID.rawValue) "
         + "context=\(context.rawValue) shortcut=\(shortcut.normalized) "
         + "diagnostic_code=deprecated_alias alias=\(alias.rawValue)"
+    case .deprecatedLeaderAlias(let alias, let canonicalID, let context, let sequence):
+      return "command_routing.leader.invalid action_id=\(canonicalID.rawValue) "
+        + "context=\(context.rawValue) leader_sequence=\(leaderSequenceLabel(sequence)) "
+        + "diagnostic_code=deprecated_leader_alias alias=\(alias.rawValue)"
     }
   }
 
@@ -664,6 +1142,17 @@ enum CommandRoutingLaunchBootstrap {
   ) -> String {
     "command_routing.shortcut.invalid action_id=\(actionID.rawValue) "
       + "context=\(context.rawValue) shortcut=\(shortcut.normalized) "
+      + "diagnostic_code=\(diagnosticCode)"
+  }
+
+  private static func leaderDiagnosticMessage(
+    actionID: ActionID,
+    context: KeymapContext,
+    sequence: LeaderSequence,
+    diagnosticCode: String
+  ) -> String {
+    "command_routing.leader.invalid action_id=\(actionID.rawValue) "
+      + "context=\(context.rawValue) leader_sequence=\(leaderSequenceLabel(sequence)) "
       + "diagnostic_code=\(diagnosticCode)"
   }
 
@@ -696,7 +1185,36 @@ enum CommandRoutingLaunchBootstrap {
       return "command_routing.shortcut.conflict shortcut=\(shortcut.normalized) "
         + "left_context=\(leftContext.rawValue) right_context=\(rightContext.rawValue) "
         + "left_action_id=\(leftActionID.rawValue) right_action_id=\(rightActionID.rawValue)"
+    case .leaderConflict(
+      let sequence,
+      let leftContext,
+      let rightContext,
+      let leftActionID,
+      let rightActionID
+    ):
+      return "command_routing.leader.conflict leader_sequence=\(leaderSequenceLabel(sequence)) "
+        + "left_context=\(leftContext.rawValue) right_context=\(rightContext.rawValue) "
+        + "left_action_id=\(leftActionID.rawValue) right_action_id=\(rightActionID.rawValue) "
+        + "diagnostic_code=exact_leader_conflict"
+    case .shortcutConflictWithConfiguredLeader(
+      let shortcut,
+      let regularContext,
+      let leaderContext,
+      let regularActionID,
+      let leaderActionID,
+      let leaderSequence
+    ):
+      return "command_routing.shortcut.conflict shortcut=\(shortcut.normalized) "
+        + "regular_context=\(regularContext.rawValue) leader_context=\(leaderContext.rawValue) "
+        + "regular_action_id=\(regularActionID.rawValue) "
+        + "leader_action_id=\(leaderActionID.rawValue) "
+        + "leader_sequence=\(leaderSequenceLabel(leaderSequence)) "
+        + "diagnostic_code=configured_leader_shortcut_conflict"
     }
+  }
+
+  private static func leaderSequenceLabel(_ sequence: LeaderSequence) -> String {
+    sequence.keys.joined(separator: ",")
   }
 
 }

@@ -1,8 +1,56 @@
 public struct IbudoKeymap: Equatable, Sendable {
-  public var bindings: [KeymapBinding]
+  private var storedBindingEntries: [KeymapBindingEntry]
+
+  public var bindings: [KeymapBinding] {
+    get { storedBindingEntries.compactMap(\.regularBinding) }
+    set { storedBindingEntries = newValue.map(KeymapBindingEntry.regular) }
+  }
+
+  public var leaderBindings: [LeaderKeymapBinding] {
+    get { storedBindingEntries.compactMap(\.leaderBinding) }
+    set {
+      storedBindingEntries = Self.replacingLeaderBindings(
+        in: storedBindingEntries,
+        with: newValue
+      )
+    }
+  }
+
+  public var bindingEntries: [KeymapBindingEntry] {
+    get { storedBindingEntries }
+    set { storedBindingEntries = newValue }
+  }
 
   public init(bindings: [KeymapBinding]) {
-    self.bindings = bindings
+    storedBindingEntries = bindings.map(KeymapBindingEntry.regular)
+  }
+
+  public init(bindingEntries: [KeymapBindingEntry]) {
+    storedBindingEntries = bindingEntries
+  }
+
+  private static func replacingLeaderBindings(
+    in entries: [KeymapBindingEntry],
+    with leaderBindings: [LeaderKeymapBinding]
+  ) -> [KeymapBindingEntry] {
+    var replacementIndex = 0
+    var replacedEntries: [KeymapBindingEntry] = []
+
+    for entry in entries {
+      switch entry {
+      case .regular:
+        replacedEntries.append(entry)
+      case .leader:
+        if replacementIndex < leaderBindings.count {
+          replacedEntries.append(.leader(leaderBindings[replacementIndex]))
+          replacementIndex += 1
+        }
+      }
+    }
+
+    replacedEntries.append(
+      contentsOf: leaderBindings.dropFirst(replacementIndex).map(KeymapBindingEntry.leader))
+    return replacedEntries
   }
 }
 
@@ -15,6 +63,81 @@ public struct KeymapBinding: Equatable, Sendable {
     self.context = context
     self.shortcut = shortcut
     self.value = value
+  }
+}
+
+public struct LeaderKeymapBinding: Equatable, Sendable {
+  public let context: KeymapContext
+  public let sequence: LeaderSequence
+  public let value: KeymapBindingValue
+
+  public init(context: KeymapContext, sequence: LeaderSequence, value: KeymapBindingValue) {
+    self.context = context
+    self.sequence = sequence
+    self.value = value
+  }
+}
+
+public struct LeaderSequence: Equatable, Hashable, Sendable {
+  public let keys: [String]
+
+  public init(keys: [String]) {
+    self.keys = keys
+  }
+}
+
+public enum KeymapBindingTrigger: Equatable, Hashable, Sendable {
+  case shortcut(Shortcut)
+  case leaderSequence(LeaderSequence)
+}
+
+public enum KeymapBindingEntry: Equatable, Sendable {
+  case regular(KeymapBinding)
+  case leader(LeaderKeymapBinding)
+
+  public var context: KeymapContext {
+    switch self {
+    case .regular(let binding):
+      binding.context
+    case .leader(let binding):
+      binding.context
+    }
+  }
+
+  public var trigger: KeymapBindingTrigger {
+    switch self {
+    case .regular(let binding):
+      .shortcut(binding.shortcut)
+    case .leader(let binding):
+      .leaderSequence(binding.sequence)
+    }
+  }
+
+  public var value: KeymapBindingValue {
+    switch self {
+    case .regular(let binding):
+      binding.value
+    case .leader(let binding):
+      binding.value
+    }
+  }
+
+  public var regularBinding: KeymapBinding? {
+    switch self {
+    case .regular(let binding):
+      binding
+    case .leader:
+      nil
+    }
+  }
+
+  public var leaderBinding: LeaderKeymapBinding? {
+    switch self {
+    case .regular:
+      nil
+    case .leader(let binding):
+      binding
+    }
   }
 }
 

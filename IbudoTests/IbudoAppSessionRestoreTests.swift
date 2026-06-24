@@ -317,7 +317,10 @@ final class IbudoAppSessionRestoreTests: XCTestCase {
   }
 
   func testStartupPlanPassedToRuntimeAppliesRestoredStoreAndPreservesSavedRows() throws {
-    let harness = try Self.harness(restoreOnStartup: .lastSession)
+    let harness = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: try Self.multiWorkspaceRows()
+    )
     let adapter = RecordingAppSessionRestoreTerminalAdapter()
     let scheduler = TestSessionPersistenceScheduler()
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: harness.traceLines.enqueue)

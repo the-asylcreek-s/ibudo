@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 import Testing
 
 @testable import IbudoStorage
@@ -24,7 +25,46 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.state == .loaded)
     #expect(result.config.appearance.backgroundOpacity == 0.5)
     #expect(result.config.appearance.backgroundGlass == .regular)
+    #expect(result.config.keymap.leader == Shortcut("ctrl-,"))
+    #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
     #expect(result.config.session.restoreOnStartup == .lastSession)
+    #expect(result.diagnostics.isEmpty)
+  }
+
+  @Test
+  func missingKeymapConfigUsesDefaults() throws {
+    let url = try writeConfig(
+      """
+      [appearance]
+      theme = "gruvbox"
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.keymap.leader == Shortcut("ctrl-,"))
+    #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
+    #expect(!result.sourcePresence.contains("keymap.leader"))
+    #expect(!result.sourcePresence.contains("keymap.leader_timeout_ms"))
+    #expect(result.diagnostics.isEmpty)
+  }
+
+  @Test
+  func loadsExplicitLeaderConfig() throws {
+    let url = try writeConfig(
+      """
+      [keymap]
+      leader = "option-space"
+      leader_timeout_ms = 1250
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.keymap.leader == Shortcut("option-space"))
+    #expect(result.config.keymap.leaderTimeoutMilliseconds == 1250)
+    #expect(result.sourcePresence.contains("keymap.leader"))
+    #expect(result.sourcePresence.contains("keymap.leader_timeout_ms"))
     #expect(result.diagnostics.isEmpty)
   }
 
@@ -143,6 +183,40 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.state == .defaulted)
     #expect(result.diagnostics.first?.domain == .config)
     #expect(result.diagnostics.first?.location == "appearance.background_opacity")
+    #expect(try String(contentsOf: url, encoding: .utf8) == source)
+  }
+
+  @Test
+  func invalidLeaderShortcutRejectsConfigAndKeepsFileUntouched() throws {
+    let source = """
+      [keymap]
+      leader = "cmd-cmd-p"
+      """
+    let url = try writeConfig(source)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.config == .defaults)
+    #expect(result.state == .defaulted)
+    #expect(result.diagnostics.first?.domain == .config)
+    #expect(result.diagnostics.first?.location == "keymap.leader")
+    #expect(try String(contentsOf: url, encoding: .utf8) == source)
+  }
+
+  @Test
+  func invalidLeaderTimeoutRejectsConfigAndKeepsFileUntouched() throws {
+    let source = """
+      [keymap]
+      leader_timeout_ms = 5001
+      """
+    let url = try writeConfig(source)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.config == .defaults)
+    #expect(result.state == .defaulted)
+    #expect(result.diagnostics.first?.domain == .config)
+    #expect(result.diagnostics.first?.location == "keymap.leader_timeout_ms")
     #expect(try String(contentsOf: url, encoding: .utf8) == source)
   }
 

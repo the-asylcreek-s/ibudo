@@ -19,6 +19,12 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(FileManager.default.fileExists(atPath: paths.keymapURL.path))
     #expect(
       try String(contentsOf: paths.configURL, encoding: .utf8).contains("background_opacity = 0.5"))
+    #expect(try String(contentsOf: paths.configURL, encoding: .utf8).contains("[keymap]"))
+    #expect(
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains("leader = \"ctrl-,\""))
+    #expect(
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
+        "leader_timeout_ms = 500"))
     #expect(
       try !String(contentsOf: paths.configURL, encoding: .utf8).contains("[terminal.profile.global]")
     )
@@ -64,6 +70,8 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.appearance.theme = "solarized-dark"
     config.appearance.backgroundOpacity = 0.42
     config.appearance.backgroundGlass = .clear
+    config.keymap.leader = Shortcut("ctrl-space")
+    config.keymap.leaderTimeoutMilliseconds = 750
     config.notifications.keepRecent = 321
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
@@ -71,6 +79,8 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("theme = \"solarized-dark\""))
     #expect(template.contains("background_opacity = 0.42"))
     #expect(template.contains("background_glass = \"clear\""))
+    #expect(template.contains("leader = \"ctrl-space\""))
+    #expect(template.contains("leader_timeout_ms = 750"))
     #expect(!template.contains("background_blur"))
     #expect(!template.contains("[terminal.profile.global]"))
     #expect(template.contains("keep_recent = 321"))

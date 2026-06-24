@@ -103,6 +103,10 @@ public struct ConfigurationTemplateWriter {
     [terminal]
     when_last_pane_exits = \(tomlString(config.terminal.whenLastPaneExits.rawValue))
 
+    [keymap]
+    leader = \(tomlString(config.keymap.leader.normalized))
+    leader_timeout_ms = \(config.keymap.leaderTimeoutMilliseconds)
+
     [session]
     restore_on_startup = \(tomlString(config.session.restoreOnStartup.rawValue))
     restore_terminal_scrollback = \(config.session.restoreTerminalScrollback)

@@ -36,6 +36,9 @@
         }
 
         override open func keyDown(with event: NSEvent) {
+            if Self.hostKeyEquivalentPolicy.shouldDeferToHost(event) {
+                return
+            }
             inputHandler?.handleKeyDown(with: event)
         }
 

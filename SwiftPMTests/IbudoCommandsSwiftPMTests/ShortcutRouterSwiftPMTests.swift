@@ -75,6 +75,28 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func keyAfterCancelledPendingLeaderRoutesNormallyInCurrentContext() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+    _ = router.cancelPendingLeader(because: .focusChanged, session: &session)
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        context: .leaderTerminalFocused,
+        session: &session
+      ).decision,
+      .terminalPassthrough
+    )
+  }
+
+  @Test
   func disabledTerminalBindingBlocksWorkspaceFallback() throws {
     let keymap = IbudoKeymap(bindings: [
       KeymapBinding(
@@ -392,12 +414,604 @@ struct ShortcutRouterSwiftPMTests {
     )
   }
 
+  @Test
+  func configuredLeaderStartsPendingOnlyAfterEarlierOwnersDecline() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+    let leader = ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false)
+
+    expectEqual(
+      router.route(leader, context: .shortcutRecorderActive, session: &session).decision,
+      .handled(.shortcutRecorder)
+    )
+    expectEqual(session.pendingState, nil)
+
+    expectEqual(
+      router.route(leader, context: .leaderWorkspace, session: &session),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.scheduleLeaderTimeout],
+        pendingState: LeaderPendingState(
+          activeContexts: [.workspace],
+          enteredStrokes: []
+        )
+      )
+    )
+  }
+
+  @Test
+  func configuredLeaderIsUsedAndDefaultControlCommaIsNotSpecial() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .leaderWorkspace,
+        session: &session
+      ).decision,
+      .handled(.leader)
+    )
+
+    _ = router.cancelPendingLeader(
+      because: .focusChanged,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        context: .leaderTerminalFocused,
+        session: &session
+      ).decision,
+      .terminalPassthrough
+    )
+    expectEqual(session.pendingState, nil)
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+        context: .sshFocused,
+        session: &session
+      ).decision,
+      .terminalPassthrough
+    )
+  }
+
+  @Test
+  func terminalFocusedWorkspaceLeaderConsumesConfiguredLeaderBeforePassthrough() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .leaderTerminalFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.scheduleLeaderTimeout],
+        pendingState: LeaderPendingState(
+          activeContexts: [.terminalPane, .workspaceTab, .workspace],
+          enteredStrokes: []
+        )
+      )
+    )
+  }
+
+  @Test
+  func noActiveLeaderBindingFallsBackToExistingTerminalRouting() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .terminalWithoutLeaderBinding,
+        session: &session
+      ).decision,
+      .terminalPassthrough
+    )
+    expectEqual(session.pendingState, nil)
+  }
+
+  @Test
+  func nativeInputAndMarkedTextDoNotStartOrAdvancePendingLeaderState() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .nativeInputFocused,
+        session: &session
+      ).decision,
+      .nativeInputPassthrough
+    )
+    expectEqual(session.pendingState, nil)
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
+        context: .markedTextInTerminal,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .nativeInputPassthrough,
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-p"), isTextInput: false),
+        context: .nativeInputFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .nativeInputPassthrough,
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func pendingLeaderCancelsWhenShortcutRecorderTakesOver() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
+        context: .shortcutRecorderActive,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.shortcutRecorder),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func pendingLeaderCancelsWhenModalTakesOver() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut(ShortcutKeyName.escape), isTextInput: false),
+        context: .modalOpen,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.modal),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func pendingLeaderCancelsWhenCommandPaletteTakesOver() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut(ShortcutKeyName.downArrow), isTextInput: false),
+        context: .paletteOpen,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.commandPalette),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func pendingLeaderCancelsWhenComposerTakesOver() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-return"), isTextInput: false),
+        context: .composerFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.composer),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func pendingLeaderCancelsWithoutConsumingPrintableComposerInput() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        context: .composerFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .appKitPassthrough,
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func unambiguousCompleteLeaderSequenceDispatchesImmediately() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        context: .leaderWorkspace,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .dispatch(ActionRequest(id: "pane.focus_right"), ActionContextSnapshot()),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func completeLeaderPrefixWaitsUntilNextKeyOrTimeout() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("w"), isTextInput: true),
+        context: .leaderWorkspace,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.scheduleLeaderTimeout],
+        pendingState: LeaderPendingState(
+          activeContexts: [.workspace],
+          enteredStrokes: ["w"]
+        )
+      )
+    )
+
+    expectEqual(
+      router.timeout(session: &session, actionContext: ActionContextSnapshot()),
+      ShortcutRouteResult(
+        decision: .dispatch(ActionRequest(id: "pane.focus_left"), ActionContextSnapshot()),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func incompleteLeaderPrefixWaitsThenCancelsOnTimeout() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("p"), isTextInput: true),
+        context: .leaderWorkspace,
+        session: &session
+      ).pendingState?.enteredStrokes,
+      ["p"]
+    )
+
+    expectEqual(
+      router.timeout(session: &session, actionContext: ActionContextSnapshot()),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func nonMatchingLeaderKeyCancelsAndConsumesPendingSequence() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderTerminalFocused,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("z"), isTextInput: true),
+        context: .leaderTerminalFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
+  func escapeAndPureCancellationSignalsCancelPendingLeaderState() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderWorkspace,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut(ShortcutKeyName.escape), isTextInput: false),
+        context: .leaderWorkspace,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .handled(.leader),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+
+    let cancellationContexts: [LeaderRoutingCancellationContext] = [
+      .focusChanged,
+      .modalActivated,
+      .commandPaletteActivated,
+      .nativeTextInputFocused,
+      .firstResponderMarkedText,
+      .activeContextsChanged,
+      .appDeactivated,
+      .keyWindowChanged,
+    ]
+
+    for cancellationContext in cancellationContexts {
+      _ = router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .leaderWorkspace,
+        session: &session
+      )
+
+      expectEqual(
+        router.cancelPendingLeader(
+          because: cancellationContext,
+          session: &session
+        ),
+        ShortcutRouteResult(
+          decision: .handled(.leader),
+          effects: [.cancelLeaderTimeout],
+          pendingState: nil
+        ),
+        "\(cancellationContext)"
+      )
+    }
+  }
+
+  @Test
+  func sshPaneOwnsSshLeaderBindingsAndDoesNotReplayCanceledKeys() throws {
+    let router = try leaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .sshFocused,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("s"), isTextInput: true),
+        context: .sshFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot()),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .sshFocused,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("z"), isTextInput: true),
+        context: .sshFocused,
+        session: &session
+      ).decision,
+      .handled(.leader)
+    )
+  }
+
+  @Test
+  func disabledTerminalAndSshLeaderBindingsBlockBroaderFallback() throws {
+    let router = try leaderRouterWithDisabledTerminalAndSshBindings()
+    var terminalSession = LeaderRoutingSession()
+    var sshSession = LeaderRoutingSession()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .leaderTerminalFocused,
+        session: &terminalSession
+      ).decision,
+      .terminalPassthrough
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+        context: .sshFocused,
+        session: &sshSession
+      ).decision,
+      .terminalPassthrough
+    )
+  }
+
   private func defaultRouter() throws -> ShortcutRouter {
     ShortcutRouter(
       map: EffectiveShortcutMap.build(
         keymap: .defaults,
         registry: try ActionRegistry.builtIns()
       ).map)
+  }
+
+  private func leaderRouter() throws -> ShortcutRouter {
+    ShortcutRouter(map: try leaderMap())
+  }
+
+  private func leaderRouterWithDisabledTerminalAndSshBindings() throws -> ShortcutRouter {
+    ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .terminalPane,
+              sequence: LeaderSequence(keys: ["w"]),
+              value: .disabled
+            )),
+          .leader(
+            LeaderKeymapBinding(
+              context: .sshPane,
+              sequence: LeaderSequence(keys: ["w"]),
+              value: .disabled
+            )),
+          .leader(
+            LeaderKeymapBinding(
+              context: .workspace,
+              sequence: LeaderSequence(keys: ["w"]),
+              value: .action("pane.focus_left", payload: [:])
+            )),
+        ]),
+        configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+        registry: try ActionRegistry.builtIns()
+      ).map
+    )
+  }
+
+  private func leaderMap() throws -> EffectiveShortcutMap {
+    EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w"]),
+            value: .action("pane.focus_left", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["w", "c"]),
+            value: .action("pane.focus_right", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("pane.focus_right", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["p", "c"]),
+            value: .action("workspace_tab.create", payload: [:])
+          )),
+        .leader(
+          LeaderKeymapBinding(
+            context: .sshPane,
+            sequence: LeaderSequence(keys: ["s"]),
+            value: .action("terminal.clear", payload: [:])
+          )),
+      ]),
+      configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+      registry: try ActionRegistry.builtIns()
+    ).map
   }
 }
 
@@ -457,6 +1071,41 @@ extension ShortcutRouteContext {
     activeContexts: [.commandPalette, .workspace],
     commandPaletteOpen: true,
     nativeTextInputFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let shortcutRecorderActive = ShortcutRouteContext(
+    activeContexts: [.workspace],
+    shortcutRecorderActive: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let composerFocused = ShortcutRouteContext(
+    activeContexts: [.workspace],
+    composerFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let leaderWorkspace = ShortcutRouteContext(
+    activeContexts: [.workspace],
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let leaderTerminalFocused = ShortcutRouteContext(
+    activeContexts: [.terminalPane, .workspaceTab, .workspace],
+    terminalFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let terminalWithoutLeaderBinding = ShortcutRouteContext(
+    activeContexts: [.terminalPane],
+    terminalFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let sshFocused = ShortcutRouteContext(
+    activeContexts: [.sshPane, .terminalPane, .workspaceTab, .workspace],
+    terminalFocused: true,
     actionContext: ActionContextSnapshot()
   )
 }

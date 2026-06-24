@@ -1,4 +1,5 @@
 import Foundation
+import IbudoCore
 import Testing
 
 @testable import IbudoStorage
@@ -100,6 +101,58 @@ struct ConfigurationBootstrapperSwiftPMTests {
     #expect(reloaded.configSourcePresence == first.configSourcePresence)
     #expect(reloaded.keymap == first.keymap)
     #expect(reloaded.diagnostics.count == 2)
+  }
+
+  @Test
+  func reloadKeepsPreviousValidStateWhenLeaderReloadIsInvalid() throws {
+    let root = temporaryDirectory()
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let paths = try ConfigurationPathResolver.testing(configRootURL: root).paths()
+    try """
+    [keymap]
+    leader = "option-space"
+    leader_timeout_ms = 1250
+    """.write(to: paths.configURL, atomically: true, encoding: .utf8)
+    try """
+    [
+      { "context": "Workspace", "bindings": { "<leader> w": "workspace_tab.next" } }
+    ]
+    """.write(to: paths.keymapURL, atomically: true, encoding: .utf8)
+    let bootstrapper = ConfigurationBootstrapper(pathResolver: .testing(configRootURL: root))
+    let first = try bootstrapper.bootstrap()
+    #expect(first.config.keymap.leader == Shortcut("option-space"))
+    #expect(first.config.keymap.leader != IbudoConfig.defaults.keymap.leader)
+    #expect(first.config.keymap.leaderTimeoutMilliseconds == 1250)
+    #expect(first.config.keymap.leaderTimeoutMilliseconds != IbudoConfig.defaults.keymap.leaderTimeoutMilliseconds)
+    #expect(first.configSourcePresence.contains("keymap.leader"))
+    #expect(first.configSourcePresence.contains("keymap.leader_timeout_ms"))
+    #expect(first.keymap.leaderBindings == [
+      LeaderKeymapBinding(
+        context: .workspace,
+        sequence: LeaderSequence(keys: ["w"]),
+        value: .action("workspace_tab.next", payload: [:])
+      )
+    ])
+    #expect(first.keymap != IbudoKeymap.defaults)
+    #expect(first.diagnostics.isEmpty)
+
+    try """
+    [keymap]
+    leader = "cmd-cmd-p"
+    leader_timeout_ms = 1250
+    """.write(to: paths.configURL, atomically: true, encoding: .utf8)
+    try """
+    [
+      { "context": "Workspace", "bindings": { "<leader> cmd-p": "workspace_tab.next" } }
+    ]
+    """.write(to: paths.keymapURL, atomically: true, encoding: .utf8)
+    let reloaded = try bootstrapper.reload(previousValid: first)
+
+    #expect(reloaded.config == first.config)
+    #expect(reloaded.configSourcePresence == first.configSourcePresence)
+    #expect(reloaded.keymap == first.keymap)
+    #expect(reloaded.diagnostics.map(\.domain) == [.config, .keymap])
+    #expect(reloaded.diagnostics.map(\.location) == ["keymap.leader", "<leader> cmd-p"])
   }
 
   @Test

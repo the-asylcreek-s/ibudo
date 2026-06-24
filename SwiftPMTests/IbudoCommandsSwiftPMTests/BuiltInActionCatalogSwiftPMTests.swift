@@ -10,7 +10,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     let registry = try ActionRegistry.builtIns()
 
     let registeredActionIDs = Set(registry.allDescriptors().map(\.id))
-    let keymapActionIDs = Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
+    let keymapActionIDs = Set(IbudoKeymap.defaults.bindingEntries.compactMap(\.value.actionID))
 
     expectTrue(keymapActionIDs.isSubset(of: registeredActionIDs))
     expectTrue(registeredActionIDs.contains("diagnostics.copy_action_context"))
@@ -241,7 +241,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(descriptor.sideEffects.contains(.mutatesConfig))
     expectFalse(descriptor.requiresConfirmation)
 
-    let keymapActionIDs = Set(IbudoKeymap.defaults.bindings.compactMap(\.value.actionID))
+    let keymapActionIDs = Set(IbudoKeymap.defaults.bindingEntries.compactMap(\.value.actionID))
     expectFalse(keymapActionIDs.contains("terminal.reload_config"))
   }
 

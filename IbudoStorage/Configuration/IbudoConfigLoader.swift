@@ -139,6 +139,13 @@ public struct IbudoConfigLoader {
         type: TerminalLastPaneExitPolicy.self
       )
     },
+    "keymap.leader": { value, config in
+      config.keymap.leader = try shortcut(value, key: "keymap.leader")
+    },
+    "keymap.leader_timeout_ms": { value, config in
+      config.keymap.leaderTimeoutMilliseconds = try int(
+        value, key: "keymap.leader_timeout_ms", range: 1...5000)
+    },
     "session.restore_on_startup": { value, config in
       config.session.restoreOnStartup = try enumValue(
         value,
@@ -239,9 +246,54 @@ public struct IbudoConfigLoader {
     }
     return parsed
   }
+
+  private static func shortcut(_ value: SimpleTomlValue, key: String) throws -> Shortcut {
+    guard case .string(let string) = value else {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+
+    do {
+      return try RegularShortcutParser.parse(string)
+    } catch {
+      throw ConfigValidationError(location: key, summary: "Invalid value for \(key)")
+    }
+  }
 }
 
 private struct ConfigValidationError: Error {
   let location: String
+  let summary: String
+}
+
+enum RegularShortcutParser {
+  static func parse(_ rawShortcut: String) throws -> Shortcut {
+    guard let components = Shortcut.components(from: rawShortcut) else {
+      throw RegularShortcutValidationError(summary: "Invalid shortcut")
+    }
+
+    let modifiers = try components.modifiers.map { modifier in
+      guard let canonical = ShortcutModifierName.canonicalModifier(for: modifier) else {
+        throw RegularShortcutValidationError(summary: "Invalid shortcut modifier")
+      }
+      return canonical
+    }
+    guard Set(modifiers).count == modifiers.count else {
+      throw RegularShortcutValidationError(summary: "Duplicate shortcut modifier")
+    }
+
+    let canonicalKey = ShortcutKeyName.canonicalKey(for: components.key)
+    guard ShortcutKeyName.isSupportedShortcutKey(canonicalKey) else {
+      throw RegularShortcutValidationError(summary: "Invalid shortcut key")
+    }
+    guard !modifiers.isEmpty || !ShortcutKeyName.requiresModifier(canonicalKey) else {
+      throw RegularShortcutValidationError(summary: "Shortcut requires a modifier")
+    }
+
+    let sortedModifiers = ShortcutModifierName.sorted(modifiers)
+    return Shortcut((sortedModifiers + [canonicalKey]).joined(separator: "-"))
+  }
+}
+
+struct RegularShortcutValidationError: Error {
   let summary: String
 }

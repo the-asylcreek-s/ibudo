@@ -36,7 +36,7 @@ public struct IbudoKeymapLoader {
     bindingOrders: [[OrderedKeymapBinding]],
     sourcePath: String
   ) throws -> (keymap: IbudoKeymap, diagnostics: [ConfigurationDiagnostic]) {
-    var bindingsByKey: [BindingKey: KeymapBinding] = [:]
+    var bindingsByKey: [BindingKey: KeymapBindingEntry] = [:]
     var orderedKeys: [BindingKey] = []
     var diagnostics: [ConfigurationDiagnostic] = []
 
@@ -60,9 +60,9 @@ public struct IbudoKeymapLoader {
       for orderedBinding in orderedBindings {
         let rawShortcut = orderedBinding.shortcut
         let rawValue = orderedBinding.value
-        let shortcut = try parseShortcut(rawShortcut)
+        let trigger = try parseBindingTrigger(rawShortcut)
         let value = try parseBindingValue(rawValue, shortcut: rawShortcut)
-        let key = BindingKey(context: context, shortcut: shortcut.normalized)
+        let key = BindingKey(context: context, trigger: trigger)
 
         if let existing = bindingsByKey[key] {
           diagnostics.append(
@@ -79,41 +79,72 @@ public struct IbudoKeymapLoader {
           orderedKeys.removeAll { $0 == key }
         }
 
-        bindingsByKey[key] = KeymapBinding(context: context, shortcut: shortcut, value: value)
+        bindingsByKey[key] = bindingEntry(context: context, trigger: trigger, value: value)
         orderedKeys.append(key)
       }
     }
 
     let ordered = orderedKeys.compactMap { bindingsByKey[$0] }
 
-    return (IbudoKeymap(bindings: ordered), diagnostics)
+    return (IbudoKeymap(bindingEntries: ordered), diagnostics)
+  }
+
+  private func bindingEntry(
+    context: KeymapContext,
+    trigger: KeymapBindingTrigger,
+    value: KeymapBindingValue
+  ) -> KeymapBindingEntry {
+    switch trigger {
+    case .shortcut(let shortcut):
+      .regular(KeymapBinding(context: context, shortcut: shortcut, value: value))
+    case .leaderSequence(let sequence):
+      .leader(LeaderKeymapBinding(context: context, sequence: sequence, value: value))
+    }
+  }
+
+  private func parseBindingTrigger(_ rawShortcut: String) throws -> KeymapBindingTrigger {
+    let trimmed = rawShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+    let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+
+    if tokens.first == "<leader>" {
+      return .leaderSequence(
+        try parseLeaderSequence(tokens: Array(tokens.dropFirst()), rawKey: rawShortcut))
+    }
+
+    if tokens.count > 1 || tokens.contains("<leader>") {
+      throw KeymapValidationError(location: rawShortcut, summary: "Invalid keymap binding trigger")
+    }
+
+    return .shortcut(try parseShortcut(rawShortcut))
+  }
+
+  private func parseLeaderSequence(tokens: [String], rawKey: String) throws -> LeaderSequence {
+    guard (1...2).contains(tokens.count) else {
+      throw KeymapValidationError(location: rawKey, summary: "Invalid leader binding sequence")
+    }
+
+    return LeaderSequence(
+      keys: try tokens.map { token in
+        guard let components = Shortcut.components(from: token), components.modifiers.isEmpty else {
+          throw KeymapValidationError(location: rawKey, summary: "Invalid leader binding key")
+        }
+
+        let key = ShortcutKeyName.canonicalKey(for: components.key)
+        guard ShortcutKeyName.isSupportedShortcutKey(key), key != ShortcutKeyName.escape else {
+          throw KeymapValidationError(location: rawKey, summary: "Invalid leader binding key")
+        }
+        return key
+      })
   }
 
   private func parseShortcut(_ rawShortcut: String) throws -> Shortcut {
-    guard let components = Shortcut.components(from: rawShortcut) else {
+    do {
+      return try RegularShortcutParser.parse(rawShortcut)
+    } catch let error as RegularShortcutValidationError {
+      throw KeymapValidationError(location: rawShortcut, summary: error.summary)
+    } catch {
       throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut")
     }
-
-    let modifiers = try components.modifiers.map { modifier in
-      guard let canonical = ShortcutModifierName.canonicalModifier(for: modifier) else {
-        throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut modifier")
-      }
-      return canonical
-    }
-    guard Set(modifiers).count == modifiers.count else {
-      throw KeymapValidationError(location: rawShortcut, summary: "Duplicate shortcut modifier")
-    }
-
-    let canonicalKey = ShortcutKeyName.canonicalKey(for: components.key)
-    guard ShortcutKeyName.isSupportedShortcutKey(canonicalKey) else {
-      throw KeymapValidationError(location: rawShortcut, summary: "Invalid shortcut key")
-    }
-    guard !modifiers.isEmpty || !ShortcutKeyName.requiresModifier(canonicalKey) else {
-      throw KeymapValidationError(location: rawShortcut, summary: "Shortcut requires a modifier")
-    }
-
-    let sortedModifiers = ShortcutModifierName.sorted(modifiers)
-    return Shortcut((sortedModifiers + [canonicalKey]).joined(separator: "-"))
   }
 
   private func parseBindingValue(_ rawValue: Any, shortcut: String) throws -> KeymapBindingValue {
@@ -186,7 +217,7 @@ public struct IbudoKeymapLoader {
 
 private struct BindingKey: Hashable {
   let context: KeymapContext
-  let shortcut: String
+  let trigger: KeymapBindingTrigger
 }
 
 private struct OrderedKeymapBinding {

@@ -189,6 +189,31 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
   }
 
+  func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() throws {
+    let database = try Self.migratedDatabase()
+    let configuration = Self.configuration(
+      keymap: IbudoKeymap(bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["c"]),
+            value: .action("diagnostics.copy_action_context", payload: [:])
+          ))
+      ])
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: configuration,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+
+    runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    runtime.commandPaletteController.updateQuery("copy action context")
+
+    XCTAssertEqual(runtime.commandPaletteController.flatRows.first?.shortcutLabel, "<leader> c")
+  }
+
   func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
@@ -310,6 +335,22 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
     XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
+  }
+
+  private static func configuration(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
+    let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    return ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: keymap,
+      paths: ConfigurationPaths(
+        configURL: root.appendingPathComponent("config.toml"),
+        keymapURL: root.appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .defaulted,
+      diagnostics: []
+    )
   }
 }
 

@@ -71,6 +71,43 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
+  @MainActor
+  final class ManualLeaderTimeoutHandle: CommandRoutingLeaderTimeoutHandle, @unchecked Sendable {
+    private(set) var isCancelled = false
+
+    func cancel() {
+      isCancelled = true
+    }
+  }
+
+  @MainActor
+  final class ManualLeaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling,
+    @unchecked Sendable
+  {
+    struct ScheduledTimeout {
+      let milliseconds: Int
+      let handle: ManualLeaderTimeoutHandle
+      let fire: @MainActor () -> Void
+    }
+
+    private(set) var scheduledTimeouts: [ScheduledTimeout] = []
+
+    func schedule(
+      afterMilliseconds milliseconds: Int,
+      fire: @escaping @MainActor () -> Void
+    ) -> CommandRoutingLeaderTimeoutHandle {
+      let handle = ManualLeaderTimeoutHandle()
+      scheduledTimeouts.append(
+        ScheduledTimeout(milliseconds: milliseconds, handle: handle, fire: fire)
+      )
+      return handle
+    }
+
+    func fireTimeout(at index: Int) {
+      scheduledTimeouts[index].fire()
+    }
+  }
+
   final class ConfirmationRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var confirmations: [ActionDispatchConfirmation] = []
@@ -121,11 +158,14 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
-  func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
+  func bootstrapResult(
+    config: IbudoConfig = .defaults,
+    keymap: IbudoKeymap
+  ) -> ConfigurationBootstrapResult {
     let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
 
     return ConfigurationBootstrapResult(
-      config: .defaults,
+      config: config,
       keymap: keymap,
       paths: ConfigurationPaths(
         configURL: root.appendingPathComponent("config.toml"),

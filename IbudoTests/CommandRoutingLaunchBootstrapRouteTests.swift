@@ -399,6 +399,223 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     )
   }
 
+  func testTerminalKeyEquivalentQueryPreviewsLeaderWithoutMutatingPendingState() throws {
+    let dispatchCounter = RouteDispatchCounter()
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("terminal.clear", payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      ActionDescriptor(
+        id: "terminal.clear",
+        title: "terminal.clear",
+        category: .terminal,
+        context: .terminalPane,
+        payloadSchema: .empty,
+        sideEffects: [],
+        requiresConfirmation: false,
+        recordsActivity: false,
+        availability: { _, _ in .available },
+        handler: { request, _, _ in
+          dispatchCounter.increment()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      )
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let context = ShortcutRouteContext.terminalFocusedForHostShortcutPolicyRouteTests
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43),
+        runtime: runtime,
+        routeContext: context
+      )
+    )
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 91),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .terminalPassthrough
+    )
+    XCTAssertEqual(dispatchCounter.count, 0)
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 92),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context
+    )
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 93),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+    )
+    XCTAssertEqual(dispatchCounter.count, 1)
+  }
+
+  func testTerminalKeyEquivalentQueryPreviewsPendingLeaderFollowUpWithoutMutatingState() throws {
+    let dispatchCounter = RouteDispatchCounter()
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("terminal.clear", payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      ActionDescriptor(
+        id: "terminal.clear",
+        title: "terminal.clear",
+        category: .terminal,
+        context: .terminalPane,
+        payloadSchema: .empty,
+        sideEffects: [],
+        requiresConfirmation: false,
+        recordsActivity: false,
+        availability: { _, _ in .available },
+        handler: { request, _, _ in
+          dispatchCounter.increment()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      )
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let context = ShortcutRouteContext.terminalFocusedForHostShortcutPolicyRouteTests
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 94),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context
+    )
+
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 95),
+        runtime: runtime,
+        routeContext: context
+      )
+    )
+    XCTAssertEqual(dispatchCounter.count, 0)
+
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 96),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime,
+        routeContext: context
+      ),
+      .dispatch(ActionRequest(id: "terminal.clear"), ActionContextSnapshot())
+    )
+    XCTAssertEqual(dispatchCounter.count, 1)
+  }
+
+  func testTerminalKeyEquivalentQueryStaleLeaderPreviewAllowsUnclaimedTerminalInput() throws {
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .workspace,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("test.shortcut_action", payload: [:])
+          ))
+      ]
+    )
+    let registry = try ActionRegistry(descriptors: [
+      actionDescriptor(id: "test.shortcut_action", context: .workspace)
+    ])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry
+    )
+    let workspaceContext = ShortcutRouteContext(
+      activeContexts: [.workspace],
+      actionContext: ActionContextSnapshot()
+    )
+    let terminalContext = ShortcutRouteContext.terminalFocusedForHostShortcutPolicyRouteTests
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 97),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: workspaceContext
+    )
+
+    XCTAssertFalse(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: keyEvent(characters: "a", modifierFlags: [], keyCode: 0, timestamp: 98),
+        runtime: runtime,
+        routeContext: terminalContext
+      )
+    )
+    XCTAssertEqual(
+      CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+        event: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 99),
+        keyEvent: ShortcutKeyEvent(shortcut: Shortcut("x"), isTextInput: true),
+        runtime: runtime,
+        routeContext: workspaceContext
+      ),
+      .dispatch(ActionRequest(id: "test.shortcut_action"), ActionContextSnapshot())
+    )
+  }
+
+  func testTerminalKeyEquivalentQueryUsesConfiguredNonDefaultLeader() throws {
+    let keymap = IbudoKeymap(
+      bindingEntries: [
+        .leader(
+          LeaderKeymapBinding(
+            context: .terminalPane,
+            sequence: LeaderSequence(keys: ["x"]),
+            value: .action("terminal.clear", payload: [:])
+          ))
+      ]
+    )
+    var config = IbudoConfig.defaults
+    config.keymap.leader = Shortcut("ctrl-.")
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(config: config, keymap: keymap)
+    )
+
+    XCTAssertFalse(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43),
+        runtime: runtime,
+        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+      )
+    )
+    XCTAssertTrue(
+      CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(
+        event: keyEvent(characters: ".", modifierFlags: [.control], keyCode: 47),
+        runtime: runtime,
+        routeContext: .terminalFocusedForHostShortcutPolicyRouteTests
+      )
+    )
+  }
+
   func testInstalledRouteContextUsesWorkspaceTabRuntime() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()
@@ -420,11 +637,14 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     XCTAssertEqual(context.workspaceTab?.index, 2)
   }
 
-  private func bootstrapResult(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {
+  private func bootstrapResult(
+    config: IbudoConfig = .defaults,
+    keymap: IbudoKeymap
+  ) -> ConfigurationBootstrapResult {
     let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
 
     return ConfigurationBootstrapResult(
-      config: .defaults,
+      config: config,
       keymap: keymap,
       paths: ConfigurationPaths(
         configURL: root.appendingPathComponent("config.toml"),
@@ -525,6 +745,23 @@ private final class ActivityDraftCollector: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return drafts
+  }
+}
+
+private final class RouteDispatchCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = 0
+
+  var count: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+
+  func increment() {
+    lock.lock()
+    defer { lock.unlock() }
+    value += 1
   }
 }
 

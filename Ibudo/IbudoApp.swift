@@ -326,6 +326,7 @@ struct IbudoApp: App {
             event: event,
             runtime: runtime.commandRoutingRuntime,
             routeContext: routeContext,
+            pendingCancellationContext: { AppShellRouteContextProvider.routeContext(for: event) },
             runtimeTraceRecorder: runtime.runtimeTraceRecorder,
             recorder: lifecycleRecorder,
             recordActivity: { _ in },
@@ -545,11 +546,14 @@ extension IbudoApp {
 
   @ViewBuilder
   fileprivate var newTabMenuButton: some View {
+    let title = Self.newTabMenuTitle(
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
     let descriptor = Self.nativeMenuShortcutDescriptor(
       for: "workspace_tab.create",
       shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
     )
-    let button = Button("New Tab") {
+    let button = Button(title) {
       dispatchViewMenuAction("workspace_tab.create")
     }
 
@@ -679,6 +683,9 @@ extension IbudoApp {
     for decision: ShortcutRouteDecision
   ) -> Bool {
     if case .dispatch = decision {
+      return true
+    }
+    if case .handled(.leader) = decision {
       return true
     }
     return false
@@ -865,10 +872,10 @@ extension IbudoApp {
     guard let shortcutMap else {
       return nil
     }
-    guard let shortcut = shortcutMap.primaryShortcut(for: actionID)?.shortcut else {
+    guard let binding = shortcutMap.primaryBinding(for: actionID) else {
       return nil
     }
-    return displayLabel(for: shortcut)
+    return ShortcutDisplayLabel.label(for: binding, regularShortcutLabel: Self.displayLabel)
   }
 
   static func menuShortcutSuffix(
@@ -878,10 +885,10 @@ extension IbudoApp {
     guard let shortcutMap else {
       return nil
     }
-    guard let shortcut = shortcutMap.primaryShortcut(for: request)?.shortcut else {
+    guard let binding = shortcutMap.primaryBinding(for: request) else {
       return nil
     }
-    return displayLabel(for: shortcut)
+    return ShortcutDisplayLabel.label(for: binding, regularShortcutLabel: Self.displayLabel)
   }
 
   static func menuTitle(
@@ -889,7 +896,13 @@ extension IbudoApp {
     for actionID: ActionID,
     shortcutMap: EffectiveShortcutMap?
   ) -> String {
-    title
+    guard nativeMenuShortcutDescriptor(for: actionID, shortcutMap: shortcutMap) == nil else {
+      return title
+    }
+    guard let suffix = menuShortcutSuffix(for: actionID, shortcutMap: shortcutMap) else {
+      return title
+    }
+    return "\(title)\t\(suffix)"
   }
 
   static func menuTitle(
@@ -897,7 +910,17 @@ extension IbudoApp {
     for request: ActionRequest,
     shortcutMap: EffectiveShortcutMap?
   ) -> String {
-    title
+    guard nativeMenuShortcutDescriptor(for: request, shortcutMap: shortcutMap) == nil else {
+      return title
+    }
+    guard let suffix = menuShortcutSuffix(for: request, shortcutMap: shortcutMap) else {
+      return title
+    }
+    return "\(title)\t\(suffix)"
+  }
+
+  static func newTabMenuTitle(shortcutMap: EffectiveShortcutMap?) -> String {
+    menuTitle("New Tab", for: "workspace_tab.create", shortcutMap: shortcutMap)
   }
 
   static func displayLabel(for shortcut: Shortcut) -> String {
