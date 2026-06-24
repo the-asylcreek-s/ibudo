@@ -19,7 +19,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
     userTitleOverride ?? fallbackTitle
   }
 
-  public var projectedTitle: String {
+  public var actionContextTitle: String {
     userTitleOverride
       ?? paneContents.first { $0.id == focusState.focusedPaneContentID }?.effectiveTitle
       ?? fallbackTitle

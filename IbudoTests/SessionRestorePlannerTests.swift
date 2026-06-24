@@ -1185,14 +1185,14 @@ final class SessionRestorePlannerTests: XCTestCase {
       plan.warnings.contains { $0.code == "duplicate_window" && $0.recordID == "window-z" })
   }
 
-  func testPlannerPreservesProgramFallbackTitlesWithoutUserTitleOverrides() throws {
+  func testPlannerNormalizesContaminatedTabGeneratedTitleAndPreservesPaneProgramFallback() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
     let rows = try SessionRestoreFixture.rows(
       tabs: [
         SessionRestoreFixture.tabPayload(
           id: tabID,
-          generatedTitle: "Tab 10",
+          generatedTitle: "vim",
           lastProgramTitle: "vim",
           focusedPaneID: "pane-a"
         )
@@ -1213,13 +1213,15 @@ final class SessionRestorePlannerTests: XCTestCase {
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 
     let workspace = try restoredWorkspace(plan)
-    XCTAssertEqual(workspace.tabs[0].fallbackTitle, "vim")
+    XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Tab 1")
+    XCTAssertEqual(workspace.tabs[0].effectiveTitle, "Tab 1")
     XCTAssertEqual(workspace.tabs[0].paneContents[0].fallbackTitle, "top")
+    XCTAssertEqual(workspace.tabs[0].paneContents[0].effectiveTitle, "top")
     XCTAssertNil(workspace.tabs[0].userTitleOverride)
     XCTAssertNil(workspace.tabs[0].paneContents[0].titleOverride)
   }
 
-  func testPlannerPreservesNonDefaultGeneratedFallbackTitlesWithoutUserTitleOverrides() throws {
+  func testPlannerNormalizesNonDefaultTabGeneratedFallbackTitlesWithoutUserTitleOverrides() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
     let rows = try SessionRestoreFixture.rows(
@@ -1245,7 +1247,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 
     let workspace = try restoredWorkspace(plan)
-    XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Project Logs")
+    XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Tab 1")
     XCTAssertEqual(workspace.tabs[0].paneContents[0].fallbackTitle, "Dev Server")
     XCTAssertNil(workspace.tabs[0].userTitleOverride)
     XCTAssertNil(workspace.tabs[0].paneContents[0].titleOverride)

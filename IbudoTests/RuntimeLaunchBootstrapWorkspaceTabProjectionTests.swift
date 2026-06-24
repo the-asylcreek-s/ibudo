@@ -99,7 +99,7 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     adapter.emitMetadata("pane-1", .title("vim"))
     scheduler.run()
 
-    XCTAssertEqual(projection?.model.tabs.first?.title, "vim")
+    XCTAssertEqual(projection?.model.tabs.first?.title, "Tab 1")
     XCTAssertEqual(surface.placeholderItem(for: tabID)?.title, "vim")
     XCTAssertEqual(surface.controller.tab(tabID)?.title, "vim")
   }

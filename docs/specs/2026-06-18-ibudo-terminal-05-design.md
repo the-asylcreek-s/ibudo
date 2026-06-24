@@ -117,7 +117,7 @@ TerminalNotificationMetadata
 title_override ?? terminal_context.title_metadata.program_title ?? fallback_title
 ```
 
-Workspace tab display title should continue to preserve `userTitleOverride`. When there is no workspace tab override, display projection should use the focused pane effective title before the tab fallback. This is projection behavior, not a reason to persist OSC titles as stable workspace tab names.
+Workspace tab display title should continue to preserve `userTitleOverride`. The visible workspace tab label no longer follows terminal title metadata; the 2026-06-24 workspace tab title policy supersedes the earlier projection rule. Terminal title metadata remains pane metadata and is not persisted as a stable workspace tab name.
 
 ## Signal Policies
 
@@ -304,7 +304,7 @@ Focused component tests should cover:
 - `TerminalRuntimeRegistry` drops stale metadata callbacks and records trace attributes
 - `RuntimeLaunchBootstrap` wires metadata updates into `WorkspaceTabStore`
 - `WorkspaceTabActionContextProjection` exposes effective cwd after reported cwd changes
-- `WorkspaceTabActionContextProjection` refreshes visible tab titles after debounced terminal title metadata
+- `WorkspaceTabActionContextProjection` refreshes pane title metadata after debounced terminal title metadata without replacing visible workspace tab labels
 - `TerminalExitRouter` still closes/replaces panes according to policy after metadata changes
 - config reload does not reset cwd/title/progress metadata or recreate handles; focus is covered separately through the existing `pane.focus` route
 

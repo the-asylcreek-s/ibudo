@@ -19,7 +19,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context?.title, "API")
   }
 
-  func testWorkspaceTabProjectionAPIsUseFocusedPaneTerminalTitleWithoutTabOverride() {
+  func testActionContextUsesFocusedPaneTerminalTitleWhileStripUsesStableTabTitle() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
     XCTAssertTrue(store.recordTerminalProgramTitle("vim", for: "pane-1"))
@@ -30,7 +30,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
 
     XCTAssertEqual(explicitContext?.title, "vim")
     XCTAssertEqual(selectedContext?.title, "vim")
-    XCTAssertEqual(stripModel.tabs.first?.title, "vim")
+    XCTAssertEqual(stripModel.tabs.first?.title, "Tab 1")
   }
 
   func testWorkspaceTabProjectionAPIsPreferTabOverrideOverFocusedPaneTerminalTitle() {

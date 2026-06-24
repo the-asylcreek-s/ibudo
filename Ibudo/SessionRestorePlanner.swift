@@ -125,7 +125,7 @@ struct SessionRestorePlanner {
       id: tab.id,
       displayIndex: displayIndex,
       userTitleOverride: nil,
-      fallbackTitle: tabFallbackTitle(tab.payload, displayIndex: displayIndex),
+      fallbackTitle: tabFallbackTitle(displayIndex: displayIndex),
       layoutState: layoutState,
       paneContents: paneRecords,
       sidebarState: tab.payload.sidebarState.runtimeState(),
@@ -780,12 +780,8 @@ struct SessionRestorePlanner {
     )
   }
 
-  private func tabFallbackTitle(_ payload: SessionWorkspaceTabPayloadV2, displayIndex: Int)
-    -> String
-  {
-    payload.lastProgramTitle
-      ?? generatedFallbackTitle(
-        payload.generatedTitle, defaultPrefix: "Tab", displayIndex: displayIndex)
+  private func tabFallbackTitle(displayIndex: Int) -> String {
+    "Tab \(displayIndex)"
   }
 
   private func paneFallbackTitle(

@@ -41,7 +41,7 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
     expectEqual(fallbackPane.effectiveTitle, "Terminal 3")
   }
 
-  @Test func workspaceTabProjectedTitleUsesFocusedPaneEffectiveTitleWithoutTabOverride() {
+  @Test func workspaceTabVisibleTitleStaysStableWithoutTabOverride() {
     let terminalPane = PaneContentRecord(
       id: "pane-1",
       displayIndex: 1,
@@ -69,11 +69,11 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
       updatedAt: Date(timeIntervalSince1970: 1)
     )
 
-    expectEqual(tab.projectedTitle, "vim")
+    expectEqual(terminalPane.effectiveTitle, "vim")
     expectEqual(tab.effectiveTitle, "Tab 1")
   }
 
-  @Test func workspaceTabProjectedTitleKeepsTabOverrideAheadOfFocusedPaneTitle() {
+  @Test func workspaceTabVisibleTitleKeepsUserOverrideAheadOfFocusedPaneTitle() {
     let terminalPane = PaneContentRecord(
       id: "pane-1",
       displayIndex: 1,
@@ -96,7 +96,7 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
       updatedAt: Date(timeIntervalSince1970: 1)
     )
 
-    expectEqual(tab.projectedTitle, "API")
+    expectEqual(terminalPane.effectiveTitle, "vim")
     expectEqual(tab.effectiveTitle, "API")
   }
 

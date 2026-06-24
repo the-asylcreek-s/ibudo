@@ -45,14 +45,12 @@ Workspace tab title priority:
 | Priority | Source |
 | --- | --- |
 | 1 | User override |
-| 2 | Focused pane effective title |
-| 3 | App/context fallback |
+| 2 | Workspace tab fallback |
 
 Title rules:
 
 - Terminal and SSH panes can update their own titles through program-set title events.
-- Program-set pane title updates bubble to the workspace tab only when that pane is focused.
-- Program-set pane title updates do not affect a workspace tab with a user title override.
+- Program-set pane title updates never affect workspace tab title priority.
 - User pane title overrides stay in effect until cleared.
 - User workspace tab title overrides stay in effect until cleared.
 - Provide commands to rename and clear title overrides for panes and workspace tabs.

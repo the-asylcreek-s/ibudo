@@ -75,7 +75,7 @@ Title model:
 | --- | --- |
 | Program title | Updates pane title when no custom pane title is set. |
 | Custom pane title | Wins over program title. |
-| Focused pane title | Updates workspace tab title unless the workspace tab has a custom title. |
+| Workspace tab title | Uses workspace tab custom title, then workspace tab fallback title. |
 
 - Title updates should be coalesced or debounced.
 - Empty or noisy title reports are ignored.
@@ -109,7 +109,7 @@ Signals:
 | Signal | Source | Used for |
 | --- | --- | --- |
 | cwd | Ghostty pwd / OSC 7-style event | panels, inheritance, breadcrumb, restore |
-| title | Ghostty set-title event | pane title, workspace tab title |
+| title | Ghostty set-title event | pane title |
 | focus | Ghostty focus event | composer target, active pane, panels |
 | process exit | Ghostty close/child-exited/command-finished event | close pane |
 | progress | Ghostty progress event | captured/debuggable, no major day-one UI |
