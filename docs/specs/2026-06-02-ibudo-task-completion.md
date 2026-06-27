@@ -73,7 +73,7 @@ Status values:
 | `composer.02` | Basic Composer UI And Send Targets | Composer | Not started |  |
 | `browser.01` | Browser Pane Policy | Browser | Not started |  |
 | `browser.02` | Basic Browser Pane | Browser | Not started |  |
-| `snippets.01` | Snippet Store And Model | Snippets | Not started |  |
+| `snippets.01` | Snippet Store And Model | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-01-design.md`; `docs/plans/2026-06-27-ibudo-snippets-01.md`; `docs/specs/2026-06-27-ibudo-snippets-01-completion.md` |
 | `git-changes.01` | Git Service Foundation | Git and Changes | Not started |  |
 
 ## Layer 5: Context-Aware Services
