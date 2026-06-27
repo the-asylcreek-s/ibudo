@@ -1911,6 +1911,33 @@ Unblocks: hardening.04
 
 Reference notes: Ibudo's operating principles require real behavior validation, especially for UX and interaction quality.
 
+### hardening.05: Terminal Mux Ownership And Scale
+
+Track: Terminal
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Decide whether Ibudo should own terminal mux responsibilities itself, including live PTY/session lifecycle, renderer attachment and detachment, bounded scrollback, text inspection, and terminal scale behavior.
+
+Explicit prerequisites: Local terminal lifecycle, terminal key/clipboard behavior, terminal metadata, structural restore, workspace restore, CLI/control contract, event stream, and the tmux substrate spike findings.
+
+Depends on: terminal.02, terminal.04, terminal.05, storage-restore.02, workspace.03, command-system.04, activity-diagnostics.04
+
+Exit criteria / evidence:
+
+```text
+The chosen terminal-session ownership model is documented.
+Hidden terminal panes have measured memory behavior under workspace/tab churn.
+Text inspection has a product-owned contract that does not require screenshots.
+Full-screen TUI behavior is validated against resize, alternate screen, terminal queries, OSC 52, mouse modes, and hide/show.
+Protocol ownership is explicit: terminal replies, user input, renderer state, and PTY/session state have one clear authority.
+```
+
+Unblocks: none
+
+Reference notes: `docs/spikes/2026-06-27-ibudo-tmux-substrate-findings.md` records why the tmux attach, tmux-control text-view, and tmux-control Ghostty replay paths should remain spikes. Ibudo-owned mux work should not proceed until the app needs this scale boundary more than the remaining core surfaces.
+
 ### hardening.04: Packaging And Distribution Readiness
 
 Track: App Shell

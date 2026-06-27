@@ -121,4 +121,5 @@ Status values:
 | `hardening.01` | Startup And Recovery Hardening | App Shell | Not started |  |
 | `hardening.02` | Large Repo And Git Scale | Git and Changes | Not started |  |
 | `hardening.03` | Surface UX Pass | App Shell | Not started |  |
+| `hardening.05` | Terminal Mux Ownership And Scale | Terminal | Not started |  |
 | `hardening.04` | Packaging And Distribution Readiness | App Shell | Not started |  |
