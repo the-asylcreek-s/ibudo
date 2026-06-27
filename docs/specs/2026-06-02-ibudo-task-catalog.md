@@ -1402,7 +1402,7 @@ Exit criteria / evidence:
 ```text
 Snippets panel lists app-global snippets.
 Palette can find snippets.
-Snippet paste targets focused composer or terminal according to action context.
+Snippet paste targets focused terminal according to action context.
 Snippet create/edit/delete actions persist changes.
 ```
 
@@ -1456,6 +1456,7 @@ Exit criteria / evidence:
 
 ```text
 Paste target is explicit for composer, terminal, and text inputs.
+Snippet paste targets focused composer according to action context.
 Snippet paste works without stealing terminal focus unexpectedly.
 Large paste behavior is bounded or confirmed where needed.
 ```
