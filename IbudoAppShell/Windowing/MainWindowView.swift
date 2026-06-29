@@ -78,25 +78,30 @@ public struct MainWindowView: View {
   }
 
   public var body: some View {
-    ZStack {
-      WindowGlassBackground()
-        .ignoresSafeArea()
+    GeometryReader { geometry in
+      ZStack {
+        WindowGlassBackground()
+          .ignoresSafeArea()
 
-      AppShellView(
-        currentActionContext: currentActionContext,
-        currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
-        workspaceTabStripModel: workspaceTabStripModel,
-        rightSidebarState: rightSidebarState,
-        snippets: snippets,
-        snippetsLoadState: snippetsLoadState,
-        dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-        dispatchSnippetAction: dispatchSnippetAction,
-        snippetEditIntentState: snippetEditIntentState,
-        refreshSnippets: refreshSnippets,
-        workspaceTabLeadingInset: workspaceTabLeadingInset,
-        showsWorkspaceTabStrip: false,
-        commandPaletteController: commandPaletteController
-      )
+        AppShellView(
+          currentActionContext: currentActionContext,
+          currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
+          workspaceTabStripModel: workspaceTabStripModel,
+          rightSidebarState: rightSidebarState,
+          snippets: snippets,
+          snippetsLoadState: snippetsLoadState,
+          dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+          dispatchSnippetAction: dispatchSnippetAction,
+          snippetEditIntentState: snippetEditIntentState,
+          refreshSnippets: refreshSnippets,
+          workspaceTabLeadingInset: workspaceTabLeadingInset,
+          showsWorkspaceTabStrip: false,
+          rightSidebarMaximumWidthBudget: AppChromeStyle.rightSidebarMaximumWidthBudget(
+            windowWidth: geometry.size.width
+          ),
+          commandPaletteController: commandPaletteController
+        )
+      }
     }
     .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)

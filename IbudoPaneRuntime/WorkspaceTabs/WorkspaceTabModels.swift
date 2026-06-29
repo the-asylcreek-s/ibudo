@@ -100,7 +100,7 @@ public struct RightSidebarTabState: Equatable, Sendable {
 
   public init(
     activeMode: PanelModeID = .files,
-    isVisible: Bool = true,
+    isVisible: Bool = false,
     modeWidths: [PanelModeID: Double] = [:]
   ) {
     self.activeMode = activeMode

@@ -58,7 +58,7 @@ struct SnippetsPanelView: View {
         SnippetsPanelFailure(message: failureMessage)
       }
     }
-    .background(AppChromeStyle.inspectorFill)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 

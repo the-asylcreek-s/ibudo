@@ -13,6 +13,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.tabs[0].effectiveTitle, "Tab 1")
     expectEqual(store.tabs[0].paneContents.count, 1)
     expectEqual(store.tabs[0].paneContents[0].kind, .terminal)
+    expectEqual(store.tabs[0].sidebarState.isVisible, false)
   }
 
   @Test func testCreateTabAllocatesStableIDAndSelectsNewTab() {
@@ -139,7 +140,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.tabs.first { $0.id == "tab-1" }?.sidebarState.activeMode, .snippets)
     expectEqual(store.tabs.first { $0.id == "tab-1" }?.sidebarState.isVisible, true)
     expectEqual(store.tabs.first { $0.id == "tab-2" }?.sidebarState.activeMode, .files)
-    expectEqual(store.tabs.first { $0.id == "tab-2" }?.sidebarState.isVisible, true)
+    expectEqual(store.tabs.first { $0.id == "tab-2" }?.sidebarState.isVisible, false)
   }
 
   @Test func testRestoredHiddenSidebarStaysHiddenUntilToggled() {

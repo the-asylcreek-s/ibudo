@@ -298,6 +298,41 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
+  func testRightSidebarDefaultPresentationKeepsInspectorClosed() {
+    let state = RightSidebarPresentationState()
+
+    XCTAssertNil(state.presentedMode(localMode: .files, localInspectorPresented: false))
+    XCTAssertFalse(
+      state.isInspectorPresented(localInspectorPresented: false, localMode: .files)
+    )
+    XCTAssertNil(state.presentedMode(localMode: .snippets, localInspectorPresented: true))
+  }
+
+  func testRightSidebarContainerSizingHonorsWindowBudget() {
+    XCTAssertEqual(AppChromeStyle.rightSidebarMinimumWidth, 400)
+    XCTAssertEqual(AppChromeStyle.rightSidebarIdealWidth, 400)
+    XCTAssertEqual(AppChromeStyle.rightSidebarMaximumWidthBudget(windowWidth: 500), 300)
+    XCTAssertEqual(
+      AppChromeStyle.rightSidebarMaximumWidth(
+        maximumBudget: 300
+      ),
+      AppChromeStyle.rightSidebarMinimumWidth
+    )
+    XCTAssertEqual(
+      AppChromeStyle.rightSidebarMaximumWidth(
+        maximumBudget: 1_200
+      ),
+      1_200
+    )
+    XCTAssertEqual(
+      AppChromeStyle.rightSidebarMaximumWidth(
+        maximumBudget: nil
+      ),
+      AppChromeStyle.rightSidebarMinimumWidth
+    )
+    XCTAssertNil(AppChromeStyle.rightSidebarMaximumWidthBudget(windowWidth: 0))
+  }
+
   func testSidebarPresentationPrefersLocalNonSnippetsOverRuntimeVisibleSnippets() {
     let runtimeSnippets = RightSidebarPresentationState(activeMode: .snippets, isVisible: true)
 

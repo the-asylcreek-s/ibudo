@@ -1,3 +1,4 @@
+- Do not write useless tests
 - Tests tend to take at least 2 minutes to run
 - Run all Swift/Xcode commands with elevated permissions. This includes direct `swift`, `swift-format`, `swiftlint`, `xcodebuild`, and `xcodegen` invocations, plus any `just` recipe in `justfile` that wraps them.
 - Use -enableCodeCoverage NO when running any test

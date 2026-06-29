@@ -511,32 +511,6 @@ struct RightSidebarView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "sidebar.right")
-          .font(
-            .system(
-              size: AppChromeStyle.toolbarIconSize,
-              weight: .medium
-            )
-          )
-          .foregroundStyle(AppChromeStyle.secondaryText)
-
-        Text("Inspector")
-          .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-
-        Spacer(minLength: 0)
-
-        Text("slides in")
-          .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(IbudoTheme.accent)
-      }
-      .frame(height: 34)
-      .padding(.horizontal, AppChromeStyle.innerPadding)
-      .overlay(alignment: .bottom) {
-        SeparatorLine(axis: .horizontal)
-      }
-
       if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(
           model: snippetsModel,
@@ -555,7 +529,8 @@ struct RightSidebarView: View {
         Spacer(minLength: 0)
       }
     }
-    .background(AppChromeStyle.inspectorFill)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AppChromeStyle.regionSunkenFill)
   }
 }
 

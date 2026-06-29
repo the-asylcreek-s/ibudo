@@ -194,7 +194,7 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
     )
     XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, true)
+    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
     XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .snippets)
     XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
     XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)

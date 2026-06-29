@@ -8,6 +8,7 @@ import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoDebug
+
 @MainActor
 final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
   func testRuntimeLoadsSnippetSnapshotFromStore() throws {

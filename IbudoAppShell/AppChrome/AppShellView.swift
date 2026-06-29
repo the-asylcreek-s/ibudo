@@ -18,6 +18,7 @@ struct AppShellView: View {
   private let refreshSnippets: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
+  private let rightSidebarMaximumWidthBudget: CGFloat?
   @State private var inspectorPresented = false
   @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
@@ -52,6 +53,7 @@ struct AppShellView: View {
     self.refreshSnippets = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
+    self.rightSidebarMaximumWidthBudget = nil
     self.commandPaletteController = commandPaletteController
   }
 
@@ -90,6 +92,7 @@ struct AppShellView: View {
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     showsWorkspaceTabStrip: Bool = true,
+    rightSidebarMaximumWidthBudget: CGFloat? = nil,
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
@@ -105,6 +108,7 @@ struct AppShellView: View {
     _snippetsPanelState = State(initialValue: snippetsPanelState)
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
+    self.rightSidebarMaximumWidthBudget = rightSidebarMaximumWidthBudget
     self.commandPaletteController = commandPaletteController
   }
 
@@ -119,6 +123,36 @@ struct AppShellView: View {
   }
 
   private var shell: some View {
+    Group {
+      if isRightSidebarPresented {
+        HSplitView {
+          leadingShellContent
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+
+          rightSidebarColumn
+        }
+      } else {
+        leadingShellContent
+      }
+    }
+    .foregroundStyle(IbudoTheme.foreground)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .task {
+      AppShellRouteContextProvider.currentActionContext = shellActionContext
+    }
+    .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
+      AppShellRouteContextProvider.currentActionContext = shellActionContext
+    }
+    .onChange(of: snippetEditIntentState?.editor) { _, editor in
+      guard let editor else {
+        return
+      }
+      snippetsPanelState.openEditor(editor)
+      snippetEditIntentState?.clear()
+    }
+  }
+
+  private var leadingShellContent: some View {
     VStack(spacing: 0) {
       if showsWorkspaceTabStrip {
         WorkspaceTabStripView(
@@ -141,49 +175,36 @@ struct AppShellView: View {
       )
       .frame(height: AppChromeStyle.statusBarHeight)
     }
-    .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .inspector(isPresented: inspectorBinding) {
-      RightSidebarView(
-        modes: sidebarModes,
-        activeMode: presentedSidebarMode,
-        sidebarPresentation: rightSidebarState(),
-        snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
-        snippetsState: $snippetsPanelState,
-        dispatchSnippetAction: dispatchSnippetActionFromPanel,
-        refreshSnippets: refreshSnippets
-      )
-      .inspectorColumnWidth(
-        min: activeModeMinimumWidth,
-        ideal: activeModeDefaultWidth,
-        max: activeModeMaximumWidth
-      )
-    }
-    .task {
-      AppShellRouteContextProvider.currentActionContext = shellActionContext
-    }
-    .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
-      AppShellRouteContextProvider.currentActionContext = shellActionContext
-    }
-    .onChange(of: snippetEditIntentState?.editor) { _, editor in
-      guard let editor else {
-        return
-      }
-      snippetsPanelState.openEditor(editor)
-      snippetEditIntentState?.clear()
+  }
+
+  private var rightSidebarColumn: some View {
+    RightSidebarView(
+      modes: sidebarModes,
+      activeMode: presentedSidebarMode,
+      sidebarPresentation: rightSidebarState(),
+      snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
+      snippetsState: $snippetsPanelState,
+      dispatchSnippetAction: dispatchSnippetActionFromPanel,
+      refreshSnippets: refreshSnippets
+    )
+    .frame(
+      minWidth: activeModeMinimumWidth,
+      idealWidth: activeModeSidebarIdealWidth,
+      maxWidth: activeModeMaximumWidth,
+      maxHeight: .infinity
+    )
+    .background(AppChromeStyle.regionSunkenFill)
+    .overlay(alignment: .leading) {
+      SeparatorLine(axis: .vertical)
     }
   }
 
-  private var inspectorBinding: Binding<Bool> {
-    Binding(
-      get: {
-        _ = sidebarPresentationRevision
-        return rightSidebarState().isInspectorPresented(
-          localInspectorPresented: inspectorPresented,
-          localMode: activeSidebarMode.id
-        )
-      },
-      set: { inspectorPresented = $0 }
+  private var isRightSidebarPresented: Bool {
+    _ = sidebarPresentationRevision
+    return rightSidebarState().isInspectorPresented(
+      localInspectorPresented: inspectorPresented,
+      localMode: activeSidebarMode.id
     )
   }
 
@@ -198,6 +219,10 @@ struct AppShellView: View {
       return mode
     }
     return activeSidebarMode
+  }
+
+  private var activeModeSidebarIdealWidth: CGFloat {
+    max(activeModeMinimumWidth, min(activeModeDefaultWidth, activeModeMaximumWidth))
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
@@ -237,15 +262,17 @@ struct AppShellView: View {
   }
 
   private var activeModeMinimumWidth: CGFloat {
-    presentedSidebarMode.minimumWidth
+    AppChromeStyle.rightSidebarMinimumWidth
   }
 
   private var activeModeDefaultWidth: CGFloat {
-    presentedSidebarMode.defaultWidth
+    AppChromeStyle.rightSidebarIdealWidth
   }
 
   private var activeModeMaximumWidth: CGFloat {
-    presentedSidebarMode.maximumWidth
+    AppChromeStyle.rightSidebarMaximumWidth(
+      maximumBudget: rightSidebarMaximumWidthBudget
+    )
   }
 }
 
