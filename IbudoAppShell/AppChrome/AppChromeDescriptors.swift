@@ -64,8 +64,8 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       label: "Snippets",
       symbolName: "text.quote",
       contextStrategy: .appGlobal,
-      unavailableTitle: "Snippets storage pending",
-      unavailableDetail: "Snippet data arrives after storage is implemented.",
+      unavailableTitle: "No snippets",
+      unavailableDetail: "Create a snippet to paste or copy it from here.",
       minimumWidth: 240,
       defaultWidth: 300,
       maximumWidth: 380

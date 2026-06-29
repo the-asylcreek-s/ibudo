@@ -127,7 +127,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
-  TerminalRuntimeConfigurationReloadingAdapter
+  TerminalRuntimeConfigurationReloadingAdapter,
+  TerminalClipboardPasteDeliveringAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -386,6 +387,24 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handle.effectiveConfiguration = reloadConfiguration
     return .applied(paneContentID, fingerprint: reloadConfiguration.fingerprint)
+  }
+
+  public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
+    guard let handle = handles[paneContentID], handle.state == .running else {
+      return false
+    }
+
+    return Self.deliverClipboardPaste(
+      to: paneContentID,
+      invokeBinding: handle.view.performBindingAction
+    )
+  }
+
+  static func deliverClipboardPaste(
+    to _: PaneContentID,
+    invokeBinding: (String) -> Bool
+  ) -> Bool {
+    invokeBinding("paste_from_clipboard")
   }
 
   private func launchConfiguration(

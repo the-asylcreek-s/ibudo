@@ -128,13 +128,20 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     primaryAction: RootSearchAction,
     secondaryActions: [RootSearchAction],
     score: Int = 0,
-    matchedRanges: [RootSearchMatchRange] = []
+    matchedRanges: [RootSearchMatchRange] = [],
+    searchableText: String? = nil
   ) {
     let searchableTitle = title.lowercased()
     let searchableSubtitle = subtitle?.lowercased() ?? ""
     let searchableActionID = actionID?.rawValue.lowercased() ?? ""
-    let searchableHaystack = [searchableTitle, searchableSubtitle, searchableActionID]
-      .joined(separator: " ")
+    let searchableHaystack = [
+      searchableTitle,
+      searchableSubtitle,
+      searchableActionID,
+      searchableText?.lowercased(),
+    ]
+    .compactMap { $0 }
+    .joined(separator: " ")
     self.init(
       id: id,
       kind: kind,

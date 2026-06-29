@@ -330,6 +330,7 @@ targets:
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
+          - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
           - RuntimeLaunchBootstrapTests+PaneOperations.swift
           - RuntimeLaunchBootstrapTests+PaneTracing.swift
@@ -404,6 +405,7 @@ targets:
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
+      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneTracing.swift

@@ -16,7 +16,14 @@ public struct MainWindowView: View {
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
+  private let rightSidebarState: () -> RightSidebarPresentationState
+  private let snippets: () -> [Snippet]
+  private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+  private let dispatchSnippetAction:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let snippetEditIntentState: SnippetsPanelEditIntentState?
+  private let refreshSnippets: () -> Void
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
   @State private var workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -26,6 +33,11 @@ public struct MainWindowView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
     currentBonsplitSurface: @escaping (NSWindow?) -> BonsplitWorkspaceTabSurface? = { _ in nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
+    rightSidebarState: @escaping () -> RightSidebarPresentationState = {
+      RightSidebarPresentationState()
+    },
+    snippets: @escaping () -> [Snippet] = { [] },
+    snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -34,13 +46,34 @@ public struct MainWindowView: View {
         )
       )
     },
+    dispatchSnippetAction:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
+        )
+      },
+    snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
+    refreshSnippets: @escaping () -> Void = {},
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
     self.currentActionContext = currentActionContext
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
+    self.rightSidebarState = rightSidebarState
+    self.snippets = snippets
+    self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
+    self.dispatchSnippetAction = dispatchSnippetAction
+    self.snippetEditIntentState = snippetEditIntentState
+    self.refreshSnippets = refreshSnippets
     self.onWindowResolved = onWindowResolved
   }
 
@@ -53,7 +86,13 @@ public struct MainWindowView: View {
         currentActionContext: currentActionContext,
         currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
         workspaceTabStripModel: workspaceTabStripModel,
+        rightSidebarState: rightSidebarState,
+        snippets: snippets,
+        snippetsLoadState: snippetsLoadState,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        dispatchSnippetAction: dispatchSnippetAction,
+        snippetEditIntentState: snippetEditIntentState,
+        refreshSnippets: refreshSnippets,
         workspaceTabLeadingInset: workspaceTabLeadingInset,
         showsWorkspaceTabStrip: false,
         commandPaletteController: commandPaletteController

@@ -179,6 +179,36 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
   }
 
+  func testSnippetsSidebarToggleDispatchMutatesSelectedWorkspaceAndWritesOnce() throws {
+    let harness = try Self.runtimeHarness()
+    let baseStore = harness.runtime.selectedWorkspaceTabStore
+    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
+    let featureStore = harness.runtime.selectedWorkspaceTabStore
+    harness.traceLines.removeAll()
+
+    let result = harness.dispatchWithSyntheticLayoutObservation(
+      ActionRequest(id: "workspace_tab.toggle_snippets_sidebar"))
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
+    )
+    XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
+    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, true)
+    XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .snippets)
+    XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
+    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
+
+    let rows = try SessionStore(database: harness.database).currentSessionRows()
+    let persistedFeatureTab = try XCTUnwrap(rows.workspaceTabs.first { $0.workspaceID != "base" })
+    let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
+
+    XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.snippets.rawValue)
+    XCTAssertEqual(payload.sidebarState.isVisible, true)
+  }
+
   func testRepresentativePaneMutationDispatchesWriteOnceAndSkipActionMediatedObservation() throws {
     try assertPaneMutationWritesOnce(
       ActionRequest(id: "pane.move_right"),
@@ -411,6 +441,14 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     surface.controller.focusPane(rootPaneID)
+  }
+
+  private static func decodeWorkspaceTabPayload(_ payload: String) throws
+    -> SessionWorkspaceTabPayloadV2
+  {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return try decoder.decode(SessionWorkspaceTabPayloadV2.self, from: Data(payload.utf8))
   }
 
   private static func keyEvent(

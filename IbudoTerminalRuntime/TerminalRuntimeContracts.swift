@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Foundation
 import IbudoCore
 
 public struct LocalTerminalLaunchRequest: Equatable, Sendable {
@@ -98,6 +99,64 @@ public enum TerminalClosePolicyResult: Equatable, Sendable {
   case notRunning(PaneContentID)
   case requiresConfirmation(ActionConfirmationPrompt)
   case failed(TerminalRuntimeFailure)
+}
+
+public enum TerminalPasteDeliveryResult: Equatable, Sendable {
+  case delivered(PaneContentID)
+  case unavailable(PaneContentID, reason: String, diagnosticCode: String)
+  case failed(PaneContentID, message: String, diagnosticCode: String)
+}
+
+public struct TerminalPasteboardSnapshot: Equatable, Sendable {
+  public var string: String?
+  var items: [TerminalPasteboardItemSnapshot]
+
+  public init(string: String?) {
+    self.string = string
+    items = []
+  }
+
+  init(string: String?, items: [TerminalPasteboardItemSnapshot]) {
+    self.string = string
+    self.items = items
+  }
+}
+
+struct TerminalPasteboardItemSnapshot: Equatable, Sendable {
+  var typeNames: [String]
+  var types: [String: Data]
+
+  static func snapshot(_ item: TerminalPasteboardItemReading) -> Self? {
+    var types: [String: Data] = [:]
+    for typeName in item.pasteboardTypeNames {
+      guard let data = item.data(forTypeName: typeName) else {
+        return nil
+      }
+      types[typeName] = data
+    }
+    return Self(typeNames: item.pasteboardTypeNames, types: types)
+  }
+
+  func restore(to item: TerminalPasteboardItemWriting) -> Bool {
+    for typeName in typeNames {
+      guard let data = types[typeName] else {
+        return false
+      }
+      guard item.setData(data, forTypeName: typeName) else {
+        return false
+      }
+    }
+    return true
+  }
+}
+
+protocol TerminalPasteboardItemReading {
+  var pasteboardTypeNames: [String] { get }
+  func data(forTypeName typeName: String) -> Data?
+}
+
+protocol TerminalPasteboardItemWriting {
+  func setData(_ data: Data, forTypeName typeName: String) -> Bool
 }
 
 public enum TerminalProcessExitStatus: Equatable, Sendable {
@@ -300,6 +359,19 @@ public protocol TerminalRuntimeAdapter: AnyObject {
   ) -> TerminalClosePolicyResult
   @MainActor func destroy(_ paneContentID: PaneContentID)
   @MainActor func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot?
+}
+
+@MainActor
+public protocol TerminalPasteboard: AnyObject {
+  func snapshot() -> TerminalPasteboardSnapshot?
+  func canRestore(_ snapshot: TerminalPasteboardSnapshot) -> Bool
+  func writeString(_ string: String) -> Bool
+  func restore(_ snapshot: TerminalPasteboardSnapshot) -> Bool
+}
+
+@MainActor
+public protocol TerminalClipboardPasteDeliveringAdapter: AnyObject {
+  func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool
 }
 
 @MainActor

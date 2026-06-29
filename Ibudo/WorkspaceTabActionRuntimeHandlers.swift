@@ -27,7 +27,9 @@ extension WorkspaceTabActionHandlers {
       create: createHandler(storeProvider, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
       select: selectHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
       rename: renameHandler(storeProvider),
-      close: closeHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry)
+      close: closeHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
+      toggleSnippetsSidebarAvailability: { _, _ in .available },
+      toggleSnippetsSidebar: toggleSnippetsSidebarHandler(storeProvider)
     )
   }
 
@@ -165,6 +167,22 @@ extension WorkspaceTabActionHandlers {
           store: store,
           terminalRuntimeRegistry: terminalRuntimeRegistry
         )
+      }
+    }
+  }
+
+  private static func toggleSnippetsSidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore
+  ) -> ActionHandler {
+    { request, _, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+
+      return MainActor.assumeIsolated {
+        let store = storeProvider()
+        store.toggleSidebarMode(.snippets, for: store.selectedTabID)
+        return succeeded(request.id)
       }
     }
   }

@@ -8,7 +8,8 @@ extension ActionRegistry {
       workspaceActions: .unavailable,
       workspaceTabActions: .unavailable,
       paneActions: .unavailable,
-      terminalConfigActions: .unavailable
+      terminalConfigActions: .unavailable,
+      snippetActions: .unavailable
     )
   }
 
@@ -18,7 +19,8 @@ extension ActionRegistry {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
-    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
+    snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
     try ActionRegistry(
       descriptors: BuiltInActions.descriptors(
@@ -27,7 +29,8 @@ extension ActionRegistry {
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
         terminalConfigActions: terminalConfigActions,
-        sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
+        sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
+        snippetActions: snippetActions
       ))
   }
 
@@ -63,6 +66,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
+    )
+  }
+
+  public static func builtIns(
+    snippetActions: SnippetActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      snippetActions: snippetActions
     )
   }
 }
@@ -146,6 +159,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let select: ActionHandler
   public let rename: ActionHandler
   public let close: ActionHandler
+  public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleSnippetsSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -153,25 +168,54 @@ public struct WorkspaceTabActionHandlers: Sendable {
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler
   ) {
+    self.init(
+      create: create,
+      select: select,
+      rename: rename,
+      close: close,
+      toggleSnippetsSidebarAvailability: Self.unavailableAvailability,
+      toggleSnippetsSidebar: Self.unavailableHandler
+    )
+  }
+
+  public init(
+    create: @escaping ActionHandler,
+    select: @escaping ActionHandler,
+    rename: @escaping ActionHandler,
+    close: @escaping ActionHandler,
+    toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleSnippetsSidebar: @escaping ActionHandler
+  ) {
     self.create = create
     self.select = select
     self.rename = rename
     self.close = close
+    self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
+    self.toggleSnippetsSidebar = toggleSnippetsSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(
     create: unavailableHandler,
     select: unavailableHandler,
     rename: unavailableHandler,
-    close: unavailableHandler
+    close: unavailableHandler,
+    toggleSnippetsSidebarAvailability: unavailableAvailability,
+    toggleSnippetsSidebar: unavailableHandler
   )
 
+  private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
+    .unavailable(unavailableRuntime())
+  }
+
   private static let unavailableHandler: ActionHandler = { _, _, _ in
-    .unavailable(
-      ActionUnavailable(
-        reason: "Workspace tab runtime is not available yet.",
-        diagnosticCode: "missing_workspace_tab_runtime"
-      ))
+    .unavailable(unavailableRuntime())
+  }
+
+  private static func unavailableRuntime() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Workspace tab runtime is not available yet.",
+      diagnosticCode: "missing_workspace_tab_runtime"
+    )
   }
 }
 
@@ -199,7 +243,8 @@ public enum BuiltInActions {
     workspaceActions: .unavailable,
     workspaceTabActions: .unavailable,
     paneActions: .unavailable,
-    terminalConfigActions: .unavailable
+    terminalConfigActions: .unavailable,
+    snippetActions: .unavailable
   )
 
   public static func descriptors(
@@ -208,7 +253,8 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
-    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
+    snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
     var descriptors = defaultDescriptors(
       shellActions: shellActions,
@@ -216,7 +262,8 @@ public enum BuiltInActions {
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
       terminalConfigActions: terminalConfigActions,
-      sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions
+      sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
+      snippetActions: snippetActions
     )
     descriptors.append(
       descriptor(
@@ -237,7 +284,8 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
-    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers
+    sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
+    snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
     return commandPaletteDescriptors(
       availability: shellActions.openCommandPaletteAvailability,
@@ -248,6 +296,7 @@ public enum BuiltInActions {
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
+      + snippetDescriptors(actions: snippetActions)
       + gitDescriptors()
   }
 
@@ -453,6 +502,15 @@ public enum BuiltInActions {
         availability: { _, _ in .available },
         handler: actions.close
       ),
+      descriptor(
+        id: "workspace_tab.toggle_snippets_sidebar",
+        title: "Toggle Snippets Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleSnippetsSidebarAvailability,
+        handler: actions.toggleSnippetsSidebar
+      ),
     ]
   }
 
@@ -497,6 +555,90 @@ public enum BuiltInActions {
         availability: { _, _ in .available },
         handler: actions.resetSessionRestore
       )
+    ]
+  }
+
+  private static let snippetIDPayloadSchema = ActionPayloadSchema(fields: [
+    "snippet_id": ActionPayloadField(.string)
+  ])
+
+  private static let snippetDraftPayloadSchema = ActionPayloadSchema(fields: [
+    "title": ActionPayloadField(.string),
+    "body": ActionPayloadField(.string),
+  ])
+
+  private static let snippetUpdatePayloadSchema = ActionPayloadSchema(fields: [
+    "snippet_id": ActionPayloadField(.string),
+    "title": ActionPayloadField(.string),
+    "body": ActionPayloadField(.string),
+  ])
+
+  private static func snippetDescriptors(actions: SnippetActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "snippet.paste",
+        title: "Paste Snippet",
+        category: .snippets,
+        context: .workspace,
+        payloadSchema: snippetIDPayloadSchema,
+        availability: actions.pasteAvailability,
+        handler: actions.paste
+      ),
+      descriptor(
+        id: "snippet.copy",
+        title: "Copy Snippet",
+        category: .snippets,
+        context: .workspace,
+        payloadSchema: snippetIDPayloadSchema,
+        availability: actions.copyAvailability,
+        handler: actions.copy
+      ),
+      descriptor(
+        id: "snippet.create",
+        title: "Create Snippet",
+        category: .snippets,
+        context: .snippetsPanel,
+        payloadSchema: snippetDraftPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.createAvailability,
+        handler: actions.create
+      ),
+      descriptor(
+        id: "snippet.edit",
+        title: "Edit Snippet",
+        category: .snippets,
+        context: .workspace,
+        payloadSchema: snippetIDPayloadSchema,
+        availability: actions.editAvailability,
+        handler: actions.edit
+      ),
+      descriptor(
+        id: "snippet.update",
+        title: "Update Snippet",
+        category: .snippets,
+        context: .snippetsPanel,
+        payloadSchema: snippetUpdatePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.updateAvailability,
+        handler: actions.update
+      ),
+      descriptor(
+        id: "snippet.delete",
+        title: "Delete Snippet",
+        category: .snippets,
+        context: .snippetsPanel,
+        payloadSchema: snippetIDPayloadSchema,
+        sideEffects: [.mutatesSession],
+        requiresConfirmation: true,
+        confirmationPrompt: ActionConfirmationPrompt(
+          id: SnippetActionHandlers.deleteConfirmationID,
+          title: "Delete Snippet",
+          message: "Delete this snippet?",
+          destructive: true
+        ),
+        availability: actions.deleteAvailability,
+        handler: actions.delete
+      ),
     ]
   }
 

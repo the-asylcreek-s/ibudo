@@ -86,6 +86,76 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(store.selectedTab?.sidebarState.activeMode, .git)
   }
 
+  @Test func testToggleSidebarModeOpensHiddenSnippetsSidebar() {
+    let tab = restoredTab(sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false))
+    let store = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: "tab-1")
+
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
+  @Test func testToggleSidebarModeSwitchesVisibleSidebarToSnippets() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    store.updateSidebarMode(.git, for: "tab-1")
+
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
+  @Test func testToggleSidebarModeHidesVisibleActiveSnippetsSidebar() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, false)
+  }
+
+  @Test func testShowSidebarModeOpensHiddenSnippetsSidebarWithoutToggleSemantics() {
+    let tab = restoredTab(sidebarState: RightSidebarTabState(activeMode: .git, isVisible: false))
+    let store = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: "tab-1")
+
+    expectEqual(store.showSidebarMode(.snippets, for: "tab-1"), true)
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+
+    expectEqual(store.showSidebarMode(.snippets, for: "tab-1"), false)
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
+  @Test func testToggleSidebarModeMutatesOnlyRequestedTab() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    _ = store.selectTab("tab-1")
+
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+
+    expectEqual(store.tabs.first { $0.id == "tab-1" }?.sidebarState.activeMode, .snippets)
+    expectEqual(store.tabs.first { $0.id == "tab-1" }?.sidebarState.isVisible, true)
+    expectEqual(store.tabs.first { $0.id == "tab-2" }?.sidebarState.activeMode, .files)
+    expectEqual(store.tabs.first { $0.id == "tab-2" }?.sidebarState.isVisible, true)
+  }
+
+  @Test func testRestoredHiddenSidebarStaysHiddenUntilToggled() {
+    let now = Date(timeIntervalSince1970: 1)
+    let tab = restoredTab(sidebarState: RightSidebarTabState(activeMode: .snippets, isVisible: false))
+    let store = WorkspaceTabStore(restoredTabs: [tab], selectedTabID: "tab-1", now: now)
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, false)
+
+    store.toggleSidebarMode(.snippets, for: "tab-1")
+
+    expectEqual(store.selectedTab?.sidebarState.activeMode, .snippets)
+    expectEqual(store.selectedTab?.sidebarState.isVisible, true)
+  }
+
   @Test func testSelectUnknownTabKeepsCurrentSelection() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
@@ -269,5 +339,34 @@ extension WorkspaceTabStoreSwiftPMTests {
       ]
     )
     expectEqual(Array(paneRecorder.contexts.suffix(2)).map(\.paneKind), [.terminal, .browser])
+  }
+
+  private func restoredTab(
+    sidebarState: RightSidebarTabState,
+    now: Date = Date(timeIntervalSince1970: 1)
+  ) -> WorkspaceTabRecord {
+    WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: now),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .terminal,
+          terminalContext: TerminalPaneContext(requestedCWD: "/repo"),
+          fallbackTitle: "Terminal 1"
+        )
+      ],
+      sidebarState: sidebarState,
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-1",
+        lastFocusedTerminalLikePaneContentID: "pane-1",
+        focusHistory: ["pane-1"]
+      ),
+      createdAt: now,
+      updatedAt: now
+    )
   }
 }

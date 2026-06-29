@@ -264,6 +264,390 @@ struct TerminalRuntimeRegistryTests {
     #expect(adapter.focusedPaneContentIDs == [request.paneContentID])
   }
 
+   @Test func testPasteTextToRunningLocalTerminalDeliversExactTextAndRestoresPasteboard() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+    adapter.clipboardTextProvider = { pasteboard.string }
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+    let text = "  echo hello\nprintf 'kept'  \n"
+
+    _ = registry.prepareLocalTerminal(request)
+    let result = registry.pasteText(text, to: request.paneContentID)
+
+    #expect(result == .delivered(request.paneContentID))
+    #expect(adapter.deliveredPasteTexts == [text])
+    #expect(pasteboard.string == "existing clipboard")
+    #expect(
+      pasteboard.operations == [
+        .snapshot,
+        .canRestore("existing clipboard"),
+        .write(text),
+        .restore("existing clipboard"),
+      ])
+  }
+
+   @Test func testHeadlessAdapterRecordsExactInjectedPasteboardTextAndRestoresPasteboard() {
+    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+    let adapter = HeadlessTerminalRuntimeAdapter(clipboardTextProvider: { pasteboard.string })
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+    let text = "\n  printf 'kept exactly'  \n"
+
+    _ = registry.prepareLocalTerminal(request)
+    registry.surfaceLifecycleChanged(request.paneContentID, state: .running)
+    let result = registry.pasteText(text, to: request.paneContentID)
+
+    #expect(result == .delivered(request.paneContentID))
+    #expect(adapter.deliveredPasteTexts == [text])
+    #expect(pasteboard.string == "existing clipboard")
+  }
+
+   @Test func testPasteTextUnavailableForMissingAndNonRunningHandlesWithoutPasteboardMutation() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let missingPaneContentID = PaneContentID("missing-pane")
+    let pendingRequest = launchRequest(paneContentID: PaneContentID("pending-pane"))
+    adapter.prepareResults[pendingRequest.paneContentID] = .prepared(
+      pendingRequest.paneContentID,
+      state: .pendingSurface
+    )
+
+    let missingResult = registry.pasteText("echo missing", to: missingPaneContentID)
+    _ = registry.prepareLocalTerminal(pendingRequest)
+    let pendingResult = registry.pasteText("echo pending", to: pendingRequest.paneContentID)
+
+    #expect(
+      missingResult
+        == .unavailable(
+          missingPaneContentID,
+          reason: "Terminal is not running.",
+          diagnosticCode: "terminal_paste_not_running"
+        ))
+    #expect(
+      pendingResult
+        == .unavailable(
+          pendingRequest.paneContentID,
+          reason: "Terminal is not running.",
+          diagnosticCode: "terminal_paste_not_running"
+        ))
+    #expect(adapter.deliveredPasteTexts.isEmpty)
+    #expect(pasteboard.operations.isEmpty)
+    #expect(pasteboard.string == "existing clipboard")
+  }
+
+   @Test func testPasteTextUnavailableForEveryNonRunningRegistryState() {
+    let unavailableStates: [TerminalRuntimeState] = [
+      .recorded,
+      .pendingSurface,
+      .waitingForWindow,
+      .waitingForSize,
+      .closing,
+      .destroyed,
+      .failed,
+    ]
+
+    for state in unavailableStates {
+      let adapter = RecordingTerminalRuntimeAdapter()
+      let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+      let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+      let request = launchRequest(paneContentID: PaneContentID("pane-\(state.rawValue)"))
+
+      switch state {
+      case .recorded, .pendingSurface, .waitingForWindow, .waitingForSize:
+        adapter.prepareResults[request.paneContentID] = .prepared(
+          request.paneContentID,
+          state: state
+        )
+        _ = registry.prepareLocalTerminal(request)
+      case .closing:
+        _ = registry.prepareLocalTerminal(request)
+        _ = registry.close(request.paneContentID, reason: .userRequested)
+      case .destroyed:
+        _ = registry.prepareLocalTerminal(request)
+        registry.destroy(request.paneContentID)
+      case .failed:
+        adapter.prepareResults[request.paneContentID] = .failed(
+          .init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID)
+        )
+        _ = registry.prepareLocalTerminal(request)
+      case .running:
+        Issue.record("running is not an unavailable paste state")
+      }
+
+      let result = registry.pasteText("echo \(state.rawValue)", to: request.paneContentID)
+
+      #expect(
+        result
+          == .unavailable(
+            request.paneContentID,
+            reason: "Terminal is not running.",
+            diagnosticCode: "terminal_paste_not_running"
+          ))
+      #expect(adapter.deliveredPasteTexts.isEmpty)
+      #expect(pasteboard.operations.isEmpty)
+    }
+  }
+
+   @Test func testPasteTextFailsWhenPasteboardSnapshotWritePasteOrRestoreFails() {
+    let paneContentID = PaneContentID("pane-terminal")
+
+    let snapshotFailure = pasteResult(snapshotSucceeds: false, paneContentID: paneContentID)
+    #expect(
+      snapshotFailure
+        == .failed(
+          paneContentID,
+          message: "Could not snapshot the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_snapshot_failed"
+        ))
+
+    let writeFailure = pasteResult(writeSucceeds: false, paneContentID: paneContentID)
+    #expect(
+      writeFailure
+        == .failed(
+          paneContentID,
+          message: "Could not write text to the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_write_failed"
+        ))
+
+    let pasteFailure = pasteResult(pasteSucceeds: false, paneContentID: paneContentID)
+    #expect(
+      pasteFailure
+        == .failed(
+          paneContentID,
+          message: "Terminal paste binding failed.",
+          diagnosticCode: "terminal_paste_binding_failed"
+        ))
+
+    let restoreFailure = pasteResult(restoreSucceeds: false, paneContentID: paneContentID)
+    #expect(
+      restoreFailure
+        == .failed(
+          paneContentID,
+          message: "Could not restore the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_restore_failed"
+        ))
+  }
+
+   @Test func testPasteTextRestoresPasteboardAfterPasteBindingFailure() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+    adapter.pasteSucceeds = false
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+
+    _ = registry.prepareLocalTerminal(request)
+    _ = registry.pasteText("echo failure", to: request.paneContentID)
+
+    #expect(pasteboard.string == "existing clipboard")
+    #expect(
+      pasteboard.operations
+        == [
+          .snapshot,
+          .canRestore("existing clipboard"),
+          .write("echo failure"),
+          .restore("existing clipboard"),
+        ]
+    )
+  }
+
+   @Test func testPasteTextRestoresNonStringPasteboardItemData() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let item = RecordingPasteboardItemData(
+      types: [
+        "public.rtf": Data("{\\rtf1 rich}".utf8),
+        "public.html": Data("<b>rich</b>".utf8),
+      ]
+    )
+    let pasteboard = RecordingTerminalPasteboard(initialText: nil, itemData: [item])
+    adapter.clipboardTextProvider = { pasteboard.string }
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+
+    _ = registry.prepareLocalTerminal(request)
+    let result = registry.pasteText("echo replacement", to: request.paneContentID)
+
+    #expect(result == .delivered(request.paneContentID))
+    #expect(pasteboard.itemData == [item])
+  }
+
+   @Test func testPasteTextReportsSnapshotFailureWhenDeclaredItemDataCannotBeRead() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let item = RecordingPasteboardItemData(
+      declaredTypes: ["public.rtf", "public.html"],
+      types: ["public.rtf": Data("{\\rtf1 rich}".utf8)]
+    )
+    let pasteboard = RecordingTerminalPasteboard(initialText: nil, itemData: [item])
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+
+    _ = registry.prepareLocalTerminal(request)
+    let result = registry.pasteText("echo replacement", to: request.paneContentID)
+
+    #expect(
+      result
+        == .failed(
+          request.paneContentID,
+          message: "Could not snapshot the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_snapshot_failed"
+        ))
+    #expect(pasteboard.string == nil)
+    #expect(pasteboard.itemData == [item])
+  }
+
+   @Test func testPasteTextReportsRestoreFailureWhenItemDataCannotBeWritten() {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let item = RecordingPasteboardItemData(types: ["public.rtf": Data("{\\rtf1 rich}".utf8)])
+    let pasteboard = RecordingTerminalPasteboard(initialText: nil, itemData: [item])
+    adapter.clipboardTextProvider = { pasteboard.string }
+    pasteboard.restoreFailureType = "public.rtf"
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest()
+
+    _ = registry.prepareLocalTerminal(request)
+    let result = registry.pasteText("echo replacement", to: request.paneContentID)
+
+    #expect(
+      result
+        == .failed(
+          request.paneContentID,
+          message: "Could not restore the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_restore_failed"
+        ))
+    #expect(adapter.deliveredPasteTexts.isEmpty)
+    #expect(pasteboard.string == nil)
+    #expect(pasteboard.itemData == [item])
+    #expect(pasteboard.operations == [.snapshot, .canRestore(nil)])
+  }
+
+   @Test func testPasteboardRestorePreparationFailureLeavesCurrentContentsUnchanged() throws {
+    let pasteboard = RecordingTerminalPasteboard(initialText: "snippet text")
+    pasteboard.restoreFailureType = "public.rtf"
+    let snapshotItem = try #require(
+      TerminalPasteboardItemSnapshot.snapshot(
+        RecordingPasteboardReadableItem(
+          declaredTypes: ["public.rtf"],
+          dataByType: ["public.rtf": Data("{\\rtf1 rich}".utf8)]
+        )
+      )
+    )
+    let snapshot = TerminalPasteboardSnapshot(string: nil, items: [snapshotItem])
+
+    let result = pasteboard.restore(snapshot)
+
+    #expect(!result)
+    #expect(pasteboard.string == "snippet text")
+    #expect(pasteboard.itemData.isEmpty)
+  }
+
+   @Test func testAppKitPasteboardRestorePreparationFailureLeavesNamedPasteboardUnchanged() throws {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("ibudo-paste-test-\(UUID().uuidString)"))
+    pasteboard.clearContents()
+    #expect(pasteboard.setString("existing clipboard", forType: .string))
+    let adapterPasteboard = AppKitTerminalPasteboard(
+      pasteboard: pasteboard,
+      itemFactory: { FailingPasteboardItem(failingType: "public.rtf") }
+    )
+    let snapshotItem = try #require(
+      TerminalPasteboardItemSnapshot.snapshot(
+        RecordingPasteboardReadableItem(
+          declaredTypes: ["public.rtf"],
+          dataByType: ["public.rtf": Data("{\\rtf1 rich}".utf8)]
+        )
+      )
+    )
+    let snapshot = TerminalPasteboardSnapshot(string: nil, items: [snapshotItem])
+
+    let result = adapterPasteboard.restore(snapshot)
+
+    #expect(!result)
+    #expect(pasteboard.string(forType: .string) == "existing clipboard")
+    pasteboard.clearContents()
+  }
+
+   @Test func testAppKitPasteboardRestorePreservesRichItemsOnNamedPasteboard() throws {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("ibudo-paste-test-\(UUID().uuidString)"))
+    let adapterPasteboard = AppKitTerminalPasteboard(pasteboard: pasteboard)
+    let snapshotItem = try #require(
+      TerminalPasteboardItemSnapshot.snapshot(
+        RecordingPasteboardReadableItem(
+          declaredTypes: ["public.rtf", "public.html"],
+          dataByType: [
+            "public.rtf": Data("{\\rtf1 rich}".utf8),
+            "public.html": Data("<b>rich</b>".utf8),
+          ]
+        )
+      )
+    )
+    let snapshot = TerminalPasteboardSnapshot(string: nil, items: [snapshotItem])
+
+    let result = adapterPasteboard.restore(snapshot)
+
+    #expect(result)
+    let restoredItem = try #require(pasteboard.pasteboardItems?.first)
+    #expect(restoredItem.data(forType: NSPasteboard.PasteboardType("public.rtf")) == Data("{\\rtf1 rich}".utf8))
+    #expect(restoredItem.data(forType: NSPasteboard.PasteboardType("public.html")) == Data("<b>rich</b>".utf8))
+    pasteboard.clearContents()
+  }
+
+   @Test func testPasteTextReportsRestoreFailureWhenWriteAndRestoreBothFail() {
+    let paneContentID = PaneContentID("pane-terminal")
+    let result = pasteResult(
+      writeSucceeds: false,
+      restoreSucceeds: false,
+      paneContentID: paneContentID
+    )
+
+    #expect(
+      result
+        == .failed(
+          paneContentID,
+          message: "Could not restore the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_restore_failed"
+        ))
+  }
+
+   @Test func testPasteboardItemSnapshotRequiresDataForEveryDeclaredType() {
+    let item = RecordingPasteboardReadableItem(
+      declaredTypes: ["public.rtf", "public.html"],
+      dataByType: ["public.rtf": Data("{\\rtf1 rich}".utf8)]
+    )
+
+    #expect(TerminalPasteboardItemSnapshot.snapshot(item) == nil)
+  }
+
+   @Test func testPasteboardItemSnapshotRestoreRequiresEveryTypeWriteToSucceed() throws {
+    let snapshot = try #require(
+      TerminalPasteboardItemSnapshot.snapshot(
+        RecordingPasteboardReadableItem(
+          declaredTypes: ["public.rtf", "public.html"],
+          dataByType: [
+            "public.rtf": Data("{\\rtf1 rich}".utf8),
+            "public.html": Data("<b>rich</b>".utf8),
+          ]
+        )
+      )
+    )
+    let writer = RecordingPasteboardWritableItem(failingType: "public.html")
+
+    #expect(!snapshot.restore(to: writer))
+    #expect(writer.dataByType == ["public.rtf": Data("{\\rtf1 rich}".utf8)])
+  }
+
+   @Test func testGhosttyClipboardPasteActionUsesPasteFromClipboardBinding() {
+    let paneContentID = PaneContentID("pane-terminal")
+    let invoker = RecordingTerminalBindingInvoker(result: true)
+
+    let result = GhosttyTerminalRuntimeAdapter.deliverClipboardPaste(
+      to: paneContentID,
+      invokeBinding: invoker.performBindingAction
+    )
+
+    #expect(result)
+    #expect(invoker.actions == ["paste_from_clipboard"])
+  }
+
    @Test func testFocusingAnotherLiveHandleBlursPreviousHandleFirst() {
     let adapter = RecordingTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -880,6 +1264,26 @@ struct TerminalRuntimeRegistryTests {
       profileID: "default"
     )
   }
+
+  private func pasteResult(
+    snapshotSucceeds: Bool = true,
+    writeSucceeds: Bool = true,
+    pasteSucceeds: Bool = true,
+    restoreSucceeds: Bool = true,
+    paneContentID: PaneContentID
+  ) -> TerminalPasteDeliveryResult {
+    let adapter = RecordingTerminalRuntimeAdapter()
+    let pasteboard = RecordingTerminalPasteboard(initialText: "existing clipboard")
+    pasteboard.snapshotSucceeds = snapshotSucceeds
+    pasteboard.writeSucceeds = writeSucceeds
+    pasteboard.restoreSucceeds = restoreSucceeds
+    adapter.pasteSucceeds = pasteSucceeds
+    let registry = TerminalRuntimeRegistry(adapter: adapter, pasteboard: pasteboard)
+    let request = launchRequest(paneContentID: paneContentID)
+
+    _ = registry.prepareLocalTerminal(request)
+    return registry.pasteText("echo hello", to: request.paneContentID)
+  }
 }
 
 @MainActor
@@ -888,7 +1292,8 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalCloseCancellationAdapter,
   TerminalMetadataReportingAdapter,
-  TerminalProcessExitReportingAdapter
+  TerminalProcessExitReportingAdapter,
+  TerminalClipboardPasteDeliveringAdapter
 {
   var prepareCallCount = 0
   var closeCallCount = 0
@@ -909,6 +1314,9 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   var closedPaneContentIDs: [PaneContentID] = []
   var cancelledPaneContentIDs: [PaneContentID] = []
   var destroyedPaneContentIDs: [PaneContentID] = []
+  var deliveredPasteTexts: [String] = []
+  var pasteSucceeds = true
+  var clipboardTextProvider: (() -> String?)?
   private var hosts: [PaneContentID: NSView] = [:]
   private var failedPaneContentIDs: Set<PaneContentID> = []
   private var failedHosts: [PaneContentID: NSView] = [:]
@@ -994,6 +1402,13 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     processExitHandler?(paneContentID, report)
   }
 
+  func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
+    if let text = clipboardTextProvider?() {
+      deliveredPasteTexts.append(text)
+    }
+    return pasteSucceeds
+  }
+
   func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
     snapshots[paneContentID]
   }
@@ -1013,4 +1428,172 @@ private struct ResizeRequest: Equatable {
   var paneContentID: PaneContentID
   var size: CGSize
   var scale: CGFloat
+}
+
+@MainActor
+private final class RecordingTerminalPasteboard: TerminalPasteboard {
+  enum Operation: Equatable {
+    case snapshot
+    case canRestore(String?)
+    case write(String)
+    case restore(String?)
+  }
+
+  var string: String?
+  var itemData: [RecordingPasteboardItemData]
+  var snapshotSucceeds = true
+  var writeSucceeds = true
+  var restoreSucceeds = true
+  var restoreFailureType: String?
+  var operations: [Operation] = []
+
+  init(initialText: String?, itemData: [RecordingPasteboardItemData] = []) {
+    string = initialText
+    self.itemData = itemData
+  }
+
+  func snapshot() -> TerminalPasteboardSnapshot? {
+    operations.append(.snapshot)
+    guard snapshotSucceeds else { return nil }
+    let items = itemData.map {
+      TerminalPasteboardItemSnapshot.snapshot(
+        RecordingPasteboardReadableItem(declaredTypes: $0.declaredTypes, dataByType: $0.types)
+      )
+    }
+    guard !items.contains(nil) else { return nil }
+    return TerminalPasteboardSnapshot(string: string, items: items.compactMap(\.self))
+  }
+
+  func writeString(_ string: String) -> Bool {
+    operations.append(.write(string))
+    guard writeSucceeds else { return false }
+    self.string = string
+    itemData = []
+    return true
+  }
+
+  func canRestore(_ snapshot: TerminalPasteboardSnapshot) -> Bool {
+    operations.append(.canRestore(snapshot.string))
+    guard restoreSucceeds else { return false }
+    guard !snapshot.items.isEmpty else {
+      return true
+    }
+    for item in snapshot.items {
+      let writer = RecordingPasteboardWritableItem(failingType: restoreFailureType)
+      guard item.restore(to: writer) else { return false }
+    }
+    return true
+  }
+
+  func restore(_ snapshot: TerminalPasteboardSnapshot) -> Bool {
+    operations.append(.restore(snapshot.string))
+    guard restoreSucceeds else { return false }
+    guard !snapshot.items.isEmpty else {
+      string = snapshot.string
+      itemData = []
+      return true
+    }
+    var restoredItemData: [RecordingPasteboardItemData] = []
+    for item in snapshot.items {
+      let writer = RecordingPasteboardWritableItem(failingType: restoreFailureType)
+      guard item.restore(to: writer) else { return false }
+      restoredItemData.append(
+        RecordingPasteboardItemData(
+          declaredTypes: writer.declaredTypes,
+          types: writer.dataByType
+        )
+      )
+    }
+    string = snapshot.string
+    itemData = restoredItemData
+    return true
+  }
+}
+
+private struct RecordingPasteboardItemData: Equatable {
+  var declaredTypes: [String]
+  var types: [String: Data]
+
+  init(types: [String: Data]) {
+    self.declaredTypes = types.keys.sorted()
+    self.types = types
+  }
+
+  init(declaredTypes: [String], types: [String: Data]) {
+    self.declaredTypes = declaredTypes
+    self.types = types
+  }
+}
+
+private final class RecordingPasteboardReadableItem: TerminalPasteboardItemReading {
+  let declaredTypes: [String]
+  let dataByType: [String: Data]
+
+  init(declaredTypes: [String], dataByType: [String: Data]) {
+    self.declaredTypes = declaredTypes
+    self.dataByType = dataByType
+  }
+
+  var pasteboardTypeNames: [String] {
+    declaredTypes
+  }
+
+  func data(forTypeName typeName: String) -> Data? {
+    dataByType[typeName]
+  }
+}
+
+private final class RecordingPasteboardWritableItem: TerminalPasteboardItemWriting {
+  let failingType: String?
+  private(set) var declaredTypes: [String] = []
+  private(set) var dataByType: [String: Data] = [:]
+
+  init(failingType: String? = nil) {
+    self.failingType = failingType
+  }
+
+  func setData(_ data: Data, forTypeName typeName: String) -> Bool {
+    guard typeName != failingType else {
+      return false
+    }
+    declaredTypes.append(typeName)
+    dataByType[typeName] = data
+    return true
+  }
+}
+
+private final class FailingPasteboardItem: NSPasteboardItem {
+  let failingType: String
+
+  init(failingType: String) {
+    self.failingType = failingType
+    super.init()
+  }
+
+  required init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) {
+    failingType = ""
+    super.init(pasteboardPropertyList: propertyList, ofType: type)
+  }
+
+  override func setData(_ data: Data, forType type: NSPasteboard.PasteboardType) -> Bool {
+    guard type.rawValue != failingType else {
+      return false
+    }
+    return super.setData(data, forType: type)
+  }
+}
+
+@MainActor
+private final class RecordingTerminalBindingInvoker {
+  private let result: Bool
+  private(set) var actions: [String] = []
+
+  init(result: Bool) {
+    self.result = result
+  }
+
+  func performBindingAction(_ action: String) -> Bool {
+    actions.append(action)
+    return result
+  }
 }

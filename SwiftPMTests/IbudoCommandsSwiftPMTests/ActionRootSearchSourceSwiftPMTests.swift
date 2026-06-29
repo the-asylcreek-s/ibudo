@@ -129,6 +129,30 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func snippetActionsWithRequiredPayloadAreExcludedFromGenericRows() throws {
+    let registry = try ActionRegistry.builtIns(
+      snippetActions: SnippetActionHandlers.unavailable
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(context: RootSearchContext.empty)
+    let actionIDs = Set(rows.compactMap(\.actionID).map(\.rawValue))
+
+    expectNotNil(registry.descriptor(for: "snippet.paste"))
+    expectNotNil(registry.descriptor(for: "snippet.copy"))
+    expectNotNil(registry.descriptor(for: "snippet.create"))
+    expectNotNil(registry.descriptor(for: "snippet.edit"))
+    expectNotNil(registry.descriptor(for: "snippet.update"))
+    expectNotNil(registry.descriptor(for: "snippet.delete"))
+    expectFalse(actionIDs.contains("snippet.paste"))
+    expectFalse(actionIDs.contains("snippet.copy"))
+    expectFalse(actionIDs.contains("snippet.create"))
+    expectFalse(actionIDs.contains("snippet.edit"))
+    expectFalse(actionIDs.contains("snippet.update"))
+    expectFalse(actionIDs.contains("snippet.delete"))
+  }
+
+  @Test
   func openPaletteActionIsExcludedWhenPaletteIsOpen() throws {
     let registry = try ActionRegistry(descriptors: [
       Self.descriptor(
@@ -175,7 +199,7 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func workspaceTabCreateIsTheOnlyVisibleWorkspaceTabActionWithUnavailablePaneRuntime() throws {
+  func payloadFreeWorkspaceTabCreateIsVisibleWithUnavailablePaneRuntime() throws {
     let registry = try ActionRegistry.builtIns()
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
 
@@ -186,10 +210,30 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectNotNil(registry.descriptor(for: "workspace_tab.goto"))
     expectNil(registry.descriptor(for: "workspace_tab.first"))
     expectNil(registry.descriptor(for: "workspace_tab.last"))
-    expectEqual(workspaceTabRows.map(\.id), ["action:workspace_tab.create"])
+    expectEqual(
+      workspaceTabRows.map(\.id),
+      ["action:workspace_tab.create"]
+    )
     let firstRow = try #require(workspaceTabRows.first)
     expectEqual(firstRow.title, "New Tab")
     expectEqual(firstRow.subtitle, "Tab")
+  }
+
+  @Test
+  func injectedToggleSnippetsSidebarCanBecomeAWorkspaceTabActionRow() throws {
+    let registry = try ActionRegistry.builtIns(
+      workspaceTabActions: workspaceTabHandlers(
+        toggleSnippetsSidebarAvailability: { _, _ in .available },
+        toggleSnippetsSidebar: { request, _, _ in
+          .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      )
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let actionIDs = source.rows(context: RootSearchContext.empty).compactMap(\.actionID)
+
+    expectTrue(actionIDs.contains("workspace_tab.toggle_snippets_sidebar"))
   }
 
   @Test
@@ -374,5 +418,27 @@ private let actionRootSearchWorkspaceUnavailableHandler: ActionHandler = { _, _,
     ActionUnavailable(
       reason: "Workspace action not configured for this test.",
       diagnosticCode: "workspace_action_missing"
+    ))
+}
+
+private func workspaceTabHandlers(
+  toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+  toggleSnippetsSidebar: @escaping ActionHandler
+) -> WorkspaceTabActionHandlers {
+  WorkspaceTabActionHandlers(
+    create: actionRootSearchWorkspaceTabUnavailableHandler,
+    select: actionRootSearchWorkspaceTabUnavailableHandler,
+    rename: actionRootSearchWorkspaceTabUnavailableHandler,
+    close: actionRootSearchWorkspaceTabUnavailableHandler,
+    toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
+    toggleSnippetsSidebar: toggleSnippetsSidebar
+  )
+}
+
+private let actionRootSearchWorkspaceTabUnavailableHandler: ActionHandler = { _, _, _ in
+  .unavailable(
+    ActionUnavailable(
+      reason: "Workspace tab action not configured for this test.",
+      diagnosticCode: "workspace_tab_action_missing"
     ))
 }

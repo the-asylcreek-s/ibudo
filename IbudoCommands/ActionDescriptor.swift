@@ -8,6 +8,7 @@ public enum ActionCategory: String, CaseIterable, Sendable {
   case workspaceTab = "Tab"
   case pane = "Pane"
   case terminal = "Terminal"
+  case snippets = "Snippets"
   case git = "Git"
   case diagnostics = "Diagnostics"
   case system = "System"

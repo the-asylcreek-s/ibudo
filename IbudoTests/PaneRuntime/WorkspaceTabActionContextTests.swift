@@ -63,6 +63,32 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
   }
 
+  func testActionContextOmitsActivePanelModeWhenSidebarIsHidden() {
+    let store = WorkspaceTabStore(
+      restoredTabs: [
+        Self.restoredTab(
+          sidebarState: RightSidebarTabState(activeMode: .snippets, isVisible: false))
+      ],
+      selectedTabID: "tab-1"
+    )
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertNil(context.activePanelMode)
+    XCTAssertNil(context.selectedPanelItemID)
+  }
+
+  func testActionContextIncludesSnippetsPanelModeWhenSidebarIsVisible() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+
+    store.updateSidebarMode(.snippets, for: "tab-1")
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.activePanelMode, .snippets)
+    XCTAssertNil(context.selectedPanelItemID)
+  }
+
   func testActionContextIncludesFocusedPaneAndLastTerminalLikePane() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -150,5 +176,34 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.focusedPane?.id, "pane-1")
     XCTAssertEqual(context.focusedPane?.kind, .browser)
     XCTAssertNil(context.lastTerminalLikePane)
+  }
+
+  private static func restoredTab(
+    sidebarState: RightSidebarTabState,
+    now: Date = Date(timeIntervalSince1970: 1)
+  ) -> WorkspaceTabRecord {
+    WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: now),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .terminal,
+          terminalContext: TerminalPaneContext(requestedCWD: "/repo"),
+          fallbackTitle: "Terminal 1"
+        )
+      ],
+      sidebarState: sidebarState,
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-1",
+        lastFocusedTerminalLikePaneContentID: "pane-1",
+        focusHistory: ["pane-1"]
+      ),
+      createdAt: now,
+      updatedAt: now
+    )
   }
 }

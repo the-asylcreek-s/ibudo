@@ -4,6 +4,7 @@ import IbudoCore
 @MainActor
 public final class TerminalRuntimeRegistry {
   private let adapter: TerminalRuntimeAdapter
+  private let pasteboard: TerminalPasteboard
   private let traceRecorder: TerminalRuntimeTraceRecorder?
   private var entries: [PaneContentID: Entry] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
@@ -17,6 +18,29 @@ public final class TerminalRuntimeRegistry {
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
+    pasteboard = AppKitTerminalPasteboard()
+    self.traceRecorder = traceRecorder
+    bindProcessExitHandler { [weak self] paneContentID, report in
+      self?.processExited(paneContentID, report: report)
+    }
+    bindLifecycleHandler { [weak self] paneContentID, state, failureCode in
+      self?.surfaceLifecycleChanged(
+        paneContentID,
+        state: state,
+        failureCode: failureCode
+      )
+    }
+    bindAdapterObservedFocusHandler()
+    bindAdapterMetadataHandler()
+  }
+
+  public init(
+    adapter: TerminalRuntimeAdapter,
+    pasteboard: TerminalPasteboard,
+    traceRecorder: TerminalRuntimeTraceRecorder? = nil
+  ) {
+    self.adapter = adapter
+    self.pasteboard = pasteboard
     self.traceRecorder = traceRecorder
     bindProcessExitHandler { [weak self] paneContentID, report in
       self?.processExited(paneContentID, report: report)
@@ -239,6 +263,79 @@ public final class TerminalRuntimeRegistry {
 
     adapter.resize(paneContentID, to: size, scale: scale)
     record("terminal.lifecycle.resize", paneContentID: paneContentID)
+  }
+
+  public func pasteText(
+    _ text: String,
+    to paneContentID: PaneContentID
+  ) -> TerminalPasteDeliveryResult {
+    guard entries[paneContentID]?.state == .running else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal is not running.",
+        diagnosticCode: "terminal_paste_not_running"
+      )
+    }
+
+    guard let adapter = adapter as? TerminalClipboardPasteDeliveringAdapter else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal runtime does not support clipboard paste.",
+        diagnosticCode: "terminal_paste_unsupported"
+      )
+    }
+
+    guard let snapshot = pasteboard.snapshot() else {
+      return .failed(
+        paneContentID,
+        message: "Could not snapshot the pasteboard.",
+        diagnosticCode: "terminal_pasteboard_snapshot_failed"
+      )
+    }
+
+    guard pasteboard.canRestore(snapshot) else {
+      return .failed(
+        paneContentID,
+        message: "Could not restore the pasteboard.",
+        diagnosticCode: "terminal_pasteboard_restore_failed"
+      )
+    }
+
+    guard pasteboard.writeString(text) else {
+      guard pasteboard.restore(snapshot) else {
+        return .failed(
+          paneContentID,
+          message: "Could not restore the pasteboard.",
+          diagnosticCode: "terminal_pasteboard_restore_failed"
+        )
+      }
+      return .failed(
+        paneContentID,
+        message: "Could not write text to the pasteboard.",
+        diagnosticCode: "terminal_pasteboard_write_failed"
+      )
+    }
+
+    let didPaste = adapter.pasteFromClipboard(to: paneContentID)
+    let didRestore = pasteboard.restore(snapshot)
+
+    guard didRestore else {
+      return .failed(
+        paneContentID,
+        message: "Could not restore the pasteboard.",
+        diagnosticCode: "terminal_pasteboard_restore_failed"
+      )
+    }
+
+    guard didPaste else {
+      return .failed(
+        paneContentID,
+        message: "Terminal paste binding failed.",
+        diagnosticCode: "terminal_paste_binding_failed"
+      )
+    }
+
+    return .delivered(paneContentID)
   }
 
   public func reloadConfiguration(
@@ -877,5 +974,87 @@ private struct Entry {
     case .closing, .destroyed, .failed:
       false
     }
+  }
+}
+
+@MainActor
+final class AppKitTerminalPasteboard: TerminalPasteboard {
+  private let pasteboard: NSPasteboard
+  private let itemFactory: () -> NSPasteboardItem
+
+  init(
+    pasteboard: NSPasteboard = .general,
+    itemFactory: @escaping () -> NSPasteboardItem = { NSPasteboardItem() }
+  ) {
+    self.pasteboard = pasteboard
+    self.itemFactory = itemFactory
+  }
+
+  func snapshot() -> TerminalPasteboardSnapshot? {
+    let itemSnapshots = pasteboard.pasteboardItems?.map(TerminalPasteboardItemSnapshot.snapshot)
+    guard itemSnapshots?.contains(nil) != true else {
+      return nil
+    }
+
+    return TerminalPasteboardSnapshot(
+      string: pasteboard.string(forType: .string),
+      items: itemSnapshots?.compactMap(\.self) ?? []
+    )
+  }
+
+  func writeString(_ string: String) -> Bool {
+    pasteboard.clearContents()
+    return pasteboard.setString(string, forType: .string)
+  }
+
+  func canRestore(_ snapshot: TerminalPasteboardSnapshot) -> Bool {
+    guard !snapshot.items.isEmpty else {
+      return true
+    }
+
+    for snapshotItem in snapshot.items {
+      let item = itemFactory()
+      guard snapshotItem.restore(to: item) else {
+        return false
+      }
+    }
+    return true
+  }
+
+  func restore(_ snapshot: TerminalPasteboardSnapshot) -> Bool {
+    guard !snapshot.items.isEmpty else {
+      guard let string = snapshot.string else {
+        pasteboard.clearContents()
+        return true
+      }
+      pasteboard.clearContents()
+      return pasteboard.setString(string, forType: .string)
+    }
+
+    var items: [NSPasteboardItem] = []
+    for snapshotItem in snapshot.items {
+      let item = itemFactory()
+      guard snapshotItem.restore(to: item) else {
+        return false
+      }
+      items.append(item)
+    }
+
+    pasteboard.clearContents()
+    return pasteboard.writeObjects(items)
+  }
+}
+
+extension NSPasteboardItem: TerminalPasteboardItemReading, TerminalPasteboardItemWriting {
+  var pasteboardTypeNames: [String] {
+    types.map(\.rawValue)
+  }
+
+  func data(forTypeName typeName: String) -> Data? {
+    data(forType: NSPasteboard.PasteboardType(typeName))
+  }
+
+  func setData(_ data: Data, forTypeName typeName: String) -> Bool {
+    setData(data, forType: NSPasteboard.PasteboardType(typeName))
   }
 }

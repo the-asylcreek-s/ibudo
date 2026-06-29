@@ -94,12 +94,16 @@ final class IbudoRuntime {
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  let snippetStore: SnippetStore
   let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let postDispatchObserver: ActionPostDispatchObserver?
+  let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+  private(set) var snippets: [Snippet]
+  private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var workspaceDeletionConfirmedPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
@@ -118,11 +122,15 @@ final class IbudoRuntime {
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    snippetStore: SnippetStore,
+    snippets: [Snippet],
+    snippetsLoadState: SnippetsPanelLoadState,
     actionDispatcher: ActionDispatcher,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     postDispatchObserver: ActionPostDispatchObserver?,
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   ) {
     self.configuration = configuration
@@ -138,11 +146,15 @@ final class IbudoRuntime {
     self.terminalMetadataCoordinator = terminalMetadataCoordinator
     self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
+    self.snippetStore = snippetStore
+    self.snippets = snippets
+    self.snippetsLoadState = snippetsLoadState
     self.actionDispatcher = actionDispatcher
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.postDispatchObserver = postDispatchObserver
+    self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
   }
 
@@ -162,12 +174,42 @@ final class IbudoRuntime {
     workspaceRuntimeAccess.paneOwner(for: paneContentID)
   }
 
+  func openSnippetEditor(_ snippet: Snippet, sendIntent: @MainActor @Sendable (Snippet) -> Void) {
+    ensureSelectedSnippetsSidebarVisible()
+    sendIntent(snippet)
+  }
+
+  private func ensureSelectedSnippetsSidebarVisible() {
+    let store = selectedWorkspaceTabStore
+    guard store.showSidebarMode(.snippets, for: store.selectedTabID) else {
+      return
+    }
+
+    let action = ActionRequest(id: "workspace_tab.show_snippets_sidebar")
+    workspaceTabMutationObserver?(
+      WorkspaceTabStoreMutationNotification(
+        workspaceTabAction: action,
+        result: .succeeded(ActionDispatchReceipt(actionID: action.id))
+      ))
+  }
+
   func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
     workspaceRuntimeAccess.selectedBonsplitSurface()
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func refreshSnippets() {
+    do {
+      snippets = try snippetStore.listSnippets()
+      snippetsLoadState = .idle
+    } catch {
+      snippets = []
+      snippetsLoadState = .failed("Could not load snippets.")
+    }
+    commandPaletteController.refreshResultsIfOpen()
   }
 
   @discardableResult
@@ -367,6 +409,7 @@ enum RuntimeLaunchBootstrap {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     },
+    openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -401,6 +444,8 @@ enum RuntimeLaunchBootstrap {
 
     do {
       let usageStore = CommandUsageStore(database: database)
+      let snippetStore = SnippetStore(database: database)
+      let initialSnippetState = loadSnippets(from: snippetStore)
       let activityEventStore = activityEventStore ?? ActivityEventStore(database: database)
       let usageScoreCache = usageScoreCache(
         usageStore: usageStore,
@@ -466,6 +511,52 @@ enum RuntimeLaunchBootstrap {
         terminalConfigReloadCoordinator,
         configuration: configuration
       )
+      let snippetActions = SnippetActionHandlers(
+        snippet: { id in
+          try snippetStore.snippet(id: id)
+        },
+        create: { draft in
+          let snippet = try snippetStore.create(
+            id: SnippetID(UUID().uuidString),
+            draft: draft,
+            at: Date()
+          )
+          runOnMainActor { runtimeBox.runtime?.refreshSnippets() }
+          return snippet
+        },
+        edit: { id in
+          guard let snippet = try snippetStore.snippet(id: id) else {
+            return
+          }
+          runOnMainActor {
+            guard let runtime = runtimeBox.runtime else {
+              openSnippetEditor(snippet)
+              return
+            }
+            runtime.openSnippetEditor(snippet, sendIntent: openSnippetEditor)
+          }
+        },
+        update: { id, draft in
+          let snippet = try snippetStore.update(id: id, draft: draft, at: Date())
+          runOnMainActor { runtimeBox.runtime?.refreshSnippets() }
+          return snippet
+        },
+        delete: { id in
+          let didDelete = try snippetStore.delete(id: id)
+          if didDelete {
+            runOnMainActor { runtimeBox.runtime?.refreshSnippets() }
+          }
+          return didDelete
+        },
+        copyBody: { text in
+          runOnMainActor { copyToPasteboard(text) }
+        },
+        pasteSnippet: { paneContentID, body in
+          MainActor.assumeIsolated {
+            snippetPasteResult(from: terminalRuntimeRegistry.pasteText(body, to: paneContentID))
+          }
+        }
+      )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceActions: .runtimeBacked {
@@ -506,7 +597,8 @@ enum RuntimeLaunchBootstrap {
                 .resetSessionRestore(request, context, confirmation)
             }
           }
-        )
+        ),
+        snippetActions: snippetActions
       )
       let initializedSessionPersistenceCoordinator = SessionPersistenceCoordinator(
         sessionStore: SessionStore(database: database),
@@ -663,6 +755,7 @@ enum RuntimeLaunchBootstrap {
       let controller = commandPaletteController(
         registry: registry,
         controllerBox: controllerBox,
+        snippetsProvider: { runtimeBox.runtime?.snippets ?? initialSnippetState.snippets },
         usageScoreCache: usageScoreCache,
         recorder: recorder,
         restoreFocus: terminalRuntimeRegistry.restoreCommandPaletteFocus,
@@ -693,11 +786,15 @@ enum RuntimeLaunchBootstrap {
         terminalMetadataCoordinator: terminalMetadataCoordinator,
         terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        snippetStore: snippetStore,
+        snippets: initialSnippetState.snippets,
+        snippetsLoadState: initialSnippetState.loadState,
         actionDispatcher: actionDispatcher,
         commandUsageStore: usageStore,
         commandPaletteController: controller,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
         postDispatchObserver: effectivePostDispatchObserver,
+        workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
       )
       runtimeBox.runtime = runtime
@@ -995,6 +1092,40 @@ enum RuntimeLaunchBootstrap {
     )
   }
 
+  private static func loadSnippets(
+    from store: SnippetStore
+  ) -> (snippets: [Snippet], loadState: SnippetsPanelLoadState) {
+    do {
+      return (try store.listSnippets(), .idle)
+    } catch {
+      return ([], .failed("Could not load snippets."))
+    }
+  }
+
+  nonisolated private static func snippetPasteResult(
+    from result: TerminalPasteDeliveryResult
+  ) -> SnippetTerminalPasteResult {
+    switch result {
+    case .delivered:
+      return .succeeded
+    case .unavailable(_, let reason, let diagnosticCode):
+      return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: diagnosticCode))
+    case .failed(_, let message, let diagnosticCode):
+      return .failed(
+        ActionDispatchFailure(
+          message: message,
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "snippet.paste",
+            domain: .terminal,
+            severity: .error,
+            recovery: .retryable,
+            message: message,
+            diagnosticCode: diagnosticCode
+          )
+        ))
+    }
+  }
+
   private static func defaultShellActions(
     controllerBox: CommandPaletteControllerBox,
     runtimeTraceRecorder: RuntimeTraceRecorder,
@@ -1022,6 +1153,7 @@ enum RuntimeLaunchBootstrap {
   private static func commandPaletteController(
     registry: ActionRegistry,
     controllerBox: CommandPaletteControllerBox,
+    snippetsProvider: @escaping @MainActor () -> [Snippet],
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void,
@@ -1057,7 +1189,9 @@ enum RuntimeLaunchBootstrap {
         )
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
-        let rows = source.rows(context: context)
+        let rows =
+          source.rows(context: context)
+          + SnippetRootSearchSource(snippets: snippetsProvider()).rows(context: context)
         let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
           .sections
         let rowCount = sections.reduce(0) { count, section in
