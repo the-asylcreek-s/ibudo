@@ -99,7 +99,6 @@ targets:
         PRODUCT_NAME: Ibudo
       configs:
         Debug:
-          IBUDO_STORAGE_NAMESPACE: IbudoDebug
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
