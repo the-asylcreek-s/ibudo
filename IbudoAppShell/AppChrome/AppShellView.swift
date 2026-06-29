@@ -124,6 +124,9 @@ struct AppShellView: View {
         CommandPaletteOverlay(controller: commandPaletteController)
       }
     }
+    .sheet(isPresented: snippetsEditorPresented) {
+      snippetsEditorSheet
+    }
   }
 
   private var shell: some View {
@@ -202,6 +205,36 @@ struct AppShellView: View {
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
       SeparatorLine(axis: .vertical)
+    }
+  }
+
+  private var snippetsEditorPresented: Binding<Bool> {
+    Binding {
+      snippetsPanelState.editor != nil
+    } set: { isPresented in
+      if !isPresented {
+        snippetsPanelState.cancelEditor()
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var snippetsEditorSheet: some View {
+    if let editor = snippetsPanelState.editor {
+      SnippetsPanelEditorView(
+        editor: editor,
+        failureMessage: snippetsPanelState.failureMessage,
+        updateDraft: { snippetsPanelState.updateDraft(title: $0, body: $1) },
+        save: {
+          snippetsPanelState.save(
+            model: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
+            dispatch: dispatchSnippetActionFromPanel,
+            refresh: refreshSnippets
+          )
+        },
+        cancel: { snippetsPanelState.cancelEditor() }
+      )
+      .id(editor.identity)
     }
   }
 

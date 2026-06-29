@@ -12,36 +12,25 @@ struct SnippetsPanelView: View {
     VStack(spacing: 0) {
       SnippetsPanelToolbar(state: $state)
 
-      if let editor = state.editor {
-        SnippetsPanelEditorView(
-          editor: editor,
-          failureMessage: state.failureMessage,
-          updateDraft: { state.updateDraft(title: $0, body: $1) },
-          save: { state.save(model: model, dispatch: dispatch, refresh: refresh) },
-          cancel: { state.cancelEditor() }
+      switch model.content(query: state.query) {
+      case .loading:
+        SnippetsPanelMessage(title: "Loading snippets")
+      case .failed(let message):
+        SnippetsPanelMessage(title: message)
+      case .empty:
+        SnippetsPanelEmptyState(model: model, create: { state.beginCreate() })
+      case .rows(let snippets):
+        SnippetsPanelRows(
+          snippets: snippets,
+          selectedSnippetID: state.selectedSnippetID,
+          select: { state.selectSnippet($0) },
+          paste: { state.pasteSnippet($0, model: model, dispatch: dispatch) },
+          copy: { state.copySnippet($0, model: model, dispatch: dispatch) },
+          edit: { state.editSnippet($0, model: model, dispatch: dispatch) },
+          delete: {
+            state.deleteSnippet($0, model: model, dispatch: dispatch, refresh: refresh)
+          }
         )
-        .id(editor.identity)
-      } else {
-        switch model.content(query: state.query) {
-        case .loading:
-          SnippetsPanelMessage(title: "Loading snippets")
-        case .failed(let message):
-          SnippetsPanelMessage(title: message)
-        case .empty:
-          SnippetsPanelEmptyState(model: model, create: { state.beginCreate() })
-        case .rows(let snippets):
-          SnippetsPanelRows(
-            snippets: snippets,
-            selectedSnippetID: state.selectedSnippetID,
-            select: { state.selectSnippet($0) },
-            paste: { state.pasteSnippet($0, model: model, dispatch: dispatch) },
-            copy: { state.copySnippet($0, model: model, dispatch: dispatch) },
-            edit: { state.editSnippet($0, model: model, dispatch: dispatch) },
-            delete: {
-              state.deleteSnippet($0, model: model, dispatch: dispatch, refresh: refresh)
-            }
-          )
-        }
       }
 
       if let pending = state.pendingDeleteConfirmation {
@@ -176,7 +165,7 @@ private struct SnippetsPanelRow: View {
   }
 }
 
-private struct SnippetsPanelEditorView: View {
+struct SnippetsPanelEditorView: View {
   let editor: SnippetsPanelEditor
   let failureMessage: String?
   let updateDraft: (String, String) -> Void
@@ -202,43 +191,124 @@ private struct SnippetsPanelEditorView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      TextField("Title", text: $title)
-        .textFieldStyle(.plain)
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .padding(.horizontal, 7)
-        .frame(height: AppChromeStyle.controlHeight)
-        .background(AppChromeStyle.disabledControlFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-        .onChange(of: title) { _, value in updateDraft(value, bodyText) }
+    VStack(spacing: 0) {
+      HStack {
+        Text(editorTitle)
+          .font(AppChromeStyle.labelFont(size: 13, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.primaryText)
 
-      TextEditor(text: $bodyText)
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .frame(minHeight: 88, maxHeight: 120)
-        .scrollContentBackground(.hidden)
-        .background(AppChromeStyle.disabledControlFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
-        .onChange(of: bodyText) { _, value in updateDraft(title, value) }
-
-      if let failureMessage {
-        Text(failureMessage)
-          .font(AppChromeStyle.bodyFont(size: 11))
-          .foregroundStyle(IbudoTheme.accent)
-          .lineLimit(2)
-      }
-
-      HStack(spacing: 8) {
-        Button("Save", action: save)
-          .buttonStyle(.borderless)
-        Button("Cancel", action: cancel)
-          .buttonStyle(.borderless)
         Spacer(minLength: 0)
       }
+      .padding(.horizontal, Self.sheetPadding)
+      .padding(.vertical, Self.sheetVerticalPadding)
+      .overlay(alignment: .bottom) {
+        SeparatorLine(axis: .horizontal)
+      }
+
+      VStack(alignment: .leading, spacing: 10) {
+        TextField("Title", text: $title)
+          .textFieldStyle(.plain)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .padding(.horizontal, 8)
+          .frame(height: AppChromeStyle.controlHeight)
+          .background(AppChromeStyle.disabledControlFill)
+          .clipShape(RoundedRectangle(cornerRadius: Self.sheetInputCornerRadius))
+          .onChange(of: title) { _, value in updateDraft(value, bodyText) }
+
+        TextEditor(text: $bodyText)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .frame(minHeight: 88, maxHeight: 120)
+          .scrollContentBackground(.hidden)
+          .background(AppChromeStyle.disabledControlFill)
+          .clipShape(RoundedRectangle(cornerRadius: Self.sheetInputCornerRadius))
+          .onChange(of: bodyText) { _, value in updateDraft(title, value) }
+
+        if let failureMessage {
+          Text(failureMessage)
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(IbudoTheme.accent)
+            .lineLimit(2)
+        }
+      }
+      .padding(Self.sheetPadding)
+
+      HStack(spacing: 8) {
+        Spacer(minLength: 0)
+
+        Button("Save", action: save)
+          .buttonStyle(SnippetsPanelEditorFooterButtonStyle(intent: .primary))
+        Button("Cancel", action: cancel)
+          .buttonStyle(SnippetsPanelEditorFooterButtonStyle(intent: .secondary))
+      }
       .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      .padding(.horizontal, Self.sheetPadding)
+      .padding(.vertical, Self.sheetVerticalPadding)
+      .overlay(alignment: .top) {
+        SeparatorLine(axis: .horizontal)
+      }
     }
-    .padding(AppChromeStyle.innerPadding)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
+  }
+
+  private static let sheetPadding: CGFloat = 12
+  private static let sheetVerticalPadding: CGFloat = 11
+  private static let sheetInputCornerRadius: CGFloat = 2.5
+
+  private var editorTitle: String {
+    switch editor {
+    case .creating:
+      "Create Snippet"
+    case .editing:
+      "Edit Snippet"
+    }
+  }
+}
+
+private struct SnippetsPanelEditorFooterButtonStyle: ButtonStyle {
+  enum Intent {
+    case primary
+    case secondary
+  }
+
+  let intent: Intent
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(foreground)
+      .padding(.horizontal, 12)
+      .frame(height: 26)
+      .background(background(isPressed: configuration.isPressed))
+      .overlay {
+        RoundedRectangle(cornerRadius: 3)
+          .strokeBorder(stroke, lineWidth: 1)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 3))
+      .contentShape(RoundedRectangle(cornerRadius: 3))
+  }
+
+  private var foreground: Color {
+    switch intent {
+    case .primary:
+      AppChromeStyle.primaryText
+    case .secondary:
+      AppChromeStyle.secondaryText
+    }
+  }
+
+  private func background(isPressed: Bool) -> Color {
+    switch intent {
+    case .primary:
+      IbudoTheme.accent.opacity(isPressed ? 0.68 : 0.82)
+    case .secondary:
+      IbudoTheme.foreground.opacity(isPressed ? 0.11 : 0.065)
+    }
+  }
+
+  private var stroke: Color {
+    switch intent {
+    case .primary:
+      IbudoTheme.accent.opacity(0.95)
+    case .secondary:
+      IbudoTheme.foreground.opacity(0.16)
     }
   }
 }
