@@ -122,6 +122,7 @@ private struct SnippetsPanelRow: View {
   let copy: () -> Void
   let edit: () -> Void
   let delete: () -> Void
+  @State private var isHovered = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -147,13 +148,24 @@ private struct SnippetsPanelRow: View {
         SnippetsPanelIconButton(symbolName: "pencil", label: "Edit snippet", action: edit)
         SnippetsPanelIconButton(symbolName: "trash", label: "Delete snippet", action: delete)
       }
+      .frame(maxWidth: .infinity, alignment: .trailing)
+      .opacity(showsActions ? 1 : 0)
+      .allowsHitTesting(showsActions)
+      .accessibilityHidden(!showsActions)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, AppChromeStyle.innerPadding)
     .padding(.vertical, 8)
     .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
     .overlay(alignment: .bottom) {
       SeparatorLine(axis: .horizontal)
     }
+    .contentShape(Rectangle())
+    .onHover { isHovered = $0 }
+  }
+
+  private var showsActions: Bool {
+    isHovered || isSelected
   }
 }
 
