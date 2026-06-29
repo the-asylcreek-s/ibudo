@@ -222,6 +222,10 @@ public final class SnippetsPanelEditIntentState {
     editor = .editing(snippet.id, title: snippet.title, body: snippet.body)
   }
 
+  public func openCreate() {
+    editor = .creating(title: "", body: "")
+  }
+
   public func clear() {
     editor = nil
   }

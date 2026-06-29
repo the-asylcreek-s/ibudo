@@ -604,6 +604,14 @@ public enum BuiltInActions {
         handler: actions.create
       ),
       descriptor(
+        id: "snippets.open_create_modal",
+        title: "Create Snippet",
+        category: .snippets,
+        context: .workspaceTab,
+        availability: actions.openCreateModalAvailability,
+        handler: actions.openCreateModal
+      ),
+      descriptor(
         id: "snippet.edit",
         title: "Edit Snippet",
         category: .snippets,

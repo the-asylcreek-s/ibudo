@@ -16,6 +16,8 @@ public struct SnippetActionHandlers: Sendable {
   public let copy: ActionHandler
   public let createAvailability: ActionAvailabilityEvaluator
   public let create: ActionHandler
+  public let openCreateModalAvailability: ActionAvailabilityEvaluator
+  public let openCreateModal: ActionHandler
   public let editAvailability: ActionAvailabilityEvaluator
   public let edit: ActionHandler
   public let updateAvailability: ActionAvailabilityEvaluator
@@ -26,6 +28,7 @@ public struct SnippetActionHandlers: Sendable {
   public init(
     snippet: @escaping @Sendable (SnippetID) throws -> Snippet?,
     create: @escaping @Sendable (SnippetDraft) throws -> Snippet,
+    openCreateModal: @escaping @Sendable () throws -> Void = {},
     edit: @escaping @Sendable (SnippetID) throws -> Void,
     update: @escaping @Sendable (SnippetID, SnippetDraft) throws -> Snippet?,
     delete: @escaping @Sendable (SnippetID) throws -> Bool,
@@ -80,6 +83,17 @@ public struct SnippetActionHandlers: Sendable {
       } catch {
         return .failed(
           Self.failure(request.id, "Snippet storage failed.", "snippet_storage_failed"))
+      }
+    }
+
+    openCreateModalAvailability = { _, _ in .available }
+    self.openCreateModal = { request, _, _ in
+      do {
+        try openCreateModal()
+        return Self.succeeded(request.id)
+      } catch {
+        return .failed(
+          Self.failure(request.id, "Snippet editor failed.", "snippet_editor_failed"))
       }
     }
 
@@ -155,6 +169,8 @@ public struct SnippetActionHandlers: Sendable {
     copy: unavailableHandler,
     createAvailability: unavailableAvailability,
     create: unavailableHandler,
+    openCreateModalAvailability: unavailableAvailability,
+    openCreateModal: unavailableHandler,
     editAvailability: unavailableAvailability,
     edit: unavailableHandler,
     updateAvailability: unavailableAvailability,
@@ -170,6 +186,8 @@ public struct SnippetActionHandlers: Sendable {
     copy: @escaping ActionHandler,
     createAvailability: @escaping ActionAvailabilityEvaluator,
     create: @escaping ActionHandler,
+    openCreateModalAvailability: @escaping ActionAvailabilityEvaluator,
+    openCreateModal: @escaping ActionHandler,
     editAvailability: @escaping ActionAvailabilityEvaluator,
     edit: @escaping ActionHandler,
     updateAvailability: @escaping ActionAvailabilityEvaluator,
@@ -183,6 +201,8 @@ public struct SnippetActionHandlers: Sendable {
     self.copy = copy
     self.createAvailability = createAvailability
     self.create = create
+    self.openCreateModalAvailability = openCreateModalAvailability
+    self.openCreateModal = openCreateModal
     self.editAvailability = editAvailability
     self.edit = edit
     self.updateAvailability = updateAvailability

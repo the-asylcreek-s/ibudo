@@ -83,6 +83,9 @@ struct IbudoApp: App {
         openSnippetEditor: { snippet in
           snippetEditIntentState.open(snippet)
         },
+        openSnippetCreateEditor: {
+          snippetEditIntentState.openCreate()
+        },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         restorePlan: restorePlan,

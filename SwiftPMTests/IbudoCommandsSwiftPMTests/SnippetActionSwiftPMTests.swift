@@ -27,6 +27,14 @@ struct SnippetActionSwiftPMTests {
     expectEqual(create.context, .snippetsPanel)
     expectEqual(create.payloadSchema, Self.schema(["body", "title"]))
 
+    let openCreateModal = try #require(registry.descriptor(for: "snippets.open_create_modal"))
+    expectEqual(openCreateModal.title, "Create Snippet")
+    expectEqual(openCreateModal.category, .snippets)
+    expectEqual(openCreateModal.context, .workspaceTab)
+    expectEqual(openCreateModal.payloadSchema, .empty)
+    expectTrue(openCreateModal.sideEffects.isEmpty)
+    expectFalse(openCreateModal.requiresConfirmation)
+
     let edit = try #require(registry.descriptor(for: "snippet.edit"))
     expectEqual(edit.title, "Edit Snippet")
     expectEqual(edit.category, .snippets)
@@ -107,6 +115,24 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
+  func openCreateModalDispatchesPayloadFreeIntent() throws {
+    let recorder = CreateModalRecorder()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        snippetActions: Self.actions(openCreateModal: {
+          recorder.openCount += 1
+        })))
+    let request = ActionRequest(id: "snippets.open_create_modal")
+
+    expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
+    expectEqual(
+      dispatcher.dispatch(request, context: ActionContextSnapshot()),
+      .succeeded(ActionDispatchReceipt(actionID: "snippets.open_create_modal"))
+    )
+    expectEqual(recorder.openCount, 1)
+  }
+
+  @Test
   func snippetPayloadValidationRejectsMissingRequiredFields() throws {
     let registry = try ActionRegistry.builtIns(snippetActions: Self.actions())
 
@@ -141,6 +167,7 @@ struct SnippetActionSwiftPMTests {
         id: "snippet.create",
         payload: ["title": .string("Deploy"), "body": .string("echo deploy")]
       ),
+      ActionRequest(id: "snippets.open_create_modal"),
       ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("snippet-1")]),
       ActionRequest(
         id: "snippet.update",
@@ -390,11 +417,13 @@ struct SnippetActionSwiftPMTests {
       _, _ in .succeeded
     },
     copyBody: @escaping @Sendable (String) throws -> Void = { _ in },
+    openCreateModal: @escaping @Sendable () throws -> Void = {},
     delete: @escaping @Sendable (SnippetID) throws -> Bool = { _ in true }
   ) -> SnippetActionHandlers {
     SnippetActionHandlers(
       snippet: snippet,
       create: { draft in try Self.snippet(title: draft.title, body: draft.body) },
+      openCreateModal: openCreateModal,
       edit: { _ in },
       update: { id, draft in try Self.snippet(id: id, title: draft.title, body: draft.body) },
       delete: delete,
@@ -466,6 +495,10 @@ private final class PasteRecorder: @unchecked Sendable {
 
 private final class DeleteRecorder: @unchecked Sendable {
   var deletedIDs: [SnippetID] = []
+}
+
+private final class CreateModalRecorder: @unchecked Sendable {
+  var openCount = 0
 }
 
 private let unavailableWorkspaceTabHandler: ActionHandler = { _, _, _ in

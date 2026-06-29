@@ -410,6 +410,7 @@ enum RuntimeLaunchBootstrap {
       NSPasteboard.general.setString(text, forType: .string)
     },
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
+    openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -523,6 +524,9 @@ enum RuntimeLaunchBootstrap {
           )
           runOnMainActor { runtimeBox.runtime?.refreshSnippets() }
           return snippet
+        },
+        openCreateModal: {
+          runOnMainActor { openSnippetCreateEditor() }
         },
         edit: { id in
           guard let snippet = try snippetStore.snippet(id: id) else {
