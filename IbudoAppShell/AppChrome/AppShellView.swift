@@ -25,6 +25,8 @@ struct AppShellView: View {
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sidebarPresentationRevision = 0
+  @State private var rightSidebarWasPresented = false
+  @State private var rightSidebarOpenedContext: ActionContextSnapshot?
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
@@ -167,12 +169,16 @@ struct AppShellView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task {
       AppShellRouteContextProvider.currentActionContext = shellActionContext
+      syncRightSidebarPresentationForSelectedTab()
     }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
     }
+    .onChange(of: workspaceTabStripModel().selectedTabID) { _, _ in
+      syncRightSidebarPresentationForSelectedTab()
+    }
     .onChange(of: rightSidebarState()) { _, _ in
-      onSidebarPresentationChanged()
+      recordRightSidebarPresentation(isRightSidebarPresented)
     }
     .onChange(of: snippetEditIntentState?.editor) { _, editor in
       guard let editor else {
@@ -307,14 +313,60 @@ struct AppShellView: View {
       activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
       inspectorPresented = transition.localInspectorPresented
       sidebarPresentationRevision += 1
-      onSidebarPresentationChanged()
+      recordRightSidebarPresentation(isRightSidebarPresented)
       return
     }
 
     activeSidebarMode = mode
     inspectorPresented = true
     sidebarPresentationRevision += 1
+    recordRightSidebarPresentation(isRightSidebarPresented)
+  }
+
+  private func syncRightSidebarPresentationForSelectedTab() {
+    let isPresented = isRightSidebarPresented
+    rightSidebarWasPresented = isPresented
+    rightSidebarOpenedContext = isPresented ? currentActionContext() : nil
+  }
+
+  private func recordRightSidebarPresentation(_ isPresented: Bool) {
+    if isPresented && !rightSidebarWasPresented {
+      rightSidebarOpenedContext = currentActionContext()
+    } else if !isPresented && rightSidebarWasPresented {
+      let openedContext = rightSidebarOpenedContext
+      let currentContext = currentActionContext()
+      rightSidebarOpenedContext = nil
+      if let openedContext,
+        let openedTabID = openedContext.workspaceTab?.id,
+        let currentTabID = currentContext.workspaceTab?.id,
+        openedTabID == currentTabID
+      {
+        restorePaneFocusAfterSidebarClose(openedContext)
+      }
+    }
+
+    rightSidebarWasPresented = isPresented
     onSidebarPresentationChanged()
+  }
+
+  private func restorePaneFocusAfterSidebarClose(_ openedContext: ActionContextSnapshot) {
+    guard
+      let openedTabID = openedContext.workspaceTab?.id,
+      let openedFocusedPane = openedContext.focusedPane,
+      openedFocusedPane.kind.isTerminalLike
+    else {
+      return
+    }
+
+    _ = dispatchWorkspaceTabAction(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(openedTabID.rawValue),
+          "pane_id": .string(openedFocusedPane.id.rawValue),
+        ]
+      )
+    )
   }
 
   private func shellActionContext() -> ActionContextSnapshot {

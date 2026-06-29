@@ -609,7 +609,6 @@ final class TerminalHostContainerView: NSView {
     }
     routeResizeIfNeeded()
     guard window != nil else {
-      routeBlurIfNeeded(focusedPaneContentID)
       focusedPaneContentID = nil
       return
     }
