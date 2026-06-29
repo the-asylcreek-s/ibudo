@@ -24,6 +24,7 @@ public struct MainWindowView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let refreshSnippets: () -> Void
+  private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
   @State private var workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -61,6 +62,7 @@ public struct MainWindowView: View {
       },
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
+    refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
     self.commandPaletteController = commandPaletteController
@@ -74,6 +76,7 @@ public struct MainWindowView: View {
     self.dispatchSnippetAction = dispatchSnippetAction
     self.snippetEditIntentState = snippetEditIntentState
     self.refreshSnippets = refreshSnippets
+    self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
   }
 
@@ -94,6 +97,7 @@ public struct MainWindowView: View {
           dispatchSnippetAction: dispatchSnippetAction,
           snippetEditIntentState: snippetEditIntentState,
           refreshSnippets: refreshSnippets,
+          onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,
           showsWorkspaceTabStrip: false,
           rightSidebarMaximumWidthBudget: AppChromeStyle.rightSidebarMaximumWidthBudget(
@@ -105,6 +109,7 @@ public struct MainWindowView: View {
     }
     .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .toolbar(removing: .title)
     .containerBackground(.clear, for: .window)
     .background(
       WindowAccessor { window in
@@ -113,5 +118,12 @@ public struct MainWindowView: View {
         onWindowResolved(window)
       }
     )
+  }
+
+  private func scheduleTitlebarTitleVisibilityRefresh() {
+    guard let window = resolvedWindow?.window else { return }
+    DispatchQueue.main.async { [weak window, refreshTitlebarTitleVisibility] in
+      refreshTitlebarTitleVisibility(window)
+    }
   }
 }

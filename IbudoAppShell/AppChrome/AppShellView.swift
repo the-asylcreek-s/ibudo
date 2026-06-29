@@ -16,6 +16,7 @@ struct AppShellView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let refreshSnippets: () -> Void
+  private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
   private let rightSidebarMaximumWidthBudget: CGFloat?
@@ -51,6 +52,7 @@ struct AppShellView: View {
     }
     self.snippetEditIntentState = nil
     self.refreshSnippets = {}
+    self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
     self.rightSidebarMaximumWidthBudget = nil
@@ -89,6 +91,7 @@ struct AppShellView: View {
       },
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
+    onSidebarPresentationChanged: @escaping () -> Void = {},
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     showsWorkspaceTabStrip: Bool = true,
@@ -105,6 +108,7 @@ struct AppShellView: View {
     self.dispatchSnippetAction = dispatchSnippetAction
     self.snippetEditIntentState = snippetEditIntentState
     self.refreshSnippets = refreshSnippets
+    self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _snippetsPanelState = State(initialValue: snippetsPanelState)
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
@@ -142,6 +146,9 @@ struct AppShellView: View {
     }
     .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
       AppShellRouteContextProvider.currentActionContext = shellActionContext
+    }
+    .onChange(of: rightSidebarState()) { _, _ in
+      onSidebarPresentationChanged()
     }
     .onChange(of: snippetEditIntentState?.editor) { _, editor in
       guard let editor else {
@@ -237,12 +244,14 @@ struct AppShellView: View {
       activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
       inspectorPresented = transition.localInspectorPresented
       sidebarPresentationRevision += 1
+      onSidebarPresentationChanged()
       return
     }
 
     activeSidebarMode = mode
     inspectorPresented = true
     sidebarPresentationRevision += 1
+    onSidebarPresentationChanged()
   }
 
   private func shellActionContext() -> ActionContextSnapshot {

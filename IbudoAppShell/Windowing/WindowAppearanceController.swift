@@ -162,6 +162,18 @@ public final class WindowAppearanceController {
   }
 
   @MainActor
+  public func refreshTitlebarTitleVisibility(for window: NSWindow?) {
+    guard let window, window.styleMask.contains(.titled) else { return }
+    let windowIdentifier = ObjectIdentifier(window)
+    guard
+      Self.appManagedTitlebarAccessoryCoordinators[windowIdentifier] != nil
+        || Self.nativeTitlebarCoordinators[windowIdentifier] != nil
+        || window.toolbar?.identifier == nativeTitlebarToolbarIdentifier
+    else { return }
+    window.titleVisibility = .hidden
+  }
+
+  @MainActor
   private static func applyCurrentChrome(_ plan: WindowAppearancePlan, to window: NSWindow) {
     WindowAppearanceController.removeAppManagedTitlebarAccessoryCoordinator(for: window)
     WindowAppearanceController.removeNativeTitlebarCoordinator(for: window)

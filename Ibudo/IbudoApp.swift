@@ -427,6 +427,7 @@ struct IbudoApp: App {
         dispatchSnippetAction: dispatchSnippetAction,
         snippetEditIntentState: snippetEditIntentState,
         refreshSnippets: { runtime?.refreshSnippets() },
+        refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
     }
