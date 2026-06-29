@@ -127,6 +127,24 @@ struct AppShellView: View {
     .sheet(isPresented: snippetsEditorPresented) {
       snippetsEditorSheet
     }
+    .confirmationDialog(
+      snippetsDeleteConfirmationPrompt?.title ?? "",
+      isPresented: snippetsDeleteConfirmationPresented,
+      titleVisibility: .visible,
+      presenting: snippetsDeleteConfirmationPrompt
+    ) { _ in
+      Button("Delete", role: .destructive) {
+        snippetsPanelState.confirmDelete(
+          dispatch: dispatchSnippetActionFromPanel,
+          refresh: refreshSnippets
+        )
+      }
+      Button("Cancel", role: .cancel) {
+        snippetsPanelState.pendingDeleteConfirmation = nil
+      }
+    } message: { prompt in
+      Text(prompt.message)
+    }
   }
 
   private var shell: some View {
@@ -216,6 +234,20 @@ struct AppShellView: View {
         snippetsPanelState.cancelEditor()
       }
     }
+  }
+
+  private var snippetsDeleteConfirmationPresented: Binding<Bool> {
+    Binding {
+      snippetsPanelState.pendingDeleteConfirmation != nil
+    } set: { isPresented in
+      if !isPresented {
+        snippetsPanelState.pendingDeleteConfirmation = nil
+      }
+    }
+  }
+
+  private var snippetsDeleteConfirmationPrompt: ActionConfirmationPrompt? {
+    snippetsPanelState.pendingDeleteConfirmation?.prompt
   }
 
   @ViewBuilder

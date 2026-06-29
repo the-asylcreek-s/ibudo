@@ -33,14 +33,6 @@ struct SnippetsPanelView: View {
         )
       }
 
-      if let pending = state.pendingDeleteConfirmation {
-        SnippetsPanelDeleteConfirmation(
-          prompt: pending.prompt,
-          confirm: { state.confirmDelete(dispatch: dispatch, refresh: refresh) },
-          cancel: { state.pendingDeleteConfirmation = nil }
-        )
-      }
-
       if state.editor == nil, state.pendingDeleteConfirmation == nil,
         let failureMessage = state.failureMessage
       {
@@ -347,34 +339,6 @@ private struct SnippetsPanelMessage: View {
     }
     .padding(AppChromeStyle.innerPadding)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-}
-
-private struct SnippetsPanelDeleteConfirmation: View {
-  let prompt: ActionConfirmationPrompt
-  let confirm: () -> Void
-  let cancel: () -> Void
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Text(prompt.title)
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .lineLimit(1)
-
-      Spacer(minLength: 0)
-
-      Button("Delete", action: confirm)
-        .buttonStyle(.borderless)
-      Button("Cancel", action: cancel)
-        .buttonStyle(.borderless)
-    }
-    .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-    .padding(.horizontal, AppChromeStyle.innerPadding)
-    .frame(height: 32)
-    .overlay(alignment: .top) {
-      SeparatorLine(axis: .horizontal)
-    }
   }
 }
 
