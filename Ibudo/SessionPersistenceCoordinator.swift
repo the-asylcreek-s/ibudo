@@ -666,6 +666,7 @@ private struct DurableSessionActionPolicy {
     "workspace_tab.previous",
     "workspace_tab.goto",
     "workspace_tab.close",
+    "workspace_tab.toggle_snippets_sidebar",
     "pane.split_right",
     "pane.split_down",
     "pane.close",

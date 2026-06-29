@@ -8,18 +8,32 @@ struct AppShellView: View {
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
+  private let rightSidebarState: () -> RightSidebarPresentationState
+  private let snippets: () -> [Snippet]
+  private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
+  private let dispatchSnippetAction:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let snippetEditIntentState: SnippetsPanelEditIntentState?
+  private let refreshSnippets: () -> Void
+  private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
+  private let rightSidebarMaximumWidthBudget: CGFloat?
   @State private var inspectorPresented = false
   @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
+  @State private var snippetsPanelState = SnippetsPanelState()
+  @State private var sidebarPresentationRevision = 0
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
     self.currentActionContext = { ActionContextSnapshot() }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
+    self.rightSidebarState = { RightSidebarPresentationState() }
+    self.snippets = { [] }
+    self.snippetsLoadState = { .idle }
     self.dispatchWorkspaceTabAction = { _ in
       .unavailable(
         ActionUnavailable(
@@ -28,8 +42,20 @@ struct AppShellView: View {
         )
       )
     }
+    self.dispatchSnippetAction = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    }
+    self.snippetEditIntentState = nil
+    self.refreshSnippets = {}
+    self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
+    self.rightSidebarMaximumWidthBudget = nil
     self.commandPaletteController = commandPaletteController
   }
 
@@ -37,6 +63,11 @@ struct AppShellView: View {
     currentActionContext: @escaping () -> ActionContextSnapshot,
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
+    rightSidebarState: @escaping () -> RightSidebarPresentationState = {
+      RightSidebarPresentationState()
+    },
+    snippets: @escaping () -> [Snippet] = { [] },
+    snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -45,16 +76,43 @@ struct AppShellView: View {
         )
       )
     },
+    dispatchSnippetAction:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
+        )
+      },
+    snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
+    refreshSnippets: @escaping () -> Void = {},
+    onSidebarPresentationChanged: @escaping () -> Void = {},
+    snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     showsWorkspaceTabStrip: Bool = true,
+    rightSidebarMaximumWidthBudget: CGFloat? = nil,
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
+    self.rightSidebarState = rightSidebarState
+    self.snippets = snippets
+    self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
+    self.dispatchSnippetAction = dispatchSnippetAction
+    self.snippetEditIntentState = snippetEditIntentState
+    self.refreshSnippets = refreshSnippets
+    self.onSidebarPresentationChanged = onSidebarPresentationChanged
+    _snippetsPanelState = State(initialValue: snippetsPanelState)
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
+    self.rightSidebarMaximumWidthBudget = rightSidebarMaximumWidthBudget
     self.commandPaletteController = commandPaletteController
   }
 
@@ -66,9 +124,66 @@ struct AppShellView: View {
         CommandPaletteOverlay(controller: commandPaletteController)
       }
     }
+    .sheet(isPresented: snippetsEditorPresented) {
+      snippetsEditorSheet
+    }
+    .confirmationDialog(
+      snippetsDeleteConfirmationPrompt?.title ?? "",
+      isPresented: snippetsDeleteConfirmationPresented,
+      titleVisibility: .visible,
+      presenting: snippetsDeleteConfirmationPrompt
+    ) { _ in
+      Button("Delete", role: .destructive) {
+        snippetsPanelState.confirmDelete(
+          dispatch: dispatchSnippetActionFromPanel,
+          refresh: refreshSnippets
+        )
+      }
+      Button("Cancel", role: .cancel) {
+        snippetsPanelState.pendingDeleteConfirmation = nil
+      }
+    } message: { prompt in
+      Text(prompt.message)
+    }
   }
 
   private var shell: some View {
+    Group {
+      if isRightSidebarPresented {
+        AppShellRightSidebarSplitView(
+          minimumSidebarWidth: activeModeMinimumWidth,
+          idealSidebarWidth: activeModeSidebarIdealWidth,
+          maximumSidebarWidth: activeModeMaximumWidth
+        ) {
+          leadingShellContent
+        } sidebar: {
+          rightSidebarColumn
+        }
+      } else {
+        leadingShellContent
+      }
+    }
+    .foregroundStyle(IbudoTheme.foreground)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .task {
+      AppShellRouteContextProvider.currentActionContext = shellActionContext
+    }
+    .onChange(of: snippetsPanelState.selectedSnippetID) { _, _ in
+      AppShellRouteContextProvider.currentActionContext = shellActionContext
+    }
+    .onChange(of: rightSidebarState()) { _, _ in
+      onSidebarPresentationChanged()
+    }
+    .onChange(of: snippetEditIntentState?.editor) { _, editor in
+      guard let editor else {
+        return
+      }
+      snippetsPanelState.openEditor(editor)
+      snippetEditIntentState?.clear()
+    }
+  }
+
+  private var leadingShellContent: some View {
     VStack(spacing: 0) {
       if showsWorkspaceTabStrip {
         WorkspaceTabStripView(
@@ -84,34 +199,152 @@ struct AppShellView: View {
         currentBonsplitSurface: currentBonsplitSurface
       )
 
-      StatusBarView(modes: sidebarModes, activeMode: activeSidebarMode)
-        .frame(height: AppChromeStyle.statusBarHeight)
+      StatusBarView(
+        modes: sidebarModes,
+        activeMode: presentedSidebarMode,
+        selectMode: selectSidebarMode
+      )
+      .frame(height: AppChromeStyle.statusBarHeight)
     }
-    .foregroundStyle(IbudoTheme.foreground)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .inspector(isPresented: $inspectorPresented) {
-      RightSidebarView(modes: sidebarModes, activeMode: activeSidebarMode)
-        .inspectorColumnWidth(
-          min: activeModeMinimumWidth,
-          ideal: activeModeDefaultWidth,
-          max: activeModeMaximumWidth
-        )
+  }
+
+  private var rightSidebarColumn: some View {
+    RightSidebarView(
+      modes: sidebarModes,
+      activeMode: presentedSidebarMode,
+      sidebarPresentation: rightSidebarState(),
+      snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
+      snippetsState: $snippetsPanelState,
+      dispatchSnippetAction: dispatchSnippetActionFromPanel,
+      refreshSnippets: refreshSnippets
+    )
+    .frame(maxHeight: .infinity)
+    .background(AppChromeStyle.regionSunkenFill)
+    .overlay(alignment: .leading) {
+      SeparatorLine(axis: .vertical)
     }
-    .task {
-      AppShellRouteContextProvider.currentActionContext = currentActionContext
+  }
+
+  private var snippetsEditorPresented: Binding<Bool> {
+    Binding {
+      snippetsPanelState.editor != nil
+    } set: { isPresented in
+      if !isPresented {
+        snippetsPanelState.cancelEditor()
+      }
     }
+  }
+
+  private var snippetsDeleteConfirmationPresented: Binding<Bool> {
+    Binding {
+      snippetsPanelState.pendingDeleteConfirmation != nil
+    } set: { isPresented in
+      if !isPresented {
+        snippetsPanelState.pendingDeleteConfirmation = nil
+      }
+    }
+  }
+
+  private var snippetsDeleteConfirmationPrompt: ActionConfirmationPrompt? {
+    snippetsPanelState.pendingDeleteConfirmation?.prompt
+  }
+
+  @ViewBuilder
+  private var snippetsEditorSheet: some View {
+    if let editor = snippetsPanelState.editor {
+      SnippetsPanelEditorView(
+        editor: editor,
+        failureMessage: snippetsPanelState.failureMessage,
+        updateDraft: { snippetsPanelState.updateDraft(title: $0, body: $1) },
+        save: {
+          snippetsPanelState.save(
+            model: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
+            dispatch: dispatchSnippetActionFromPanel,
+            refresh: refreshSnippets
+          )
+        },
+        cancel: { snippetsPanelState.cancelEditor() }
+      )
+      .id(editor.identity)
+    }
+  }
+
+  private var isRightSidebarPresented: Bool {
+    _ = sidebarPresentationRevision
+    return rightSidebarState().isInspectorPresented(
+      localInspectorPresented: inspectorPresented,
+      localMode: activeSidebarMode.id
+    )
+  }
+
+  private var presentedSidebarMode: RightSidebarModeDescriptor {
+    _ = sidebarPresentationRevision
+    if let presentedModeID = rightSidebarState().presentedMode(
+      localMode: activeSidebarMode.id,
+      localInspectorPresented: inspectorPresented
+    ),
+      let mode = sidebarModes.first(where: { $0.id == presentedModeID })
+    {
+      return mode
+    }
+    return activeSidebarMode
+  }
+
+  private var activeModeSidebarIdealWidth: CGFloat {
+    max(activeModeMinimumWidth, min(activeModeDefaultWidth, activeModeMaximumWidth))
+  }
+
+  private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
+    if mode.id == .snippets {
+      let transition = rightSidebarState().snippetsSelectionTransition(
+        localMode: activeSidebarMode.id,
+        localInspectorPresented: inspectorPresented
+      )
+      if transition.dispatchesRuntimeToggle {
+        SnippetsSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+      }
+      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
+      inspectorPresented = transition.localInspectorPresented
+      sidebarPresentationRevision += 1
+      onSidebarPresentationChanged()
+      return
+    }
+
+    activeSidebarMode = mode
+    inspectorPresented = true
+    sidebarPresentationRevision += 1
+    onSidebarPresentationChanged()
+  }
+
+  private func shellActionContext() -> ActionContextSnapshot {
+    snippetsPanelState.applyingSelection(to: currentActionContext())
+  }
+
+  private func dispatchSnippetActionFromPanel(
+    _ request: ActionRequest,
+    _ confirmation: ActionDispatchConfirmation
+  ) -> ActionDispatchResult {
+    snippetsPanelState.dispatchingSelection(
+      request,
+      confirmation: confirmation,
+      baseContext: currentActionContext(),
+      dispatch: dispatchSnippetAction
+    )
   }
 
   private var activeModeMinimumWidth: CGFloat {
-    activeSidebarMode.minimumWidth
+    AppChromeStyle.rightSidebarMinimumWidth
   }
 
   private var activeModeDefaultWidth: CGFloat {
-    activeSidebarMode.defaultWidth
+    AppChromeStyle.rightSidebarIdealWidth
   }
 
   private var activeModeMaximumWidth: CGFloat {
-    activeSidebarMode.maximumWidth
+    AppChromeStyle.rightSidebarMaximumWidth(
+      maximumBudget: rightSidebarMaximumWidthBudget
+    )
   }
 }
 

@@ -218,6 +218,55 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
+  func ranksCombinedActionAndSnippetRows() throws {
+    let rows = [
+      Self.row(
+        id: "action:diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        actionID: "diagnostics.copy_action_context"),
+      RootSearchRow(
+        id: "snippet:snippet-1",
+        kind: .snippet,
+        title: "Deploy checklist",
+        subtitle: "echo deploy",
+        category: "Snippets",
+        typeLabel: RootSearchResultKind.snippet.typeLabel,
+        actionID: nil,
+        context: .workspace,
+        shortcutLabel: nil,
+        primaryAction: RootSearchAction(
+          title: "Paste",
+          actionID: "snippet.paste",
+          payload: ["snippet_id": .string("snippet-1")],
+          enabled: true
+        ),
+        secondaryActions: []
+      ),
+    ]
+
+    let deployResult = RootSearchEngine().search(
+      RootSearchQuery("deploy"),
+      rows: rows,
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+    let copyResult = RootSearchEngine().search(
+      RootSearchQuery("copy"),
+      rows: rows,
+      usage: [:],
+      context: .empty,
+      limit: 10
+    )
+
+    expectEqual(deployResult.sections.flatMap(\.rows).map(\.id), ["snippet:snippet-1"])
+    expectEqual(
+      copyResult.sections.flatMap(\.rows).map(\.id),
+      ["action:diagnostics.copy_action_context"]
+    )
+  }
+
+  @Test
   func activeQueryRowsCarryScoreAndMatchedRanges() {
     let result = RootSearchEngine().search(
       RootSearchQuery("copy"),

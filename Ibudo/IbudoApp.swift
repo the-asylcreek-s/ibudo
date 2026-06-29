@@ -11,6 +11,7 @@ import SwiftUI
 struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
+  @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
   @MainActor private let runtime: IbudoRuntime?
   @MainActor private let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State private var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -24,6 +25,8 @@ struct IbudoApp: App {
       recorder: lifecycleRecorder
     )
     self.windowAppearanceController = windowAppearanceController
+    let snippetEditIntentState = SnippetsPanelEditIntentState()
+    self.snippetEditIntentState = snippetEditIntentState
     let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
@@ -77,6 +80,12 @@ struct IbudoApp: App {
         database: storage.database,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityStore,
+        openSnippetEditor: { snippet in
+          snippetEditIntentState.open(snippet)
+        },
+        openSnippetCreateEditor: {
+          snippetEditIntentState.openCreate()
+        },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         restorePlan: restorePlan,
@@ -289,7 +298,40 @@ struct IbudoApp: App {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
-
+      let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
+        guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
+          return RightSidebarPresentationState()
+        }
+        return RightSidebarPresentationState(
+          activeMode: sidebarState.activeMode,
+          isVisible: sidebarState.isVisible
+        )
+      }
+      let dispatchSnippetAction:
+        @MainActor @Sendable (
+          ActionRequest,
+          ActionContextSnapshot,
+          ActionDispatchConfirmation
+        ) -> ActionDispatchResult = { request, context, confirmation in
+          guard let runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Snippet runtime is not available.",
+                diagnosticCode: "missing_snippet_runtime"
+              )
+            )
+          }
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "snippets_panel",
+            confirmation: confirmation,
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+          )
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+          return result
+        }
       let onWindowResolved: (NSWindow) -> Void = { window in
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(
@@ -381,7 +423,14 @@ struct IbudoApp: App {
           workspaceTabActionContextProjection?.selectedBonsplitSurface()
         },
         workspaceTabStripModel: workspaceTabStripModel,
+        rightSidebarState: rightSidebarState,
+        snippets: { runtime?.snippets ?? [] },
+        snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+        dispatchSnippetAction: dispatchSnippetAction,
+        snippetEditIntentState: snippetEditIntentState,
+        refreshSnippets: { runtime?.refreshSnippets() },
+        refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
     }

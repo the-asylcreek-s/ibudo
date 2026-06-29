@@ -106,7 +106,7 @@ extension WorkspaceTabStore {
       workspaceTab: selectedWorkspaceTabContext(),
       focusedPane: focusedPaneContext(for: tab),
       lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
-      activePanelMode: tab?.sidebarState.activeMode
+      activePanelMode: activePanelMode(for: tab)
     )
   }
 
@@ -122,7 +122,7 @@ extension WorkspaceTabStore {
       workspaceTab: workspaceTabContext(for: tabID),
       focusedPane: focusedPaneContext(for: tab),
       lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
-      activePanelMode: tab?.sidebarState.activeMode
+      activePanelMode: activePanelMode(for: tab)
     )
   }
 
@@ -175,6 +175,14 @@ private func focusedPaneContext(for tab: WorkspaceTabRecord?) -> PaneActionConte
     title: pane.effectiveTitle,
     localCWD: pane.terminalContext?.effectiveCWD
   )
+}
+
+private func activePanelMode(for tab: WorkspaceTabRecord?) -> PanelModeID? {
+  guard let sidebarState = tab?.sidebarState, sidebarState.isVisible else {
+    return nil
+  }
+
+  return sidebarState.activeMode
 }
 
 private func lastTerminalLikePaneContext(

@@ -1,0 +1,128 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import Testing
+
+struct SnippetRootSearchSourceSwiftPMTests {
+  @Test
+  func snippetsBecomeRowsWithPasteCopyAndEditActions() throws {
+    let source = SnippetRootSearchSource(snippets: [try Self.snippet()])
+
+    let row = try #require(source.rows(context: .empty).first)
+
+    expectEqual(row.id, "snippet:snippet-1")
+    expectEqual(row.kind, .snippet)
+    expectEqual(row.typeLabel, "Snippet")
+    expectEqual(row.category, "Snippets")
+    expectEqual(row.title, "Deploy checklist")
+    expectEqual(row.actionID, nil)
+    expectEqual(row.context, .workspace)
+    expectEqual(row.primaryAction.title, "Paste")
+    expectEqual(row.primaryAction.actionID, "snippet.paste")
+    expectEqual(row.primaryAction.payload, ["snippet_id": .string("snippet-1")])
+    expectEqual(
+      row.secondaryActions,
+      [
+        RootSearchAction(
+          title: "Copy",
+          actionID: "snippet.copy",
+          payload: ["snippet_id": .string("snippet-1")],
+          enabled: true
+        ),
+        RootSearchAction(
+          title: "Edit",
+          actionID: "snippet.edit",
+          payload: ["snippet_id": .string("snippet-1")],
+          enabled: true
+        ),
+      ])
+    expectFalse(row.secondaryActions.contains { $0.title == "Delete" })
+  }
+
+  @Test
+  func snippetRowsUseSnippetsPanelContextWhenPanelIsActive() throws {
+    let rows = SnippetRootSearchSource(snippets: [try Self.snippet()])
+      .rows(
+        context: RootSearchContext(
+          capturedActionContext: ActionContextSnapshot(activePanelMode: .snippets),
+          activeContexts: [.snippetsPanel, .workspace],
+          paletteOpen: false
+        ))
+
+    expectEqual(rows.first?.context, .snippetsPanel)
+  }
+
+  @Test
+  func snippetPreviewIsSingleLineAndBounded() throws {
+    let source = SnippetRootSearchSource(snippets: [
+      try Self.snippet(
+        body:
+          "first line with enough content to need truncation and hide the later secret token\nsecond line secret-body-token"
+      )
+    ])
+
+    let subtitle = try #require(source.rows(context: .empty).first?.subtitle)
+
+    expectFalse(subtitle.contains("\n"))
+    expectLessThanOrEqual(subtitle.count, 80)
+    expectFalse(subtitle.contains("secret-body-token"))
+  }
+
+  @Test
+  func snippetRowsSearchTitleVisiblePreviewAndFullBodyBeyondPreview() throws {
+    let rows = SnippetRootSearchSource(snippets: [
+      try Self.snippet(title: "Deploy checklist", body: "visible preview text\nhidden tail token")
+    ]).rows(context: .empty)
+    let engine = RootSearchEngine()
+
+    expectEqual(
+      Self.ids(engine.search("deploy", rows: rows, usage: [:], context: .empty, limit: 10)),
+      ["snippet:snippet-1"]
+    )
+    expectEqual(
+      Self.ids(engine.search("visible", rows: rows, usage: [:], context: .empty, limit: 10)),
+      ["snippet:snippet-1"]
+    )
+    expectEqual(
+      Self.ids(engine.search("hidden tail", rows: rows, usage: [:], context: .empty, limit: 10)),
+      ["snippet:snippet-1"]
+    )
+  }
+
+  @Test
+  func hiddenActionIDsDoNotMatchEverySnippetRow() throws {
+    let rows = SnippetRootSearchSource(snippets: [
+      try Self.snippet(id: "snippet-1", title: "Alpha", body: "one"),
+      try Self.snippet(id: "snippet-2", title: "Beta", body: "two"),
+    ]).rows(context: .empty)
+    let engine = RootSearchEngine()
+
+    for query in ["snippet", "paste", "copy", "edit"] {
+      expectTrue(
+        Self.ids(
+          engine.search(RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10)
+        )
+        .isEmpty,
+        "query \(query) should not match snippet rows through hidden action IDs"
+      )
+    }
+  }
+
+  private static func ids(_ result: RootSearchResult) -> [String] {
+    result.sections.flatMap(\.rows).map(\.id)
+  }
+
+  private static func snippet(
+    id: SnippetID = "snippet-1",
+    title: String = "Deploy checklist",
+    body: String = "echo deploy"
+  ) throws -> Snippet {
+    try Snippet(
+      id: id,
+      title: title,
+      body: body,
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 2)
+    )
+  }
+}

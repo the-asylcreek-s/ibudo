@@ -34,6 +34,9 @@ enum AppChromeStyle {
   static let workspaceSwitcherRowHeight: CGFloat = 28
   static let workspaceTabActiveHairlineHeight: CGFloat = 2
   static let interactiveControlsUsePointingHandCursor = true
+  static let rightSidebarMinimumWidth: CGFloat = 400
+  static let rightSidebarIdealWidth: CGFloat = 400
+  static let rightSidebarMaximumWidthWindowRatio: CGFloat = 0.60
 
   static let windowOverlay = IbudoTheme.foreground.opacity(0.13)
   static let separator = IbudoTheme.foreground.opacity(0.10)
@@ -65,6 +68,22 @@ enum AppChromeStyle {
 
   static func titleFont(size: CGFloat = 14, weight: Font.Weight = .semibold) -> Font {
     IbudoTheme.swiftUIFont(size: size, weight: weight)
+  }
+
+  static func rightSidebarMaximumWidthBudget(windowWidth: CGFloat) -> CGFloat? {
+    guard windowWidth.isFinite, windowWidth > 0 else {
+      return nil
+    }
+
+    return floor(windowWidth * rightSidebarMaximumWidthWindowRatio)
+  }
+
+  static func rightSidebarMaximumWidth(maximumBudget: CGFloat?) -> CGFloat {
+    guard let maximumBudget, maximumBudget.isFinite, maximumBudget > 0 else {
+      return rightSidebarMinimumWidth
+    }
+
+    return max(rightSidebarMinimumWidth, maximumBudget)
   }
 
   static func workspaceTabButtonWidth(title: String, reservesCloseSlot: Bool) -> CGFloat {

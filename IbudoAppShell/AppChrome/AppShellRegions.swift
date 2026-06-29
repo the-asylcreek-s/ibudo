@@ -452,7 +452,7 @@ private struct PointingHandCursorModifier: ViewModifier {
 }
 
 extension View {
-  fileprivate func pointingHandCursor() -> some View {
+  func pointingHandCursor() -> some View {
     modifier(PointingHandCursorModifier())
   }
 }
@@ -503,45 +503,34 @@ struct PaneCanvasView: View {
 struct RightSidebarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor
+  let sidebarPresentation: RightSidebarPresentationState
+  let snippetsModel: SnippetsPanelModel
+  @Binding var snippetsState: SnippetsPanelState
+  let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  let refreshSnippets: () -> Void
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "sidebar.right")
-          .font(
-            .system(
-              size: AppChromeStyle.toolbarIconSize,
-              weight: .medium
-            )
-          )
-          .foregroundStyle(AppChromeStyle.secondaryText)
-
-        Text("Inspector")
-          .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-
+      if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
+        SnippetsPanelView(
+          model: snippetsModel,
+          state: $snippetsState,
+          dispatch: dispatchSnippetAction,
+          refresh: refreshSnippets
+        )
+      } else {
         Spacer(minLength: 0)
 
-        Text("slides in")
-          .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(IbudoTheme.accent)
+        Text(activeMode.unavailableTitle)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.tertiaryText)
+          .multilineTextAlignment(.center)
+
+        Spacer(minLength: 0)
       }
-      .frame(height: 34)
-      .padding(.horizontal, AppChromeStyle.innerPadding)
-      .overlay(alignment: .bottom) {
-        SeparatorLine(axis: .horizontal)
-      }
-
-      Spacer(minLength: 0)
-
-      Text("contextual tool region")
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
-        .multilineTextAlignment(.center)
-
-      Spacer(minLength: 0)
     }
-    .background(AppChromeStyle.inspectorFill)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(AppChromeStyle.regionSunkenFill)
   }
 }
 
@@ -588,6 +577,7 @@ struct ComposerDrawerView: View {
 struct StatusBarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor
+  let selectMode: (RightSidebarModeDescriptor) -> Void
 
   var body: some View {
     HStack(spacing: 10) {
@@ -600,6 +590,22 @@ struct StatusBarView: View {
         .foregroundStyle(AppChromeStyle.tertiaryText)
 
       Spacer(minLength: 0)
+
+      ForEach(modes) { mode in
+        Button {
+          selectMode(mode)
+        } label: {
+          Image(systemName: mode.symbolName)
+            .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
+            .foregroundStyle(
+              mode.id == activeMode.id ? IbudoTheme.accent : AppChromeStyle.secondaryText
+            )
+            .frame(width: 22, height: AppChromeStyle.smallControlHeight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.label)
+        .pointingHandCursor()
+      }
     }
     .font(AppChromeStyle.labelFont(size: 11))
     .foregroundStyle(AppChromeStyle.secondaryText)

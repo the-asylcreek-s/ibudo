@@ -79,6 +79,8 @@ public struct ActionRootSearchSource: Sendable {
     switch category {
     case .commandPalette, .settings, .workspace, .workspaceTab, .pane, .terminal, .git:
       "Navigation"
+    case .snippets:
+      "Snippets"
     case .diagnostics, .system:
       "System"
     }

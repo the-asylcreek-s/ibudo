@@ -204,6 +204,45 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
   }
 
+  public func toggleSidebarMode(
+    _ mode: PanelModeID,
+    for id: WorkspaceTabID,
+    now: Date = Date()
+  ) {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return
+    }
+
+    if tabs[index].sidebarState.isVisible, tabs[index].sidebarState.activeMode == mode {
+      tabs[index].sidebarState.isVisible = false
+    } else {
+      tabs[index].sidebarState.activeMode = mode
+      tabs[index].sidebarState.isVisible = true
+    }
+    tabs[index].updatedAt = now
+  }
+
+  @discardableResult
+  public func showSidebarMode(
+    _ mode: PanelModeID,
+    for id: WorkspaceTabID,
+    now: Date = Date()
+  ) -> Bool {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return false
+    }
+
+    guard !tabs[index].sidebarState.isVisible || tabs[index].sidebarState.activeMode != mode
+    else {
+      return false
+    }
+
+    tabs[index].sidebarState.activeMode = mode
+    tabs[index].sidebarState.isVisible = true
+    tabs[index].updatedAt = now
+    return true
+  }
+
   public func updateComposerState(
     draft: String,
     isExpanded: Bool,

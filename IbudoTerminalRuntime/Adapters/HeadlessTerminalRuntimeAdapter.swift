@@ -5,15 +5,24 @@ import IbudoCore
 @MainActor
 public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
-  TerminalMetadataReportingAdapter
+  TerminalMetadataReportingAdapter,
+  TerminalClipboardPasteDeliveringAdapter
 {
   public var metadataHandler: TerminalMetadataHandler?
   public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
+  public private(set) var deliveredPasteTexts: [String] = []
+  private let clipboardTextProvider: @MainActor () -> String?
 
   private var handles: [PaneContentID: TerminalRuntimeState] = [:]
   private var hosts: [PaneContentID: NSView] = [:]
 
-  public init() {}
+  public init(
+    clipboardTextProvider: @escaping @MainActor () -> String? = {
+      NSPasteboard.general.string(forType: .string)
+    }
+  ) {
+    self.clipboardTextProvider = clipboardTextProvider
+  }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     handles[request.paneContentID] = .pendingSurface
@@ -56,6 +65,17 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     return .applied(paneContentID, fingerprint: configuration.fingerprint)
+  }
+
+  public func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool {
+    guard handles[paneContentID] != nil else {
+      return false
+    }
+    guard let text = clipboardTextProvider() else {
+      return false
+    }
+    deliveredPasteTexts.append(text)
+    return true
   }
 
   public func close(

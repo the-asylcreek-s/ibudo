@@ -37,6 +37,30 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(recorder.events, [])
   }
 
+  func testTitlebarTitleVisibilityRefreshOnlyRehidesManagedTitle() {
+    let recorder = InMemoryLifecycleRecorder()
+    let controller = WindowAppearanceController(recorder: recorder)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+
+    controller.apply(.default, to: window)
+    let accessoryCount = window.titlebarAccessoryViewControllers.count
+    window.title = "Custom"
+    window.titleVisibility = .visible
+
+    controller.refreshTitlebarTitleVisibility(for: window)
+
+    XCTAssertEqual(window.title, "Custom")
+    XCTAssertEqual(window.titleVisibility, .hidden)
+    XCTAssertEqual(window.titlebarAccessoryViewControllers.count, accessoryCount)
+    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
+    XCTAssertEqual(recorder.events, [])
+  }
+
   func testAppManagedTabsInstallLeftTitlebarAccessoryWithVisibleWidth() {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)
@@ -569,6 +593,34 @@ final class WindowAppearancePlanTests: XCTestCase {
     wait(for: [resolvedExpectation], timeout: 1)
     let resolvedWindow = try XCTUnwrap(resolvedWindows.first)
     XCTAssertTrue(resolvedWindow === window)
+  }
+
+  func testWindowResolutionSuppressesRepeatedCallbacksForSameWindow() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: false
+    )
+    let view = WindowResolvingView(frame: .zero)
+    let resolvedExpectation = expectation(description: "window resolves once")
+    view.onResolve = { _ in
+      resolvedExpectation.fulfill()
+    }
+    window.contentView?.addSubview(view)
+
+    view.resolveWindow()
+    wait(for: [resolvedExpectation], timeout: 1)
+
+    let duplicateExpectation = expectation(description: "same window does not resolve again")
+    duplicateExpectation.isInverted = true
+    view.onResolve = { _ in
+      duplicateExpectation.fulfill()
+    }
+
+    view.resolveWindow()
+
+    wait(for: [duplicateExpectation], timeout: 0.1)
   }
 
   func testAppBundleExportsBonsplitTabDragTypes() throws {
