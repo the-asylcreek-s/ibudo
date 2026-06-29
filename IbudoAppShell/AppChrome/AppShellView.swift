@@ -129,10 +129,13 @@ struct AppShellView: View {
   private var shell: some View {
     Group {
       if isRightSidebarPresented {
-        HSplitView {
+        AppShellRightSidebarSplitView(
+          minimumSidebarWidth: activeModeMinimumWidth,
+          idealSidebarWidth: activeModeSidebarIdealWidth,
+          maximumSidebarWidth: activeModeMaximumWidth
+        ) {
           leadingShellContent
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-
+        } sidebar: {
           rightSidebarColumn
         }
       } else {
@@ -195,12 +198,7 @@ struct AppShellView: View {
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets
     )
-    .frame(
-      minWidth: activeModeMinimumWidth,
-      idealWidth: activeModeSidebarIdealWidth,
-      maxWidth: activeModeMaximumWidth,
-      maxHeight: .infinity
-    )
+    .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
       SeparatorLine(axis: .vertical)
