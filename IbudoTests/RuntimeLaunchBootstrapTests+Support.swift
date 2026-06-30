@@ -199,6 +199,7 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   private var handles: Set<PaneContentID> = []
   private var hostViews: [PaneContentID: NSView] = [:]
   private(set) var prepareCallCount = 0
+  private(set) var focusedPaneContentIDs: [PaneContentID] = []
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareCallCount += 1
@@ -218,7 +219,9 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
     return hostView
   }
 
-  func focus(_ paneContentID: PaneContentID) {}
+  func focus(_ paneContentID: PaneContentID) {
+    focusedPaneContentIDs.append(paneContentID)
+  }
 
   func blur(_ paneContentID: PaneContentID) {}
 

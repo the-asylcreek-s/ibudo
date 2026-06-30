@@ -6,6 +6,12 @@ import IbudoPaneRuntime
 
 extension BonsplitWorkspaceTabSurface {
   func restoreController(to layoutState: WorkspaceTabLayoutState) {
+    let wasApplyingProgrammaticSplit = isApplyingProgrammaticSplit
+    isApplyingProgrammaticSplit = true
+    defer {
+      isApplyingProgrammaticSplit = wasApplyingProgrammaticSplit
+    }
+
     let slotRecordsByID = Dictionary(
       uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
     let initialSlotID = layoutState.root.firstLeafSlotID

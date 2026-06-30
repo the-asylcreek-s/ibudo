@@ -801,6 +801,535 @@ final class BonsplitTests: XCTestCase {
     }
 
     @MainActor
+    func testHandledLocalSamePaneTabStripDropReportsInsertAndClearsStateWithoutReordering() {
+        let controller = BonsplitController()
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let first = pane.tabs[0]
+        let second = TabItem(title: "Second")
+        pane.addTab(second)
+        controller.internalController.draggingTab = first
+        controller.internalController.dragSourcePaneId = pane.id
+        var targetIndex: Int? = 2
+        var lifecycle = TabDropLifecycle.hovering
+        var request: BonsplitController.LocalTabDropRequest?
+        controller.onLocalTabDrop = {
+            request = $0
+            return true
+        }
+        let delegate = TabDropDelegate(
+            targetIndex: 2,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performLocalDrop(draggedTab: first, sourcePaneId: pane.id))
+
+        XCTAssertEqual(request?.tabId, TabID(id: first.id))
+        XCTAssertEqual(request?.sourcePaneId, pane.id)
+        assertInsertDestination(request?.destination, targetPane: pane.id, targetIndex: 2)
+        XCTAssertEqual(pane.tabs.map(\.id), [first.id, second.id])
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testHandledLocalCrossPaneTabStripDropReportsInsertAndSuppressesDefaultMove() {
+        let controller = BonsplitController()
+        let sourcePane = controller.internalController.rootNode.allPanes.first!
+        let dragged = sourcePane.tabs[0]
+        guard let targetPaneId = controller.splitPane(sourcePane.id, orientation: .horizontal) else {
+            return XCTFail("Expected split pane")
+        }
+        let targetPane = controller.internalController.rootNode.findPane(targetPaneId)!
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = sourcePane.id
+        var targetIndex: Int? = 0
+        var lifecycle = TabDropLifecycle.hovering
+        var request: BonsplitController.LocalTabDropRequest?
+        controller.onLocalTabDrop = {
+            request = $0
+            return true
+        }
+        let delegate = TabDropDelegate(
+            targetIndex: 0,
+            pane: targetPane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: sourcePane.id))
+
+        XCTAssertEqual(request?.tabId, TabID(id: dragged.id))
+        XCTAssertEqual(request?.sourcePaneId, sourcePane.id)
+        assertInsertDestination(request?.destination, targetPane: targetPane.id, targetIndex: 0)
+        XCTAssertEqual(sourcePane.tabs.map(\.id), [dragged.id])
+        XCTAssertTrue(targetPane.tabs.isEmpty)
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
+    func testHandledLocalPaneCenterDropReportsInsertNilAndSuppressesDefaultMove() {
+        let controller = BonsplitController()
+        let sourcePane = controller.internalController.rootNode.allPanes.first!
+        let dragged = sourcePane.tabs[0]
+        guard let targetPaneId = controller.splitPane(sourcePane.id, orientation: .horizontal) else {
+            return XCTFail("Expected split pane")
+        }
+        let targetPane = controller.internalController.rootNode.findPane(targetPaneId)!
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = sourcePane.id
+        var activeZone: DropZone? = .center
+        var lifecycle = PaneDropLifecycle.hovering
+        var request: BonsplitController.LocalTabDropRequest?
+        controller.onLocalTabDrop = {
+            request = $0
+            return true
+        }
+        let delegate = UnifiedPaneDropDelegate(
+            size: CGSize(width: 400, height: 300),
+            pane: targetPane,
+            controller: controller.internalController,
+            bonsplitController: controller,
+            activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: sourcePane.id, zone: .center))
+
+        XCTAssertEqual(request?.tabId, TabID(id: dragged.id))
+        assertInsertDestination(request?.destination, targetPane: targetPane.id, targetIndex: nil)
+        XCTAssertEqual(sourcePane.tabs.map(\.id), [dragged.id])
+        XCTAssertTrue(targetPane.tabs.isEmpty)
+        XCTAssertNil(activeZone)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+    }
+
+    @MainActor
+    func testHandledLocalPaneEdgeDropsMapToLocalSplitEdges() {
+        let zonesAndEdges: [(DropZone, BonsplitController.LocalTabDropEdge)] = [
+            (.left, .left),
+            (.right, .right),
+            (.top, .up),
+            (.bottom, .down)
+        ]
+
+        for (zone, edge) in zonesAndEdges {
+            let controller = BonsplitController()
+            let pane = controller.internalController.rootNode.allPanes.first!
+            let dragged = pane.tabs[0]
+            controller.internalController.activeDragTab = dragged
+            controller.internalController.activeDragSourcePaneId = pane.id
+            var activeZone: DropZone? = zone
+            var lifecycle = PaneDropLifecycle.hovering
+            var request: BonsplitController.LocalTabDropRequest?
+            controller.onLocalTabDrop = {
+                request = $0
+                return true
+            }
+            let delegate = UnifiedPaneDropDelegate(
+                size: CGSize(width: 400, height: 300),
+                pane: pane,
+                controller: controller.internalController,
+                bonsplitController: controller,
+                activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+                dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+            )
+
+            XCTAssertTrue(delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: pane.id, zone: zone))
+
+            assertSplitDestination(request?.destination, targetPane: pane.id, edge: edge)
+            XCTAssertEqual(controller.internalController.rootNode.allPaneIds, [pane.id])
+            XCTAssertNil(activeZone)
+            XCTAssertEqual(lifecycle, .idle)
+        }
+    }
+
+    @MainActor
+    func testUnhandledLocalTabStripDropPreservesConfiguredFallbackMove() {
+        let controller = BonsplitController()
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let first = pane.tabs[0]
+        let second = TabItem(title: "Second")
+        pane.addTab(second)
+        var targetIndex: Int? = 2
+        var lifecycle = TabDropLifecycle.hovering
+        controller.onLocalTabDrop = { _ in false }
+        let delegate = TabDropDelegate(
+            targetIndex: 2,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performLocalDrop(draggedTab: first, sourcePaneId: pane.id))
+
+        XCTAssertEqual(pane.tabs.map(\.id), [second.id, first.id])
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
+    func testRejectedLocalTabStripFallbackClearsDragStateWhenReorderingIsDisabled() {
+        let configuration = BonsplitConfiguration(allowTabReordering: false)
+        let controller = BonsplitController(configuration: configuration)
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let first = pane.tabs[0]
+        let second = TabItem(title: "Second")
+        pane.addTab(second)
+        controller.internalController.draggingTab = first
+        controller.internalController.dragSourcePaneId = pane.id
+        controller.internalController.activeDragTab = first
+        controller.internalController.activeDragSourcePaneId = pane.id
+        var targetIndex: Int? = 2
+        var lifecycle = TabDropLifecycle.hovering
+        controller.onLocalTabDrop = { _ in false }
+        let delegate = TabDropDelegate(
+            targetIndex: 2,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.performLocalDrop(draggedTab: first, sourcePaneId: pane.id))
+
+        XCTAssertEqual(pane.tabs.map(\.id), [first.id, second.id])
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testRejectedCrossPaneTabStripFallbackClearsDragStateWhenCrossPaneMoveIsDisabled() {
+        let configuration = BonsplitConfiguration(allowCrossPaneTabMove: false)
+        let controller = BonsplitController(configuration: configuration)
+        let sourcePane = controller.internalController.rootNode.allPanes.first!
+        let dragged = sourcePane.tabs[0]
+        guard let targetPaneId = controller.splitPane(sourcePane.id, orientation: .horizontal) else {
+            return XCTFail("Expected split pane")
+        }
+        let targetPane = controller.internalController.rootNode.findPane(targetPaneId)!
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = sourcePane.id
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = sourcePane.id
+        var targetIndex: Int? = 0
+        var lifecycle = TabDropLifecycle.hovering
+        controller.onLocalTabDrop = { _ in false }
+        let delegate = TabDropDelegate(
+            targetIndex: 0,
+            pane: targetPane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: sourcePane.id))
+
+        XCTAssertEqual(sourcePane.tabs.map(\.id), [dragged.id])
+        XCTAssertTrue(targetPane.tabs.isEmpty)
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testInactiveTabStripRejectsLocalDropBeforeDispatch() {
+        let controller = BonsplitController()
+        controller.isInteractive = false
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let dragged = pane.tabs[0]
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = pane.id
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = pane.id
+        let tabIDs = controller.allTabIds
+        let paneIDs = controller.allPaneIds
+        var targetIndex: Int? = 0
+        var lifecycle = TabDropLifecycle.hovering
+        var dispatched = false
+        controller.onLocalTabDrop = { _ in
+            dispatched = true
+            return true
+        }
+        let delegate = TabDropDelegate(
+            targetIndex: 0,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(
+            delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: pane.id)
+        )
+
+        XCTAssertFalse(dispatched)
+        XCTAssertEqual(controller.allTabIds, tabIDs)
+        XCTAssertEqual(controller.allPaneIds, paneIDs)
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testInactiveTabStripValidationRejectionClearsDropState() {
+        let controller = BonsplitController()
+        controller.isInteractive = false
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let dragged = pane.tabs[0]
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = pane.id
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = pane.id
+        var targetIndex: Int? = 0
+        var lifecycle = TabDropLifecycle.hovering
+        var dispatched = false
+        controller.onLocalTabDrop = { _ in
+            dispatched = true
+            return true
+        }
+        let delegate = TabDropDelegate(
+            targetIndex: 0,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.rejectInactiveDrop())
+
+        XCTAssertFalse(dispatched)
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testUnhandledLocalPaneCenterDropPreservesConfiguredFallbackMove() {
+        let controller = BonsplitController()
+        let sourcePane = controller.internalController.rootNode.allPanes.first!
+        let dragged = sourcePane.tabs[0]
+        guard let targetPaneId = controller.splitPane(sourcePane.id, orientation: .horizontal) else {
+            return XCTFail("Expected split pane")
+        }
+        let targetPane = controller.internalController.rootNode.findPane(targetPaneId)!
+        var activeZone: DropZone? = .center
+        var lifecycle = PaneDropLifecycle.hovering
+        controller.onLocalTabDrop = { _ in false }
+        let delegate = UnifiedPaneDropDelegate(
+            size: CGSize(width: 400, height: 300),
+            pane: targetPane,
+            controller: controller.internalController,
+            bonsplitController: controller,
+            activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: sourcePane.id, zone: .center))
+
+        XCTAssertTrue(sourcePane.tabs.isEmpty)
+        XCTAssertEqual(targetPane.tabs.map(\.id), [dragged.id])
+        XCTAssertNil(activeZone)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
+    func testInactivePaneSurfaceRejectsLocalDropBeforeDispatch() {
+        let controller = BonsplitController()
+        controller.isInteractive = false
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let dragged = pane.tabs[0]
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = pane.id
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = pane.id
+        let tabIDs = controller.allTabIds
+        let paneIDs = controller.allPaneIds
+        var activeZone: DropZone? = .center
+        var lifecycle = PaneDropLifecycle.hovering
+        var dispatched = false
+        controller.onLocalTabDrop = { _ in
+            dispatched = true
+            return true
+        }
+        let delegate = UnifiedPaneDropDelegate(
+            size: CGSize(width: 400, height: 300),
+            pane: pane,
+            controller: controller.internalController,
+            bonsplitController: controller,
+            activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(
+            delegate.performLocalDrop(draggedTab: dragged, sourcePaneId: pane.id, zone: .center)
+        )
+
+        XCTAssertFalse(dispatched)
+        XCTAssertEqual(controller.allTabIds, tabIDs)
+        XCTAssertEqual(controller.allPaneIds, paneIDs)
+        XCTAssertNil(activeZone)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testInactivePaneSurfaceValidationRejectionClearsDropState() {
+        let controller = BonsplitController()
+        controller.isInteractive = false
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let dragged = pane.tabs[0]
+        controller.internalController.draggingTab = dragged
+        controller.internalController.dragSourcePaneId = pane.id
+        controller.internalController.activeDragTab = dragged
+        controller.internalController.activeDragSourcePaneId = pane.id
+        var activeZone: DropZone? = .center
+        var lifecycle = PaneDropLifecycle.hovering
+        var dispatched = false
+        controller.onLocalTabDrop = { _ in
+            dispatched = true
+            return true
+        }
+        let delegate = UnifiedPaneDropDelegate(
+            size: CGSize(width: 400, height: 300),
+            pane: pane,
+            controller: controller.internalController,
+            bonsplitController: controller,
+            activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.rejectInactiveDrop())
+
+        XCTAssertFalse(dispatched)
+        XCTAssertNil(activeZone)
+        XCTAssertEqual(lifecycle, .idle)
+        XCTAssertNil(controller.internalController.draggingTab)
+        XCTAssertNil(controller.internalController.dragSourcePaneId)
+        XCTAssertNil(controller.internalController.activeDragTab)
+        XCTAssertNil(controller.internalController.activeDragSourcePaneId)
+    }
+
+    @MainActor
+    func testExternalTransferDropUsesExternalHookOnly() {
+        let controller = BonsplitController()
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let tab = TabItem(title: "External")
+        let sourcePaneId = PaneID()
+        let transfer = TabTransferData(tab: tab, sourcePaneId: sourcePaneId.id)
+        var localHookCalled = false
+        var externalRequest: BonsplitController.ExternalTabDropRequest?
+        controller.onLocalTabDrop = { _ in
+            localHookCalled = true
+            return true
+        }
+        controller.onExternalTabDrop = {
+            externalRequest = $0
+            return true
+        }
+        var targetIndex: Int? = 1
+        var lifecycle = TabDropLifecycle.hovering
+        let delegate = TabDropDelegate(
+            targetIndex: 1,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertTrue(delegate.performExternalDrop(transfer: transfer))
+
+        XCTAssertFalse(localHookCalled)
+        XCTAssertEqual(externalRequest?.tabId, TabID(id: tab.id))
+        XCTAssertEqual(externalRequest?.sourcePaneId, sourcePaneId)
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
+    func testRejectedExternalTabStripDropClearsDropIndicator() {
+        let controller = BonsplitController()
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let tab = TabItem(title: "External")
+        let transfer = TabTransferData(tab: tab, sourcePaneId: PaneID().id)
+        controller.onExternalTabDrop = { _ in false }
+        var targetIndex: Int? = 1
+        var lifecycle = TabDropLifecycle.hovering
+        let delegate = TabDropDelegate(
+            targetIndex: 1,
+            pane: pane,
+            bonsplitController: controller,
+            controller: controller.internalController,
+            dropTargetIndex: Binding(get: { targetIndex }, set: { targetIndex = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.performExternalDrop(transfer: transfer))
+
+        XCTAssertNil(targetIndex)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
+    func testRejectedExternalPaneSurfaceDropClearsDropIndicator() {
+        let controller = BonsplitController()
+        let pane = controller.internalController.rootNode.allPanes.first!
+        let tab = TabItem(title: "External")
+        let transfer = TabTransferData(tab: tab, sourcePaneId: PaneID().id)
+        controller.onExternalTabDrop = { _ in false }
+        var activeZone: DropZone? = .center
+        var lifecycle = PaneDropLifecycle.hovering
+        let delegate = UnifiedPaneDropDelegate(
+            size: CGSize(width: 400, height: 300),
+            pane: pane,
+            controller: controller.internalController,
+            bonsplitController: controller,
+            activeDropZone: Binding(get: { activeZone }, set: { activeZone = $0 }),
+            dropLifecycle: Binding(get: { lifecycle }, set: { lifecycle = $0 })
+        )
+
+        XCTAssertFalse(delegate.performExternalDrop(transfer: transfer, zone: .center))
+
+        XCTAssertNil(activeZone)
+        XCTAssertEqual(lifecycle, .idle)
+    }
+
+    @MainActor
     func testTranslucentSplitWrappersStayClear() {
         let appearance = BonsplitConfiguration.Appearance(
             enableAnimations: false,
@@ -1007,6 +1536,36 @@ final class BonsplitTests: XCTestCase {
         contentView.layoutSubtreeIfNeeded()
 
         return renderedColor(in: hostingView, at: samplePoint)?.alphaComponent
+    }
+
+    private func assertInsertDestination(
+        _ destination: BonsplitController.LocalTabDropRequest.Destination?,
+        targetPane: PaneID,
+        targetIndex: Int?,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard case .insert(let actualPane, let actualIndex) = destination else {
+            XCTFail("Expected insert destination", file: file, line: line)
+            return
+        }
+        XCTAssertEqual(actualPane, targetPane, file: file, line: line)
+        XCTAssertEqual(actualIndex, targetIndex, file: file, line: line)
+    }
+
+    private func assertSplitDestination(
+        _ destination: BonsplitController.LocalTabDropRequest.Destination?,
+        targetPane: PaneID,
+        edge: BonsplitController.LocalTabDropEdge,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard case .split(let actualPane, let actualEdge) = destination else {
+            XCTFail("Expected split destination", file: file, line: line)
+            return
+        }
+        XCTAssertEqual(actualPane, targetPane, file: file, line: line)
+        XCTAssertEqual(actualEdge, edge, file: file, line: line)
     }
 
     @MainActor

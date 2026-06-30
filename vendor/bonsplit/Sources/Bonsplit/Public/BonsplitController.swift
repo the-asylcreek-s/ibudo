@@ -6,6 +6,30 @@ import SwiftUI
 @Observable
 public final class BonsplitController {
 
+  public enum LocalTabDropEdge: String, Sendable {
+    case left
+    case right
+    case up
+    case down
+  }
+
+  public struct LocalTabDropRequest {
+    public enum Destination {
+      case insert(targetPane: PaneID, targetIndex: Int?)
+      case split(targetPane: PaneID, edge: LocalTabDropEdge)
+    }
+
+    public let tabId: TabID
+    public let sourcePaneId: PaneID
+    public let destination: Destination
+
+    public init(tabId: TabID, sourcePaneId: PaneID, destination: Destination) {
+      self.tabId = tabId
+      self.sourcePaneId = sourcePaneId
+      self.destination = destination
+    }
+  }
+
   public struct ExternalTabDropRequest {
     public enum Destination {
       case insert(targetPane: PaneID, targetIndex: Int?)
@@ -50,6 +74,8 @@ public final class BonsplitController {
   /// Handler for tab drops originating from another Bonsplit controller (e.g. another workspace/window).
   /// Return `true` when the drop has been handled by the host application.
   @ObservationIgnored public var onExternalTabDrop: ((ExternalTabDropRequest) -> Bool)?
+
+  @ObservationIgnored public var onLocalTabDrop: ((LocalTabDropRequest) -> Bool)?
 
   @ObservationIgnored public var onTabSelectRequest: ((_ tabId: TabID, _ paneId: PaneID) -> Bool)?
 

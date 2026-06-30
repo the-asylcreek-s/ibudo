@@ -94,6 +94,7 @@ extension BonsplitWorkspaceTabSurface {
     if case .applied = result {
       knownSlotRecordsByID = Dictionary(
         uniqueKeysWithValues: snapshot.slotRecords.map { ($0.id, $0) })
+      pruneClosedPaneMappings()
       repairVisibleTerminalHostsAfterLayout()
     }
     return result
@@ -190,6 +191,11 @@ extension BonsplitWorkspaceTabSurface {
 
   func sourcePaneID(for targetSlotID: PaneSlotID) -> PaneID? {
     paneIDMap.first(where: { $0.value == targetSlotID })?.key
+  }
+
+  func pruneClosedPaneMappings() {
+    let livePaneIDs = Set(controller.allPaneIds)
+    paneIDMap = paneIDMap.filter { livePaneIDs.contains($0.key) }
   }
 
   func rollbackRejectedSplit(

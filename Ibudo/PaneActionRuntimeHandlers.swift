@@ -290,6 +290,8 @@ extension PaneActionHandlers {
         dispatchReorderInSlot(
           request: request,
           target: target,
+          store: runtime.store(),
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -305,6 +307,8 @@ extension PaneActionHandlers {
         dispatchMoveToSlot(
           request: request,
           target: target,
+          store: runtime.store(),
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -320,6 +324,8 @@ extension PaneActionHandlers {
         dispatchSplitWithPane(
           request: request,
           target: target,
+          store: runtime.store(),
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }

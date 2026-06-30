@@ -1,3 +1,4 @@
+import Bonsplit
 import IbudoCommands
 import IbudoCore
 
@@ -71,6 +72,15 @@ extension BonsplitWorkspaceTabSurface {
       _ = self.requestToggleMaximizeFromBonsplitChrome(paneContentID: paneContentID)
       return false
     }
+    controller.onLocalTabDrop = { [weak self] request in
+      guard let self else {
+        return true
+      }
+      return self.handleLocalTabDrop(request)
+    }
+    controller.onExternalTabDrop = { _ in
+      false
+    }
   }
 
   func dispatch(
@@ -89,5 +99,98 @@ extension BonsplitWorkspaceTabSurface {
         "pane_id": .string(paneContentID.rawValue),
       ]
     )
+  }
+
+  private func actionRequest(for request: BonsplitController.LocalTabDropRequest) -> ActionRequest?
+  {
+    guard
+      let paneContentID = tabIDMap[request.tabId],
+      let sourcePaneID = paneID(for: request.tabId),
+      sourcePaneID == request.sourcePaneId,
+      let sourceSlotID = paneIDMap[request.sourcePaneId]
+    else {
+      return nil
+    }
+
+    switch request.destination {
+    case .insert(let targetPaneID, let targetIndex):
+      guard let targetSlotID = paneIDMap[targetPaneID] else {
+        return nil
+      }
+      if sourceSlotID == targetSlotID {
+        guard
+          let targetIndex,
+          let sourceIndex = sourceIndex(for: request.tabId, in: request.sourcePaneId),
+          sourceIndex != targetIndex,
+          sourceIndex + 1 != targetIndex
+        else {
+          return nil
+        }
+        return paneArrangementActionRequest(
+          action: "pane.reorder_in_slot",
+          paneContentID: paneContentID,
+          targetIndex: targetIndex
+        )
+      }
+      return paneArrangementActionRequest(
+        action: "pane.move_to_slot",
+        paneContentID: paneContentID,
+        targetSlotID: targetSlotID,
+        targetIndex: targetIndex
+      )
+    case .split(let targetPaneID, let edge):
+      guard let targetSlotID = paneIDMap[targetPaneID] else {
+        return nil
+      }
+      if targetPaneID == request.sourcePaneId,
+        controller.tabs(inPane: request.sourcePaneId).count <= 1
+      {
+        return nil
+      }
+      return paneArrangementActionRequest(
+        action: "pane.split_with_pane",
+        paneContentID: paneContentID,
+        targetSlotID: targetSlotID,
+        edge: edge.rawValue
+      )
+    }
+  }
+
+  private func handleLocalTabDrop(
+    _ request: BonsplitController.LocalTabDropRequest
+  ) -> Bool {
+    guard let actionRequest = actionRequest(for: request) else {
+      return true
+    }
+
+    switch dispatchAction(actionRequest, .none) {
+    case .succeeded:
+      return true
+    case .unavailable, .failed, .requiresConfirmation:
+      return true
+    }
+  }
+
+  private func paneArrangementActionRequest(
+    action: ActionID,
+    paneContentID: PaneContentID,
+    targetSlotID: PaneSlotID? = nil,
+    targetIndex: Int? = nil,
+    edge: String? = nil
+  ) -> ActionRequest {
+    var payload: [String: ActionPayload] = [
+      "workspace_tab_id": .string(workspaceTabID.rawValue),
+      "pane_id": .string(paneContentID.rawValue),
+    ]
+    if let targetSlotID {
+      payload["target_slot_id"] = .string(targetSlotID.rawValue)
+    }
+    if let targetIndex {
+      payload["target_index"] = .number(Double(targetIndex))
+    }
+    if let edge {
+      payload["edge"] = .string(edge)
+    }
+    return ActionRequest(id: action, payload: payload)
   }
 }

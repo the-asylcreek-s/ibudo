@@ -1,4 +1,5 @@
 import Bonsplit
+import Foundation
 import IbudoCore
 import IbudoPaneRuntime
 
@@ -204,28 +205,62 @@ extension BonsplitWorkspaceTabSurface {
     guard let targetPaneID = paneIDMap.first(where: { $0.value == targetSlotID })?.key else {
       return .unavailable("pane_not_found")
     }
+    guard let sourceSlotID = paneIDMap[sourcePaneID] else {
+      return .unavailable("pane_not_found")
+    }
 
     if sourcePaneID == targetPaneID {
       return performReorderInSlot(paneContentID: paneContentID, targetIndex: targetIndex ?? 0)
     }
 
-    let sourceIndex = sourceIndex(for: sourceTabID, in: sourcePaneID)
-    guard let sourceIndex else {
+    guard let sourceIndex = sourceIndex(for: sourceTabID, in: sourcePaneID) else {
       return .unavailable("pane_not_found")
     }
 
+    let acceptedLayoutState = currentLayoutSnapshot()
+    guard
+      let proposedLayoutState = acceptedLayoutState.movingPaneContent(
+        paneContentID,
+        from: sourceSlotID,
+        to: targetSlotID,
+        targetIndex: targetIndex
+      )
+    else {
+      return .unavailable("pane_not_found")
+    }
+
+    switch applyProposedMoveLayout(proposedLayoutState) {
+    case .rejected:
+      return .rejected("pane_operation_rejected")
+    case .applied:
+      break
+    case .tabNotFound:
+      return .unavailable("workspace_tab_not_found")
+    }
+
     if !controller.moveTab(sourceTabID, toPane: targetPaneID, atIndex: targetIndex) {
+      restoreLayoutState(acceptedLayoutState)
       return .rejected("pane_operation_rejected")
     }
 
     switch reconcile() {
     case .rejected:
-      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: sourceIndex)
+      restoreMoveToSlot(
+        acceptedLayoutState,
+        movedTabID: sourceTabID,
+        sourcePaneID: sourcePaneID,
+        sourceIndex: sourceIndex
+      )
       return .rejected("pane_operation_rejected")
     case .applied:
       break
     case .tabNotFound:
-      _ = controller.moveTab(sourceTabID, toPane: sourcePaneID, atIndex: sourceIndex)
+      restoreMoveToSlot(
+        acceptedLayoutState,
+        movedTabID: sourceTabID,
+        sourcePaneID: sourcePaneID,
+        sourceIndex: sourceIndex
+      )
       return .unavailable("workspace_tab_not_found")
     }
 
@@ -237,6 +272,78 @@ extension BonsplitWorkspaceTabSurface {
       isApplyingProgrammaticFocus = false
     }
     return .succeeded
+  }
+
+  private func applyProposedMoveLayout(_ layoutState: WorkspaceTabLayoutState)
+    -> ApplyBonsplitLayoutSnapshotResult
+  {
+    layoutLifecycleRecorder?.recordReconcile(
+      tabID: workspaceTabID,
+      selectedSlotID: layoutState.selectedSlotID,
+      slotCount: layoutState.slotRecords.count
+    )
+    let result = applySnapshot(layoutState, nil)
+    if case .rejected(let reason) = result {
+      layoutLifecycleRecorder?.recordValidationFailed(
+        tabID: workspaceTabID,
+        selectedSlotID: layoutState.selectedSlotID,
+        slotCount: layoutState.slotRecords.count,
+        reason: reason
+      )
+    }
+    if case .applied = result {
+      knownSlotRecordsByID = Dictionary(
+        uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
+    }
+    return result
+  }
+
+  private func restoreMoveToSlot(
+    _ layoutState: WorkspaceTabLayoutState,
+    movedTabID: TabID,
+    sourcePaneID: PaneID,
+    sourceIndex: Int
+  ) {
+    let wasApplyingProgrammaticSplit = isApplyingProgrammaticSplit
+    isApplyingProgrammaticSplit = true
+    defer {
+      isApplyingProgrammaticSplit = wasApplyingProgrammaticSplit
+    }
+
+    if controller.allPaneIds.contains(sourcePaneID),
+      controller.moveTab(movedTabID, toPane: sourcePaneID, atIndex: sourceIndex)
+    {
+      restoreControllerSelection(to: layoutState)
+    } else {
+      restoreController(to: layoutState)
+    }
+    restoreLayoutState(layoutState)
+  }
+
+  private func restoreLayoutState(_ layoutState: WorkspaceTabLayoutState) {
+    _ = applySnapshot(layoutState, nil)
+    knownSlotRecordsByID = Dictionary(
+      uniqueKeysWithValues: layoutState.slotRecords.map { ($0.id, $0) })
+  }
+
+  private func restoreControllerSelection(to layoutState: WorkspaceTabLayoutState) {
+    for slotRecord in layoutState.slotRecords {
+      guard
+        let selectedContentID = slotRecord.selectedContentID,
+        let selectedTabID = tabID(for: selectedContentID),
+        let paneID = paneIDMap.first(where: { $0.value == slotRecord.id })?.key,
+        sourceIndex(for: selectedTabID, in: paneID) != nil
+      else {
+        continue
+      }
+      controller.selectTab(selectedTabID)
+    }
+
+    if let selectedSlotID = layoutState.selectedSlotID,
+      let selectedPaneID = paneIDMap.first(where: { $0.value == selectedSlotID })?.key
+    {
+      controller.focusPane(selectedPaneID)
+    }
   }
 
   public func performReorderInSlot(
@@ -341,5 +448,80 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("workspace_tab_not_found")
     }
     return .succeeded
+  }
+}
+
+extension WorkspaceTabLayoutState {
+  fileprivate func movingPaneContent(
+    _ paneContentID: PaneContentID,
+    from sourceSlotID: PaneSlotID,
+    to targetSlotID: PaneSlotID,
+    targetIndex: Int?
+  ) -> WorkspaceTabLayoutState? {
+    guard sourceSlotID != targetSlotID else {
+      return nil
+    }
+
+    var state = self
+    let now = Date()
+    guard
+      let sourceIndex = state.slotRecords.firstIndex(where: { $0.id == sourceSlotID }),
+      let targetIndexInState = state.slotRecords.firstIndex(where: { $0.id == targetSlotID }),
+      state.slotRecords[sourceIndex].contentIDs.contains(paneContentID)
+    else {
+      return nil
+    }
+
+    state.slotRecords[sourceIndex].contentIDs.removeAll { $0 == paneContentID }
+    if state.slotRecords[sourceIndex].selectedContentID == paneContentID {
+      state.slotRecords[sourceIndex].selectedContentID =
+        state.slotRecords[sourceIndex].contentIDs.first
+    }
+    state.slotRecords[sourceIndex].updatedAt = now
+
+    let insertionIndex =
+      targetIndex.map { max(0, min($0, state.slotRecords[targetIndexInState].contentIDs.count)) }
+      ?? state.slotRecords[targetIndexInState].contentIDs.count
+    state.slotRecords[targetIndexInState].contentIDs.insert(paneContentID, at: insertionIndex)
+    state.slotRecords[targetIndexInState].selectedContentID = paneContentID
+    state.slotRecords[targetIndexInState].updatedAt = now
+
+    let emptiedSlotIDs = Set(state.slotRecords.filter { $0.contentIDs.isEmpty }.map(\.id))
+    if !emptiedSlotIDs.isEmpty {
+      state.slotRecords.removeAll { emptiedSlotIDs.contains($0.id) }
+      state.root = state.root.removingLeaves(emptiedSlotIDs) ?? state.root
+      state.lastGeometrySnapshot?.frames.removeAll { emptiedSlotIDs.contains($0.slotID) }
+    }
+    state.selectedSlotID = targetSlotID
+    return state
+  }
+}
+
+extension SerializedSplitLayoutNode {
+  fileprivate func removingLeaves(_ slotIDs: Set<PaneSlotID>) -> SerializedSplitLayoutNode? {
+    switch self {
+    case .leaf(let slotID):
+      return slotIDs.contains(slotID) ? nil : self
+    case .split(let branch):
+      let first = branch.first.removingLeaves(slotIDs)
+      let second = branch.second.removingLeaves(slotIDs)
+      switch (first, second) {
+      case (let first?, let second?):
+        return .split(
+          SerializedSplitLayoutBranch(
+            id: branch.id,
+            axis: branch.axis,
+            ratio: branch.ratio,
+            first: first,
+            second: second
+          ))
+      case (let first?, nil):
+        return first
+      case (nil, let second?):
+        return second
+      case (nil, nil):
+        return nil
+      }
+    }
   }
 }

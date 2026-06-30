@@ -495,6 +495,8 @@ extension PaneActionHandlers {
   static func dispatchReorderInSlot(
     request: ActionRequest,
     target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -516,6 +518,12 @@ extension PaneActionHandlers {
 
     switch surface.performReorderInSlot(paneContentID: paneID, targetIndex: targetIndex) {
     case .succeeded:
+      focusRuntimeTerminalIfNeeded(
+        paneID: paneID,
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.reorder_in_slot")
     case .rejected(let code):
       return paneUnavailable(reason: "Reorder pane was rejected.", diagnosticCode: code)
@@ -527,6 +535,8 @@ extension PaneActionHandlers {
   static func dispatchMoveToSlot(
     request: ActionRequest,
     target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -556,6 +566,12 @@ extension PaneActionHandlers {
       targetIndex: targetIndex
     ) {
     case .succeeded:
+      focusRuntimeTerminalIfNeeded(
+        paneID: paneID,
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.move_to_slot")
     case .rejected(let code):
       return paneUnavailable(reason: "Move pane was rejected.", diagnosticCode: code)
@@ -567,6 +583,8 @@ extension PaneActionHandlers {
   static func dispatchSplitWithPane(
     request: ActionRequest,
     target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -600,6 +618,12 @@ extension PaneActionHandlers {
       edge: edge
     ) {
     case .succeeded:
+      focusRuntimeTerminalIfNeeded(
+        paneID: paneID,
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       return succeeded("pane.split_with_pane")
     case .rejected(let code):
       return paneUnavailable(reason: "Split pane was rejected.", diagnosticCode: code)

@@ -3,11 +3,11 @@ import GRDB
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoDebug
+@testable import IbudoStorage
 
 @MainActor
 final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {

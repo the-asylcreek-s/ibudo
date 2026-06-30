@@ -423,39 +423,31 @@ struct UnifiedPaneDropDelegate: DropDelegate {
       else {
         return false
       }
-      let destination: BonsplitController.ExternalTabDropRequest.Destination
-      if zone == .center {
-        destination = .insert(targetPane: pane.id, targetIndex: nil)
-      } else if let orientation = zone.orientation {
-        destination = .split(
-          targetPane: pane.id,
-          orientation: orientation,
-          insertFirst: zone.insertsFirst
-        )
-      } else {
-        return false
-      }
-
-      let request = BonsplitController.ExternalTabDropRequest(
-        tabId: TabID(id: transfer.tab.id),
-        sourcePaneId: PaneID(id: transfer.sourcePaneId),
-        destination: destination
-      )
-      let handled = bonsplitController.onExternalTabDrop?(request) ?? false
-      if handled {
-        dropLifecycle = .idle
-        activeDropZone = nil
-      }
-      return handled
+      return performExternalDrop(transfer: transfer, zone: zone)
     }
 
-    // Clear both observable and non-observable drag state.
-    dropLifecycle = .idle
-    activeDropZone = nil
-    controller.draggingTab = nil
-    controller.dragSourcePaneId = nil
-    controller.activeDragTab = nil
-    controller.activeDragSourcePaneId = nil
+    return performLocalDrop(draggedTab: draggedTab, sourcePaneId: sourcePaneId, zone: zone)
+  }
+
+  func performLocalDrop(draggedTab: TabItem, sourcePaneId: PaneID, zone: DropZone) -> Bool {
+    guard controller.isInteractive else {
+      return rejectInactiveDrop()
+    }
+
+    guard let destination = localDestination(for: zone) else {
+      return false
+    }
+    let request = BonsplitController.LocalTabDropRequest(
+      tabId: TabID(id: draggedTab.id),
+      sourcePaneId: sourcePaneId,
+      destination: destination
+    )
+    if bonsplitController.onLocalTabDrop?(request) == true {
+      clearLocalDragState()
+      return true
+    }
+
+    clearLocalDragState()
 
     if zone == .center {
       guard bonsplitController.configuration.allowCrossPaneTabMove else { return false }
@@ -497,6 +489,64 @@ struct UnifiedPaneDropDelegate: DropDelegate {
     }
 
     return true
+  }
+
+  func performExternalDrop(transfer: TabTransferData, zone: DropZone) -> Bool {
+    guard controller.isInteractive else {
+      return rejectInactiveDrop()
+    }
+
+    let destination: BonsplitController.ExternalTabDropRequest.Destination
+    if zone == .center {
+      destination = .insert(targetPane: pane.id, targetIndex: nil)
+    } else if let orientation = zone.orientation {
+      destination = .split(
+        targetPane: pane.id,
+        orientation: orientation,
+        insertFirst: zone.insertsFirst
+      )
+    } else {
+      return false
+    }
+
+    let request = BonsplitController.ExternalTabDropRequest(
+      tabId: TabID(id: transfer.tab.id),
+      sourcePaneId: PaneID(id: transfer.sourcePaneId),
+      destination: destination
+    )
+    let handled = bonsplitController.onExternalTabDrop?(request) ?? false
+    dropLifecycle = .idle
+    activeDropZone = nil
+    return handled
+  }
+
+  private func localDestination(for zone: DropZone) -> BonsplitController.LocalTabDropRequest.Destination? {
+    switch zone {
+    case .center:
+      return .insert(targetPane: pane.id, targetIndex: nil)
+    case .left:
+      return .split(targetPane: pane.id, edge: .left)
+    case .right:
+      return .split(targetPane: pane.id, edge: .right)
+    case .top:
+      return .split(targetPane: pane.id, edge: .up)
+    case .bottom:
+      return .split(targetPane: pane.id, edge: .down)
+    }
+  }
+
+  private func clearLocalDragState() {
+    dropLifecycle = .idle
+    activeDropZone = nil
+    controller.draggingTab = nil
+    controller.dragSourcePaneId = nil
+    controller.activeDragTab = nil
+    controller.activeDragSourcePaneId = nil
+  }
+
+  func rejectInactiveDrop() -> Bool {
+    clearLocalDragState()
+    return false
   }
 
   func dropEntered(info: DropInfo) {
@@ -542,7 +592,7 @@ struct UnifiedPaneDropDelegate: DropDelegate {
       #if DEBUG
         dlog("pane.validateDrop pane=\(pane.id.id.uuidString.prefix(5)) allowed=0 reason=inactive")
       #endif
-      return false
+      return rejectInactiveDrop()
     }
     // The custom UTType alone is sufficient — only Bonsplit tab drags produce it.
     // Do NOT gate on draggingTab != nil: @Observable changes from createItemProvider
