@@ -21,6 +21,12 @@ public final class CommandPaletteController {
   public private(set) var feedback: String? {
     didSet { syncRenderModel() }
   }
+  public private(set) var isActionListOpen = false
+  public private(set) var actionListRow: RootSearchRow?
+  public var actionListQuery = ""
+  public private(set) var actionListSelectedIndex = 0
+  public private(set) var actionListActions: [RootSearchAction] = []
+  public private(set) var parentSearchFocusRequestToken = 0
   public private(set) var renderModel = CommandPaletteRenderModel(
     indexedResults: CommandPaletteIndexedResults(sections: []),
     selectedIndex: 0,
@@ -73,6 +79,10 @@ public final class CommandPaletteController {
   }
 
   public func open(context: ActionContextSnapshot) {
+    guard !(isOpen && isActionListOpen) else {
+      return
+    }
+    closeActionList()
     openedContext = context
     isOpen = true
     query = ""
@@ -87,6 +97,7 @@ public final class CommandPaletteController {
 
   private func close(restoringFocus: Bool) {
     let context = openedContext
+    closeActionList()
     isOpen = false
     query = ""
     selectedIndex = 0
@@ -102,6 +113,7 @@ public final class CommandPaletteController {
     guard isOpen else {
       return
     }
+    closeActionList()
     refresh()
   }
 
@@ -109,32 +121,63 @@ public final class CommandPaletteController {
     query = value
     selectedIndex = 0
     feedback = nil
+    closeActionList()
     refresh()
   }
 
   public func moveSelection(_ delta: Int) {
+    guard !isActionListOpen else {
+      return
+    }
     let rows = flatRows
     guard !rows.isEmpty else {
       selectedIndex = 0
       return
     }
-    selectedIndex = max(0, min(rows.count - 1, selectedIndex + delta))
+    let nextIndex = max(0, min(rows.count - 1, selectedIndex + delta))
+    guard nextIndex != selectedIndex else {
+      return
+    }
+    selectedIndex = nextIndex
+    closeActionList()
   }
 
   public func runSelected() {
+    guard !isActionListOpen else {
+      return
+    }
     guard let context = openedContext else {
       return
     }
-    guard let actionID = selectedRow?.primaryAction.actionID else {
+    guard let action = selectedRow?.primaryAction else {
       return
     }
 
+    dispatchAction(action, context: context)
+  }
+
+  public func runActionListSelected() {
+    guard let context = openedContext else {
+      return
+    }
+    let rows = filteredActionListRows
+    guard rows.indices.contains(actionListSelectedIndex) else {
+      return
+    }
+
+    dispatchAction(rows[actionListSelectedIndex].action, context: context)
+  }
+
+  private func dispatchAction(_ action: RootSearchAction, context: ActionContextSnapshot) {
+    guard let actionID = action.actionID else {
+      return
+    }
     let preservedQuery = query
     let preservedSelectedIndex = selectedIndex
     let preservedResults = results
     let request = ActionRequest(
       id: actionID,
-      payload: selectedRow?.primaryAction.payload ?? [:]
+      payload: action.payload ?? [:]
     )
     close(restoringFocus: false)
 
@@ -171,8 +214,88 @@ public final class CommandPaletteController {
     }
   }
 
-  public func showActionPanelUnavailable() {
-    feedback = "Actions are not available yet."
+  public func openActionList() {
+    guard !isActionListOpen else {
+      return
+    }
+
+    guard let selectedRow else {
+      closeActionList()
+      showUnavailableFeedback()
+      return
+    }
+
+    let secondaryActions = Self.executableSecondaryActions(for: selectedRow)
+    let actions = Self.executableActions(for: selectedRow)
+    guard !secondaryActions.isEmpty, !actions.isEmpty else {
+      closeActionList()
+      showUnavailableFeedback()
+      return
+    }
+
+    actionListRow = selectedRow
+    actionListActions = actions
+    actionListQuery = ""
+    actionListSelectedIndex = 0
+    isActionListOpen = true
+    feedback = nil
+  }
+
+  public func closeActionList() {
+    isActionListOpen = false
+    actionListRow = nil
+    actionListQuery = ""
+    actionListSelectedIndex = 0
+    actionListActions = []
+  }
+
+  public func dismissActionListFromOverlay() {
+    closeActionListRequestingParentSearchFocus()
+  }
+
+  public func closeActionListRequestingParentSearchFocus() {
+    let shouldRequestFocus = isOpen && isActionListOpen
+    closeActionList()
+    if shouldRequestFocus {
+      parentSearchFocusRequestToken += 1
+    }
+  }
+
+  public func updateActionListQuery(_ value: String) {
+    actionListQuery = value
+    actionListSelectedIndex = 0
+  }
+
+  public func moveActionListSelection(_ delta: Int) {
+    let rows = filteredActionListRows
+    guard !rows.isEmpty else {
+      actionListSelectedIndex = 0
+      return
+    }
+    let nextIndex = max(0, min(rows.count - 1, actionListSelectedIndex + delta))
+    guard nextIndex != actionListSelectedIndex else {
+      return
+    }
+    actionListSelectedIndex = nextIndex
+  }
+
+  public func selectActionListRow(_ index: Int) {
+    guard filteredActionListRows.indices.contains(index) else {
+      return
+    }
+    actionListSelectedIndex = index
+  }
+
+  public var actionListRenderModel: CommandPaletteActionListRenderModel? {
+    guard isActionListOpen, let actionListRow else {
+      return nil
+    }
+    return CommandPaletteActionListRenderModel(
+      capturedRow: actionListRow,
+      actions: actionListActions,
+      query: actionListQuery,
+      selectedIndex: actionListSelectedIndex
+    )
   }
 
   public var flatRows: [RootSearchRow] {
@@ -185,6 +308,33 @@ public final class CommandPaletteController {
 
   private func refresh() {
     results = RootSearchResult(sections: searchRows(RootSearchQuery(query)))
+  }
+
+  private static func executableActions(for row: RootSearchRow) -> [RootSearchAction] {
+    ([row.primaryAction] + row.secondaryActions).filter { action in
+      action.enabled && action.actionID != nil
+    }
+  }
+
+  private static func executableSecondaryActions(for row: RootSearchRow) -> [RootSearchAction] {
+    row.secondaryActions.filter { action in
+      action.enabled && action.actionID != nil
+    }
+  }
+
+  private var filteredActionListRows: [(index: Int, action: RootSearchAction)] {
+    let normalizedQuery = actionListQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    return actionListActions.enumerated().compactMap { index, action in
+      guard normalizedQuery.isEmpty || action.title.lowercased().contains(normalizedQuery) else {
+        return nil
+      }
+      return (index, action)
+    }
+  }
+
+  private func showUnavailableFeedback() {
+    feedback = "Actions are not available yet."
   }
 
   private func restoreOpenState(

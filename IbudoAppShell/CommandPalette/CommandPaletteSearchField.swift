@@ -10,7 +10,7 @@ public struct CommandPaletteShortcut: Equatable, Sendable {
   }
 
   public var displayLabel: String {
-    shortcut.normalized.replacingOccurrences(of: "-", with: " ")
+    shortcut.normalized
   }
 
   public func matches(_ event: NSEvent) -> Bool {
@@ -24,6 +24,7 @@ public enum CommandPaletteShortcuts {
 
 public struct CommandPaletteSearchField: NSViewRepresentable {
   @Binding var text: String
+  let focusRequestToken: Int
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
@@ -32,6 +33,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
 
   public init(
     text: Binding<String>,
+    focusRequestToken: Int = 0,
     onTextChange: @escaping (String) -> Void,
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
@@ -39,6 +41,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     onActions: @escaping () -> Void
   ) {
     _text = text
+    self.focusRequestToken = focusRequestToken
     self.onTextChange = onTextChange
     self.onSubmit = onSubmit
     self.onEscape = onEscape
@@ -58,6 +61,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.onEscape = onEscape
     field.onMoveSelection = onMoveSelection
     field.onActions = onActions
+    context.coordinator.lastFocusRequestToken = focusRequestToken
 
     field.requestInitialFocus()
 
@@ -75,6 +79,10 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       field.onEscape = onEscape
       field.onMoveSelection = onMoveSelection
       field.onActions = onActions
+      if context.coordinator.lastFocusRequestToken != focusRequestToken {
+        context.coordinator.lastFocusRequestToken = focusRequestToken
+        field.requestFocus()
+      }
       field.requestInitialFocus()
     }
   }
@@ -85,9 +93,11 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
 
   public final class Coordinator: NSObject, NSTextFieldDelegate {
     var parent: CommandPaletteSearchField
+    var lastFocusRequestToken: Int
 
     init(parent: CommandPaletteSearchField) {
       self.parent = parent
+      lastFocusRequestToken = parent.focusRequestToken
     }
 
     public func controlTextDidChange(_ notification: Notification) {
@@ -122,11 +132,108 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   }
 }
 
-final class CommandPaletteNSTextField: NSTextField {
-  var onSubmit: () -> Void = {}
-  var onEscape: () -> Void = {}
-  var onMoveSelection: (Int) -> Void = { _ in }
-  var onActions: () -> Void = {}
+public struct CommandPaletteActionListSearchField: NSViewRepresentable {
+  @Binding var text: String
+  let onTextChange: (String) -> Void
+  let onSubmit: () -> Void
+  let onEscape: () -> Void
+  let onMoveSelection: (Int) -> Void
+
+  public init(
+    text: Binding<String>,
+    onTextChange: @escaping (String) -> Void,
+    onSubmit: @escaping () -> Void,
+    onEscape: @escaping () -> Void,
+    onMoveSelection: @escaping (Int) -> Void
+  ) {
+    _text = text
+    self.onTextChange = onTextChange
+    self.onSubmit = onSubmit
+    self.onEscape = onEscape
+    self.onMoveSelection = onMoveSelection
+  }
+
+  public func makeNSView(context: Context) -> NSTextField {
+    let field = CommandPaletteActionListNSTextField()
+    field.delegate = context.coordinator
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.placeholderString = "Search actions"
+    field.applyThemeStyling()
+    field.onMoveSelection = onMoveSelection
+
+    field.requestInitialFocus()
+
+    return field
+  }
+
+  public func updateNSView(_ nsView: NSTextField, context: Context) {
+    context.coordinator.parent = self
+    if nsView.stringValue != text {
+      nsView.stringValue = text
+    }
+    if let field = nsView as? CommandPaletteActionListNSTextField {
+      field.applyThemeStyling()
+      field.onMoveSelection = onMoveSelection
+      field.requestInitialFocus()
+    }
+  }
+
+  public func makeCoordinator() -> Coordinator {
+    Coordinator(parent: self)
+  }
+
+  @MainActor
+  public final class Coordinator: NSObject, NSTextFieldDelegate {
+    var parent: CommandPaletteActionListSearchField
+    var currentEvent: @MainActor () -> NSEvent?
+
+    init(parent: CommandPaletteActionListSearchField) {
+      self.parent = parent
+      currentEvent = { NSApp?.currentEvent }
+    }
+
+    public func controlTextDidChange(_ notification: Notification) {
+      guard let field = notification.object as? NSTextField else {
+        return
+      }
+      parent.onTextChange(field.stringValue)
+    }
+
+    public func control(
+      _ control: NSControl,
+      textView: NSTextView,
+      doCommandBy commandSelector: Selector
+    ) -> Bool {
+      if let event = currentEvent(),
+        let direction = commandPaletteModifiedArrowDirection(for: event)
+      {
+        parent.onMoveSelection(direction)
+        return true
+      }
+
+      switch commandSelector {
+      case #selector(NSResponder.cancelOperation(_:)):
+        parent.onEscape()
+        return true
+      case #selector(NSResponder.insertNewline(_:)):
+        parent.onSubmit()
+        return true
+      case #selector(NSResponder.moveUp(_:)):
+        parent.onMoveSelection(-1)
+        return true
+      case #selector(NSResponder.moveDown(_:)):
+        parent.onMoveSelection(1)
+        return true
+      default:
+        return false
+      }
+    }
+  }
+}
+
+class CommandPaletteFocusableNSTextField: NSTextField {
   private var requestedInitialFocus = false
   private var focusRequestPending = false
 
@@ -136,7 +243,18 @@ final class CommandPaletteNSTextField: NSTextField {
   }
 
   func requestInitialFocus(attemptsRemaining: Int = 5) {
-    guard !requestedInitialFocus, !focusRequestPending, attemptsRemaining > 0 else {
+    requestFocus(onlyIfInitial: true, attemptsRemaining: attemptsRemaining)
+  }
+
+  func requestFocus(attemptsRemaining: Int = 5) {
+    requestFocus(onlyIfInitial: false, attemptsRemaining: attemptsRemaining)
+  }
+
+  private func requestFocus(onlyIfInitial: Bool, attemptsRemaining: Int) {
+    guard !(onlyIfInitial && requestedInitialFocus), attemptsRemaining > 0 else {
+      return
+    }
+    guard !onlyIfInitial || !focusRequestPending else {
       return
     }
     focusRequestPending = true
@@ -145,20 +263,32 @@ final class CommandPaletteNSTextField: NSTextField {
         return
       }
       self.focusRequestPending = false
-      guard !self.requestedInitialFocus else {
+      guard !(onlyIfInitial && self.requestedInitialFocus) else {
         return
       }
       guard let window = self.window else {
-        self.requestInitialFocus(attemptsRemaining: attemptsRemaining - 1)
+        self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
         return
       }
-      if window.firstResponder === self.currentEditor() || window.makeFirstResponder(self) {
-        self.requestedInitialFocus = true
+      let focusAccepted =
+        onlyIfInitial && window.firstResponder === self.currentEditor()
+        || window.makeFirstResponder(self)
+      if focusAccepted {
+        if onlyIfInitial {
+          self.requestedInitialFocus = true
+        }
       } else {
-        self.requestInitialFocus(attemptsRemaining: attemptsRemaining - 1)
+        self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
       }
     }
   }
+}
+
+final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
+  var onSubmit: () -> Void = {}
+  var onEscape: () -> Void = {}
+  var onMoveSelection: (Int) -> Void = { _ in }
+  var onActions: () -> Void = {}
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if CommandPaletteShortcuts.actions.matches(event) {
@@ -168,4 +298,51 @@ final class CommandPaletteNSTextField: NSTextField {
     return super.performKeyEquivalent(with: event)
   }
 
+}
+
+final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextField {
+  var onMoveSelection: (Int) -> Void = { _ in }
+
+  override func applyThemeStyling() {
+    font = IbudoTheme.uiFont(
+      size: CommandPaletteActionListLayout.searchFontSize,
+      weight: .regular
+    )
+    textColor = IbudoTheme.nsForeground
+    if let placeholderString, let font {
+      placeholderAttributedString = NSAttributedString(
+        string: placeholderString,
+        attributes: [
+          .font: font,
+          .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.50),
+        ]
+      )
+    }
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard let direction = commandPaletteModifiedArrowDirection(for: event) else {
+      return super.performKeyEquivalent(with: event)
+    }
+    onMoveSelection(direction)
+    return true
+  }
+}
+
+private func commandPaletteModifiedArrowDirection(for event: NSEvent) -> Int? {
+  guard event.type == .keyDown else {
+    return nil
+  }
+  let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+  guard !modifiers.intersection([.command, .option]).isEmpty else {
+    return nil
+  }
+  switch event.charactersIgnoringModifiers {
+  case "\u{F700}":
+    return -1
+  case "\u{F701}":
+    return 1
+  default:
+    return nil
+  }
 }

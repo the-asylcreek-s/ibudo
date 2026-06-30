@@ -296,6 +296,60 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       ))
   }
 
+  func testSnippetActionListRunsPasteCopyAndEditWithSnippetIDPayloads() throws {
+    let database = try Self.migratedSnippetsDatabase()
+    let store = SnippetStore(database: database)
+    _ = try store.create(
+      id: "deploy",
+      draft: SnippetDraft(title: "Deploy", body: "kubectl apply\n"),
+      at: Date(timeIntervalSince1970: 1)
+    )
+    let terminalAdapter = RecordingPasteTerminalAdapter()
+    let pasteboard = CopiedTextRecorder()
+    let editorIntent = SnippetEditorIntentRecorder()
+    var dispatchedRequests: [ActionRequest] = []
+    let runtime = try Self.runtime(
+      database: database,
+      copyToPasteboard: pasteboard.copy,
+      terminalAdapter: terminalAdapter,
+      postDispatchObserver: { request, _ in dispatchedRequests.append(request) },
+      openSnippetEditor: editorIntent.open
+    )
+
+    openDeployActionList(in: runtime)
+    XCTAssertEqual(
+      runtime.commandPaletteController.actionListActions.map(\.actionID),
+      ["snippet.paste", "snippet.copy", "snippet.edit"]
+    )
+    XCTAssertEqual(runtime.commandPaletteController.actionListRow?.id, "snippet:deploy")
+
+    runtime.commandPaletteController.selectActionListRow(0)
+    runtime.commandPaletteController.runActionListSelected()
+
+    openDeployActionList(in: runtime)
+    runtime.commandPaletteController.selectActionListRow(1)
+    runtime.commandPaletteController.runActionListSelected()
+
+    openDeployActionList(in: runtime)
+    runtime.commandPaletteController.selectActionListRow(2)
+    runtime.commandPaletteController.runActionListSelected()
+
+    XCTAssertEqual(
+      dispatchedRequests,
+      [
+        ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("deploy")]),
+        ActionRequest(id: "snippet.copy", payload: ["snippet_id": .string("deploy")]),
+        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("deploy")]),
+      ])
+    XCTAssertEqual(terminalAdapter.deliveredPasteTexts, ["kubectl apply\n"])
+    XCTAssertEqual(terminalAdapter.pasteTargets, ["pane-1"])
+    XCTAssertEqual(pasteboard.text, "kubectl apply\n")
+    XCTAssertEqual(
+      editorIntent.editor,
+      SnippetsPanelEditor.editing("deploy", title: "Deploy", body: "kubectl apply\n")
+    )
+  }
+
   func testSnippetEditSendsPrefilledEditorIntent() throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)
@@ -311,7 +365,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       workspaceTabMutationObserver: { workspaceTabMutations.append($0) },
       openSnippetEditor: editorIntent.open
     )
-    runtime.selectedWorkspaceTabStore.updateSidebarMode(
+    runtime.selectedWorkspaceTabStore.showSidebarMode(
       .git, for: runtime.selectedWorkspaceTabStore.selectedTabID)
     runtime.selectedWorkspaceTabStore.toggleSidebarMode(
       .git, for: runtime.selectedWorkspaceTabStore.selectedTabID)
@@ -375,6 +429,12 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
           """
       )
     }
+  }
+
+  private func openDeployActionList(in runtime: IbudoRuntime) {
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("Deploy")
+    runtime.commandPaletteController.openActionList()
   }
 }
 

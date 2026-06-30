@@ -59,6 +59,12 @@ public struct CommandPaletteRenderModel: Equatable {
     selectedRow?.shortcutLabel
   }
 
+  public var showsActionsAffordance: Bool {
+    selectedRow?.secondaryActions.contains { action in
+      action.enabled && action.actionID != nil
+    } ?? false
+  }
+
   public var actionsAffordanceLabel: String {
     "Actions"
   }
@@ -122,6 +128,77 @@ public struct CommandPaletteIndexedRow: Equatable, Identifiable {
   }
 }
 
+public struct CommandPaletteActionListRenderModel: Equatable {
+  public let capturedRowID: String
+  public let capturedTitle: String
+  public let rows: [CommandPaletteActionListRow]
+
+  public init(
+    capturedRow: RootSearchRow,
+    actions: [RootSearchAction],
+    query: String,
+    selectedIndex: Int
+  ) {
+    capturedRowID = capturedRow.id
+    capturedTitle = capturedRow.title
+    let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let indexedActions = actions.enumerated().filter { _, action in
+      normalizedQuery.isEmpty || action.title.lowercased().contains(normalizedQuery)
+    }
+    rows = indexedActions.enumerated().map { filteredIndex, indexedAction in
+      CommandPaletteActionListRow(
+        id:
+          "\(capturedRow.id)/action/\(indexedAction.offset)/\(indexedAction.element.actionID?.rawValue ?? "none")",
+        index: filteredIndex,
+        title: indexedAction.element.title,
+        isSelected: filteredIndex == selectedIndex
+      )
+    }
+  }
+}
+
+public struct CommandPaletteActionListRow: Equatable, Identifiable {
+  public let id: String
+  public let index: Int
+  public let title: String
+  public let isSelected: Bool
+}
+
+enum CommandPaletteActionListFilterPlacement: Equatable {
+  case bottom
+}
+
+enum CommandPaletteActionListLayout {
+  static let paletteWidth: CGFloat = 650
+  static let paletteMaxHeight: CGFloat = 522
+  static let panelWidth: CGFloat = 360
+  static let panelMaxHeight: CGFloat = 185
+  static let topInset: CGFloat = 287
+  static let bottomBarHeight: CGFloat = 42
+  static let bottomBarGap: CGFloat = 8
+  static let trailingInset: CGFloat = 14
+  static let cornerRadius: CGFloat = 14
+  static let borderLineWidth: CGFloat = 1
+  static let titleBandHeight: CGFloat = 30
+  static let visibleActionRowCount = 3
+  static let actionRowHeight: CGFloat = 38
+  static let actionsVerticalPadding: CGFloat = 6
+  static let searchFieldHeight: CGFloat = 34
+  static let searchFontSize: CGFloat = 14
+  static let rowHighlightHorizontalInset: CGFloat = 10
+  static let rowHighlightCornerRadius: CGFloat = 8
+  static let usesGlassEffect = true
+  static let filterPlacement = CommandPaletteActionListFilterPlacement.bottom
+
+  static var leadingInset: CGFloat {
+    paletteWidth - panelWidth - trailingInset
+  }
+
+  static var actionsViewportHeight: CGFloat {
+    actionRowHeight * CGFloat(visibleActionRowCount) + actionsVerticalPadding
+  }
+}
+
 public struct CommandPaletteOverlay: View {
   @Bindable private var controller: CommandPaletteController
 
@@ -137,12 +214,39 @@ public struct CommandPaletteOverlay: View {
             .ignoresSafeArea()
             .contentShape(Rectangle())
             .onTapGesture {
-              controller.close()
+              if controller.isActionListOpen {
+                controller.dismissActionListFromOverlay()
+              } else {
+                controller.close()
+              }
             }
 
           GlassEffectContainer {
-            CommandPalettePanel(controller: controller)
-              .frame(width: 650)
+            ZStack(alignment: .topTrailing) {
+              CommandPalettePanel(controller: controller)
+                .frame(width: CommandPaletteActionListLayout.paletteWidth)
+                .allowsHitTesting(!controller.isActionListOpen)
+
+              if let actionListModel = controller.actionListRenderModel {
+                CommandPaletteActionListPanel(
+                  model: actionListModel,
+                  query: $controller.actionListQuery,
+                  onTextChange: controller.updateActionListQuery,
+                  onSubmit: controller.runActionListSelected,
+                  onEscape: controller.closeActionListRequestingParentSearchFocus,
+                  onMoveSelection: controller.moveActionListSelection,
+                  onRun: { row in
+                    controller.selectActionListRow(row.index)
+                    controller.runActionListSelected()
+                  }
+                )
+                .frame(width: CommandPaletteActionListLayout.panelWidth)
+                .frame(maxHeight: CommandPaletteActionListLayout.panelMaxHeight)
+                .padding(.top, CommandPaletteActionListLayout.topInset)
+                .padding(.trailing, CommandPaletteActionListLayout.trailingInset)
+                .zIndex(1)
+              }
+            }
           }
           .position(
             x: geometry.size.width / 2,
@@ -154,6 +258,107 @@ public struct CommandPaletteOverlay: View {
   }
 }
 
+private struct CommandPaletteActionListPanel: View {
+  let model: CommandPaletteActionListRenderModel
+  @Binding var query: String
+  let onTextChange: (String) -> Void
+  let onSubmit: () -> Void
+  let onEscape: () -> Void
+  let onMoveSelection: (Int) -> Void
+  let onRun: (CommandPaletteActionListRow) -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Text(model.capturedTitle)
+        .font(AppChromeStyle.labelFont(size: 12, weight: .regular))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .frame(height: CommandPaletteActionListLayout.titleBandHeight)
+
+      ScrollView {
+        VStack(spacing: 0) {
+          ForEach(model.rows) { row in
+            Button {
+              onRun(row)
+            } label: {
+              HStack {
+                Text(row.title)
+                  .font(AppChromeStyle.titleFont(size: 14, weight: .regular))
+                  .lineLimit(1)
+
+                Spacer(minLength: 12)
+              }
+              .padding(.horizontal, 14)
+              .frame(maxWidth: .infinity)
+              .frame(height: CommandPaletteActionListLayout.actionRowHeight)
+              .background(
+                row.isSelected ? AppChromeStyle.selectedFill : Color.clear,
+                in: RoundedRectangle(
+                  cornerRadius: CommandPaletteActionListLayout.rowHighlightCornerRadius,
+                  style: .continuous
+                )
+              )
+              .padding(.horizontal, CommandPaletteActionListLayout.rowHighlightHorizontalInset)
+            }
+            .buttonStyle(.plain)
+            .id(row.id)
+          }
+        }
+        .padding(.vertical, CommandPaletteActionListLayout.actionsVerticalPadding / 2)
+      }
+      .frame(height: CommandPaletteActionListLayout.actionsViewportHeight)
+
+      Divider()
+
+      CommandPaletteActionListSearchField(
+        text: $query,
+        onTextChange: onTextChange,
+        onSubmit: onSubmit,
+        onEscape: onEscape,
+        onMoveSelection: onMoveSelection
+      )
+      .frame(height: CommandPaletteActionListLayout.searchFieldHeight)
+      .padding(.horizontal, 14)
+    }
+    .frame(height: CommandPaletteActionListLayout.panelMaxHeight)
+    .background(
+      .regularMaterial,
+      in: RoundedRectangle(
+        cornerRadius: CommandPaletteActionListLayout.cornerRadius,
+        style: .continuous
+      )
+    )
+    .background {
+      RoundedRectangle(
+        cornerRadius: CommandPaletteActionListLayout.cornerRadius,
+        style: .continuous
+      )
+      .fill(AppChromeStyle.chromeFill)
+    }
+    .overlay {
+      RoundedRectangle(
+        cornerRadius: CommandPaletteActionListLayout.cornerRadius,
+        style: .continuous
+      )
+      .strokeBorder(
+        AppChromeStyle.selectedStroke,
+        lineWidth: CommandPaletteActionListLayout.borderLineWidth
+      )
+    }
+    .glassEffect(
+      .regular.interactive(),
+      in: RoundedRectangle(
+        cornerRadius: CommandPaletteActionListLayout.cornerRadius,
+        style: .continuous
+      )
+    )
+    .contentShape(Rectangle())
+    .onTapGesture {}
+  }
+}
+
 private struct CommandPalettePanel: View {
   @Bindable var controller: CommandPaletteController
 
@@ -161,11 +366,12 @@ private struct CommandPalettePanel: View {
     VStack(spacing: 0) {
       CommandPaletteSearchField(
         text: $controller.query,
+        focusRequestToken: controller.parentSearchFocusRequestToken,
         onTextChange: controller.updateQuery,
         onSubmit: controller.runSelected,
         onEscape: controller.close,
         onMoveSelection: controller.moveSelection,
-        onActions: controller.showActionPanelUnavailable
+        onActions: controller.openActionList
       )
       .frame(height: 58)
       .padding(.horizontal, 18)
@@ -298,14 +504,16 @@ private struct CommandPaletteBottomBar: View {
           .lineLimit(1)
       }
 
-      Divider()
-        .frame(height: 18)
+      if model.showsActionsAffordance {
+        Divider()
+          .frame(height: 18)
 
-      Text(model.actionsAffordanceLabel)
-        .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
-      Text(model.actionsShortcutLabel)
-        .font(AppChromeStyle.bodyFont(size: 12, weight: .regular))
-        .foregroundStyle(AppChromeStyle.secondaryText)
+        Text(model.actionsAffordanceLabel)
+          .font(AppChromeStyle.labelFont(size: 13, weight: .regular))
+        Text(model.actionsShortcutLabel)
+          .font(AppChromeStyle.bodyFont(size: 12, weight: .regular))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
     }
     .padding(.horizontal, 16)
   }
