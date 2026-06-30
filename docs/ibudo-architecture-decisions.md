@@ -26,3 +26,7 @@ This index links to the individual architecture decision records agreed during t
 - [Error Handling And Recovery Model](architecture-decisions/22-error-handling-and-recovery-model.md)
 - [Testing Strategy](architecture-decisions/23-testing-strategy.md)
 - [Packaging And Distribution Architecture](architecture-decisions/24-packaging-and-distribution-architecture.md)
+- [Leader Key Shortcut Sequences](architecture-decisions/25-leader-key-shortcut-sequences.md)
+- [User-Managed Workspaces](architecture-decisions/26-user-managed-workspaces.md)
+- [Terminal Tool Context And Capabilities](architecture-decisions/27-terminal-tool-context-and-capabilities.md)
+- [Tool Pane Navigation And Local Integration Endpoint](architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md)

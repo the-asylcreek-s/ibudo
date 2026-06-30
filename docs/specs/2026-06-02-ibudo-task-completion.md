@@ -66,6 +66,7 @@ Status values:
 | `settings-keymaps.05` | Leader Key Shortcut Sequences | Settings and Keymaps | Complete | `docs/specs/2026-06-22-ibudo-settings-keymaps-05-design.md`; `docs/plans/2026-06-22-ibudo-settings-keymaps-05.md`; `docs/specs/2026-06-22-ibudo-settings-keymaps-05-completion.md` |
 | `terminal.05` | Terminal Metadata Signals | Terminal | Complete | `docs/specs/2026-06-18-ibudo-terminal-05-design.md`; `docs/plans/2026-06-18-ibudo-terminal-05.md`; `docs/specs/2026-06-18-ibudo-terminal-05-completion.md` |
 | `ssh.01` | SSH Architecture Boundary | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-01-design.md`; `docs/specs/2026-06-30-ibudo-ssh-01-completion.md` |
+| `terminal-context.01` | Terminal Tool Context Architecture Boundary | Terminal Context | Complete | `docs/architecture-decisions/27-terminal-tool-context-and-capabilities.md`; `docs/architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md` |
 | `ssh.02` | SSH Terminal Pane | SSH | Not started |  |
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Not started |  |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Not started |  |
@@ -83,6 +84,11 @@ Status values:
 | `storage-restore.02` | Structural Session Persistence | Storage and Restore | Complete | `docs/specs/2026-06-19-ibudo-storage-restore-02-design.md`; `docs/plans/2026-06-19-ibudo-storage-restore-02.md`; `docs/specs/2026-06-19-ibudo-storage-restore-02-completion.md` |
 | `workspace.03` | Workspace Session Persistence | Storage and Restore | Complete | `docs/specs/2026-06-21-ibudo-workspace-03-design.md`; `docs/plans/2026-06-21-ibudo-workspace-03.md`; `docs/specs/2026-06-21-ibudo-workspace-03-completion.md` |
 | `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Complete | `docs/specs/2026-06-22-ibudo-storage-restore-03-design.md`; `docs/plans/2026-06-22-ibudo-storage-restore-03.md`; `docs/specs/2026-06-22-ibudo-storage-restore-03-completion.md` |
+| `command-system.05` | Local App Control Endpoint | Command System | Not started |  |
+| `terminal-context.02` | Resolved Terminal Context Snapshot | Terminal Context | Not started |  |
+| `terminal-context.03` | tmux Context And Palette Actions | Terminal Context | Not started |  |
+| `terminal-context.04` | nvim Trusted Context And File Routing | Terminal Context | Not started |  |
+| `terminal-context.05` | Tool Pane Navigation And Helper Integration | Terminal Context | Not started |  |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
@@ -117,7 +123,7 @@ Status values:
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `activity-diagnostics.04` | Event Stream And CLI Diagnostics | Activity and Diagnostics | Not started |  |
-| `command-system.05` | Ibudo CLI Implementation | Command System | Not started |  |
+| `command-system.06` | User-Facing CLI Implementation | Command System | Not started |  |
 | `hardening.01` | Startup And Recovery Hardening | App Shell | Not started |  |
 | `hardening.02` | Large Repo And Git Scale | Git and Changes | Not started |  |
 | `hardening.03` | Surface UX Pass | App Shell | Not started |  |

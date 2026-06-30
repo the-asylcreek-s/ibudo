@@ -372,7 +372,7 @@ Recent usage is persisted.
 Unavailable actions are hidden or disabled according to design.
 ```
 
-Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03
+Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03, terminal-context.03
 
 Reference notes: Ibudo should borrow Raycast-style density but not Raycast feature scope.
 
@@ -411,7 +411,7 @@ Size: M
 Technical risk: medium
 UX risk: medium
 
-Purpose: Define the local CLI/control surface before implementing automation deeply.
+Purpose: Define the local CLI/control surface and helper-facing app control endpoint before implementing automation or external tool integrations deeply.
 
 Explicit prerequisites: Stable action IDs and pane/context contract.
 
@@ -425,11 +425,12 @@ Help/version behavior is defined without requiring app control connection.
 Initial command families are listed.
 JSON output policy is defined for scripting commands.
 Control errors have stable codes.
+Helper-facing endpoint requests have source identity, addressing, authorization, and stale-request rules.
 ```
 
 Unblocks: command-system.05, activity-diagnostics.04
 
-Reference notes: cmux CLI contract is the primary reference. Define behavior before parser or socket implementation.
+Reference notes: cmux CLI contract is the primary reference. ADR 28 defines why tmux/nvim helpers depend on a narrow local endpoint contract, not on the full user-facing CLI.
 
 ### activity-diagnostics.01: Activity Event Store
 
@@ -558,7 +559,7 @@ Closing, replacing, and moving panes update focus deterministically.
 Focus changes emit activity or trace evidence when useful.
 ```
 
-Unblocks: terminal.02, ssh.02, git-changes.02, file-preview.02, composer.02
+Unblocks: terminal.02, ssh.02, git-changes.02, file-preview.02, composer.02, command-system.05
 
 Reference notes: Ibudo docs already define focused pane and last focused terminal-like pane as separate state.
 
@@ -583,7 +584,7 @@ Dispatcher confirmations apply consistently where needed.
 Pane titles and indexes remain clear enough to disambiguate duplicates.
 ```
 
-Unblocks: storage-restore.03, terminal.06, browser.03, file-preview.03
+Unblocks: storage-restore.03, terminal.06, browser.03, file-preview.03, command-system.05, terminal-context.05
 
 Reference notes: Muxy has rename, pin, color, close, split, maximize, focus, and drag behavior. Ibudo can stage these by dependency.
 
@@ -831,7 +832,7 @@ Focus updates affect focused pane and last focused terminal-like pane correctly.
 Process exit closes pane according to policy.
 ```
 
-Unblocks: git-changes.02, file-preview.04, ports.01, storage-restore.03, ssh.03
+Unblocks: git-changes.02, file-preview.04, ports.01, storage-restore.03, ssh.03, terminal-context.01, terminal-context.02
 
 Reference notes: cmux uses Ghostty PWD, title, and focus events. Muxy tracks cwd from shell integration.
 
@@ -857,9 +858,36 @@ SFTP/helper responsibilities are separated from terminal PTY.
 Remote Git day-one limitation is visible.
 ```
 
-Unblocks: ssh.02, ssh.04
+Unblocks: ssh.02, ssh.04, terminal-context.01
 
 Reference notes: cmux remote/session docs support separating terminal attach from remote helper capabilities.
+
+### terminal-context.01: Terminal Tool Context Architecture Boundary
+
+Track: Terminal Context
+Size: S
+Technical risk: medium
+UX risk: medium
+
+Purpose: Record the architectural boundary for tmux/nvim awareness as terminal helper/capability integrations, not first-class pane transports.
+
+Explicit prerequisites: Terminal metadata, SSH architecture boundary, tmux/nvim awareness spike.
+
+Depends on: terminal.05, ssh.01
+
+Exit criteria / evidence:
+
+```text
+tmux/nvim are documented as tool contexts on terminal-like panes.
+The relationship to SSH's helper/capability layer is explicit.
+The effective cwd precedence is documented.
+nvim plugin-first trust and file-routing responsibilities are documented.
+The local endpoint and helper-navigation boundary is documented.
+```
+
+Unblocks: terminal-context.02, terminal-context.03, terminal-context.04, terminal-context.05
+
+Reference notes: ADR 27 and ADR 28 capture the decision. The tmux/nvim awareness spike proved tmux can report active nvim launched through an alias and that trusted nvim context can come from plugin-owned integration.
 
 ### ssh.02: SSH Terminal Pane
 
@@ -935,7 +963,7 @@ Missing, binary, and oversized files show explicit states.
 Preview actions dispatch through the action registry.
 ```
 
-Unblocks: file-preview.03, composer.04, git-changes.04
+Unblocks: file-preview.03, composer.04, git-changes.04, terminal-context.04
 
 Reference notes: Ibudo docs specify file preview panes own file path and source context.
 
@@ -1094,6 +1122,145 @@ Unblocks: git-changes.02, git-changes.03, git-changes.06
 Reference notes: Muxy source control shows the target surface. Ibudo should prefer CLI and native ownership.
 
 ## Layer 5: Context-Aware Services
+
+### command-system.05: Local App Control Endpoint
+
+Track: Command System
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Implement the minimal callable local endpoint that helper integrations can use to reach the running Ibudo app without requiring the full user-facing CLI.
+
+Explicit prerequisites: CLI/control contract, pane focus/lifecycle, pane operations.
+
+Depends on: command-system.04, panes-layout.03, panes-layout.04
+
+Exit criteria / evidence:
+
+```text
+The endpoint accepts local helper requests without requiring the public CLI command set.
+Requests can identify source tool, workspace/window/pane context, and optional tool instance identity.
+Focus and safe action requests route through the ActionRegistry and existing pane operation paths.
+Stale, unauthorized, malformed, and unavailable-app requests return stable error codes.
+Endpoint unavailability does not break normal terminal, tmux, or nvim behavior.
+```
+
+Unblocks: terminal-context.04, terminal-context.05, command-system.06
+
+Reference notes: ADR 28 defines the endpoint as the shared contract for `ibudo.nvim`, `ibudo-tmux`, and future helper integrations. This task should not implement the full scripting CLI.
+
+### terminal-context.02: Resolved Terminal Context Snapshot
+
+Track: Terminal Context
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Add the app-side resolver that turns shell, tmux, nvim, SSH, and requested-cwd signals into one effective terminal context snapshot for panels and actions.
+
+Explicit prerequisites: Terminal metadata and terminal tool context boundary.
+
+Depends on: terminal.05, terminal-context.01
+
+Exit criteria / evidence:
+
+```text
+Resolved snapshots include effective cwd, cwd source, tool contexts, capabilities, and unavailable reasons.
+Cwd precedence is nvim plugin context, tmux active pane, shell context, then requested cwd.
+Context-aware panels read the resolved snapshot instead of provider-specific details.
+Unavailable or stale provider data degrades without breaking terminal usage.
+Diagnostics can show which provider supplied the current cwd.
+```
+
+Unblocks: terminal-context.03, terminal-context.04, terminal-context.05, git-changes.02, file-preview.03, ports.01
+
+Reference notes: ADR 27 defines the snapshot model and provider precedence.
+
+### terminal-context.03: tmux Context And Palette Actions
+
+Track: Terminal Context
+Size: L
+Technical risk: high
+UX risk: medium
+
+Purpose: Detect tmux in terminal-like panes, read active tmux session/window/pane context, and expose safe tmux navigation actions through Ibudo.
+
+Explicit prerequisites: Resolved terminal context snapshot and command palette foundation.
+
+Depends on: terminal-context.02, command-system.03
+
+Exit criteria / evidence:
+
+```text
+Ibudo can identify tmux context for a focused terminal-like pane.
+tmux session, window, pane, active state, current command, current path, and pane pid are available in diagnostics.
+The resolver can use tmux active pane cwd when no trusted nvim cwd is active.
+The command palette can switch tmux session, window, and pane when a tmux context is active.
+tmux command failures and missing tmux state degrade explicitly without breaking the terminal pane.
+```
+
+Unblocks: terminal-context.05
+
+Reference notes: ADR 27 keeps baseline tmux context as direct tmux queries. ADR 28 leaves helper-based edge navigation to the later navigation task.
+
+### terminal-context.04: nvim Trusted Context And File Routing
+
+Track: Terminal Context
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add plugin-first nvim context registration and file routing between Ibudo and the registered nvim instance.
+
+Explicit prerequisites: Resolved terminal context snapshot, local app control endpoint, local file preview pane.
+
+Depends on: terminal-context.02, command-system.05, file-preview.02
+
+Exit criteria / evidence:
+
+```text
+`ibudo.nvim` can register a trusted nvim instance with cwd, current file, buffers, and capabilities.
+Ibudo does not rely on blind nvim socket scanning for product behavior.
+Ibudo can open files in the registered nvim instance in current window, vertical split, or horizontal split.
+If the target file is already open in nvim, the existing buffer is reused.
+`ibudo.nvim` can request that Ibudo open current buffer, selected/path-under-cursor, or explicit path in an Ibudo file pane.
+Ibudo focuses an existing matching file pane instead of creating a duplicate.
+Out-of-context or untrusted file-routing requests return explicit unavailable reasons.
+```
+
+Unblocks: terminal-context.05, composer.04
+
+Reference notes: ADR 27 defines plugin-first nvim trust, nvim file-open modes, buffer reuse, and nvim-to-Ibudo file-pane requests.
+
+### terminal-context.05: Tool Pane Navigation And Helper Integration
+
+Track: Terminal Context
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add directional navigation across Ibudo panes, tmux panes, and nvim splits through the Ibudo navigation broker and helper integrations.
+
+Explicit prerequisites: tmux context, nvim trusted context, local app control endpoint, pane operations.
+
+Depends on: terminal-context.03, terminal-context.04, command-system.05, panes-layout.04
+
+Exit criteria / evidence:
+
+```text
+Ibudo can route directional focus intents through a navigation broker.
+`ibudo.nvim` can delegate outward when nvim reaches a split edge.
+`ibudo-tmux` can delegate outward when tmux reaches a pane edge.
+Ibudo can route into tmux when the target terminal context requires tmux pane/window/session selection.
+Helper requests are validated against focused or recently focused terminal context.
+Stale, unavailable, or degraded helper states are visible enough to explain why navigation did or did not happen.
+Normal nvim, tmux, and terminal navigation still works when Ibudo or a helper is unavailable.
+```
+
+Unblocks: none
+
+Reference notes: ADR 28 defines helper-driven edge delegation and the local endpoint boundary. This task owns practical navigation diagnostics, not broad event-stream or public CLI polish.
 
 ### storage-restore.02: Structural Session Persistence
 
@@ -1801,22 +1968,22 @@ Slow consumers are bounded.
 CLI can read diagnostics without unstable UI scraping.
 ```
 
-Unblocks: hardening.01, command-system.05
+Unblocks: hardening.01, command-system.06
 
 Reference notes: cmux events stream is the main reference.
 
-### command-system.05: Ibudo CLI Implementation
+### command-system.06: User-Facing CLI Implementation
 
 Track: Command System
 Size: XL
 Technical risk: high
 UX risk: medium
 
-Purpose: Implement the local CLI/control surface for opening, focusing, listing, and controlling app windows, workspace tabs, panes, and actions.
+Purpose: Implement the user-facing `ibudo` CLI for opening, focusing, listing, and controlling app windows, workspace tabs, panes, and actions.
 
-Explicit prerequisites: CLI/control contract and event stream.
+Explicit prerequisites: Local app control endpoint and event stream.
 
-Depends on: command-system.04, activity-diagnostics.04
+Depends on: command-system.05, activity-diagnostics.04
 
 Exit criteria / evidence:
 
@@ -1830,7 +1997,7 @@ Errors use stable codes.
 
 Unblocks: hardening.04
 
-Reference notes: cmux CLI contract should guide handle formats and socket/no-socket behavior.
+Reference notes: cmux CLI contract should guide handle formats and socket/no-socket behavior. Helper-facing integration should already be covered by `command-system.05`.
 
 ### hardening.01: Startup And Recovery Hardening
 
@@ -1950,7 +2117,7 @@ Purpose: Prepare signing, packaging, updateable bundled resources, local config 
 
 Explicit prerequisites: Startup hardening, CLI implementation, large repo hardening, surface UX pass.
 
-Depends on: hardening.01, command-system.05, hardening.02, hardening.03
+Depends on: hardening.01, command-system.06, hardening.02, hardening.03
 
 Exit criteria / evidence:
 
