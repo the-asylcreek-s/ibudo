@@ -46,6 +46,43 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
     XCTAssertEqual(metadataChanges.count, 0)
   }
 
+  func testSSHTerminalIgnoresWorkingDirectoryMetadata() throws {
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      paneKind: .sshTerminal,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+
+    harness.coordinator.handle(.workingDirectory("/Users/asyl/project"), for: "pane-1")
+
+    XCTAssertNil(
+      harness.store.tabs.first?.paneContents.first?.sshTerminalContext?.reportedRemoteCWD)
+    XCTAssertNil(harness.registry.metadataSnapshot(for: "pane-1")?.reportedCWD)
+    XCTAssertEqual(harness.traceEvents.map(\.name).last, "terminal.metadata.cwd_ignored")
+    XCTAssertEqual(metadataChanges.count, 0)
+  }
+
+  func testSSHTerminalTitleUpdatesSSHContext() throws {
+    let metadataChanges = TerminalMetadataChangeCollector()
+    let harness = try TerminalMetadataCoordinatorHarness.make(
+      paneKind: .sshTerminal,
+      onSessionMetadataChanged: { [metadataChanges] in metadataChanges.append() }
+    )
+
+    harness.coordinator.handle(.title("prod shell"), for: "pane-1")
+    harness.scheduler.run()
+
+    XCTAssertEqual(
+      harness.store.tabs.first?.paneContents.first?.sshTerminalContext?.titleMetadata.programTitle,
+      "prod shell"
+    )
+    XCTAssertEqual(
+      harness.registry.metadataSnapshot(for: "pane-1")?.titleMetadata.programTitle,
+      "prod shell"
+    )
+    XCTAssertEqual(metadataChanges.count, 1)
+  }
+
   func testTitleDebounceAppliesLatestAcceptedTitleOnlyAfterSchedulerRun() throws {
     let metadataChanges = TerminalMetadataChangeCollector()
     let harness = try TerminalMetadataCoordinatorHarness.make(
@@ -537,6 +574,16 @@ private final class TerminalMetadataCoordinatorHarness {
           requestedCWD: pane.terminalContext?.requestedCWD ?? "/tmp/ibudo-metadata"
         )
       )
+    } else if pane.kind == .sshTerminal {
+      _ = registry.prepareSSHTerminal(
+        SSHTerminalLaunchRequest(
+          workspaceTabID: tab.id,
+          paneContentID: pane.id,
+          paneIndex: pane.displayIndex,
+          hostIntent: pane.sshTerminalContext?.hostIntent ?? SSHHostIntent(rawHost: "prod"),
+          argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["prod"])
+        )
+      )
     }
     coordinator = TerminalMetadataCoordinator(
       workspaceTabStore: store,
@@ -559,12 +606,21 @@ private final class TerminalMetadataCoordinatorHarness {
       )
     }
     let now = Date(timeIntervalSince1970: 1)
-    let pane = PaneContentRecord(
-      id: "pane-1",
-      displayIndex: 1,
-      kind: paneKind,
-      fallbackTitle: "Browser"
-    )
+    let pane =
+      paneKind == .sshTerminal
+      ? PaneContentRecord(
+        id: "pane-1",
+        displayIndex: 1,
+        kind: paneKind,
+        sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+        fallbackTitle: "ssh prod"
+      )
+      : PaneContentRecord(
+        id: "pane-1",
+        displayIndex: 1,
+        kind: paneKind,
+        fallbackTitle: "Browser"
+      )
     let tab = WorkspaceTabRecord(
       id: "tab-1",
       displayIndex: 1,
@@ -662,7 +718,8 @@ private final class TerminalMetadataInvalidationCollector {
 
 @MainActor
 private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalMetadataReportingAdapter
+  TerminalMetadataReportingAdapter,
+  SSHTerminalRuntimeAdapter
 {
   private let preparedState: TerminalRuntimeState
   var metadataHandler: TerminalMetadataHandler?
@@ -678,6 +735,14 @@ private final class RecordingMetadataTerminalRuntimeAdapter: TerminalRuntimeAdap
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    handles.insert(request.paneContentID)
+    guard preparedState != .running else {
+      return .running(request.paneContentID)
+    }
+    return .prepared(request.paneContentID, state: preparedState)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     handles.insert(request.paneContentID)
     guard preparedState != .running else {
       return .running(request.paneContentID)

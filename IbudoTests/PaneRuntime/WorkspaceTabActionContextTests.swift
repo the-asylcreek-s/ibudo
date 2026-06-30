@@ -134,6 +134,31 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
   }
 
+  func testActionContextUsesNilLocalCWDForFocusedSSHTerminal() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let pane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      fallbackTitle: "ssh prod"
+    )
+
+    XCTAssertEqual(
+      store.replacePaneContent("pane-1", with: pane, in: "tab-1"),
+      .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-1")
+    )
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedPane?.kind, .sshTerminal)
+    XCTAssertNil(context.focusedPane?.localCWD)
+    XCTAssertNil(context.focusedPane?.remoteCWD)
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+    XCTAssertNil(context.lastTerminalLikePane?.localCWD)
+    XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
+  }
+
   func testActionContextUsesSelectedTabFocusState() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     _ = store.createTab()

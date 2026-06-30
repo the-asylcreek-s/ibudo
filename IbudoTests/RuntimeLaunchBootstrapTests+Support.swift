@@ -91,6 +91,33 @@ extension RuntimeLaunchBootstrapTests {
     return (runtime, surface, lines)
   }
 
+  static func runtimeWithHostManagedSSHDebugHarness() throws -> (
+    runtime: IbudoRuntime,
+    surface: BonsplitWorkspaceTabSurface,
+    adapter: RuntimeLaunchBootstrapHostManagedSSHDebugAdapter,
+    lines: InMemoryTraceLineSink
+  ) {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    return (runtime, surface, adapter, lines)
+  }
+
   static func migratedDatabase() throws -> AppDatabase {
     try StorageTestFixture.migratedDatabase()
   }
@@ -191,7 +218,8 @@ extension RuntimeLaunchBootstrapTests {
 
 @MainActor
 final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter
+  TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter,
+  SSHTerminalRuntimeAdapter
 {
   var metadataHandler: TerminalMetadataHandler?
   var observedFocusHandler: TerminalObservedFocusHandler?
@@ -199,7 +227,9 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   private var handles: Set<PaneContentID> = []
   private var hostViews: [PaneContentID: NSView] = [:]
   private(set) var prepareCallCount = 0
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
+  var failedSSHPaneIDs = Set<PaneContentID>()
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareCallCount += 1
@@ -207,6 +237,20 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
     for signal in metadataSignalsDuringPrepare {
       metadataHandler?(request.paneContentID, signal)
     }
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
+    if failedSSHPaneIDs.contains(request.paneContentID) {
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: request.paneContentID
+        )
+      )
+    }
+    handles.insert(request.paneContentID)
     return .running(request.paneContentID)
   }
 
@@ -263,4 +307,84 @@ func runtimeTemporaryDirectory() throws -> URL {
     )
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   return directory
+}
+
+@MainActor
+final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAdapter,
+  SSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter, TerminalProcessExitReportingAdapter
+{
+  var lifecycleHandler:
+    (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
+  var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
+  private(set) var hostManagedSSHStartRequests: [SSHTerminalLaunchRequest] = []
+  private(set) var lifecycleCounters: [PaneContentID: Int] = [:]
+  private var states: [PaneContentID: TerminalRuntimeState] = [:]
+  private var hostViews: [PaneContentID: NSView] = [:]
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    states[request.paneContentID] = .running
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
+    states[request.paneContentID] = .pendingSurface
+    return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  func startHostManagedSSH(for paneContentID: PaneContentID) {
+    guard let request = sshPrepareRequests.first(where: { $0.paneContentID == paneContentID })
+    else {
+      return
+    }
+    guard states[paneContentID] == .pendingSurface else {
+      return
+    }
+    hostManagedSSHStartRequests.append(request)
+    states[paneContentID] = .running
+    lifecycleCounters[paneContentID, default: 0] += 1
+    lifecycleHandler?(paneContentID, .running, nil)
+  }
+
+  func simulateSSHExit(
+    _ paneContentID: PaneContentID,
+    report: TerminalProcessExitReport
+  ) {
+    processExitHandler?(paneContentID, report)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let hostView = hostViews[paneContentID] {
+      return hostView
+    }
+    let hostView = NSView()
+    hostViews[paneContentID] = hostView
+    return hostView
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+
+  func blur(_ paneContentID: PaneContentID) {}
+
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    states[paneContentID] = .destroyed
+    return .closed(paneContentID)
+  }
+
+  func destroy(_ paneContentID: PaneContentID) {
+    states[paneContentID] = .destroyed
+  }
+
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    guard let state = states[paneContentID] else {
+      return nil
+    }
+    return TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: state)
+  }
 }

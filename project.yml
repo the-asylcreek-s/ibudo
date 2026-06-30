@@ -402,6 +402,7 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
+      - IbudoTests/AppShellSSHPickerTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift

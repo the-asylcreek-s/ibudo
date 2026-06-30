@@ -12,6 +12,7 @@ struct IbudoApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
+  @MainActor private let sshPickerIntentState: SSHPickerIntentState
   @MainActor private let runtime: IbudoRuntime?
   @MainActor private let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State private var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -27,6 +28,8 @@ struct IbudoApp: App {
     self.windowAppearanceController = windowAppearanceController
     let snippetEditIntentState = SnippetsPanelEditIntentState()
     self.snippetEditIntentState = snippetEditIntentState
+    let sshPickerIntentState = SSHPickerIntentState()
+    self.sshPickerIntentState = sshPickerIntentState
     let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
@@ -85,6 +88,9 @@ struct IbudoApp: App {
         },
         openSnippetCreateEditor: {
           snippetEditIntentState.openCreate()
+        },
+        openSSHPicker: {
+          sshPickerIntentState.open()
         },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
@@ -332,6 +338,27 @@ struct IbudoApp: App {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
+      let dispatchSSHAction:
+        @MainActor @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
+          request, context in
+          guard let runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "SSH runtime is not available.",
+                diagnosticCode: "missing_ssh_runtime"
+              )
+            )
+          }
+          let result = RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: runtime.commandRoutingRuntime,
+            source: "ssh_picker",
+            tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+          )
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+          return result
+        }
       let onWindowResolved: (NSWindow) -> Void = { window in
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(
@@ -428,7 +455,9 @@ struct IbudoApp: App {
         snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
+        dispatchSSHAction: dispatchSSHAction,
         snippetEditIntentState: snippetEditIntentState,
+        sshPickerIntentState: sshPickerIntentState,
         refreshSnippets: { runtime?.refreshSnippets() },
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved

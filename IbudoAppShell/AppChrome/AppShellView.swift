@@ -14,7 +14,9 @@ struct AppShellView: View {
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
+  private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
@@ -24,6 +26,8 @@ struct AppShellView: View {
   @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var snippetsPanelState = SnippetsPanelState()
+  @State private var sshPickerState = SSHPickerState()
+  @State private var isSSHPickerPresented = false
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
@@ -52,7 +56,16 @@ struct AppShellView: View {
         )
       )
     }
+    self.dispatchSSHAction = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    }
     self.snippetEditIntentState = nil
+    self.sshPickerIntentState = nil
     self.refreshSnippets = {}
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -91,7 +104,17 @@ struct AppShellView: View {
           )
         )
       },
+    dispatchSSHAction: @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
+      _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
+    sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
     onSidebarPresentationChanged: @escaping () -> Void = {},
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -108,7 +131,9 @@ struct AppShellView: View {
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
+    self.dispatchSSHAction = dispatchSSHAction
     self.snippetEditIntentState = snippetEditIntentState
+    self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _snippetsPanelState = State(initialValue: snippetsPanelState)
@@ -128,6 +153,13 @@ struct AppShellView: View {
     }
     .sheet(isPresented: snippetsEditorPresented) {
       snippetsEditorSheet
+    }
+    .sheet(isPresented: $isSSHPickerPresented) {
+      SSHPickerView(
+        state: $sshPickerState,
+        submit: submitSSHPicker,
+        cancel: closeSSHPicker
+      )
     }
     .confirmationDialog(
       snippetsDeleteConfirmationPrompt?.title ?? "",
@@ -186,6 +218,14 @@ struct AppShellView: View {
       }
       snippetsPanelState.openEditor(editor)
       snippetEditIntentState?.clear()
+    }
+    .onChange(of: sshPickerIntentState?.isPresented) { _, isPresented in
+      guard isPresented == true else {
+        return
+      }
+      sshPickerState = SSHPickerState()
+      sshPickerIntentState?.clear()
+      isSSHPickerPresented = true
     }
   }
 
@@ -254,6 +294,18 @@ struct AppShellView: View {
 
   private var snippetsDeleteConfirmationPrompt: ActionConfirmationPrompt? {
     snippetsPanelState.pendingDeleteConfirmation?.prompt
+  }
+
+  private func submitSSHPicker() {
+    sshPickerState.submit(
+      dispatch: { request in dispatchSSHAction(request, currentActionContext()) },
+      close: closeSSHPicker
+    )
+  }
+
+  private func closeSSHPicker() {
+    sshPickerIntentState?.clear()
+    isSSHPickerPresented = false
   }
 
   @ViewBuilder

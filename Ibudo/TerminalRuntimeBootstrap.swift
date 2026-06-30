@@ -134,7 +134,7 @@ public final class TerminalRuntimeBootstrap {
       return
     }
     for tab in store.tabs {
-      for paneContent in tab.paneContents where paneContent.kind == .terminal {
+      for paneContent in tab.paneContents where paneContent.kind.isTerminalLike {
         prepare(paneContent, in: tab.id)
       }
     }
@@ -144,12 +144,31 @@ public final class TerminalRuntimeBootstrap {
     in workspaces: [RestoredWorkspaceRecord],
     restoredTerminalPaneIDs: Set<PaneContentID>
   ) {
+    prepareRestoredTerminals(
+      in: workspaces,
+      restoredLocalTerminalPaneIDs: restoredTerminalPaneIDs,
+      restoredSSHTerminalPaneIDs: []
+    )
+  }
+
+  func prepareRestoredTerminals(
+    in workspaces: [RestoredWorkspaceRecord],
+    restoredLocalTerminalPaneIDs: Set<PaneContentID>,
+    restoredSSHTerminalPaneIDs: Set<PaneContentID>
+  ) {
     var launchedPaneIDs = Set<PaneContentID>()
     for workspace in workspaces {
       for tab in workspace.tabs {
         for paneContent in tab.paneContents
         where paneContent.kind == .terminal
-          && restoredTerminalPaneIDs.contains(paneContent.id)
+          && restoredLocalTerminalPaneIDs.contains(paneContent.id)
+          && launchedPaneIDs.insert(paneContent.id).inserted
+        {
+          prepare(paneContent, in: tab.id, isRestoredLaunch: true)
+        }
+        for paneContent in tab.paneContents
+        where paneContent.kind == .sshTerminal
+          && restoredSSHTerminalPaneIDs.contains(paneContent.id)
           && launchedPaneIDs.insert(paneContent.id).inserted
         {
           prepare(paneContent, in: tab.id, isRestoredLaunch: true)
@@ -167,10 +186,21 @@ public final class TerminalRuntimeBootstrap {
     in workspaceTabID: WorkspaceTabID,
     isRestoredLaunch: Bool
   ) {
-    guard paneContent.kind == .terminal else {
+    switch paneContent.kind {
+    case .terminal:
+      prepareLocalTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
+    case .sshTerminal:
+      prepareSSHTerminal(paneContent, in: workspaceTabID, isRestoredLaunch: isRestoredLaunch)
+    default:
       return
     }
+  }
 
+  private func prepareLocalTerminal(
+    _ paneContent: PaneContentRecord,
+    in workspaceTabID: WorkspaceTabID,
+    isRestoredLaunch: Bool
+  ) {
     let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
     let cwdResolution = terminalCWD(for: paneContent, in: workspaceTabID)
     let shouldRecordRestoredLaunch =
@@ -194,7 +224,49 @@ public final class TerminalRuntimeBootstrap {
         result,
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
-        requestedCWD: cwdResolution.resolvedCWD
+        requestedCWD: cwdResolution.resolvedCWD,
+        paneKind: .terminal
+      )
+    }
+  }
+
+  private func prepareSSHTerminal(
+    _ paneContent: PaneContentRecord,
+    in workspaceTabID: WorkspaceTabID,
+    isRestoredLaunch: Bool = false
+  ) {
+    guard let sshContext = paneContent.sshTerminalContext else {
+      return
+    }
+    guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.hostIntent) else {
+      return
+    }
+    let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
+    let result = registry.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContent.id,
+        paneIndex: paneContent.displayIndex,
+        hostIntent: sshContext.hostIntent,
+        argv: invocation,
+        environment: environment,
+        effectiveConfiguration: configResolver?(paneContent, environment, configuration)
+      )
+    )
+    if !isRestoredLaunch, result.failureCode != nil {
+      recordSSHLaunchFailure(
+        result,
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContent.id
+      )
+    }
+    if isRestoredLaunch {
+      recordRestoredLaunch(
+        result,
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContent.id,
+        requestedCWD: nil,
+        paneKind: .sshTerminal
       )
     }
   }
@@ -265,7 +337,8 @@ public final class TerminalRuntimeBootstrap {
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus
   {
     switch event.name {
-    case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed":
+    case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed",
+      "ssh.launch_failed", "ssh.restore.launch_failed":
       .failed
     default:
       .succeeded
@@ -292,6 +365,18 @@ public final class TerminalRuntimeBootstrap {
       )
     case "terminal.restore.launch_failed":
       recordRestoreLaunchFailureActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
+    case "ssh.launch_failed":
+      recordSSHLaunchFailureActivity(
+        event,
+        spanContext: spanContext,
+        activityEventStore: activityEventStore
+      )
+    case "ssh.restore.launch_failed":
+      recordSSHRestoreLaunchFailureActivity(
         event,
         spanContext: spanContext,
         activityEventStore: activityEventStore
@@ -387,6 +472,66 @@ public final class TerminalRuntimeBootstrap {
     )
   }
 
+  private static func recordSSHLaunchFailureActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    recordSSHLaunchActivity(
+      event,
+      eventType: "ssh.launch.failed",
+      summary: "SSH launch failed",
+      diagnosticCode: event.failureCode?.rawValue ?? "ssh_launch_failed",
+      spanContext: spanContext,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  private static func recordSSHRestoreLaunchFailureActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    recordSSHLaunchActivity(
+      event,
+      eventType: "ssh.restore.launch.failed",
+      summary: "Restored SSH launch failed",
+      diagnosticCode: event.failureCode?.rawValue ?? "ssh_restore_launch_failed",
+      spanContext: spanContext,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  private static func recordSSHLaunchActivity(
+    _ event: TerminalRuntimeTraceEvent,
+    eventType: String,
+    summary: String,
+    diagnosticCode: String,
+    spanContext: RuntimeTraceContext,
+    activityEventStore: ActivityEventStore
+  ) {
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .ssh,
+        eventType: eventType,
+        severity: .error,
+        status: .failed,
+        summary: summary,
+        diagnosticCode: diagnosticCode,
+        recovery: .retryable,
+        context: ActivityEventContext(
+          workspaceTabID: event.workspaceTabID,
+          paneID: event.paneContentID,
+          paneKind: .sshTerminal,
+          scopeType: .pane,
+          scopeID: event.paneContentID.rawValue
+        ),
+        traceID: spanContext.traceID,
+        spanID: spanContext.spanID
+      )
+    )
+  }
+
   private func terminalCWD(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
@@ -445,18 +590,50 @@ public final class TerminalRuntimeBootstrap {
     _ result: TerminalPrepareResult,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String
+    requestedCWD: String?,
+    paneKind: PaneKind
+  ) {
+    guard let runtimeTraceRecorder else {
+      return
+    }
+    let name: String
+    switch (paneKind, result.failureCode) {
+    case (.sshTerminal, nil):
+      name = "ssh.restore.launch"
+    case (.sshTerminal, _?):
+      name = "ssh.restore.launch_failed"
+    case (_, nil):
+      name = "terminal.restore.launch"
+    case (_, _?):
+      name = "terminal.restore.launch_failed"
+    }
+    Self.recordTraceEvent(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: requestedCWD,
+        state: result.state,
+        failureCode: result.failureCode
+      ),
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  private func recordSSHLaunchFailure(
+    _ result: TerminalPrepareResult,
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID
   ) {
     guard let runtimeTraceRecorder else {
       return
     }
     Self.recordTraceEvent(
       TerminalRuntimeTraceEvent(
-        name: result.failureCode == nil
-          ? "terminal.restore.launch" : "terminal.restore.launch_failed",
+        name: "ssh.launch_failed",
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
-        requestedCWD: requestedCWD,
         state: result.state,
         failureCode: result.failureCode
       ),
@@ -491,7 +668,7 @@ final class TerminalHostRepairCoordinator {
 
   func repairVisibleHosts(_ requests: [PaneContentRenderRequest]) {
     pruneContainers()
-    for request in requests where request.kind == .terminal {
+    for request in requests where request.kind.isTerminalLike {
       container(for: request.paneContentID)?.repairHost(isFocused: request.isFocused)
     }
   }

@@ -59,11 +59,15 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var displayIndex: Int
   public var kind: PaneKind
   public var terminalContext: TerminalPaneContext?
+  public var sshTerminalContext: SSHTerminalPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
   public var effectiveTitle: String {
-    titleOverride ?? terminalContext?.titleMetadata.programTitle ?? fallbackTitle
+    titleOverride
+      ?? terminalContext?.titleMetadata.programTitle
+      ?? sshTerminalContext?.titleMetadata.programTitle
+      ?? fallbackTitle
   }
 
   public init(
@@ -71,6 +75,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     displayIndex: Int,
     kind: PaneKind,
     terminalContext: TerminalPaneContext? = nil,
+    sshTerminalContext: SSHTerminalPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
@@ -78,9 +83,16 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     self.displayIndex = displayIndex
     self.kind = kind
     self.terminalContext = terminalContext
+    self.sshTerminalContext = sshTerminalContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }
+}
+
+public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {
+  case created(PaneContentID)
+  case tabNotFound(WorkspaceTabID)
+  case layoutRejected(String)
 }
 
 public struct ComposerTabState: Equatable, Sendable {

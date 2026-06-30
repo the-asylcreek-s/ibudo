@@ -75,6 +75,41 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, reportedCWD.path)
   }
 
+  func testPrepareExistingTerminalsPreparesVisibleSSHTerminalOnce() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let store = WorkspaceTabStore(
+      restoredTabs: [
+        Self.sshTab()
+      ],
+      selectedTabID: "tab-1",
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-bootstrap"
+    )
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: registry,
+      defaultTerminalCWD: "/tmp/ibudo-bootstrap"
+    )
+
+    bootstrap.prepareExistingTerminals(in: store)
+    bootstrap.prepareExistingTerminals(in: store)
+
+    XCTAssertEqual(adapter.prepareRequests, [])
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-1"])
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.workspaceTabID, "tab-1")
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.paneIndex, 1)
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.executable, "/usr/bin/ssh")
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(
+      adapter.sshPrepareRequests.first?.environment,
+      [
+        "IBUDO_WORKSPACE_TAB_ID": "tab-1",
+        "IBUDO_PANE_ID": "pane-1",
+        "IBUDO_PANE_INDEX": "1",
+      ]
+    )
+  }
+
   func testPaneFocusRoutesToPreparedTerminalHandle() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
@@ -738,6 +773,33 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
   }
 
+  private static func sshTab() -> WorkspaceTabRecord {
+    let now = Date(timeIntervalSince1970: 1)
+    return WorkspaceTabRecord(
+      id: "tab-1",
+      displayIndex: 1,
+      fallbackTitle: "Tab 1",
+      layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: now),
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .sshTerminal,
+          sshTerminalContext: SSHTerminalPaneContext(
+            hostIntent: SSHHostIntent(rawHost: "prod")
+          ),
+          fallbackTitle: "ssh prod"
+        )
+      ],
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-1",
+        lastFocusedTerminalLikePaneContentID: "pane-1"
+      ),
+      createdAt: now,
+      updatedAt: now
+    )
+  }
+
   private static func launchRequest(
     paneContentID: PaneContentID
   ) -> LocalTerminalLaunchRequest {
@@ -877,10 +939,12 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
 private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
-  TerminalMetadataReportingAdapter
+  TerminalMetadataReportingAdapter,
+  SSHTerminalRuntimeAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -893,6 +957,11 @@ private final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAda
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
     environmentKeys[request.paneContentID] = request.environment.keys.sorted()
+    return prepareResult ?? .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
     return prepareResult ?? .running(request.paneContentID)
   }
 

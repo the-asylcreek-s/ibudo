@@ -22,7 +22,9 @@ public struct MainWindowView: View {
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
+  private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
@@ -60,7 +62,17 @@ public struct MainWindowView: View {
           )
         )
       },
+    dispatchSSHAction: @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
+      _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
+    sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
@@ -74,7 +86,9 @@ public struct MainWindowView: View {
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
+    self.dispatchSSHAction = dispatchSSHAction
     self.snippetEditIntentState = snippetEditIntentState
+    self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
@@ -95,7 +109,9 @@ public struct MainWindowView: View {
           snippetsLoadState: snippetsLoadState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchSnippetAction: dispatchSnippetAction,
+          dispatchSSHAction: dispatchSSHAction,
           snippetEditIntentState: snippetEditIntentState,
+          sshPickerIntentState: sshPickerIntentState,
           refreshSnippets: refreshSnippets,
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,

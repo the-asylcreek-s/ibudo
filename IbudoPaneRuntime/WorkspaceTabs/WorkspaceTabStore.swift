@@ -352,6 +352,43 @@ public final class WorkspaceTabStore {
     )
   }
 
+  @discardableResult
+  public func createSSHTerminalPane(
+    hostIntent: SSHHostIntent,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabSSHTerminalCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    let pane = makeSSHTerminalPaneContent(hostIntent: hostIntent, in: targetTabID)
+    var snapshot = tab.layoutState
+    snapshot.appendContent(pane.id, now: now)
+
+    switch applyBonsplitLayoutSnapshot(snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
+    {
+    case .applied:
+      return .created(pane.id)
+    case .rejected(let reason):
+      return .layoutRejected(reason)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    }
+  }
+
+  public func reserveSSHTerminalPaneContent(
+    hostIntent: SSHHostIntent,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard tabs.contains(where: { $0.id == targetTabID }) else {
+      return nil
+    }
+    return makeSSHTerminalPaneContent(hostIntent: hostIntent, in: targetTabID)
+  }
+
   func replaceFocusedTerminalContext(_ context: TerminalPaneContext) {
     guard let tabIndex = tabs.firstIndex(where: { $0.id == selectedTabID }) else {
       return
@@ -389,6 +426,21 @@ public final class WorkspaceTabStore {
     acceptedAt: Date = Date()
   ) -> Bool {
     updateTerminalContext(for: paneContentID) { context in
+      context.titleMetadata = TerminalTitleMetadata(
+        programTitle: title,
+        lastReportedTitle: title,
+        lastAcceptedAt: acceptedAt
+      )
+    }
+  }
+
+  @discardableResult
+  public func recordSSHTerminalProgramTitle(
+    _ title: String,
+    for paneContentID: PaneContentID,
+    acceptedAt: Date = Date()
+  ) -> Bool {
+    updateSSHTerminalContext(for: paneContentID) { context in
       context.titleMetadata = TerminalTitleMetadata(
         programTitle: title,
         lastReportedTitle: title,
@@ -451,7 +503,7 @@ public final class WorkspaceTabStore {
     }
 
     let previousPane = tabs[tabIndex].paneContents[paneIndex]
-    guard previousPane.kind == .terminal else {
+    guard previousPane.kind.isTerminalLike else {
       return .notTerminal(paneContentID)
     }
 
@@ -933,6 +985,30 @@ public final class WorkspaceTabStore {
     return true
   }
 
+  private func updateSSHTerminalContext(
+    for paneContentID: PaneContentID,
+    mutate: (inout SSHTerminalPaneContext) -> Void
+  ) -> Bool {
+    guard
+      let tabIndex = tabs.firstIndex(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      }),
+      let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID }),
+      tabs[tabIndex].paneContents[paneIndex].kind == .sshTerminal,
+      var context = tabs[tabIndex].paneContents[paneIndex].sshTerminalContext
+    else {
+      return false
+    }
+
+    let previousContext = context
+    mutate(&context)
+    guard context != previousContext else {
+      return false
+    }
+    tabs[tabIndex].paneContents[paneIndex].sshTerminalContext = context
+    return true
+  }
+
   private func terminalPane(
     for paneContentID: PaneContentID
   ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
@@ -953,7 +1029,9 @@ public final class WorkspaceTabStore {
     if pane.titleOverride != nil {
       return .userOverride
     }
-    if pane.terminalContext?.titleMetadata.programTitle != nil {
+    if pane.terminalContext?.titleMetadata.programTitle != nil
+      || pane.sshTerminalContext?.titleMetadata.programTitle != nil
+    {
       return .program
     }
     return .fallback
@@ -1211,6 +1289,23 @@ public final class WorkspaceTabStore {
   }
 }
 
+extension WorkspaceTabStore {
+  private func makeSSHTerminalPaneContent(
+    hostIntent: SSHHostIntent,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentRecord {
+    let sshContext = SSHTerminalPaneContext(hostIntent: hostIntent)
+    return PaneContentRecord(
+      id: nextFreshPaneContentID(),
+      displayIndex: nextPaneDisplayIndex(for: tabID),
+      kind: .sshTerminal,
+      terminalContext: nil,
+      sshTerminalContext: sshContext,
+      fallbackTitle: "ssh \(sshContext.resolvedDisplayLabel)"
+    )
+  }
+}
+
 extension WorkspaceTabLayoutState {
   fileprivate var selectedPaneContentID: PaneContentID? {
     guard let selectedSlotID,
@@ -1238,6 +1333,18 @@ extension WorkspaceTabLayoutState {
     slotRecords[slotIndex].selectedContentID = paneID
     slotRecords[slotIndex].updatedAt = now
     return true
+  }
+
+  fileprivate mutating func appendContent(_ paneID: PaneContentID, now: Date) {
+    let targetSlotID = selectedSlotID ?? root.firstLeafSlotID
+    guard let slotIndex = slotRecords.firstIndex(where: { $0.id == targetSlotID }) else {
+      return
+    }
+
+    slotRecords[slotIndex].contentIDs.append(paneID)
+    slotRecords[slotIndex].selectedContentID = paneID
+    slotRecords[slotIndex].updatedAt = now
+    selectedSlotID = targetSlotID
   }
 
   fileprivate mutating func removeContent(_ paneID: PaneContentID, now: Date) {

@@ -305,6 +305,7 @@ enum SessionRestoreFixture {
     generatedTitle: String = "Terminal 1",
     lastProgramTitle: String? = nil,
     terminalContext: TerminalPaneContext? = terminalContext(),
+    sshTerminalContext: SSHTerminalPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String] = [:],
     version: Int = 1
   ) -> SessionPanePayloadV1 {
@@ -316,6 +317,7 @@ enum SessionRestoreFixture {
       generatedTitle: generatedTitle,
       lastProgramTitle: lastProgramTitle,
       terminalContext: terminalContext,
+      sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
       browserContext: nil,
       filePreviewContext: nil,
@@ -394,6 +396,30 @@ enum SessionRestoreFixture {
       shellIntegrationStatus: .injected,
       environmentOverrides: environmentOverrides,
       terminalProfileID: terminalProfileID
+    )
+  }
+
+  static func sshTerminalContext(
+    rawHost: String = "prod",
+    requestedRemoteCWD: RemoteLocation? = RemoteLocation(
+      authority: "prod",
+      path: "/srv/app",
+      trust: .requested
+    ),
+    reportedRemoteCWD: RemoteLocation? = nil,
+    remoteCapabilitySessionID: String? = nil,
+    remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
+    connectionState: SSHConnectionState = .idle,
+    programTitle: String? = nil
+  ) -> SSHTerminalPaneContext {
+    SSHTerminalPaneContext(
+      hostIntent: SSHHostIntent(rawHost: rawHost),
+      requestedRemoteCWD: requestedRemoteCWD,
+      reportedRemoteCWD: reportedRemoteCWD,
+      remoteCapabilitySessionID: remoteCapabilitySessionID,
+      remoteCapabilityState: remoteCapabilityState,
+      connectionState: connectionState,
+      titleMetadata: TerminalTitleMetadata(programTitle: programTitle)
     )
   }
 

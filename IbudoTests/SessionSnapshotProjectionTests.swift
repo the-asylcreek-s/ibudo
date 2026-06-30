@@ -216,6 +216,103 @@ final class SessionSnapshotProjectionTests: XCTestCase {
       workspace.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
   }
 
+  func testProjectionPersistsSSHTerminalContextSeparatelyFromLocalTerminalContext() throws {
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-ssh",
+          displayIndex: 1,
+          kind: .sshTerminal,
+          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(
+            rawHost: "prod",
+            reportedRemoteCWD: RemoteLocation(
+              authority: "prod",
+              path: "/reported",
+              trust: .reported
+            ),
+            remoteCapabilitySessionID: "old-session",
+            remoteCapabilityState: .unavailable,
+            connectionState: .failed,
+            programTitle: "ssh prod"
+          ),
+          fallbackTitle: "ssh prod"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-ssh"),
+        selectedSlotID: "slot-ssh",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-ssh", contentIDs: ["pane-ssh"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-ssh",
+        lastFocusedTerminalLikePaneContentID: "pane-ssh",
+        focusHistory: ["pane-ssh"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(try XCTUnwrap(snapshot.paneTabs.first?.payload).utf8)
+    )
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.sshTerminal.rawValue)
+    XCTAssertEqual(payload.kind, PaneKind.sshTerminal.rawValue)
+    XCTAssertNil(payload.terminalContext)
+    XCTAssertEqual(payload.sshTerminalContext?.hostIntent.rawHost, "prod")
+    XCTAssertEqual(payload.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
+    XCTAssertNil(payload.sshTerminalContext?.reportedRemoteCWD)
+    XCTAssertNil(payload.sshTerminalContext?.remoteCapabilitySessionID)
+    XCTAssertEqual(payload.sshTerminalContext?.remoteCapabilityState, .notStarted)
+    XCTAssertEqual(payload.sshTerminalContext?.connectionState, .idle)
+  }
+
+  func testProjectionKeepsLocalTerminalWithSSHMetadataAsTerminal() throws {
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-local",
+          displayIndex: 1,
+          kind: .terminal,
+          terminalContext: TerminalPaneContext(
+            requestedCWD: "/repo",
+            titleMetadata: TerminalTitleMetadata(programTitle: "ssh prod")
+          ),
+          fallbackTitle: "ssh prod"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-local"),
+        selectedSlotID: "slot-local",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-local", contentIDs: ["pane-local"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-local",
+        lastFocusedTerminalLikePaneContentID: "pane-local",
+        focusHistory: ["pane-local"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(try XCTUnwrap(snapshot.paneTabs.first?.payload).utf8)
+    )
+
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.terminal.rawValue)
+    XCTAssertEqual(payload.kind, PaneKind.terminal.rawValue)
+    XCTAssertNotNil(payload.terminalContext)
+    XCTAssertNil(payload.sshTerminalContext)
+  }
+
   func testProjectedLayoutPayloadDecodesIntoRuntimeLayoutState() throws {
     let store = WorkspaceTabStore.restoredFixtureWithPaneContentsOrderDifferentFromLayoutOrder()
     let snapshot = try SessionSnapshotProjection().snapshot(
@@ -342,7 +439,7 @@ extension WorkspaceTabStore {
     )
   }
 
-  private static func restoredFixture(
+  fileprivate static func restoredFixture(
     paneContents: [PaneContentRecord] = [pane(id: "pane-a")],
     layoutState: WorkspaceTabLayoutState = WorkspaceTabLayoutState(
       root: .leaf(slotID: "slot-a"),
@@ -390,7 +487,7 @@ extension WorkspaceTabStore {
     )
   }
 
-  private static func slot(id: PaneSlotID, contentIDs: [PaneContentID]) -> PaneSlotRecord {
+  fileprivate static func slot(id: PaneSlotID, contentIDs: [PaneContentID]) -> PaneSlotRecord {
     PaneSlotRecord(
       id: id,
       contentIDs: contentIDs,

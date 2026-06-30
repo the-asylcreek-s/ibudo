@@ -4,6 +4,7 @@ import IbudoCore
 
 @MainActor
 public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  SSHTerminalRuntimeAdapter,
   TerminalRuntimeConfigurationReloadingAdapter
 {
   private var hosts: [PaneContentID: NSTextField] = [:]
@@ -12,6 +13,15 @@ public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   public init() {}
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    let failure = TerminalRuntimeFailure(
+      code: .terminalRuntimeUnavailable,
+      paneContentID: request.paneContentID
+    )
+    failures[request.paneContentID] = failure
+    return .failed(failure)
+  }
+
+  public func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     let failure = TerminalRuntimeFailure(
       code: .terminalRuntimeUnavailable,
       paneContentID: request.paneContentID

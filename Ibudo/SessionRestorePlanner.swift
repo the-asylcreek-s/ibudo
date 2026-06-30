@@ -90,7 +90,11 @@ struct SessionRestorePlanner {
       workspaces: workspacesWithWarnings,
       restoredTerminalPaneIDs:
         panes
-        .filter { $0.source == RestoredPaneSource.restored }
+        .filter { $0.source == RestoredPaneSource.restored && $0.record.kind == .terminal }
+        .map { $0.record.id },
+      restoredSSHTerminalPaneIDs:
+        panes
+        .filter { $0.source == RestoredPaneSource.restored && $0.record.kind == .sshTerminal }
         .map { $0.record.id },
       warnings: warnings,
       preservesExistingRowsOnFreshStartup: sawSessionRows
@@ -310,45 +314,117 @@ struct SessionRestorePlanner {
         warn("unknown_pane_kind", "Unknown pane kind pruned", row.id, &warnings)
         return nil
       }
-      guard kind == .terminal else {
-        warn(
-          "unsupported_pane_kind", "Pane kind is not restored in this version", row.id, &warnings)
-        return nil
-      }
-      guard var terminalContext = payload.terminalContext else {
-        warn(
-          "missing_terminal_context", "Terminal pane payload is missing terminal context", row.id,
-          &warnings)
-        return nil
-      }
       let paneID = PaneContentID(row.id)
       guard seen.insert(paneID).inserted else {
         warn("duplicate_pane", "Duplicate pane row pruned", row.id, &warnings)
         return nil
       }
 
+      guard
+        let pane = restoredPaneRecord(
+          paneID: paneID,
+          kind: kind,
+          payload: payload,
+          position: row.position,
+          recordID: row.id,
+          warnings: &warnings
+        )
+      else {
+        return nil
+      }
+      return PlannedPane(
+        workspaceTabID: tabID,
+        record: pane.record,
+        payload: payload,
+        position: row.position,
+        source: pane.isLaunchCandidate ? .restored : .unavailable
+      )
+    }
+  }
+
+  private func restoredPaneRecord(
+    paneID: PaneContentID,
+    kind: PaneKind,
+    payload: SessionPanePayloadV1,
+    position: Int,
+    recordID: String,
+    warnings: inout [SessionRestoreWarning]
+  ) -> (record: PaneContentRecord, isLaunchCandidate: Bool)? {
+    switch kind {
+    case .terminal:
+      guard var terminalContext = payload.terminalContext else {
+        warn(
+          "missing_terminal_context", "Terminal pane payload is missing terminal context",
+          recordID, &warnings)
+        return nil
+      }
       terminalContext.requestedCWD = terminalContext.reportedCWD ?? terminalContext.requestedCWD
       terminalContext.reportedCWD = nil
       terminalContext.shellIntegrationStatus = .requested
       terminalContext.environmentOverrides = SessionEnvironmentSanitizer.sanitized(
         payload.sanitizedEnvironmentOverrides)
-
-      let record = PaneContentRecord(
-        id: paneID,
-        displayIndex: row.position,
-        kind: .terminal,
-        terminalContext: terminalContext,
-        titleOverride: nil,
-        fallbackTitle: payload.lastProgramTitle ?? payload.generatedTitle
+      return (
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: position,
+          kind: .terminal,
+          terminalContext: terminalContext,
+          titleOverride: nil,
+          fallbackTitle: payload.lastProgramTitle ?? payload.generatedTitle
+        ),
+        true
       )
-      return PlannedPane(
-        workspaceTabID: tabID,
-        record: record,
-        payload: payload,
-        position: row.position,
-        source: .restored
+    case .sshTerminal:
+      let validation = restoredSSHTerminalContext(payload.sshTerminalContext)
+      if validation.context == nil {
+        warn(validation.warningCode, validation.warningMessage, recordID, &warnings)
+      }
+      return (
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: position,
+          kind: .sshTerminal,
+          sshTerminalContext: validation.context,
+          titleOverride: nil,
+          fallbackTitle: payload.lastProgramTitle ?? payload.generatedTitle
+        ),
+        validation.context != nil
+      )
+    default:
+      warn(
+        "unsupported_pane_kind", "Pane kind is not restored in this version", recordID, &warnings)
+      return nil
+    }
+  }
+
+  private func restoredSSHTerminalContext(
+    _ context: SSHTerminalPaneContext?
+  ) -> (context: SSHTerminalPaneContext?, warningCode: String, warningMessage: String) {
+    guard let context else {
+      return (
+        nil,
+        "missing_ssh_terminal_context",
+        "SSH terminal pane payload is missing SSH context"
       )
     }
+    guard (try? SSHArgvBuilder().buildInvocation(for: context.hostIntent)) != nil else {
+      return (
+        nil,
+        "invalid_ssh_terminal_context",
+        "SSH terminal pane payload has invalid SSH context"
+      )
+    }
+    return (
+      SSHTerminalPaneContext(
+        hostIntent: context.hostIntent,
+        resolvedDisplayLabel: context.resolvedDisplayLabel,
+        requestedRemoteCWD: context.requestedRemoteCWD,
+        titleMetadata: context.titleMetadata,
+        startupIntent: context.startupIntent
+      ),
+      "",
+      ""
+    )
   }
 
   private func decodeLayouts(
@@ -465,6 +541,7 @@ struct SessionRestorePlanner {
       generatedTitle: "Terminal 1",
       lastProgramTitle: nil,
       terminalContext: TerminalPaneContext(requestedCWD: defaultTerminalCWD),
+      sshTerminalContext: nil,
       sanitizedEnvironmentOverrides: [:],
       browserContext: nil,
       filePreviewContext: nil,
@@ -789,7 +866,7 @@ struct SessionRestorePlanner {
     displayIndex: Int,
     source: RestoredPaneSource
   ) -> String {
-    guard source == .restored else {
+    guard source != .recovered else {
       return "Terminal \(displayIndex)"
     }
     return payload.lastProgramTitle
@@ -1047,6 +1124,7 @@ private struct PlannedTab {
 private enum RestoredPaneSource {
   case restored
   case recovered
+  case unavailable
 }
 
 private struct PlannedPane {

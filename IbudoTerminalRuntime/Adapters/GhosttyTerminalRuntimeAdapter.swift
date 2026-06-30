@@ -121,6 +121,7 @@ enum GhosttyLaunchEnvironment {
 
 @MainActor
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  SSHTerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
   TerminalCloseCancellationAdapter,
@@ -143,6 +144,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   private let shellIntegrationResourcesURL: URL?
   private let shellIntegrationProcessEnvironment: [String: String]
   private let shellIntegrationFileExists: (String) -> Bool
+  private let sshSessionFactory: SSHTerminalSessionFactory
   private let configRenderer = TerminalConfigSandwichRenderer()
 
   private var handles: [PaneContentID: GhosttyTerminalHandle] = [:]
@@ -161,35 +163,53 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     self.shellIntegrationResourcesURL = shellIntegrationResourcesURL
     self.shellIntegrationProcessEnvironment = shellIntegrationProcessEnvironment
     self.shellIntegrationFileExists = shellIntegrationFileExists
+    sshSessionFactory = FoundationSSHTerminalSessionFactory()
+  }
+
+  init(sshSessionFactory: SSHTerminalSessionFactory) {
+    surfaceReadinessPolicy = .production
+    closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
+    shellIntegrationResourcesURL = Bundle.main.resourceURL
+    shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
+    shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
+    self.sshSessionFactory = sshSessionFactory
   }
 
   init(
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
+    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
     surfaceReadinessPolicy = .production
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
     shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
     shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
+    self.sshSessionFactory = sshSessionFactory
   }
 
-  internal init(surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy) {
+  internal init(
+    surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
+    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
+  ) {
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = Self.ghosttyNeedsCloseConfirmation
     shellIntegrationResourcesURL = Bundle.main.resourceURL
     shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
     shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
+    self.sshSessionFactory = sshSessionFactory
   }
 
   internal init(
     surfaceReadinessPolicy: GhosttySurfaceReadinessPolicy,
-    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool
+    closeConfirmationPredicate: @MainActor @escaping (PaneContentID, TerminalView) -> Bool,
+    sshSessionFactory: SSHTerminalSessionFactory = FoundationSSHTerminalSessionFactory()
   ) {
     self.surfaceReadinessPolicy = surfaceReadinessPolicy
     self.closeConfirmationPredicate = closeConfirmationPredicate
     shellIntegrationResourcesURL = Bundle.main.resourceURL
     shellIntegrationProcessEnvironment = ProcessInfo.processInfo.environment
     shellIntegrationFileExists = { FileManager.default.fileExists(atPath: $0) }
+    self.sshSessionFactory = sshSessionFactory
   }
 
   public func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
@@ -260,6 +280,83 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     retiredHosts[request.paneContentID] = nil
     failedHosts[request.paneContentID] = nil
     emitMetadata(request.paneContentID, .shellIntegrationStatus(shellIntegrationStatus))
+
+    return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  public func prepareSSHTerminal(
+    _ request: SSHTerminalLaunchRequest
+  ) -> TerminalAdapterPrepareResult {
+    if let handle = handles[request.paneContentID] {
+      return .prepared(request.paneContentID, state: handle.state)
+    }
+
+    let baseEnvironment = GhosttyLaunchEnvironment.sanitized(request.environment)
+    let effectiveConfiguration = launchConfiguration(
+      request.effectiveConfiguration,
+      baseEnvironment: baseEnvironment,
+      launchEnvironment: baseEnvironment
+    )
+    let viewState = TerminalViewState(
+      configSource: configSource(for: effectiveConfiguration),
+      theme: TerminalTheme()
+    )
+    let acceptedConfiguration = acceptedInitialConfiguration(
+      effectiveConfiguration,
+      viewState: viewState
+    )
+    let sessionBox = HostManagedSSHTerminalSessionBox()
+    let terminalSession = InMemoryTerminalSession(
+      write: { data in
+        sessionBox.write(data)
+      },
+      resize: { viewport in
+        sessionBox.resize(viewport)
+      }
+    )
+    let outputBridge = BoundedSSHTerminalOutputBridge(terminalSession: terminalSession)
+    let options = TerminalSurfaceOptions(
+      backend: .inMemory(terminalSession),
+      workingDirectory: nil,
+      context: .split
+    )
+    viewState.configuration = options
+
+    let terminalView = IbudoGhosttyTerminalView(
+      frame: .zero,
+      paneContentID: request.paneContentID,
+      adapter: self
+    )
+    terminalView.setAccessibilityIdentifier(
+      "ibudo-ghostty-terminal-\(request.paneContentID.rawValue)"
+    )
+    terminalView.configuration = options
+    terminalView.controller = viewState.controller
+
+    let handle = GhosttyTerminalHandle(
+      paneContentID: request.paneContentID,
+      requestedCWD: nil,
+      baseEnvironment: baseEnvironment,
+      environment: baseEnvironment,
+      effectiveConfiguration: acceptedConfiguration,
+      view: terminalView,
+      viewState: viewState,
+      surfaceReadiness: GhosttySurfaceReadinessState(
+        maxSurfaceCreationAttempts: surfaceReadinessPolicy.maxSurfaceCreationAttempts
+      ),
+      pendingSSHLaunch: GhosttyPendingSSHLaunch(
+        request: request,
+        terminalSession: terminalSession,
+        outputBridge: outputBridge,
+        sessionBox: sessionBox
+      )
+    )
+    let delegate = GhosttyTerminalDelegate(adapter: self, handle: handle, viewState: viewState)
+    handle.delegate = delegate
+    terminalView.delegate = delegate
+    handles[request.paneContentID] = handle
+    retiredHosts[request.paneContentID] = nil
+    failedHosts[request.paneContentID] = nil
 
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
@@ -523,9 +620,12 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
 
     let prompt = Self.closeConfirmationPrompt(for: paneContentID)
+    let hasLiveSSHSession = handle.sshSession != nil
+    let ghosttyNeedsConfirmation =
+      handle.state == .running && closeConfirmationPredicate(paneContentID, handle.view)
     let shouldConfirmClose =
       handle.state == .running
-      && closeConfirmationPredicate(paneContentID, handle.view)
+      && (hasLiveSSHSession || ghosttyNeedsConfirmation)
 
     switch reason {
     case .userRequested where shouldConfirmClose:
@@ -539,6 +639,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handle.stateBeforeClose = handle.state
     handle.state = .closing
+    handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
     return .closed(paneContentID)
   }
@@ -564,6 +665,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handle.retire()
     retiredHosts[paneContentID] = retiredHostView(for: paneContentID)
+  }
+
+  private func sshSessionExited(
+    _ paneContentID: PaneContentID,
+    report: TerminalProcessExitReport
+  ) {
+    guard let handle = handles[paneContentID], handle.acceptsTerminalCloseCallback else {
+      return
+    }
+
+    handle.clearSSHSessionAfterExit()
+    handle.childExitReport = report
+    emitProcessExitIfNeeded(for: handle)
   }
 
   public func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
@@ -756,12 +870,48 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     guard let handle = handles[paneContentID], handle.isLive else {
       return
     }
+    guard startSSHSessionIfNeeded(for: handle) else {
+      return
+    }
     handle.surfaceCreationRetryWorkItem?.cancel()
     handle.surfaceCreationRetryWorkItem = nil
     handle.surfaceReadiness.recordSurfaceAttached()
     handle.state = .running
+    handle.sshOutputBridge?.flushIfSurfaceAvailable()
     scheduleDeferredResize(for: paneContentID)
     lifecycleHandler?(paneContentID, .running, nil)
+  }
+
+  private func startSSHSessionIfNeeded(for handle: GhosttyTerminalHandle) -> Bool {
+    guard let pendingSSHLaunch = handle.pendingSSHLaunch else {
+      return true
+    }
+
+    do {
+      let sshSession = try sshSessionFactory.startSession(
+        for: pendingSSHLaunch.request,
+        terminalSession: pendingSSHLaunch.terminalSession,
+        outputBridge: pendingSSHLaunch.outputBridge,
+        onExit: { [weak self] report in
+          self?.sshSessionExited(handle.paneContentID, report: report)
+        }
+      )
+      pendingSSHLaunch.sessionBox.setSession(sshSession)
+      handle.sshSession = sshSession
+      handle.sshSessionBox = pendingSSHLaunch.sessionBox
+      handle.pendingSSHLaunch = nil
+      return true
+    } catch {
+      handle.pendingSSHLaunch = nil
+      handle.state = .failed
+      handle.failureCode = .terminalRuntimeUnavailable
+      failedHosts[handle.paneContentID] = Self.makeFailedHostView(
+        for: handle.paneContentID,
+        code: .terminalRuntimeUnavailable
+      )
+      lifecycleHandler?(handle.paneContentID, .failed, .terminalRuntimeUnavailable)
+      return false
+    }
   }
 
   func terminalDidDetachSurface(_ paneContentID: PaneContentID) {
@@ -769,6 +919,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return
     }
     handle.surfaceReadiness.recordSurfaceDetached()
+    guard handle.sshSession == nil else {
+      return
+    }
     handle.state = .pendingSurface
     lifecycleHandler?(paneContentID, .pendingSurface, nil)
     scheduleSurfaceCreationRetryIfReady(for: paneContentID)
@@ -781,6 +934,10 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handle.state = .closing
     guard !processAlive else {
+      return
+    }
+    if handle.sshSession != nil {
+      emitProcessExitAfterCallbackIfNeeded(for: paneContentID)
       return
     }
     emitProcessExitIfNeeded(for: handle)
@@ -809,6 +966,19 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.didEmitProcessExit = true
     let report = handle.childExitReport ?? .unknown(source: .ghosttyCloseWithoutExitMetadata)
     processExitHandler?(handle.paneContentID, report)
+  }
+
+  private func emitProcessExitAfterCallbackIfNeeded(for paneContentID: PaneContentID) {
+    Task { @MainActor [weak self] in
+      guard
+        let self,
+        let handle = handles[paneContentID],
+        handle.acceptsTerminalCloseCallback
+      else {
+        return
+      }
+      emitProcessExitIfNeeded(for: handle)
+    }
   }
 
   private func retiredHostView(for paneContentID: PaneContentID) -> NSView {
@@ -903,7 +1073,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 @MainActor
 private final class GhosttyTerminalHandle {
   let paneContentID: PaneContentID
-  let requestedCWD: String
+  let requestedCWD: String?
   let baseEnvironment: [String: String]
   let environment: [String: String]
   var effectiveConfiguration: EffectiveTerminalConfiguration
@@ -920,16 +1090,22 @@ private final class GhosttyTerminalHandle {
   var deferredResizeWorkItem: DispatchWorkItem?
   var immediateDeferredResizeWorkItem: DispatchWorkItem?
   var isApplyingDeferredResize = false
+  var pendingSSHLaunch: GhosttyPendingSSHLaunch?
+  var sshSession: HostManagedSSHTerminalSession?
+  var sshSessionBox: HostManagedSSHTerminalSessionBox?
+  var sshOutputBridge: SSHTerminalOutputReceiving?
 
   init(
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    requestedCWD: String?,
     baseEnvironment: [String: String],
     environment: [String: String],
     effectiveConfiguration: EffectiveTerminalConfiguration,
     view: TerminalView,
     viewState: TerminalViewState,
-    surfaceReadiness: GhosttySurfaceReadinessState
+    surfaceReadiness: GhosttySurfaceReadinessState,
+    sshSession: HostManagedSSHTerminalSession? = nil,
+    pendingSSHLaunch: GhosttyPendingSSHLaunch? = nil
   ) {
     self.paneContentID = paneContentID
     self.requestedCWD = requestedCWD
@@ -939,6 +1115,10 @@ private final class GhosttyTerminalHandle {
     self.view = view
     self.viewState = viewState
     self.surfaceReadiness = surfaceReadiness
+    self.sshSession = sshSession
+    self.pendingSSHLaunch = pendingSSHLaunch
+    sshSessionBox = pendingSSHLaunch?.sessionBox
+    sshOutputBridge = pendingSSHLaunch?.outputBridge
   }
 
   var isLive: Bool {
@@ -968,6 +1148,10 @@ private final class GhosttyTerminalHandle {
     immediateDeferredResizeWorkItem = nil
     childExitReport = nil
     didEmitProcessExit = true
+    closeSSHSessionIfNeeded()
+    pendingSSHLaunch = nil
+    sshOutputBridge = nil
+    sshSessionBox = nil
     state = .destroyed
     stateBeforeClose = nil
     viewState.onClose = nil
@@ -975,6 +1159,59 @@ private final class GhosttyTerminalHandle {
     view.controller = nil
     view.setSurfaceVisible(false)
     delegate = nil
+  }
+
+  func closeSSHSessionIfNeeded() {
+    guard let session = sshSession else {
+      return
+    }
+
+    sshSession = nil
+    sshSessionBox?.clearSession()
+    session.close()
+  }
+
+  func clearSSHSessionAfterExit() {
+    sshSession = nil
+    sshSessionBox?.clearSession()
+  }
+}
+
+private struct GhosttyPendingSSHLaunch {
+  var request: SSHTerminalLaunchRequest
+  var terminalSession: InMemoryTerminalSession
+  var outputBridge: SSHTerminalOutputReceiving
+  var sessionBox: HostManagedSSHTerminalSessionBox
+}
+
+final class HostManagedSSHTerminalSessionBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var session: HostManagedSSHTerminalSession?
+
+  func setSession(_ session: HostManagedSSHTerminalSession) {
+    lock.lock()
+    self.session = session
+    lock.unlock()
+  }
+
+  func clearSession() {
+    lock.lock()
+    session = nil
+    lock.unlock()
+  }
+
+  func write(_ data: Data) {
+    lock.lock()
+    let session = session
+    lock.unlock()
+    session?.write(data)
+  }
+
+  func resize(_ viewport: InMemoryTerminalViewport) {
+    lock.lock()
+    let session = session
+    lock.unlock()
+    session?.resize(viewport)
   }
 }
 

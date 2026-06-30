@@ -88,6 +88,7 @@ final class TerminalExitRouter {
       TerminalActivityEventRecorder.recordProcessExitPreservedLastWorkspaceTab(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
+        paneKind: exitContext.paneKind,
         requestedCWD: exitContext.requestedCWD,
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
@@ -111,6 +112,7 @@ final class TerminalExitRouter {
       TerminalActivityEventRecorder.recordProcessExitClosedWorkspaceTab(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
+        paneKind: exitContext.paneKind,
         requestedCWD: exitContext.requestedCWD,
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
@@ -154,6 +156,7 @@ final class TerminalExitRouter {
           TerminalActivityEventRecorder.recordProcessExitClosedPane(
             workspaceTabID: exitContext.tabID,
             paneContentID: exitContext.paneContentID,
+            paneKind: exitContext.paneKind,
             requestedCWD: exitContext.requestedCWD,
             reportedCWD: exitContext.reportedCWD,
             effectiveCWD: exitContext.effectiveCWD,
@@ -191,6 +194,7 @@ final class TerminalExitRouter {
       TerminalActivityEventRecorder.recordProcessExitClosedPane(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
+        paneKind: exitContext.paneKind,
         requestedCWD: exitContext.requestedCWD,
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
@@ -228,12 +232,13 @@ final class TerminalExitRouter {
     let ownerStore = exitContext.store
     switch ownerStore.replaceExitedTerminalWithFreshTerminal(
       paneContentID: exitContext.paneContentID,
-      requestedCWD: exitContext.effectiveCWD
+      requestedCWD: exitContext.effectiveCWD ?? NSHomeDirectory()
     ) {
     case .replaced(_, let newPaneContentID):
       TerminalActivityEventRecorder.recordProcessExitReplacedPane(
         workspaceTabID: exitContext.tabID,
         paneContentID: exitContext.paneContentID,
+        paneKind: exitContext.paneKind,
         requestedCWD: exitContext.requestedCWD,
         reportedCWD: exitContext.reportedCWD,
         effectiveCWD: exitContext.effectiveCWD,
@@ -296,20 +301,20 @@ final class TerminalExitRouter {
       guard let pane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
         continue
       }
-      guard pane.kind == .terminal else {
+      guard pane.kind.isTerminalLike else {
         return nil
       }
-      let requestedCWD = pane.terminalContext?.requestedCWD ?? NSHomeDirectory()
       return ExitContext(
         store: ownerStore,
         tabID: tab.id,
         paneContentID: paneContentID,
         paneCount: tab.paneContents.count,
-        requestedCWD: requestedCWD,
+        paneKind: pane.kind,
+        requestedCWD: pane.terminalContext?.requestedCWD,
         reportedCWD: pane.terminalContext?.reportedCWD,
-        effectiveCWD: pane.terminalContext?.effectiveCWD ?? requestedCWD,
+        effectiveCWD: pane.terminalContext?.effectiveCWD,
         terminalPaneContentIDs: tab.paneContents
-          .filter { $0.kind == .terminal }
+          .filter { $0.kind.isTerminalLike }
           .map(\.id)
       )
     }
@@ -323,7 +328,7 @@ final class TerminalExitRouter {
   private func focusSelectedTerminal(in tabID: WorkspaceTabID, store: WorkspaceTabStore) {
     guard let tab = store.tabs.first(where: { $0.id == tabID }),
       let focusedPaneContentID = tab.focusState.focusedPaneContentID,
-      tab.paneContents.first(where: { $0.id == focusedPaneContentID })?.kind == .terminal
+      tab.paneContents.first(where: { $0.id == focusedPaneContentID })?.kind.isTerminalLike == true
     else {
       return
     }
@@ -387,6 +392,7 @@ final class TerminalExitRouter {
     TerminalActivityEventRecorder.recordSurfaceSyncFailed(
       workspaceTabID: exitContext.tabID,
       paneContentID: exitContext.paneContentID,
+      paneKind: exitContext.paneKind,
       requestedCWD: exitContext.requestedCWD,
       reportedCWD: exitContext.reportedCWD,
       effectiveCWD: exitContext.effectiveCWD,
@@ -402,9 +408,10 @@ final class TerminalExitRouter {
     let tabID: WorkspaceTabID
     let paneContentID: PaneContentID
     let paneCount: Int
-    let requestedCWD: String
+    let paneKind: PaneKind
+    let requestedCWD: String?
     let reportedCWD: String?
-    let effectiveCWD: String
+    let effectiveCWD: String?
     let terminalPaneContentIDs: [PaneContentID]
   }
 }
@@ -415,6 +422,7 @@ enum TerminalActivityEventRecorder {
     _ prompt: ActionConfirmationPrompt,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
+    paneKind: PaneKind = .terminal,
     requestedCWD: String?,
     activityEventStore: ActivityEventStore,
     runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -431,6 +439,7 @@ enum TerminalActivityEventRecorder {
       context: paneContext(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
+        paneKind: paneKind,
         requestedCWD: requestedCWD
       ),
       metadata: ["destructive": .bool(prompt.destructive)],
@@ -442,9 +451,10 @@ enum TerminalActivityEventRecorder {
   static func recordProcessExitClosedPane(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind = .terminal,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -458,6 +468,7 @@ enum TerminalActivityEventRecorder {
       diagnosticCode: "process_exit_closed_pane",
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
+      paneKind: paneKind,
       requestedCWD: requestedCWD,
       reportedCWD: reportedCWD,
       effectiveCWD: effectiveCWD,
@@ -473,9 +484,10 @@ enum TerminalActivityEventRecorder {
   static func recordProcessExitReplacedPane(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind = .terminal,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     replacementPaneContentID: PaneContentID,
     processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
@@ -490,6 +502,7 @@ enum TerminalActivityEventRecorder {
       diagnosticCode: "process_exit_replaced_pane",
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
+      paneKind: paneKind,
       requestedCWD: requestedCWD,
       reportedCWD: reportedCWD,
       effectiveCWD: effectiveCWD,
@@ -505,9 +518,10 @@ enum TerminalActivityEventRecorder {
   static func recordProcessExitClosedWorkspaceTab(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind = .terminal,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     terminalPaneCount: Int,
     activityEventStore: ActivityEventStore?,
@@ -522,6 +536,7 @@ enum TerminalActivityEventRecorder {
       diagnosticCode: "process_exit_closed_workspace_tab",
       workspaceTabID: workspaceTabID,
       paneContentID: paneContentID,
+      paneKind: paneKind,
       requestedCWD: requestedCWD,
       reportedCWD: reportedCWD,
       effectiveCWD: effectiveCWD,
@@ -537,9 +552,10 @@ enum TerminalActivityEventRecorder {
   static func recordProcessExitPreservedLastWorkspaceTab(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind = .terminal,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     activityEventStore: ActivityEventStore?,
     runtimeTraceRecorder: RuntimeTraceRecorder?
@@ -566,6 +582,7 @@ enum TerminalActivityEventRecorder {
       context: tabContext(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
+        paneKind: paneKind,
         effectiveCWD: effectiveCWD
       ),
       metadata: metadata,
@@ -577,9 +594,10 @@ enum TerminalActivityEventRecorder {
   static func recordSurfaceSyncFailed(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind = .terminal,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     diagnosticCode: String,
     activityEventStore: ActivityEventStore?,
@@ -600,6 +618,7 @@ enum TerminalActivityEventRecorder {
       context: paneContext(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContentID,
+        paneKind: paneKind,
         requestedCWD: effectiveCWD
       ),
       metadata: processExitMetadata(
@@ -619,9 +638,10 @@ enum TerminalActivityEventRecorder {
     diagnosticCode: String,
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    requestedCWD: String,
+    paneKind: PaneKind,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String,
+    effectiveCWD: String?,
     processReport: TerminalProcessExitReport,
     scopeType: ActivityEventScopeType,
     scopeID: String,
@@ -641,7 +661,7 @@ enum TerminalActivityEventRecorder {
       context: ActivityEventContext(
         workspaceTabID: workspaceTabID,
         paneID: paneContentID,
-        paneKind: .terminal,
+        paneKind: paneKind,
         cwd: effectiveCWD,
         scopeType: scopeType,
         scopeID: scopeID
@@ -682,7 +702,7 @@ enum TerminalActivityEventRecorder {
       )
     )
     let draft = ActivityEventDraft(
-      category: .terminal,
+      category: activityCategory(for: context.paneKind),
       eventType: eventType,
       severity: severity,
       status: status,
@@ -710,12 +730,13 @@ enum TerminalActivityEventRecorder {
   private static func paneContext(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
+    paneKind: PaneKind = .terminal,
     requestedCWD: String?
   ) -> ActivityEventContext {
     ActivityEventContext(
       workspaceTabID: workspaceTabID,
       paneID: paneContentID,
-      paneKind: .terminal,
+      paneKind: paneKind,
       cwd: requestedCWD,
       scopeType: .pane,
       scopeID: paneContentID.rawValue
@@ -725,12 +746,13 @@ enum TerminalActivityEventRecorder {
   private static func tabContext(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
-    effectiveCWD: String
+    paneKind: PaneKind,
+    effectiveCWD: String?
   ) -> ActivityEventContext {
     ActivityEventContext(
       workspaceTabID: workspaceTabID,
       paneID: paneContentID,
-      paneKind: .terminal,
+      paneKind: paneKind,
       cwd: effectiveCWD,
       scopeType: .tab,
       scopeID: workspaceTabID.rawValue
@@ -739,9 +761,9 @@ enum TerminalActivityEventRecorder {
 
   static func processExitMetadata(
     _ report: TerminalProcessExitReport,
-    requestedCWD: String,
+    requestedCWD: String?,
     reportedCWD: String?,
-    effectiveCWD: String
+    effectiveCWD: String?
   ) -> [String: ActivityMetadataValue] {
     var metadata: [String: ActivityMetadataValue]
     switch report.status {
@@ -762,11 +784,15 @@ enum TerminalActivityEventRecorder {
     }
 
     metadata["exit_status_source"] = .string(report.source.rawValue)
-    metadata["requested_cwd"] = .string(requestedCWD)
+    if let requestedCWD {
+      metadata["requested_cwd"] = .string(requestedCWD)
+    }
     if let reportedCWD {
       metadata["reported_cwd"] = .string(reportedCWD)
     }
-    metadata["effective_cwd"] = .string(effectiveCWD)
+    if let effectiveCWD {
+      metadata["effective_cwd"] = .string(effectiveCWD)
+    }
     if let runtimeDurationNanos = report.runtimeDurationNanos {
       metadata["exit_runtime_ms"] = .number(Double(runtimeDurationNanos) / 1_000_000)
     }
@@ -798,7 +824,7 @@ enum TerminalActivityEventRecorder {
   ) -> [String: RuntimeTraceAttributeValue] {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "activity_event.type": .string(eventType),
-      "activity_event.category": .string(ActivityEventCategory.terminal.rawValue),
+      "activity_event.category": .string(activityCategory(for: context.paneKind).rawValue),
       "diagnostic.code": .string(diagnosticCode),
     ]
     if let workspaceTabID = context.workspaceTabID {
@@ -821,6 +847,10 @@ enum TerminalActivityEventRecorder {
     }
     attributes.merge(traceMetadataAttributes(metadata)) { current, _ in current }
     return attributes
+  }
+
+  private static func activityCategory(for paneKind: PaneKind?) -> ActivityEventCategory {
+    paneKind == .sshTerminal ? .ssh : .terminal
   }
 
   private static func traceStatus(for status: ActivityEventStatus) -> RuntimeTraceStatus {

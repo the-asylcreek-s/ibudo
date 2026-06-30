@@ -41,11 +41,11 @@ extension RuntimeLaunchBootstrapTests {
       workspaceIDGenerator: .deterministic(prefix: "workspace")
     )
     let baseStore = runtime.selectedWorkspaceTabStore
-    baseStore.updateSidebarMode(PanelModeID.git, for: baseStore.selectedTabID)
+    baseStore.showSidebarMode(PanelModeID.git, for: baseStore.selectedTabID)
 
     _ = runtime.workspaceStore.createWorkspace(name: "Feature")
     let featureStore = runtime.selectedWorkspaceTabStore
-    featureStore.updateSidebarMode(PanelModeID.ports, for: featureStore.selectedTabID)
+    featureStore.showSidebarMode(PanelModeID.ports, for: featureStore.selectedTabID)
 
     XCTAssertTrue(runtime.workspaceTabStore === featureStore)
     XCTAssertEqual(
@@ -238,6 +238,47 @@ extension RuntimeLaunchBootstrapTests {
       attributes["diagnostic.code"] as? String,
       "terminal_close_requires_confirmation"
     )
+  }
+
+  func testWorkspaceDeletionBlockedBySSHTerminalConfirmationDoesNotMutateWorkspaces() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.workspaceStore.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let tab = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      fallbackTitle: "ssh prod"
+    )
+    XCTAssertEqual(
+      runtime.selectedWorkspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tab.id),
+      .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
+    )
+    runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
+    let beforeIDs = runtime.workspaceStore.workspaces.map(\.id)
+    let beforeSelection = runtime.workspaceStore.selectedWorkspaceID
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
+    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
+
+    let result: WorkspaceDeletionRuntimeResult = runtime.deleteWorkspace(workspaceID)
+
+    XCTAssertEqual(result, .requiresConfirmation(prompt))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [paneID])
+    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), beforeIDs)
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, beforeSelection)
   }
 
   func testWorkspaceDeletionBlockedByTerminalCloseFailureEmitsTrace() throws {
@@ -754,7 +795,6 @@ extension RuntimeLaunchBootstrapTests {
       adapter.closeRequests.map(\.paneContentID),
       [
         firstPaneID,
-        firstPaneID,
         secondPaneID,
         firstPaneID,
         secondPaneID,
@@ -764,16 +804,53 @@ extension RuntimeLaunchBootstrapTests {
       adapter.closeRequests.map(\.reason),
       [
         .userRequested,
-        .userConfirmed(firstPrompt.id),
         .userRequested,
         .userConfirmed(firstPrompt.id),
         .userConfirmed(secondPrompt.id),
       ]
     )
-    XCTAssertEqual(adapter.cancelledPaneContentIDs, [firstPaneID])
+    XCTAssertEqual(adapter.cancelledPaneContentIDs, [])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, [firstPaneID, secondPaneID])
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
+  }
+
+  func testWorkspaceDeletionDoesNotCloseConfirmedSSHPaneBeforeLaterConfirmation() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let firstPaneID = try prepareSelectedWorkspaceSSHTerminal(in: runtime, host: "first")
+    _ = runtime.selectedWorkspaceTabStore.createTab()
+    let secondPaneID = try prepareSelectedWorkspaceSSHTerminal(in: runtime, host: "second")
+    let firstPrompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(firstPaneID.rawValue)")
+    let secondPrompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(secondPaneID.rawValue)")
+    adapter.closeResults[firstPaneID] = .requiresConfirmation(firstPrompt)
+    adapter.closeResults[secondPaneID] = .requiresConfirmation(secondPrompt)
+
+    let firstResult = runtime.deleteWorkspace(workspaceID)
+    adapter.closeResults[firstPaneID] = .closed(firstPaneID)
+    let secondResult = runtime.deleteWorkspace(
+      workspaceID, confirmation: .confirmed(firstPrompt.id))
+
+    XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
+    XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [firstPaneID, secondPaneID])
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.reason),
+      [.userRequested, .userRequested]
+    )
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base", "workspace-1"])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
   }
 
   func testWorkspaceNavigationUsesCapturedContextAndRejectsExplicitPayloadOverride() throws {
@@ -1320,6 +1397,28 @@ private func prepareSelectedWorkspaceTerminal(in runtime: IbudoRuntime) throws -
   return pane.id
 }
 
+@MainActor
+private func prepareSelectedWorkspaceSSHTerminal(
+  in runtime: IbudoRuntime,
+  host: String
+) throws -> PaneContentID {
+  let tab = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTab)
+  let pane = try XCTUnwrap(tab.paneContents.first)
+  let sshPane = PaneContentRecord(
+    id: pane.id,
+    displayIndex: pane.displayIndex,
+    kind: .sshTerminal,
+    sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: host)),
+    fallbackTitle: "ssh \(host)"
+  )
+  XCTAssertEqual(
+    runtime.selectedWorkspaceTabStore.replacePaneContent(pane.id, with: sshPane, in: tab.id),
+    .replaced(oldPaneContentID: pane.id, newPaneContentID: pane.id)
+  )
+  runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
+  return pane.id
+}
+
 private func workspaceDeletionClosePrompt(id: ActionConfirmationID) -> ActionConfirmationPrompt {
   ActionConfirmationPrompt(
     id: id,
@@ -1330,10 +1429,13 @@ private func workspaceDeletionClosePrompt(id: ActionConfirmationID) -> ActionCon
 }
 
 @MainActor
-private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter {
+private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
+  SSHTerminalRuntimeAdapter
+{
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var onClose: (() -> Void)?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
     []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
@@ -1342,6 +1444,12 @@ private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter {
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
+    handles.insert(request.paneContentID)
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
     handles.insert(request.paneContentID)
     return .running(request.paneContentID)
   }

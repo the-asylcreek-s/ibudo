@@ -96,7 +96,7 @@ extension WorkspaceTabActionHandlers {
       let registry,
       let tab = store.tabs.first(where: { $0.id == tabID }),
       let paneID = tab.focusState.focusedPaneContentID,
-      tab.paneContents.first(where: { $0.id == paneID })?.kind == .terminal
+      tab.paneContents.first(where: { $0.id == paneID })?.kind.isTerminalLike == true
     else {
       return
     }
@@ -217,7 +217,7 @@ extension WorkspaceTabActionHandlers {
     store.tabs
       .first { $0.id == tabID }?
       .paneContents
-      .filter { $0.kind == .terminal }
+      .filter { $0.kind.isTerminalLike }
       .map(\.id) ?? []
   }
 

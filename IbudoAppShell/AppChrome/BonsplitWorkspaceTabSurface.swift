@@ -212,7 +212,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return AnyView(EmptyView())
     }
 
-    if request.kind == .terminal {
+    if request.kind.isTerminalLike {
       return paneContentRenderer.render(request)
     }
 
@@ -283,7 +283,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
         return nil
       }
       return renderRequest(for: tabID, in: paneID)
-    }.filter { $0.kind == .terminal }
+    }.filter { $0.kind.isTerminalLike }
 
     guard !requests.isEmpty else {
       return

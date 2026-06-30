@@ -248,7 +248,7 @@ extension RuntimeLaunchBootstrapTests {
     let contexts = ActionContextDeriver.activeContexts(
       for: ActionContextSnapshot(
         workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "SSH"),
+        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh"),
         activePanelMode: .git
       ))
 

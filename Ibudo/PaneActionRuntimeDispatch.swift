@@ -123,7 +123,7 @@ extension PaneActionHandlers {
 
     let shouldDestroyTerminalAfterClose: Bool
     let closingPane = paneRecord(paneID, in: tabID, store: store)
-    if let terminalRuntimeRegistry, closingPane?.kind == .terminal {
+    if let terminalRuntimeRegistry, closingPane?.kind.isTerminalLike == true {
       switch terminalRuntimeRegistry.close(paneID, reason: closeReason(for: confirmation)) {
       case .closed, .notRunning:
         shouldDestroyTerminalAfterClose = true
@@ -133,6 +133,7 @@ extension PaneActionHandlers {
             prompt,
             workspaceTabID: tabID,
             paneContentID: paneID,
+            paneKind: closingPane?.kind ?? .terminal,
             requestedCWD: closingPane?.terminalContext?.effectiveCWD,
             activityEventStore: activityEventStore,
             runtimeTraceRecorder: runtimeTraceRecorder
@@ -214,7 +215,7 @@ extension PaneActionHandlers {
     }
 
     let terminalCloseBegan: Bool
-    if let terminalRuntimeRegistry, closingPane.kind == .terminal {
+    if let terminalRuntimeRegistry, closingPane.kind.isTerminalLike {
       switch terminalRuntimeRegistry.close(paneID, reason: closeReason(for: confirmation)) {
       case .closed, .notRunning:
         terminalCloseBegan = true
@@ -224,6 +225,7 @@ extension PaneActionHandlers {
             prompt,
             workspaceTabID: tabID,
             paneContentID: paneID,
+            paneKind: closingPane.kind,
             requestedCWD: closingPane.terminalContext?.effectiveCWD,
             activityEventStore: activityEventStore,
             runtimeTraceRecorder: runtimeTraceRecorder
@@ -344,7 +346,7 @@ extension PaneActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry?
   ) {
     guard let terminalRuntimeRegistry,
-      paneRecord(paneID, in: tabID, store: store)?.kind == .terminal
+      paneRecord(paneID, in: tabID, store: store)?.kind.isTerminalLike == true
     else {
       return
     }

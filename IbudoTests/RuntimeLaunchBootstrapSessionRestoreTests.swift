@@ -99,6 +99,24 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertFalse(harness.traceLines.contains("SECRET_TOKEN"))
   }
 
+  func testInvalidRestoredSSHContextRecordsSSHActivityWithoutLaunching() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithInvalidSSHTerminal()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
+    let event = try XCTUnwrap(
+      try harness.activityEventStore.recent(limit: 10).first {
+        $0.draft.eventType == "ssh.restore.context.invalid"
+      }?.draft)
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.context.paneID, "pane-ssh-invalid")
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertEqual(event.diagnosticCode, "invalid_ssh_terminal_context")
+    XCTAssertTrue(event.metadata.isEmpty)
+    XCTAssertFalse(harness.traceLines.contains("-bad"))
+    XCTAssertFalse(harness.traceLines.contains(#""argv""#))
+  }
+
   func testSQLiteInspectionHarnessPreservesWorkspaceRowsAfterRuntimeRestore() throws {
     let databaseURL = try Self.sqliteInspectionDatabaseURL()
     try? FileManager.default.removeItem(at: databaseURL)
@@ -177,6 +195,65 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       ])
     XCTAssertTrue(harness.traceLines.contains("terminal.lifecycle.surface_created"))
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
+  }
+
+  func testRestoredPlanPreparesFreshSSHTerminalHandlesSeparatelyFromLocalTerminals() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
+    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
+    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.workspaceTabID), ["tab-b"])
+    XCTAssertEqual(harness.adapter.sshPrepareRequests.first?.hostIntent.rawHost, "prod")
+    XCTAssertEqual(harness.adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(
+      harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
+      .running)
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
+  }
+
+  func testRestoredSSHLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
+    let harness = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: savedRows,
+      failedSSHTerminalPaneIDs: ["pane-ssh"]
+    )
+
+    XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
+    XCTAssertEqual(
+      harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
+      .failed)
+    XCTAssertTrue(
+      harness.traceLines.records(named: "ssh.restore.launch_failed").contains {
+        $0.contains(#""pane_content_id":"pane-ssh""#)
+          && $0.contains(#""diagnostic.code":"terminalRuntimeUnavailable""#)
+      })
+    XCTAssertFalse(harness.traceLines.contains(#""argv""#))
+
+    let event = try XCTUnwrap(
+      try harness.activityEventStore.recent(limit: 10).first {
+        $0.draft.eventType == "ssh.restore.launch.failed"
+      }?.draft)
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.context.paneID, "pane-ssh")
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
+    XCTAssertTrue(event.metadata.isEmpty)
+  }
+
+  func testInvalidRestoredSSHContextDoesNotProduceLocalTerminalLaunchRequest() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithInvalidSSHTerminal()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
+    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh-invalid"))
+    XCTAssertEqual(
+      harness.runtime.paneOwner(for: "pane-ssh-invalid")?.workspaceID,
+      SessionRestoreFixture.workspaceID
+    )
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
   func testRestoredTerminalLaunchRequestUsesOnlyRevalidatedEnvironment() throws {
@@ -281,6 +358,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
         )
       ],
       restoredTerminalPaneIDs: [],
+      restoredSSHTerminalPaneIDs: [],
       warnings: [],
       preservesExistingRowsOnFreshStartup: true
     )
@@ -425,14 +503,16 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
 
   private static func harness(
     restoreOnStartup: IbudoConfig.RestoreOnStartup,
+    savedRows: SessionRowSnapshot? = nil,
     planOverride: SessionRestorePlan? = nil,
     failedTerminalPaneIDs: Set<PaneContentID> = [],
+    failedSSHTerminalPaneIDs: Set<PaneContentID> = [],
     terminalMetadataSignalsDuringPrepare: [TerminalMetadataSignal] = [],
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
-    let savedRows = try Self.multiWorkspaceRows()
+    let savedRows = try savedRows ?? Self.multiWorkspaceRows()
     try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
 
     let plannedRestore = try Self.plannedRestore(
@@ -442,6 +522,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let plan = planOverride ?? plannedRestore
     let adapter = RecordingSessionRestoreTerminalAdapter()
     adapter.failedPaneIDs = failedTerminalPaneIDs
+    adapter.failedSSHPaneIDs = failedSSHTerminalPaneIDs
     adapter.metadataSignalsDuringPrepare = terminalMetadataSignalsDuringPrepare
     let scheduler = TestSessionPersistenceScheduler()
     let traceLines = TraceLineSink()
@@ -588,6 +669,87 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
+  private static func multiWorkspaceRowsWithSSHTerminal() throws -> SessionRowSnapshot {
+    try multiWorkspaceRowsWithPaneC(
+      SessionRestoreFixture.panePayload(
+        id: "pane-ssh",
+        tabID: "tab-b",
+        kind: .sshTerminal,
+        generatedTitle: "ssh prod",
+        lastProgramTitle: "ssh prod",
+        terminalContext: nil,
+        sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "prod")
+      ),
+      paneC: "pane-ssh"
+    )
+  }
+
+  private static func multiWorkspaceRowsWithInvalidSSHTerminal() throws -> SessionRowSnapshot {
+    try multiWorkspaceRowsWithPaneC(
+      SessionRestoreFixture.panePayload(
+        id: "pane-ssh-invalid",
+        tabID: "tab-b",
+        kind: .sshTerminal,
+        generatedTitle: "ssh invalid",
+        terminalContext: nil,
+        sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "-bad")
+      ),
+      paneC: "pane-ssh-invalid"
+    )
+  }
+
+  private static func multiWorkspaceRowsWithPaneC(
+    _ paneCPayload: SessionPanePayloadV1,
+    paneC: PaneContentID
+  ) throws -> SessionRowSnapshot {
+    var rows = try multiWorkspaceRows()
+    rows.workspaceTabs[1] = SessionWorkspaceTabRow(
+      id: "tab-b",
+      windowID: SessionRestoreFixture.windowID,
+      workspaceID: SessionRestoreFixture.workspaceID.rawValue,
+      position: 2,
+      payload: try SessionRestoreFixture.json(
+        SessionWorkspaceTabPayloadV2(
+          SessionRestoreFixture.tabPayload(
+            id: "tab-b",
+            generatedTitle: "Feature",
+            focusedPaneID: paneC,
+            lastFocusedTerminalLikePaneID: paneC,
+            focusHistory: [paneC],
+            sidebarState: RightSidebarTabState(
+              activeMode: .git,
+              isVisible: false,
+              modeWidths: [.git: 280]
+            )
+          ),
+          workspaceID: SessionRestoreFixture.workspaceID.rawValue
+        )
+      ),
+      updatedAt: SessionRestoreFixture.now
+    )
+    rows.paneTabs[2] = SessionPaneTabRow(
+      id: paneCPayload.paneContentID,
+      workspaceTabID: paneCPayload.workspaceTabID,
+      position: 3,
+      kind: paneCPayload.kind,
+      payload: try SessionRestoreFixture.json(paneCPayload),
+      updatedAt: SessionRestoreFixture.now
+    )
+    rows.layoutSnapshots[1] = SessionLayoutSnapshotRow(
+      workspaceTabID: "tab-b",
+      layoutVersion: 1,
+      payload: try SessionRestoreFixture.json(
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-b",
+          paneIDs: [paneC],
+          slotIDs: ["stable-slot-c"]
+        )
+      ),
+      updatedAt: SessionRestoreFixture.now
+    )
+    return rows
+  }
+
   private static func inspectionRows() throws -> SessionRowSnapshot {
     let baseWorkspaceID = WorkspaceStore.defaultWorkspaceID
     let restoredWorkspaceID = SessionRestoreFixture.workspaceID
@@ -718,12 +880,14 @@ private struct SessionRestoreHarness {
 
 @MainActor
 private final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalMetadataReportingAdapter
+  TerminalMetadataReportingAdapter, SSHTerminalRuntimeAdapter
 {
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private var handles: Set<PaneContentID> = []
   private var environmentKeys: [PaneContentID: [String]] = [:]
   var failedPaneIDs = Set<PaneContentID>()
+  var failedSSHPaneIDs = Set<PaneContentID>()
   var metadataHandler: TerminalMetadataHandler?
   var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
 
@@ -742,6 +906,21 @@ private final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapt
         )
       )
     }
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
+    if failedSSHPaneIDs.contains(request.paneContentID) {
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: request.paneContentID
+        )
+      )
+    }
+    handles.insert(request.paneContentID)
+    environmentKeys[request.paneContentID] = request.environment.keys.sorted()
     return .running(request.paneContentID)
   }
 

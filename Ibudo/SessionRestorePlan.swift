@@ -41,6 +41,7 @@ struct SessionRestorePlan: Equatable {
   var selectedWorkspaceID: WorkspaceID?
   var workspaces: [RestoredSessionWorkspace]
   var restoredTerminalPaneIDs: [PaneContentID]
+  var restoredSSHTerminalPaneIDs: [PaneContentID]
   var warnings: [SessionRestoreWarning]
   var preservesExistingRowsOnFreshStartup: Bool
 
@@ -75,6 +76,7 @@ struct SessionRestorePlan: Equatable {
       selectedWorkspaceID: nil,
       workspaces: [],
       restoredTerminalPaneIDs: [],
+      restoredSSHTerminalPaneIDs: [],
       warnings: warnings,
       preservesExistingRowsOnFreshStartup: false
     )
@@ -109,6 +111,7 @@ struct SessionRestorePlan: Equatable {
       selectedWorkspaceID: workspace?.id,
       workspaces: workspace.map { [$0] } ?? [],
       restoredTerminalPaneIDs: [],
+      restoredSSHTerminalPaneIDs: [],
       warnings: warnings,
       preservesExistingRowsOnFreshStartup: false
     )

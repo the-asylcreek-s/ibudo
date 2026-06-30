@@ -9,6 +9,7 @@ extension ActionRegistry {
       workspaceTabActions: .unavailable,
       paneActions: .unavailable,
       terminalConfigActions: .unavailable,
+      sshActions: .unavailable,
       snippetActions: .unavailable
     )
   }
@@ -19,6 +20,7 @@ extension ActionRegistry {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    sshActions: SSHActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -29,6 +31,7 @@ extension ActionRegistry {
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
         terminalConfigActions: terminalConfigActions,
+        sshActions: sshActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))
@@ -76,6 +79,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       snippetActions: snippetActions
+    )
+  }
+
+  public static func builtIns(
+    sshActions: SSHActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      sshActions: sshActions
     )
   }
 }
@@ -244,6 +257,7 @@ public enum BuiltInActions {
     workspaceTabActions: .unavailable,
     paneActions: .unavailable,
     terminalConfigActions: .unavailable,
+    sshActions: .unavailable,
     snippetActions: .unavailable
   )
 
@@ -253,6 +267,7 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    sshActions: SSHActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -262,6 +277,7 @@ public enum BuiltInActions {
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
       terminalConfigActions: terminalConfigActions,
+      sshActions: sshActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -284,6 +300,7 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
+    sshActions: SSHActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -295,6 +312,7 @@ public enum BuiltInActions {
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
+      + sshDescriptors(actions: sshActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors()
@@ -368,6 +386,12 @@ public enum BuiltInActions {
 
   private static let workspaceCreatePayloadSchema = ActionPayloadSchema(fields: [
     "name": ActionPayloadField(.string, required: false)
+  ])
+
+  private static let sshNewPanePayloadSchema = ActionPayloadSchema(fields: [
+    "host": ActionPayloadField(.string),
+    "user": ActionPayloadField(.string, required: false),
+    "port": ActionPayloadField(.number, required: false),
   ])
 
   private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
@@ -532,6 +556,29 @@ public enum BuiltInActions {
         availability: actions.reloadConfigAvailability,
         handler: { _, context, _ in actions.reloadConfig(context) }
       )
+    ]
+  }
+
+  private static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "ssh.open_new_pane_modal",
+        title: "Open New SSH Pane Modal",
+        category: .ssh,
+        context: .workspaceTab,
+        availability: actions.openNewPaneModalAvailability,
+        handler: { request, context, _ in actions.openNewPaneModal(request, context) }
+      ),
+      descriptor(
+        id: "ssh.new_pane",
+        title: "New SSH Pane",
+        category: .ssh,
+        context: .workspaceTab,
+        payloadSchema: sshNewPanePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.newPaneAvailability,
+        handler: { request, context, _ in actions.newPane(request, context) }
+      ),
     ]
   }
 

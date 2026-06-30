@@ -216,6 +216,77 @@ public final class TerminalRuntimeRegistry {
     }
   }
 
+  public func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalPrepareResult {
+    if let entry = entries[request.paneContentID] {
+      return entry.prepareResult
+    }
+
+    entries[request.paneContentID] = Entry(
+      paneContentID: request.paneContentID,
+      state: .recorded,
+      workspaceTabID: request.workspaceTabID,
+      isSSH: true
+    )
+    recordSSH("ssh.lifecycle.prepare", paneContentID: request.paneContentID)
+
+    let adapterResult =
+      (adapter as? SSHTerminalRuntimeAdapter)?.prepareSSHTerminal(request)
+      ?? .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: request.paneContentID
+        ))
+    let prepareResult: TerminalPrepareResult
+
+    switch adapterResult {
+    case .running(let paneContentID):
+      prepareResult = preparedResult(
+        paneContentID,
+        state: .running,
+        requestedPaneContentID: request.paneContentID
+      )
+    case .prepared(let paneContentID, let state):
+      prepareResult = preparedResult(
+        paneContentID,
+        state: state,
+        requestedPaneContentID: request.paneContentID
+      )
+    case .failed(let failure):
+      let failureCode =
+        failure.paneContentID == request.paneContentID
+        ? failure.code
+        : TerminalRuntimeFailureCode.terminalHandleMismatch
+      prepareResult = TerminalPrepareResult(
+        handleID: request.paneContentID,
+        paneContentID: request.paneContentID,
+        state: .failed,
+        failureCode: failureCode
+      )
+    }
+
+    entries[request.paneContentID] = Entry(
+      paneContentID: request.paneContentID,
+      state: prepareResult.state,
+      workspaceTabID: request.workspaceTabID,
+      failureCode: prepareResult.failureCode,
+      prepareResult: prepareResult,
+      isSSH: true
+    )
+
+    switch prepareResult.state {
+    case .running:
+      recordSSH("ssh.lifecycle.started", paneContentID: request.paneContentID)
+    case .failed:
+      recordSSH("ssh.lifecycle.failed", paneContentID: request.paneContentID)
+    case .pendingSurface, .waitingForWindow, .waitingForSize:
+      recordSurfaceLifecycle(for: request.paneContentID)
+    case .recorded, .closing, .destroyed:
+      break
+    }
+
+    return prepareResult
+  }
+
   public func hostView(for paneContentID: PaneContentID) -> NSView {
     guard let entry = entries[paneContentID] else {
       record("terminal.lifecycle.host_view_stale", paneContentID: paneContentID, state: .destroyed)
@@ -747,6 +818,14 @@ public final class TerminalRuntimeRegistry {
     record(name, entry: entry)
   }
 
+  private func recordSSH(_ name: String, paneContentID: PaneContentID) {
+    guard let entry = entries[paneContentID] else {
+      return
+    }
+
+    record(name, entry: entry, metadataAttributes: ["pane_kind": "sshTerminal"])
+  }
+
   private func record(
     _ name: String,
     paneContentID: PaneContentID,
@@ -821,6 +900,14 @@ public final class TerminalRuntimeRegistry {
     guard let entry = entries[paneContentID],
       let name = surfaceLifecycleTraceName(for: entry.state)
     else {
+      return
+    }
+    if entry.isSSH, entry.state == .running {
+      recordSSH("ssh.lifecycle.started", paneContentID: paneContentID)
+      return
+    }
+    if entry.isSSH, entry.state == .failed {
+      recordSSH("ssh.lifecycle.failed", paneContentID: paneContentID)
       return
     }
     record(name, entry: entry)
@@ -909,6 +996,7 @@ private struct Entry {
   var lastProcessExitSource: TerminalProcessExitReportSource?
   var lastProcessExitStatus: TerminalProcessExitStatus?
   var lastProcessExitRuntimeDurationNanos: UInt64?
+  var isSSH: Bool
 
   init(
     paneContentID: PaneContentID,
@@ -927,7 +1015,8 @@ private struct Entry {
     hasUserTitleOverride: Bool = false,
     lastProcessExitSource: TerminalProcessExitReportSource? = nil,
     lastProcessExitStatus: TerminalProcessExitStatus? = nil,
-    lastProcessExitRuntimeDurationNanos: UInt64? = nil
+    lastProcessExitRuntimeDurationNanos: UInt64? = nil,
+    isSSH: Bool = false
   ) {
     self.paneContentID = paneContentID
     self.state = state
@@ -948,6 +1037,7 @@ private struct Entry {
     self.lastProcessExitSource = lastProcessExitSource
     self.lastProcessExitStatus = lastProcessExitStatus
     self.lastProcessExitRuntimeDurationNanos = lastProcessExitRuntimeDurationNanos
+    self.isSSH = isSSH
     self.prepareResult =
       prepareResult
       ?? TerminalPrepareResult(

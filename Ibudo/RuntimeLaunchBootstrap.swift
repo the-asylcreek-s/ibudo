@@ -107,6 +107,9 @@ final class IbudoRuntime {
   private var workspaceDeletionConfirmedPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
+  private var workspaceDeletionPendingPrompts:
+    [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
+      [:]
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -245,33 +248,56 @@ final class IbudoRuntime {
     switch workspaceStore.deletionPlan(for: id) {
     case .protectedDefault(let workspaceID):
       workspaceDeletionConfirmedPrompts[workspaceID] = nil
+      workspaceDeletionPendingPrompts[workspaceID] = nil
       return .protectedDefault(workspaceID)
     case .notFound(let workspaceID):
       workspaceDeletionConfirmedPrompts[workspaceID] = nil
+      workspaceDeletionPendingPrompts[workspaceID] = nil
       return .notFound(workspaceID)
     case .planned(let plan):
       if case .none = confirmation {
         workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
+        workspaceDeletionPendingPrompts[plan.workspaceID] = nil
       }
       var confirmedPrompts = workspaceDeletionConfirmedPrompts[plan.workspaceID] ?? [:]
+      var pendingPrompts = workspaceDeletionPendingPrompts[plan.workspaceID] ?? [:]
+      if case .confirmed(let confirmationID) = confirmation,
+        let confirmedPaneID = pendingPrompts.first(where: { $0.value == confirmationID })?.key
+      {
+        confirmedPrompts[confirmedPaneID] = confirmationID
+        pendingPrompts[confirmedPaneID] = nil
+      }
       let terminalPaneIDs = terminalPaneIDs(in: plan)
-      var closedPaneIDs: [PaneContentID] = []
-      for paneID in terminalPaneIDs {
-        let closeReason = terminalCloseReason(
-          for: confirmation,
-          paneID: paneID,
-          confirmedPrompts: confirmedPrompts
+      let closeRequests = terminalPaneIDs.map { paneID in
+        (
+          paneID,
+          terminalCloseReason(
+            for: confirmation,
+            paneID: paneID,
+            confirmedPrompts: confirmedPrompts,
+            pendingPrompts: pendingPrompts
+          )
         )
+      }
+      let orderedCloseRequests =
+        closeRequests.filter { !$0.1.isUserConfirmed }
+        + closeRequests.filter { $0.1.isUserConfirmed }
+      var closedPaneIDs: [PaneContentID] = []
+      for (paneID, closeReason) in orderedCloseRequests {
         switch terminalRuntimeRegistry.close(paneID, reason: closeReason) {
         case .closed:
           closedPaneIDs.append(paneID)
           if case .userConfirmed(let confirmationID) = closeReason {
             confirmedPrompts[paneID] = confirmationID
+            pendingPrompts[paneID] = nil
           }
         case .notRunning:
           confirmedPrompts[paneID] = nil
+          pendingPrompts[paneID] = nil
         case .requiresConfirmation(let prompt):
           workspaceDeletionConfirmedPrompts[plan.workspaceID] = confirmedPrompts
+          pendingPrompts[paneID] = prompt.id
+          workspaceDeletionPendingPrompts[plan.workspaceID] = pendingPrompts
           cancelClosedTerminals(closedPaneIDs)
           workspaceStore.recordDeleteBlocked(
             for: plan.workspaceID,
@@ -280,6 +306,7 @@ final class IbudoRuntime {
           return .requiresConfirmation(prompt)
         case .failed(let failure):
           workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
+          workspaceDeletionPendingPrompts[plan.workspaceID] = nil
           cancelClosedTerminals(closedPaneIDs)
           workspaceStore.recordDeleteBlocked(
             for: plan.workspaceID,
@@ -298,6 +325,7 @@ final class IbudoRuntime {
         .closeTabsForWorkspaceDeletion()
 
       workspaceDeletionConfirmedPrompts[plan.workspaceID] = nil
+      workspaceDeletionPendingPrompts[plan.workspaceID] = nil
 
       switch workspaceStore.commitDeletion(plan) {
       case .deleted(let workspaceID, let selectedWorkspaceID):
@@ -338,7 +366,7 @@ final class IbudoRuntime {
     let plannedPaneIDs = Set(plan.paneContentIDs)
     return workspace.tabStore.tabs
       .flatMap(\.paneContents)
-      .filter { plannedPaneIDs.contains($0.id) && $0.kind == .terminal }
+      .filter { plannedPaneIDs.contains($0.id) && $0.kind.isTerminalLike }
       .map(\.id)
   }
 
@@ -351,7 +379,8 @@ final class IbudoRuntime {
   private func terminalCloseReason(
     for confirmation: ActionDispatchConfirmation,
     paneID: PaneContentID,
-    confirmedPrompts: [PaneContentID: ActionConfirmationID]
+    confirmedPrompts: [PaneContentID: ActionConfirmationID],
+    pendingPrompts: [PaneContentID: ActionConfirmationID]
   ) -> TerminalCloseReason {
     if let confirmedPrompt = confirmedPrompts[paneID] {
       return .userConfirmed(confirmedPrompt)
@@ -359,8 +388,10 @@ final class IbudoRuntime {
     switch confirmation {
     case .none:
       return .userRequested
-    case .confirmed(let confirmationID):
+    case .confirmed(let confirmationID) where pendingPrompts[paneID] == confirmationID:
       return .userConfirmed(confirmationID)
+    case .confirmed:
+      return .userRequested
     }
   }
 
@@ -398,6 +429,15 @@ private struct StartupRestoreApplicationState {
   let preservesSavedRows: Bool
 }
 
+extension TerminalCloseReason {
+  fileprivate var isUserConfirmed: Bool {
+    if case .userConfirmed = self {
+      return true
+    }
+    return false
+  }
+}
+
 @MainActor
 enum RuntimeLaunchBootstrap {
   static func runtime(
@@ -411,6 +451,7 @@ enum RuntimeLaunchBootstrap {
     },
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
+    openSSHPicker: @escaping @MainActor @Sendable () -> Void = {},
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -561,6 +602,63 @@ enum RuntimeLaunchBootstrap {
           }
         }
       )
+      let sshActions = SSHActionHandlers(
+        openPicker: {
+          runOnMainActor { openSSHPicker() }
+        },
+        createPane: { intent in
+          MainActor.assumeIsolated {
+            let store = resolvedWorkspaceStore().selectedTabStore
+            if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: store.selectedTabID) {
+              guard let paneContent = store.reserveSSHTerminalPaneContent(hostIntent: intent) else {
+                return .unavailable(
+                  ActionUnavailable(
+                    reason: "Workspace tab is no longer available.",
+                    diagnosticCode: "missing_workspace_tab"
+                  ))
+              }
+              switch surface.performAppendPaneContent(paneContent) {
+              case .succeeded:
+                terminalRuntimeBootstrap.prepare(paneContent, in: store.selectedTabID)
+                terminalRuntimeRegistry.focus(paneContent.id)
+                return .succeeded
+              case .unavailable(let reason):
+                return .unavailable(
+                  ActionUnavailable(reason: "SSH pane is unavailable.", diagnosticCode: reason))
+              case .rejected(let reason):
+                return .unavailable(
+                  ActionUnavailable(
+                    reason: "SSH pane layout was rejected.",
+                    diagnosticCode: reason
+                  ))
+              }
+            }
+
+            switch store.createSSHTerminalPane(hostIntent: intent) {
+            case .created(let paneContentID):
+              if let tab = store.selectedTab,
+                let paneContent = tab.paneContents.first(where: { $0.id == paneContentID })
+              {
+                terminalRuntimeBootstrap.prepare(paneContent, in: tab.id)
+                terminalRuntimeRegistry.focus(paneContentID)
+              }
+              return .succeeded
+            case .tabNotFound:
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Workspace tab is no longer available.",
+                  diagnosticCode: "missing_workspace_tab"
+                ))
+            case .layoutRejected(let reason):
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "SSH pane layout was rejected.",
+                  diagnosticCode: reason
+                ))
+            }
+          }
+        }
+      )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceActions: .runtimeBacked {
@@ -580,6 +678,7 @@ enum RuntimeLaunchBootstrap {
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
         terminalConfigActions: terminalConfigActions,
+        sshActions: sshActions,
         sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
           resetSessionRestore: { request, context, confirmation in
             guard Thread.isMainThread else {
@@ -711,9 +810,10 @@ enum RuntimeLaunchBootstrap {
       if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
         let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
       {
-        terminalRuntimeBootstrap.prepareRestoredLocalTerminals(
+        terminalRuntimeBootstrap.prepareRestoredTerminals(
           in: restoredWorkspaces,
-          restoredTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? [])
+          restoredLocalTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? []),
+          restoredSSHTerminalPaneIDs: Set(restorePlan?.restoredSSHTerminalPaneIDs ?? [])
         )
       }
       bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
@@ -910,7 +1010,8 @@ enum RuntimeLaunchBootstrap {
     recordRestoreApply(
       restorePlan: restorePlan,
       restoredWorkspaces: restoredWorkspaces,
-      runtimeTraceRecorder: runtimeTraceRecorder
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore
     )
 
     let launchMode: ExistingTerminalLaunchMode =
@@ -1000,7 +1101,8 @@ enum RuntimeLaunchBootstrap {
   private static func recordRestoreApply(
     restorePlan: SessionRestorePlan,
     restoredWorkspaces: [RestoredWorkspaceRecord],
-    runtimeTraceRecorder: RuntimeTraceRecorder
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
   ) {
     let workspaceTabs = restoredWorkspaces.flatMap(\.tabs)
     let paneCount = workspaceTabs.flatMap(\.paneContents).count
@@ -1018,9 +1120,62 @@ enum RuntimeLaunchBootstrap {
         "session.restored_terminal_count": .number(
           Double(restorePlan.restoredTerminalPaneIDs.count)
         ),
+        "session.restored_ssh_terminal_count": .number(
+          Double(restorePlan.restoredSSHTerminalPaneIDs.count)
+        ),
       ]
     )
     span.finish(status: .succeeded)
+    recordSSHRestoreContextWarnings(
+      restorePlan.warnings,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore
+    )
+  }
+
+  private static func recordSSHRestoreContextWarnings(
+    _ warnings: [SessionRestoreWarning],
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) {
+    for warning in warnings where isSSHRestoreContextWarning(warning) {
+      let paneID = warning.recordID.map { PaneContentID($0) }
+      let paneContentIDAttribute: RuntimeTraceAttributeValue =
+        paneID.map { .string($0.rawValue) } ?? .null
+      let span = runtimeTraceRecorder.startSpan(
+        name: "ssh.restore.context_invalid",
+        category: .startup,
+        attributes: [
+          "diagnostic.code": .string(warning.code),
+          "pane_content_id": paneContentIDAttribute,
+        ]
+      )
+      _ = try? activityEventStore.append(
+        ActivityEventDraft(
+          category: .ssh,
+          eventType: "ssh.restore.context.invalid",
+          severity: .warning,
+          status: .failed,
+          summary: "Restored SSH context was invalid",
+          diagnosticCode: warning.code,
+          recovery: .retryable,
+          context: ActivityEventContext(
+            paneID: paneID,
+            paneKind: .sshTerminal,
+            scopeType: .pane,
+            scopeID: paneID?.rawValue
+          ),
+          traceID: span.context.traceID,
+          spanID: span.context.spanID
+        )
+      )
+      span.finish(status: RuntimeTraceStatus.failed)
+    }
+  }
+
+  private static func isSSHRestoreContextWarning(_ warning: SessionRestoreWarning) -> Bool {
+    warning.code == "missing_ssh_terminal_context"
+      || warning.code == "invalid_ssh_terminal_context"
   }
 
   private static func traceModeName(_ mode: SessionRestoreMode) -> String {

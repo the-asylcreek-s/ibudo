@@ -215,7 +215,7 @@ struct BuiltInActionCatalogSwiftPMTests {
   func terminalClearIsRuntimeUnavailableWithFocusedSSHTerminalPane() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "SSH")
+      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
     )
 
     let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)

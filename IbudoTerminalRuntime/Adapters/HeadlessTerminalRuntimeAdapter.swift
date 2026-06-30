@@ -4,12 +4,14 @@ import IbudoCore
 
 @MainActor
 public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  SSHTerminalRuntimeAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalMetadataReportingAdapter,
   TerminalClipboardPasteDeliveringAdapter
 {
   public var metadataHandler: TerminalMetadataHandler?
   public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
+  public private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   public private(set) var deliveredPasteTexts: [String] = []
   private let clipboardTextProvider: @MainActor () -> String?
 
@@ -29,6 +31,12 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     for signal in metadataSignalsDuringPrepare {
       emitMetadata(request.paneContentID, signal)
     }
+    return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  public func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
+    handles[request.paneContentID] = .pendingSurface
     return .prepared(request.paneContentID, state: .pendingSurface)
   }
 

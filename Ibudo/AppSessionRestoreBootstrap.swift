@@ -73,6 +73,9 @@ enum AppSessionRestoreBootstrap {
         "session.layout_count": .number(Double(workspaceTabs.count)),
         "session.restore_mode": .string(traceMode(plan.mode)),
         "session.warning_count": .number(Double(plan.warnings.count)),
+        "session.restored_ssh_terminal_count": .number(
+          Double(plan.restoredSSHTerminalPaneIDs.count)
+        ),
       ]
     )
     span?.finish(status: .succeeded)
@@ -239,6 +242,8 @@ enum AppSessionRestoreBootstrap {
     "unknown_pane_kind",
     "unsupported_pane_kind",
     "missing_terminal_context",
+    "missing_ssh_terminal_context",
+    "invalid_ssh_terminal_context",
     "duplicate_pane",
     "missing_restorable_panes",
     "layout_missing_tab",

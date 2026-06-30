@@ -47,6 +47,50 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-1", "pane-2"])
   }
 
+  func testSSHTerminalCloseRequiringConfirmationDoesNotDestroyOrRemovePane() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-ssh-pane-1"))
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+
+    let result = runtime.actionDispatcher.dispatch(
+      Self.closePaneOneRequest(),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .requiresConfirmation(Self.prompt(id: "close-ssh-pane-1")))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), ["pane-1"])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-1", "pane-2"])
+  }
+
+  func testConfirmedSSHTerminalCloseDestroysHandleThenRemovesPane() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-ssh-pane-1"))
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+
+    _ = runtime.actionDispatcher.dispatch(
+      Self.closePaneOneRequest(),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let result = runtime.actionDispatcher.dispatch(
+      Self.closePaneOneRequest(),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      confirmation: .confirmed("close-ssh-pane-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), ["pane-1", "pane-1"])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
+  }
+
   func testTerminalCloseRequiringConfirmationRecordsTerminalActivityEvent() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-pane-1"))
@@ -75,6 +119,39 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertNil(event.metadata["byte_stream"])
     XCTAssertNil(event.metadata["environment"])
     XCTAssertNil(event.metadata["GITHUB_TOKEN"])
+  }
+
+  func testSSHTerminalCloseRequiringConfirmationRecordsSSHActivityEvent() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-ssh-pane-1"))
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+
+    _ = runtime.actionDispatcher.dispatch(
+      Self.closePaneOneRequest(),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let event = try Self.activityEvent(
+      "terminal.close.confirmation_required",
+      category: .ssh,
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.status, .blocked)
+    XCTAssertEqual(event.actionID, "pane.close")
+    XCTAssertEqual(event.diagnosticCode, "terminal_close_requires_confirmation")
+    XCTAssertEqual(event.context.workspaceTabID, "tab-1")
+    XCTAssertEqual(event.context.paneID, "pane-1")
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertEqual(event.context.scopeType, .pane)
+    XCTAssertEqual(event.context.scopeID, "pane-1")
+    XCTAssertNil(event.context.cwd)
+    XCTAssertNil(event.metadata["requested_cwd"])
+    XCTAssertNil(event.metadata["reported_cwd"])
+    XCTAssertNil(event.metadata["effective_cwd"])
   }
 
   func testLastPaneCloseRejectionDoesNotTouchTerminalRuntime() throws {
@@ -647,7 +724,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
   }
 
-  func testShellExitIgnoresSSHTerminalPane() throws {
+  func testShellExitFromLastSSHTerminalCreatesFreshLocalTerminalFallback() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -659,7 +736,8 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
         id: "pane-1",
         displayIndex: 1,
         kind: .sshTerminal,
-        fallbackTitle: "SSH"
+        sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+        fallbackTitle: "ssh"
       ),
       in: "tab-1"
     )
@@ -680,9 +758,67 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     router.handleExit(paneContentID: "pane-1", status: .exited(code: 0))
 
-    XCTAssertEqual(adapter.prepareRequests, [])
-    XCTAssertEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1"])
-    XCTAssertEqual(store.selectedTab?.paneContents.first?.kind, .sshTerminal)
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-1"])
+    XCTAssertEqual(adapter.prepareRequests.map(\.paneContentID), ["pane-2"])
+    XCTAssertEqual(store.selectedTab?.paneContents.map(\.kind), [.terminal])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1"])
+  }
+
+  func testSSHTerminalProcessExitDoesNotRecordLocalCWDMetadata() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let paneID = try XCTUnwrap(tab.paneContents.first?.id)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      fallbackTitle: "ssh prod"
+    )
+    XCTAssertEqual(
+      runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tab.id),
+      .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
+    )
+    runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
+
+    runtime.terminalProcessDidExit(paneID, status: .exited(code: 0))
+
+    let event = try Self.activityEvent(
+      "terminal.process_exit.replaced_pane",
+      category: .ssh,
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertNil(event.context.cwd)
+    XCTAssertNil(event.metadata["requested_cwd"])
+    XCTAssertNil(event.metadata["reported_cwd"])
+    XCTAssertNil(event.metadata["effective_cwd"])
+  }
+
+  func testSSHTerminalSurfaceSyncFailureRecordsSSHActivityContext() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+
+    runtime.bonsplitWorkspaceTabSurfaceRegistry.unregisterMissing(activeTabIDs: [])
+    runtime.terminalProcessDidExit("pane-1", status: .exited(code: 0))
+
+    let event = try Self.activityEvent(
+      "terminal.surface_sync.failed",
+      category: .ssh,
+      in: runtime.activityEventStore
+    )
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.context.workspaceTabID, "tab-1")
+    XCTAssertEqual(event.context.paneID, "pane-1")
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertEqual(event.context.scopeType, .pane)
+    XCTAssertEqual(event.context.scopeID, "pane-1")
+    XCTAssertEqual(event.diagnosticCode, "missing_pane_surface")
   }
 
   func testPrepareExistingTerminalsCanDeferRestoredSessionLaunches() {
@@ -719,6 +855,25 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2", "pane-3"])
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
+  }
+
+  func testWorkspaceTabCloseDestroysSSHTerminalHandlesInClosedTab() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    try Self.replacePaneWithSSHTerminal("pane-2", in: runtime)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.close", payload: ["workspace_tab_id": .string("tab-2")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
     XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), ["tab-1"])
   }
 
@@ -1089,9 +1244,19 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     file: StaticString = #filePath,
     line: UInt = #line
   ) throws -> ActivityEventDraft {
+    try activityEvent(eventType, category: .terminal, in: store, file: file, line: line)
+  }
+
+  private static func activityEvent(
+    _ eventType: String,
+    category: ActivityEventCategory,
+    in store: ActivityEventStore,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) throws -> ActivityEventDraft {
     let events = try store.recent(
       limit: 20,
-      filter: ActivityEventFilter(category: .terminal)
+      filter: ActivityEventFilter(category: category)
     ).map(\.draft)
     return try XCTUnwrap(
       events.first { $0.eventType == eventType },
@@ -1187,6 +1352,25 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     )
   }
 
+  private static func replacePaneWithSSHTerminal(
+    _ paneID: PaneContentID,
+    in runtime: IbudoRuntime
+  ) throws {
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      fallbackTitle: "ssh prod"
+    )
+    XCTAssertEqual(
+      runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tab.id),
+      .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
+    )
+    runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
+  }
+
   private static func prompt(id: ActionConfirmationID) -> ActionConfirmationPrompt {
     ActionConfirmationPrompt(
       id: id,
@@ -1218,13 +1402,15 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
 @MainActor
 private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
-  TerminalProcessExitReportingAdapter, TerminalMetadataReportingAdapter
+  TerminalProcessExitReportingAdapter, TerminalMetadataReportingAdapter,
+  SSHTerminalRuntimeAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   var metadataHandler: TerminalMetadataHandler?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
+  private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -1245,6 +1431,11 @@ private final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeA
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     prepareRequests.append(request)
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareRequests.append(request)
     return .running(request.paneContentID)
   }
 

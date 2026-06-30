@@ -718,7 +718,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(plan.warnings.count, 4)
   }
 
-  func testPlannerPrunesPaneKindMismatchesUnknownKindsAndUnsupportedKnownKinds() throws {
+  func testPlannerPrunesPaneKindMismatchesAndUnknownKinds() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     var rows = try SessionRestoreFixture.validTwoTabRows()
     rows.paneTabs[0] = try paneRow(
@@ -729,21 +729,27 @@ final class SessionRestorePlannerTests: XCTestCase {
       rowKind: .terminal,
       payloadKind: .browser
     )
-    rows.paneTabs[1] = try paneRow(
-      id: "pane-b",
-      rowTabID: "tab-a",
-      payloadPaneID: "pane-b",
-      payloadTabID: "tab-a",
-      rowKind: .sshTerminal,
-      payloadKind: .sshTerminal
-    )
     rows.paneTabs[2] = SessionPaneTabRow(
       id: "pane-c",
       workspaceTabID: "tab-b",
       position: 1,
       kind: "futurePane",
       payload: try SessionRestoreFixture.json(
-        SessionRestoreFixture.panePayload(id: "pane-c", tabID: "tab-b", kind: .terminal)
+        SessionPanePayloadV1(
+          workspaceTabID: "tab-b",
+          paneContentID: "pane-c",
+          kind: "futurePane",
+          generatedTitle: "Future Pane",
+          lastProgramTitle: nil,
+          terminalContext: nil,
+          sanitizedEnvironmentOverrides: [:],
+          browserContext: nil,
+          filePreviewContext: nil,
+          changesContext: nil,
+          capturedPanelContext: nil,
+          createdAt: SessionRestoreFixture.now,
+          updatedAt: SessionRestoreFixture.now
+        )
       ),
       updatedAt: SessionRestoreFixture.now
     )
@@ -753,9 +759,150 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(
       try restoredWorkspace(plan).tabs.flatMap { $0.paneContents.map(\.id.rawValue) },
       [
-        "recovered-pane-tab-a", "recovered-pane-tab-b",
+        "pane-b", "recovered-pane-tab-b",
       ])
+    XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), ["pane-b"])
+    XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
+    XCTAssertTrue(plan.warnings.contains { $0.code == "pane_kind_mismatch" })
+    XCTAssertTrue(plan.warnings.contains { $0.code == "unknown_pane_kind" })
+    XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
+  }
+
+  func testPlannerRestoresValidSSHTerminalContextAsSSHPane() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-ssh")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: tabID,
+          focusedPaneID: paneID,
+          lastFocusedTerminalLikePaneID: paneID,
+          focusHistory: [paneID]
+        )
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          kind: .sshTerminal,
+          generatedTitle: "ssh prod",
+          lastProgramTitle: "ssh prod",
+          terminalContext: nil,
+          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(
+            rawHost: "prod",
+            reportedRemoteCWD: RemoteLocation(
+              authority: "prod",
+              path: "/reported",
+              trust: .reported
+            ),
+            remoteCapabilitySessionID: "old-session",
+            remoteCapabilityState: .unavailable,
+            connectionState: .failed,
+            programTitle: "ssh prod"
+          )
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-ssh"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .sshTerminal)
+    XCTAssertNil(pane.terminalContext)
+    XCTAssertEqual(pane.sshTerminalContext?.hostIntent.rawHost, "prod")
+    XCTAssertEqual(pane.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
+    XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD)
+    XCTAssertNil(pane.sshTerminalContext?.remoteCapabilitySessionID)
+    XCTAssertEqual(pane.sshTerminalContext?.remoteCapabilityState, .notStarted)
+    XCTAssertEqual(pane.sshTerminalContext?.connectionState, .idle)
     XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
+    XCTAssertEqual(plan.restoredSSHTerminalPaneIDs.map(\.rawValue), [paneID.rawValue])
+    XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
+  }
+
+  func testPlannerKeepsInvalidSSHTerminalContextFirstClassWithoutLocalFallback() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let missingContextPaneID = PaneContentID("pane-ssh-missing")
+    let invalidContextPaneID = PaneContentID("pane-ssh-invalid")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: missingContextPaneID)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: missingContextPaneID,
+          tabID: tabID,
+          kind: .sshTerminal,
+          terminalContext: nil,
+          sshTerminalContext: nil
+        ),
+        SessionRestoreFixture.panePayload(
+          id: invalidContextPaneID,
+          tabID: tabID,
+          kind: .sshTerminal,
+          terminalContext: nil,
+          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(rawHost: "-bad")
+        ),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [missingContextPaneID, invalidContextPaneID],
+          slotIDs: ["slot-missing", "slot-invalid"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let panes = try restoredWorkspace(plan).tabs[0].paneContents
+    XCTAssertEqual(panes.map(\.kind), [.sshTerminal, .sshTerminal])
+    XCTAssertEqual(panes.map(\.terminalContext), [nil, nil])
+    XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
+    XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
+    XCTAssertTrue(plan.warnings.contains { $0.code == "missing_ssh_terminal_context" })
+    XCTAssertTrue(plan.warnings.contains { $0.code == "invalid_ssh_terminal_context" })
+  }
+
+  func testPlannerDoesNotUpgradeLocalTerminalWithSSHEvidence() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-local")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          generatedTitle: "ssh prod",
+          lastProgramTitle: "ssh prod",
+          terminalContext: SessionRestoreFixture.terminalContext(programTitle: "ssh prod")
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-local"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .terminal)
+    XCTAssertNotNil(pane.terminalContext)
+    XCTAssertNil(pane.sshTerminalContext)
+    XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), [paneID.rawValue])
+    XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
   }
 
   func testPlannerPrunesDuplicatesAndPanesReferencingMissingTabsDeterministically() throws {

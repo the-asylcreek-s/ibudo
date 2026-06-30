@@ -128,6 +128,14 @@ final class TerminalMetadataCoordinator {
   }
 
   private func handleWorkingDirectory(_ cwd: String, for paneContentID: PaneContentID) {
+    guard !isSSHTerminalPane(paneContentID) else {
+      recordTrace(
+        "terminal.metadata.cwd_ignored",
+        paneContentID: paneContentID,
+        metadataAttributes: ["terminal_metadata_ignore_reason": "ssh_pane"]
+      )
+      return
+    }
     switch policy.acceptWorkingDirectory(cwd) {
     case .accepted(let acceptedCWD):
       let ownerStore = store(for: paneContentID)
@@ -179,18 +187,30 @@ final class TerminalMetadataCoordinator {
       return
     }
     let ownerStore = store(for: paneContentID)
-    guard let location = ownerStore.terminalPaneLocation(for: paneContentID),
+    guard terminalRuntimeRegistry.isLive(paneContentID) else {
+      return
+    }
+    let location = ownerStore.terminalPaneLocation(for: paneContentID)
+    let sshPane = sshPaneRecord(for: paneContentID, in: ownerStore)
+    guard location != nil || sshPane != nil,
       terminalRuntimeRegistry.isLive(paneContentID)
     else {
       return
     }
 
     let acceptedAt = Date()
-    let didMutateStore = ownerStore.recordTerminalProgramTitle(
-      pending.title,
-      for: paneContentID,
-      acceptedAt: acceptedAt
-    )
+    let didMutateStore =
+      sshPane != nil
+      ? ownerStore.recordSSHTerminalProgramTitle(
+        pending.title,
+        for: paneContentID,
+        acceptedAt: acceptedAt
+      )
+      : ownerStore.recordTerminalProgramTitle(
+        pending.title,
+        for: paneContentID,
+        acceptedAt: acceptedAt
+      )
     terminalRuntimeRegistry.updateMetadataSnapshot(for: paneContentID) { snapshot in
       snapshot.titleMetadata = TerminalTitleMetadata(
         programTitle: pending.title,
@@ -199,12 +219,15 @@ final class TerminalMetadataCoordinator {
       )
       snapshot.titleSource = .program
     }
-    let updatedLocation = ownerStore.terminalPaneLocation(for: paneContentID) ?? location
-    let paneContent = terminalPaneRecord(for: paneContentID, in: ownerStore)
+    let updatedLocation = ownerStore.terminalPaneLocation(for: paneContentID)
+    let paneContent =
+      terminalPaneRecord(for: paneContentID, in: ownerStore)
+      ?? sshPaneRecord(for: paneContentID, in: ownerStore)
     terminalRuntimeRegistry.updatePanePresentation(
       for: paneContentID,
-      titleSource: updatedLocation.titleSource,
-      hasUserTitleOverride: updatedLocation.hasUserTitleOverride
+      titleSource: updatedLocation?.titleSource
+        ?? (paneContent?.pane.titleOverride == nil ? .program : .userOverride),
+      hasUserTitleOverride: paneContent?.pane.titleOverride != nil
     )
     if let paneContent, isSelected(ownerStore) {
       syncVisiblePaneContent?(paneContent.tab.id, paneContent.pane)
@@ -216,6 +239,13 @@ final class TerminalMetadataCoordinator {
       onProjectionInvalidated()
     }
     recordTrace("terminal.metadata.title_changed", paneContentID: paneContentID)
+  }
+
+  private func isSSHTerminalPane(_ paneContentID: PaneContentID) -> Bool {
+    guard let pane = terminalPaneRecord(for: paneContentID, in: store(for: paneContentID)) else {
+      return false
+    }
+    return pane.pane.kind == .sshTerminal
   }
 
   private func handleProgress(
@@ -443,6 +473,18 @@ final class TerminalMetadataCoordinator {
       }
     }
     return nil
+  }
+
+  private func sshPaneRecord(
+    for paneContentID: PaneContentID,
+    in store: WorkspaceTabStore
+  ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
+    guard let record = terminalPaneRecord(for: paneContentID, in: store),
+      record.pane.kind == .sshTerminal
+    else {
+      return nil
+    }
+    return record
   }
 }
 

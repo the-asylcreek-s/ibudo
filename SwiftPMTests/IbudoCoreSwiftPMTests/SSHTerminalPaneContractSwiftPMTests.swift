@@ -1,0 +1,133 @@
+import Foundation
+import IbudoCore
+import Testing
+
+@Suite("SSHTerminalPaneContractSwiftPMTests")
+struct SSHTerminalPaneContractSwiftPMTests {
+  @Test
+  func sshPaneContextKeepsRemoteStateSeparateFromLocalTerminalCWD() {
+    let intent = SSHHostIntent(rawHost: "prod-web")
+    let context = SSHTerminalPaneContext(
+      hostIntent: intent,
+      requestedRemoteCWD: RemoteLocation(
+        authority: "prod-web",
+        path: "/srv/app",
+        trust: .requested
+      ),
+      titleMetadata: TerminalTitleMetadata(programTitle: "ssh")
+    )
+
+    #expect(context.hostIntent.rawHost == "prod-web")
+    #expect(context.resolvedDisplayLabel == "prod-web")
+    #expect(context.requestedRemoteCWD?.path == "/srv/app")
+    #expect(context.reportedRemoteCWD == nil)
+    #expect(context.effectiveRemoteCWD?.path == "/srv/app")
+    #expect(context.effectiveRemoteCWD?.trust == .requested)
+    #expect(context.remoteCapabilitySessionID == nil)
+    #expect(context.remoteCapabilityState == .notStarted)
+    #expect(context.connectionState == .idle)
+    #expect(context.startupIntent == .sshSession)
+    #expect(context.titleMetadata.programTitle == "ssh")
+  }
+
+  @Test
+  func sshHostIntentPreservesOpenSSHHostAndNormalizesOnlyDisplayLabel() {
+    let intent = SSHHostIntent(
+      rawHost: "  deploy@prod-web  ",
+      requestedUser: "deploy",
+      requestedHost: "prod-web"
+    )
+
+    #expect(intent.rawHost == "  deploy@prod-web  ")
+    #expect(intent.displayLabel == "deploy@prod-web")
+  }
+
+  @Test
+  func sshPaneContextCodableRoundTripsFreshReconnectState() throws {
+    let context = SSHTerminalPaneContext(
+      hostIntent: SSHHostIntent(rawHost: "prod-web"),
+      requestedRemoteCWD: RemoteLocation(
+        scheme: .ssh,
+        authority: "prod-web",
+        path: "/srv/app",
+        trust: .requested
+      )
+    )
+
+    let data = try JSONEncoder().encode(context)
+    let decoded = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+
+    #expect(decoded == context)
+    #expect(decoded.reportedRemoteCWD == nil)
+    #expect(decoded.remoteCapabilityState == .notStarted)
+  }
+
+  @Test
+  func sshPaneContextDecodesMissingKeysWithFreshReconnectDefaults() throws {
+    let data = """
+      {
+        "hostIntent": {
+          "rawHost": "prod-web"
+        },
+        "resolvedDisplayLabel": "prod-web"
+      }
+      """.data(using: .utf8)!
+
+    let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+
+    #expect(context.hostIntent.rawHost == "prod-web")
+    #expect(context.hostIntent.requestedOptions.isEmpty)
+    #expect(context.hostIntent.hostKeyPolicy == .openSSHDefault)
+    #expect(context.hostIntent.agentPolicy == .openSSHDefault)
+    #expect(context.requestedRemoteCWD == nil)
+    #expect(context.reportedRemoteCWD == nil)
+    #expect(context.remoteCapabilitySessionID == nil)
+    #expect(context.remoteCapabilityState == .notStarted)
+    #expect(context.connectionState == .idle)
+    #expect(context.titleMetadata == TerminalTitleMetadata())
+    #expect(context.startupIntent == .sshSession)
+  }
+
+  @Test
+  func sshPaneContextDecodesRequestedRemoteCWDWithDefaultScheme() throws {
+    let data = """
+      {
+        "hostIntent": {
+          "rawHost": "prod-web"
+        },
+        "requestedRemoteCWD": {
+          "authority": "prod-web",
+          "path": "/srv/app",
+          "trust": "requested"
+        }
+      }
+      """.data(using: .utf8)!
+
+    let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+
+    #expect(context.requestedRemoteCWD?.scheme == .ssh)
+    #expect(context.requestedRemoteCWD?.authority == "prod-web")
+    #expect(context.requestedRemoteCWD?.path == "/srv/app")
+    #expect(context.requestedRemoteCWD?.trust == .requested)
+  }
+
+  @Test
+  func sshPaneContextUsesReportedRemoteCWDWithoutChangingTrust() {
+    let context = SSHTerminalPaneContext(
+      hostIntent: SSHHostIntent(rawHost: "prod-web"),
+      requestedRemoteCWD: RemoteLocation(
+        authority: "prod-web",
+        path: "/srv/app",
+        trust: .requested
+      ),
+      reportedRemoteCWD: RemoteLocation(
+        authority: "prod-web",
+        path: "/srv/app/current",
+        trust: .reported
+      )
+    )
+
+    #expect(context.effectiveRemoteCWD?.path == "/srv/app/current")
+    #expect(context.effectiveRemoteCWD?.trust == .reported)
+  }
+}

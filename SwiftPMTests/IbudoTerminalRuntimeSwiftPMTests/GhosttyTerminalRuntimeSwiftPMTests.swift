@@ -7,6 +7,456 @@ import Testing
 
 @MainActor
 struct GhosttyTerminalRuntimeSPMTests {
+  @Test func testGhosttySPMAdapterDelaysSSHStartUntilSurfaceAttach() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh")
+    let request = SSHTerminalLaunchRequest(
+      workspaceTabID: "tab-ssh",
+      paneContentID: paneID,
+      paneIndex: 1,
+      hostIntent: SSHHostIntent(rawHost: "example.com"),
+      argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+      environment: ["TERM": "xterm-256color"],
+      profileID: "ssh-default"
+    )
+
+    let result = adapter.prepareSSHTerminal(request)
+
+    #expect(result == .prepared(paneID, state: .pendingSurface))
+    #expect(factory.startRequests == [])
+    #expect(factory.startedSessions.isEmpty)
+    XCTAssertEqual(
+      adapter.hostView(for: paneID).accessibilityIdentifier(),
+      "ibudo-ghostty-terminal-pane-ssh"
+    )
+    #expect(adapter.debugSnapshot(for: paneID)?.requestedCWD == nil)
+    XCTAssertEqual(adapter.debugSnapshot(for: paneID)?.environmentKeys, ["TERM"])
+
+    adapter.terminalDidAttachSurface(paneID)
+
+    #expect(factory.startRequests == [request])
+    #expect(factory.startedSessions.count == 1)
+  }
+
+  @Test func testGhosttySPMAdapterDoesNotStartOrForwardSSHInputBeforeSurfaceAttach() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh-input")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+
+    #expect(factory.startedSessions.isEmpty)
+  }
+
+  @Test func testGhosttySPMAdapterForwardsSSHInputToHostManagedSessionAfterAttach() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh-input-attached")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    let session = try #require(factory.startedSessions.first)
+    session.terminalSession.sendInput(Data("ls\n".utf8))
+
+    #expect(session.writes == [Data("ls\n".utf8)])
+  }
+
+  @Test func testGhosttySPMAdapterReportsSSHProcessExitThroughRuntimeHandler() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh-exit")
+    var reports: [(PaneContentID, TerminalProcessExitReport)] = []
+    adapter.processExitHandler = { paneContentID, report in
+      reports.append((paneContentID, report))
+    }
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    let report = TerminalProcessExitReport.statusOnly(.exited(code: 255))
+    try #require(factory.startedSessions.first).simulateExit(report)
+
+    #expect(reports.count == 1)
+    #expect(reports.first?.0 == paneID)
+    #expect(reports.first?.1 == report)
+  }
+
+  @Test func testGhosttySPMAdapterDefersSSHCloseExitWhileHostSessionIsAttached()
+    async throws
+  {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh-close-exit")
+    var reports: [(PaneContentID, TerminalProcessExitReport)] = []
+    adapter.processExitHandler = { paneContentID, report in
+      reports.append((paneContentID, report))
+    }
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    adapter.terminalDidClose(paneID, processAlive: false)
+
+    #expect(reports.isEmpty)
+
+    await Task.yield()
+
+    #expect(reports.map(\.0) == [paneID])
+    XCTAssertEqual(
+      reports.map(\.1),
+      [.unknown(source: .ghosttyCloseWithoutExitMetadata)]
+    )
+  }
+
+  @Test func testGhosttySPMAdapterClosesSSHHostManagedSessionOnceAcrossCloseAndDestroy() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { _, _ in false },
+      sshSessionFactory: factory
+    )
+    let paneID = PaneContentID("pane-ssh-close")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+
+    #expect(factory.startedSessions.isEmpty)
+    #expect(adapter.close(paneID, reason: .userRequested) == .closed(paneID))
+    adapter.destroy(paneID)
+
+    #expect(factory.startedSessions.isEmpty)
+  }
+
+  @Test func testGhosttySPMAdapterClosesAttachedSSHHostManagedSessionOnceAcrossCloseAndDestroy()
+    throws
+  {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { _, _ in false },
+      sshSessionFactory: factory
+    )
+    let paneID = PaneContentID("pane-ssh-close-attached")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    switch adapter.close(paneID, reason: .userRequested) {
+    case .requiresConfirmation(let prompt):
+      #expect(prompt.id == "terminal-close-pane-ssh-close-attached")
+    default:
+      Issue.record("Expected close confirmation for attached live SSH terminal")
+    }
+    #expect(
+      adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ssh-close-attached"))
+        == .closed(paneID)
+    )
+    adapter.destroy(paneID)
+
+    #expect(try #require(factory.startedSessions.first).closeCount == 1)
+  }
+
+  @Test func testGhosttySPMAdapterKeepsAttachedSSHSessionRunningAcrossDetachAndReattach()
+    throws
+  {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let paneID = PaneContentID("pane-ssh-detach-running")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+    adapter.terminalDidDetachSurface(paneID)
+
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+    #expect(factory.startedSessions.count == 1)
+
+    adapter.terminalDidAttachSurface(paneID)
+
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+    #expect(factory.startedSessions.count == 1)
+  }
+
+  @Test func testGhosttySPMAdapterRequiresConfirmationForDetachedLiveSSHSession()
+    throws
+  {
+    var predicateRequests: [PaneContentID] = []
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { paneContentID, _ in
+        predicateRequests.append(paneContentID)
+        return true
+      },
+      sshSessionFactory: factory
+    )
+    let paneID = PaneContentID("pane-ssh-detached-close-confirm")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+    adapter.terminalDidDetachSurface(paneID)
+
+    switch adapter.close(paneID, reason: .userRequested) {
+    case .requiresConfirmation(let prompt):
+      #expect(prompt.id == "terminal-close-pane-ssh-detached-close-confirm")
+      #expect(prompt.title == "Close Terminal?")
+    default:
+      Issue.record("Expected close confirmation for detached live SSH terminal")
+    }
+    #expect(predicateRequests == [paneID])
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+    #expect(try #require(factory.startedSessions.first).closeCount == 0)
+  }
+
+  @Test func testGhosttySPMAdapterRequiresConfirmationForDetachedLiveSSHSessionWhenPredicateAllowsClose()
+    throws
+  {
+    var predicateRequests: [PaneContentID] = []
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { paneContentID, _ in
+        predicateRequests.append(paneContentID)
+        return false
+      },
+      sshSessionFactory: factory
+    )
+    let paneID = PaneContentID("pane-ssh-detached-live-close-confirm")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+    adapter.terminalDidDetachSurface(paneID)
+
+    switch adapter.close(paneID, reason: .userRequested) {
+    case .requiresConfirmation(let prompt):
+      #expect(prompt.id == "terminal-close-pane-ssh-detached-live-close-confirm")
+    default:
+      Issue.record("Expected close confirmation for detached live SSH terminal")
+    }
+    #expect(predicateRequests == [paneID])
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+    #expect(try #require(factory.startedSessions.first).closeCount == 0)
+  }
+
+  @Test func testSSHSessionBoxDoesNotForwardResizeAfterClear() {
+    let box = HostManagedSSHTerminalSessionBox()
+    let session = RecordingHostManagedSSHTerminalSession(
+      terminalSession: InMemoryTerminalSession(write: { _ in }, resize: { _ in }),
+      onExit: { _ in }
+    )
+    box.setSession(session)
+
+    box.clearSession()
+    box.resize(
+      InMemoryTerminalViewport(columns: 80, rows: 24, widthPixels: 800, heightPixels: 480)
+    )
+
+    #expect(session.resizes == [])
+  }
+
+  @Test func testSSHOutputBridgeBuffersDetachedOutputAndFlushesOnAttach() {
+    let output = RecordingSSHOutputSurface()
+    let bridge = BoundedSSHTerminalOutputBridge(
+      maximumBufferedBytes: 16,
+      deliver: { output.deliver($0) }
+    )
+
+    bridge.receive(Data("detached-".utf8))
+    bridge.receive(Data("output".utf8))
+
+    #expect(output.received == [])
+
+    output.isAvailable = true
+    bridge.flushIfSurfaceAvailable()
+
+    #expect(output.received == [Data("detached-output".utf8)])
+  }
+
+  @Test func testSSHOutputBridgeBoundsDetachedOutputBuffer() {
+    let output = RecordingSSHOutputSurface()
+    let bridge = BoundedSSHTerminalOutputBridge(
+      maximumBufferedBytes: 6,
+      deliver: { output.deliver($0) }
+    )
+
+    bridge.receive(Data("abcdef".utf8))
+    bridge.receive(Data("gh".utf8))
+    output.isAvailable = true
+    bridge.flushIfSurfaceAvailable()
+
+    #expect(output.received == [Data("cdefgh".utf8)])
+  }
+
+  @Test func testSSHOutputBridgeRetainsOutputWhenReceiveDeliveryFails() {
+    let output = RecordingSSHOutputSurface()
+    let bridge = BoundedSSHTerminalOutputBridge(
+      maximumBufferedBytes: 16,
+      deliver: { output.deliver($0) }
+    )
+
+    output.isAvailable = true
+    output.shouldAcceptDelivery = false
+    bridge.receive(Data("race-output".utf8))
+
+    #expect(output.received == [])
+
+    output.shouldAcceptDelivery = true
+    bridge.flushIfSurfaceAvailable()
+
+    #expect(output.received == [Data("race-output".utf8)])
+  }
+
+  @Test func testSSHOutputBridgeRetainsOutputWhenFlushDeliveryFails() {
+    let output = RecordingSSHOutputSurface()
+    let bridge = BoundedSSHTerminalOutputBridge(
+      maximumBufferedBytes: 16,
+      deliver: { output.deliver($0) }
+    )
+
+    bridge.receive(Data("detached".utf8))
+    output.isAvailable = true
+    output.shouldAcceptDelivery = false
+    bridge.flushIfSurfaceAvailable()
+
+    #expect(output.received == [])
+
+    output.shouldAcceptDelivery = true
+    bridge.flushIfSurfaceAvailable()
+    bridge.flushIfSurfaceAvailable()
+
+    #expect(output.received == [Data("detached".utf8)])
+  }
+
+  @Test func testGhosttySPMAdapterReportsAttachFailureForMissingSSHExecutable() {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let paneID = PaneContentID("pane-ssh-missing-executable")
+    var lifecycleEvents: [(PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?)] = []
+    adapter.lifecycleHandler = { paneContentID, state, failureCode in
+      lifecycleEvents.append((paneContentID, state, failureCode))
+    }
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        argv: SSHInvocation(
+          executable: "/definitely/missing/ibudo-ssh-test",
+          arguments: ["example.com"]
+        )
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .failed)
+    #expect(adapter.debugSnapshot(for: paneID)?.failureCode == .terminalRuntimeUnavailable)
+    #expect(lifecycleEvents.map(\.1) == [.failed])
+    #expect(lifecycleEvents.first?.2 == .terminalRuntimeUnavailable)
+  }
+
+  @Test func testHostManagedSSHLaunchEnvironmentPreservesExistingTerminalCapabilities() {
+    let environment = FoundationHostManagedSSHTerminalSession.launchEnvironment(
+      processEnvironment: [
+        "COLORTERM": "24bit",
+        "PATH": "/usr/bin",
+        "TERM": "xterm-ghostty",
+        "TERM_PROGRAM": "Ibudo",
+      ],
+      overrides: [
+        "IBUDO_PANE_ID": "pane-1",
+        "TERM_PROGRAM": "custom-terminal",
+      ]
+    )
+
+    #expect(environment["COLORTERM"] == "24bit")
+    #expect(environment["PATH"] == "/usr/bin")
+    #expect(environment["TERM"] == "xterm-ghostty")
+    #expect(environment["TERM_PROGRAM"] == "custom-terminal")
+    #expect(environment["IBUDO_PANE_ID"] == "pane-1")
+  }
+
+  @Test func testHostManagedSSHLaunchEnvironmentFillsMissingTerminalCapabilities() {
+    let environment = FoundationHostManagedSSHTerminalSession.launchEnvironment(
+      processEnvironment: ["PATH": "/usr/bin"],
+      overrides: ["IBUDO_PANE_ID": "pane-1"]
+    )
+
+    #expect(environment["COLORTERM"] == "truecolor")
+    #expect(environment["PATH"] == "/usr/bin")
+    #expect(environment["TERM"] == "xterm-256color")
+    #expect(environment["TERM_PROGRAM"] == "ghostty")
+    #expect(environment["IBUDO_PANE_ID"] == "pane-1")
+  }
+
    @Test func testGhosttySPMAdapterRetainsRequestedLaunchContext() {
     let adapter = GhosttyTerminalRuntimeAdapter()
     let paneID = PaneContentID("pane-ghostty")
@@ -980,5 +1430,107 @@ struct GhosttyTerminalRuntimeSPMTests {
         .commandFinished(TerminalCommandFinishedReport(exitCode: 0, durationNanos: 99)),
       ]
     )
+  }
+}
+
+@MainActor
+private final class RecordingSSHTerminalSessionFactory: SSHTerminalSessionFactory {
+  var startRequests: [SSHTerminalLaunchRequest] = []
+  var startedSessions: [RecordingHostManagedSSHTerminalSession] = []
+
+  func startSession(
+    for request: SSHTerminalLaunchRequest,
+    terminalSession: InMemoryTerminalSession,
+    outputBridge: SSHTerminalOutputReceiving,
+    onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
+  ) throws -> HostManagedSSHTerminalSession {
+    startRequests.append(request)
+    let session = RecordingHostManagedSSHTerminalSession(
+      terminalSession: terminalSession,
+      onExit: onExit
+    )
+    startedSessions.append(session)
+    return session
+  }
+}
+
+private final class RecordingHostManagedSSHTerminalSession: HostManagedSSHTerminalSession {
+  let terminalSession: InMemoryTerminalSession
+  let onExit: @MainActor (TerminalProcessExitReport) -> Void
+  var writes: [Data] = []
+  var resizes: [InMemoryTerminalViewport] = []
+  var closeCount = 0
+
+  init(
+    terminalSession: InMemoryTerminalSession,
+    onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
+  ) {
+    self.terminalSession = terminalSession
+    self.onExit = onExit
+  }
+
+  func write(_ data: Data) {
+    writes.append(data)
+  }
+
+  func resize(_ viewport: InMemoryTerminalViewport) {
+    resizes.append(viewport)
+  }
+
+  func close() {
+    closeCount += 1
+  }
+
+  @MainActor func simulateExit(_ report: TerminalProcessExitReport) {
+    onExit(report)
+  }
+}
+
+private final class RecordingSSHOutputSurface: @unchecked Sendable {
+  private let lock = NSLock()
+  private var available = false
+  private var acceptsDelivery = true
+  private var receivedOutput: [Data] = []
+
+  var isAvailable: Bool {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return available
+    }
+    set {
+      lock.lock()
+      available = newValue
+      lock.unlock()
+    }
+  }
+
+  var received: [Data] {
+    lock.lock()
+    defer { lock.unlock() }
+    return receivedOutput
+  }
+
+  var shouldAcceptDelivery: Bool {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return acceptsDelivery
+    }
+    set {
+      lock.lock()
+      acceptsDelivery = newValue
+      lock.unlock()
+    }
+  }
+
+  func deliver(_ data: Data) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard available, acceptsDelivery else {
+      return false
+    }
+    receivedOutput.append(data)
+    return true
   }
 }

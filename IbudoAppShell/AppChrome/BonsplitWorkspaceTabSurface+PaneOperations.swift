@@ -142,6 +142,41 @@ extension BonsplitWorkspaceTabSurface {
     }
   }
 
+  public func performAppendPaneContent(_ paneContent: PaneContentRecord)
+    -> PaneSurfaceOperationResult
+  {
+    guard let targetPaneID = controller.focusedPaneId else {
+      return .unavailable("pane_not_found")
+    }
+    guard
+      let tabID = controller.createTab(
+        title: paneContent.effectiveTitle,
+        icon: "terminal",
+        inPane: targetPaneID
+      )
+    else {
+      return .rejected("pane_operation_rejected")
+    }
+
+    tabIDMap[tabID] = paneContent.id
+    contentByID[paneContent.id] = paneContent
+    isApplyingProgrammaticFocus = true
+    controller.selectTab(tabID)
+    isApplyingProgrammaticFocus = false
+
+    switch reconcile(appendingPaneContent: paneContent) {
+    case .applied:
+      _ = focusPaneContent(paneContent.id)
+      return .succeeded
+    case .rejected:
+      rollbackRejectedAppend(tabID: tabID, paneContentID: paneContent.id)
+      return .rejected("pane_operation_rejected")
+    case .tabNotFound:
+      rollbackRejectedAppend(tabID: tabID, paneContentID: paneContent.id)
+      return .unavailable("workspace_tab_not_found")
+    }
+  }
+
   public func hasAdjacentPane(direction: NavigationDirection, from paneContentID: PaneContentID)
     -> Bool
   {
@@ -448,6 +483,18 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("workspace_tab_not_found")
     }
     return .succeeded
+  }
+
+  private func rollbackRejectedAppend(tabID: TabID, paneContentID: PaneContentID) {
+    let wasApplyingProgrammaticClose = isApplyingProgrammaticClose
+    isApplyingProgrammaticClose = true
+    defer {
+      isApplyingProgrammaticClose = wasApplyingProgrammaticClose
+    }
+
+    _ = controller.closeTab(tabID)
+    tabIDMap[tabID] = nil
+    contentByID[paneContentID] = nil
   }
 }
 

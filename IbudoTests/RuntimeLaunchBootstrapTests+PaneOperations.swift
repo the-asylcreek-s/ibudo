@@ -171,6 +171,271 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(splitWithPaneAdapter.focusedPaneContentIDs, ["pane-2"])
   }
 
+  func testSSHNewPaneDispatchKeepsSelectedSurfaceAndStoreInSync() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
+    XCTAssertNil(sshPane.terminalContext)
+    XCTAssertNotNil(sshPane.sshTerminalContext)
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(surface.mappedTabCount, selectedTab.paneContents.count)
+    let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let focusedTabID = try XCTUnwrap(surface.controller.selectedTab(inPane: focusedPaneID)?.id)
+    XCTAssertEqual(surface.placeholderItem(for: focusedTabID)?.id, sshPane.id)
+  }
+
+  func testSSHNewPaneDispatchCreatesAndPreparesWithoutRegisteredSurface() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    XCTAssertNotNil(projection.selectedBonsplitSurface())
+    runtime.bonsplitWorkspaceTabSurfaceRegistry.unregisterMissing(activeTabIDs: [])
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
+    XCTAssertNil(runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for: selectedTab.id))
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
+    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(selectedTab.focusState.focusedPaneContentID, sshPane.id)
+  }
+
+  func testSSHNewPaneLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    adapter.failedSSHPaneIDs = ["pane-2"]
+    let lines = InMemoryTraceLineSink()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "ssh.new_pane",
+        payload: ["host": .string("prod")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), ["pane-2"])
+    XCTAssertEqual(runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-2")?.state, .failed)
+    XCTAssertTrue(
+      lines.lines.filter { $0.contains(#""name":"ssh.launch_failed""#) }.contains {
+        record in
+        record.contains(#""pane_content_id":"pane-2""#)
+          && record.contains(#""diagnostic.code":"terminalRuntimeUnavailable""#)
+      })
+    XCTAssertFalse(lines.lines.contains { $0.contains(#""argv""#) })
+
+    let event = try XCTUnwrap(
+      try runtime.activityEventStore.recent(limit: 10).first {
+        $0.draft.eventType == "ssh.launch.failed"
+      }?.draft)
+    XCTAssertEqual(event.category, .ssh)
+    XCTAssertEqual(event.context.paneKind, .sshTerminal)
+    XCTAssertEqual(event.diagnosticCode, "terminalRuntimeUnavailable")
+    XCTAssertTrue(event.metadata.isEmpty)
+  }
+
+  func testSSHNewPaneRuntimeAcceptanceUsesHostManagedSSHSeamAndRoutesExit() throws {
+    let (runtime, surface, adapter, lines) = try Self.runtimeWithHostManagedSSHDebugHarness()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "ssh.new_pane",
+        payload: [
+          "host": .string("127.0.0.1"),
+          "user": .string("debug-user"),
+          "port": .number(1),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
+    XCTAssertEqual(sshPane.kind, .sshTerminal)
+    XCTAssertEqual(selectedTab.focusState.focusedPaneContentID, sshPane.id)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state, .pendingSurface)
+    XCTAssertTrue(adapter.hostManagedSSHStartRequests.isEmpty)
+
+    adapter.startHostManagedSSH(for: sshPane.id)
+
+    let startRequest = try XCTUnwrap(adapter.hostManagedSSHStartRequests.first)
+    XCTAssertEqual(adapter.hostManagedSSHStartRequests.count, 1)
+    XCTAssertEqual(startRequest.paneContentID, sshPane.id)
+    XCTAssertEqual(startRequest.argv.executable, "/usr/bin/ssh")
+    XCTAssertEqual(
+      startRequest.argv.arguments,
+      ["-l", "debug-user", "-p", "1", "127.0.0.1"]
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state,
+      .running
+    )
+    XCTAssertTrue(lines.lines.contains { $0.contains(#""name":"ssh.lifecycle.started""#) })
+    XCTAssertEqual(adapter.lifecycleCounters[sshPane.id], 1)
+
+    adapter.simulateSSHExit(
+      sshPane.id,
+      report: .statusOnly(.exited(code: 255))
+    )
+
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state,
+      .destroyed
+    )
+    XCTAssertFalse(
+      runtime.workspaceTabStore.selectedTab?.paneContents.contains { $0.id == sshPane.id }
+        ?? true
+    )
+    XCTAssertFalse(
+      surface.controller.allTabIds.contains { tabID in
+        surface.placeholderItem(for: tabID)?.id == sshPane.id
+      })
+    XCTAssertTrue(
+      lines.lines.contains { $0.contains(#""name":"terminal.lifecycle.process_exit""#) })
+    XCTAssertTrue(
+      lines.lines.contains {
+        $0.contains(#""name":"terminal.process_exit.closed_pane""#)
+          && $0.contains(#""activity_event.category":"ssh""#)
+      })
+    for rawSSHValue in ["127.0.0.1", "debug-user", "argv"] {
+      XCTAssertFalse(lines.lines.contains { $0.contains(rawSSHValue) })
+    }
+
+    let exitEvent = try XCTUnwrap(
+      try runtime.activityEventStore.recent(limit: 20).first {
+        $0.draft.eventType == "terminal.process_exit.closed_pane"
+      }?.draft)
+    XCTAssertEqual(exitEvent.category, .ssh)
+    XCTAssertEqual(exitEvent.context.paneKind, .sshTerminal)
+    XCTAssertEqual(exitEvent.context.paneID, sshPane.id)
+    for rawSSHValue in ["127.0.0.1", "debug-user", "argv"] {
+      XCTAssertFalse(String(describing: exitEvent).contains(rawSSHValue))
+    }
+  }
+
+  func testSSHNewPaneWithoutHostFailsWithoutCreatingPane() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    var pickerOpenCount = 0
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      openSSHPicker: {
+        pickerOpenCount += 1
+      },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    guard case .failed(let failure) = result else {
+      XCTFail("Expected failure, got \(result)")
+      return
+    }
+    XCTAssertEqual(failure.diagnostic.domain, .system)
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "invalid_payload")
+    XCTAssertEqual(pickerOpenCount, 0)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.map { $0.kind },
+      Optional([PaneKind.terminal])
+    )
+    XCTAssertEqual(adapter.sshPrepareRequests, [])
+  }
+
+  func testSSHOpenNewPaneModalOpensPickerWithoutCreatingPane() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    var pickerOpenCount = 0
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      openSSHPicker: {
+        pickerOpenCount += 1
+      },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.open_new_pane_modal"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.open_new_pane_modal"))
+    )
+    XCTAssertEqual(pickerOpenCount, 1)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.map { $0.kind },
+      Optional([PaneKind.terminal])
+    )
+    XCTAssertEqual(adapter.sshPrepareRequests, [])
+  }
+
   private static func runtimeWithSplitSurfaceAndTerminalAdapter() throws -> (
     runtime: IbudoRuntime,
     surface: BonsplitWorkspaceTabSurface,

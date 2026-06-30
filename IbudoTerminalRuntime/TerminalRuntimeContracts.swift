@@ -31,6 +31,37 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
   }
 }
 
+public struct SSHTerminalLaunchRequest: Equatable, Sendable {
+  public var workspaceTabID: WorkspaceTabID
+  public var paneContentID: PaneContentID
+  public var paneIndex: Int
+  public var hostIntent: SSHHostIntent
+  public var argv: SSHInvocation
+  public var environment: [String: String]
+  public var profileID: String?
+  public var effectiveConfiguration: EffectiveTerminalConfiguration?
+
+  public init(
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    paneIndex: Int,
+    hostIntent: SSHHostIntent,
+    argv: SSHInvocation,
+    environment: [String: String] = [:],
+    profileID: String? = nil,
+    effectiveConfiguration: EffectiveTerminalConfiguration? = nil
+  ) {
+    self.workspaceTabID = workspaceTabID
+    self.paneContentID = paneContentID
+    self.paneIndex = paneIndex
+    self.hostIntent = hostIntent
+    self.argv = argv
+    self.environment = environment
+    self.profileID = profileID
+    self.effectiveConfiguration = effectiveConfiguration
+  }
+}
+
 public enum TerminalAdapterPrepareResult: Equatable, Sendable {
   case running(PaneContentID)
   case prepared(PaneContentID, state: TerminalRuntimeState)
@@ -359,6 +390,11 @@ public protocol TerminalRuntimeAdapter: AnyObject {
   ) -> TerminalClosePolicyResult
   @MainActor func destroy(_ paneContentID: PaneContentID)
   @MainActor func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot?
+}
+
+@MainActor
+public protocol SSHTerminalRuntimeAdapter: AnyObject {
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult
 }
 
 @MainActor

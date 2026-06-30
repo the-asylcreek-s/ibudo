@@ -262,6 +262,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var generatedTitle: String
   var lastProgramTitle: String?
   var terminalContext: TerminalPaneContext?
+  var sshTerminalContext: SSHTerminalPaneContext?
   var sanitizedEnvironmentOverrides: [String: String]
   var browserContext: EmptySessionPaneContextPayloadV1?
   var filePreviewContext: EmptySessionPaneContextPayloadV1?
@@ -278,6 +279,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     generatedTitle: String,
     lastProgramTitle: String?,
     terminalContext: TerminalPaneContext?,
+    sshTerminalContext: SSHTerminalPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String],
     browserContext: EmptySessionPaneContextPayloadV1?,
     filePreviewContext: EmptySessionPaneContextPayloadV1?,
@@ -293,6 +295,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     self.generatedTitle = generatedTitle
     self.lastProgramTitle = lastProgramTitle
     self.terminalContext = terminalContext
+    self.sshTerminalContext = sshTerminalContext
     self.sanitizedEnvironmentOverrides = sanitizedEnvironmentOverrides
     self.browserContext = browserContext
     self.filePreviewContext = filePreviewContext
@@ -304,6 +307,10 @@ struct SessionPanePayloadV1: Codable, Equatable {
 
   init(tabID: WorkspaceTabID, pane: PaneContentRecord) {
     var terminalContext = pane.kind == .terminal ? pane.terminalContext : nil
+    let sshTerminalContext =
+      pane.kind == .sshTerminal
+      ? pane.sshTerminalContext.map(Self.freshSSHTerminalContext)
+      : nil
     let sanitizedEnvironmentOverrides =
       terminalContext
       .map { SessionEnvironmentSanitizer.sanitized($0.environmentOverrides) } ?? [:]
@@ -314,8 +321,10 @@ struct SessionPanePayloadV1: Codable, Equatable {
       paneContentID: pane.id.rawValue,
       kind: pane.kind.rawValue,
       generatedTitle: pane.fallbackTitle,
-      lastProgramTitle: pane.terminalContext?.titleMetadata.programTitle,
+      lastProgramTitle: pane.terminalContext?.titleMetadata.programTitle
+        ?? pane.sshTerminalContext?.titleMetadata.programTitle,
       terminalContext: terminalContext,
+      sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
       browserContext: nil,
       filePreviewContext: nil,
@@ -323,6 +332,18 @@ struct SessionPanePayloadV1: Codable, Equatable {
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)
+    )
+  }
+
+  private static func freshSSHTerminalContext(
+    _ context: SSHTerminalPaneContext
+  ) -> SSHTerminalPaneContext {
+    SSHTerminalPaneContext(
+      hostIntent: context.hostIntent,
+      resolvedDisplayLabel: context.resolvedDisplayLabel,
+      requestedRemoteCWD: context.requestedRemoteCWD,
+      titleMetadata: context.titleMetadata,
+      startupIntent: context.startupIntent
     )
   }
 }

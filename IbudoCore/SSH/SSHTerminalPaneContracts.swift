@@ -1,0 +1,243 @@
+public struct SSHHostIntent: Sendable, Codable, Equatable {
+  public var rawHost: String
+  public var configAlias: String?
+  public var requestedUser: String?
+  public var requestedHost: String?
+  public var requestedPort: Int?
+  public var requestedOptions: [SSHOption]
+  public var hostKeyPolicy: SSHHostKeyPolicy
+  public var agentPolicy: SSHAgentPolicy
+
+  public init(
+    rawHost: String,
+    configAlias: String? = nil,
+    requestedUser: String? = nil,
+    requestedHost: String? = nil,
+    requestedPort: Int? = nil,
+    requestedOptions: [SSHOption] = [],
+    hostKeyPolicy: SSHHostKeyPolicy = .openSSHDefault,
+    agentPolicy: SSHAgentPolicy = .openSSHDefault
+  ) {
+    self.rawHost = rawHost
+    self.configAlias = configAlias
+    self.requestedUser = requestedUser
+    self.requestedHost = requestedHost
+    self.requestedPort = requestedPort
+    self.requestedOptions = requestedOptions
+    self.hostKeyPolicy = hostKeyPolicy
+    self.agentPolicy = agentPolicy
+  }
+
+  public var displayLabel: String {
+    let trimmedHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmedHost.isEmpty ? rawHost : trimmedHost
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case rawHost
+    case configAlias
+    case requestedUser
+    case requestedHost
+    case requestedPort
+    case requestedOptions
+    case hostKeyPolicy
+    case agentPolicy
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.rawHost = try container.decode(String.self, forKey: .rawHost)
+    self.configAlias = try container.decodeIfPresent(String.self, forKey: .configAlias)
+    self.requestedUser = try container.decodeIfPresent(String.self, forKey: .requestedUser)
+    self.requestedHost = try container.decodeIfPresent(String.self, forKey: .requestedHost)
+    self.requestedPort = try container.decodeIfPresent(Int.self, forKey: .requestedPort)
+    self.requestedOptions =
+      try container.decodeIfPresent([SSHOption].self, forKey: .requestedOptions) ?? []
+    self.hostKeyPolicy =
+      try container.decodeIfPresent(SSHHostKeyPolicy.self, forKey: .hostKeyPolicy)
+      ?? .openSSHDefault
+    self.agentPolicy =
+      try container.decodeIfPresent(SSHAgentPolicy.self, forKey: .agentPolicy)
+      ?? .openSSHDefault
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(rawHost, forKey: .rawHost)
+    try container.encodeIfPresent(configAlias, forKey: .configAlias)
+    try container.encodeIfPresent(requestedUser, forKey: .requestedUser)
+    try container.encodeIfPresent(requestedHost, forKey: .requestedHost)
+    try container.encodeIfPresent(requestedPort, forKey: .requestedPort)
+    if !requestedOptions.isEmpty {
+      try container.encode(requestedOptions, forKey: .requestedOptions)
+    }
+    try container.encode(hostKeyPolicy, forKey: .hostKeyPolicy)
+    try container.encode(agentPolicy, forKey: .agentPolicy)
+  }
+}
+
+public struct SSHOption: Sendable, Codable, Equatable {
+  public var key: String
+  public var value: String?
+
+  public init(key: String, value: String? = nil) {
+    self.key = key
+    self.value = value
+  }
+
+  public var argumentValue: String {
+    guard let value else {
+      return key
+    }
+
+    return "\(key)=\(value)"
+  }
+}
+
+public enum SSHHostKeyPolicy: String, Sendable, Codable, Equatable {
+  case openSSHDefault = "openssh_default"
+}
+
+public enum SSHAgentPolicy: String, Sendable, Codable, Equatable {
+  case openSSHDefault = "openssh_default"
+}
+
+public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
+  public var hostIntent: SSHHostIntent
+  public var resolvedDisplayLabel: String
+  public var requestedRemoteCWD: RemoteLocation?
+  public var reportedRemoteCWD: RemoteLocation?
+  public var remoteCapabilitySessionID: String?
+  public var remoteCapabilityState: SSHRemoteCapabilityState
+  public var connectionState: SSHConnectionState
+  public var titleMetadata: TerminalTitleMetadata
+  public var startupIntent: SSHStartupIntent
+
+  public init(
+    hostIntent: SSHHostIntent,
+    resolvedDisplayLabel: String? = nil,
+    requestedRemoteCWD: RemoteLocation? = nil,
+    reportedRemoteCWD: RemoteLocation? = nil,
+    remoteCapabilitySessionID: String? = nil,
+    remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
+    connectionState: SSHConnectionState = .idle,
+    titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
+    startupIntent: SSHStartupIntent = .sshSession
+  ) {
+    self.hostIntent = hostIntent
+    self.resolvedDisplayLabel = resolvedDisplayLabel ?? hostIntent.displayLabel
+    self.requestedRemoteCWD = requestedRemoteCWD
+    self.reportedRemoteCWD = reportedRemoteCWD
+    self.remoteCapabilitySessionID = remoteCapabilitySessionID
+    self.remoteCapabilityState = remoteCapabilityState
+    self.connectionState = connectionState
+    self.titleMetadata = titleMetadata
+    self.startupIntent = startupIntent
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case hostIntent
+    case resolvedDisplayLabel
+    case requestedRemoteCWD
+    case reportedRemoteCWD
+    case remoteCapabilitySessionID
+    case remoteCapabilityState
+    case connectionState
+    case titleMetadata
+    case startupIntent
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let hostIntent = try container.decode(SSHHostIntent.self, forKey: .hostIntent)
+
+    self.hostIntent = hostIntent
+    self.resolvedDisplayLabel =
+      try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
+      ?? hostIntent.displayLabel
+    self.requestedRemoteCWD =
+      try container.decodeIfPresent(RemoteLocation.self, forKey: .requestedRemoteCWD)
+    self.reportedRemoteCWD =
+      try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD)
+    self.remoteCapabilitySessionID =
+      try container.decodeIfPresent(String.self, forKey: .remoteCapabilitySessionID)
+    self.remoteCapabilityState =
+      try container.decodeIfPresent(
+        SSHRemoteCapabilityState.self,
+        forKey: .remoteCapabilityState
+      ) ?? .notStarted
+    self.connectionState =
+      try container.decodeIfPresent(SSHConnectionState.self, forKey: .connectionState) ?? .idle
+    self.titleMetadata =
+      try container.decodeIfPresent(TerminalTitleMetadata.self, forKey: .titleMetadata)
+      ?? TerminalTitleMetadata()
+    self.startupIntent =
+      try container.decodeIfPresent(SSHStartupIntent.self, forKey: .startupIntent) ?? .sshSession
+  }
+
+  public var effectiveRemoteCWD: RemoteLocation? {
+    reportedRemoteCWD ?? requestedRemoteCWD
+  }
+}
+
+public enum SSHConnectionState: String, Sendable, Codable, Equatable {
+  case idle
+  case connecting
+  case connected
+  case disconnected
+  case failed
+}
+
+public struct RemoteLocation: Sendable, Codable, Equatable {
+  public var scheme: RemoteLocationScheme
+  public var authority: String
+  public var path: String?
+  public var trust: RemoteLocationTrust
+
+  public init(
+    scheme: RemoteLocationScheme = .ssh,
+    authority: String,
+    path: String? = nil,
+    trust: RemoteLocationTrust
+  ) {
+    self.scheme = scheme
+    self.authority = authority
+    self.path = path
+    self.trust = trust
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case scheme
+    case authority
+    case path
+    case trust
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.scheme =
+      try container.decodeIfPresent(RemoteLocationScheme.self, forKey: .scheme) ?? .ssh
+    self.authority = try container.decode(String.self, forKey: .authority)
+    self.path = try container.decodeIfPresent(String.self, forKey: .path)
+    self.trust = try container.decode(RemoteLocationTrust.self, forKey: .trust)
+  }
+}
+
+public enum RemoteLocationScheme: String, Sendable, Codable, Equatable {
+  case ssh
+}
+
+public enum RemoteLocationTrust: String, Sendable, Codable, Equatable {
+  case untrusted
+  case requested
+  case reported
+}
+
+public enum SSHRemoteCapabilityState: String, Sendable, Codable, Equatable {
+  case notStarted = "not_started"
+  case unavailable
+}
+
+public enum SSHStartupIntent: String, Sendable, Codable, Equatable {
+  case sshSession = "ssh_session"
+}

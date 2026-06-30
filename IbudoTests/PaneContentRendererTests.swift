@@ -96,26 +96,63 @@ final class PaneContentRendererTests: XCTestCase {
     XCTAssertEqual(requests, [])
   }
 
-  func testInjectedRendererDoesNotReplaceSSHTerminalPlaceholder() throws {
+  func testInjectedRendererRendersSSHTerminalHost() throws {
     var requests: [PaneContentRenderRequest] = []
     let renderer = PaneContentRenderer { request in
       requests.append(request)
       return AnyView(Text("Injected terminal host"))
     }
-    let surface = PaneContentRendererHarness(kind: .sshTerminal, fallbackTitle: "SSH").makeSurface(
+    let surface = PaneContentRendererHarness(kind: .sshTerminal, fallbackTitle: "ssh").makeSurface(
       paneContentRenderer: renderer)
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
     assertRenderedContentDump(
       surface.renderContent(for: tabID, in: paneID),
-      contains: [
-        "PanePlaceholderContentView",
-        "SSH",
-        "sshTerminal",
+      contains: ["Injected terminal host"]
+    )
+    XCTAssertEqual(
+      requests,
+      [
+        PaneContentRenderRequest(
+          paneContentID: "pane-1",
+          displayIndex: 1,
+          title: "ssh",
+          kind: .sshTerminal,
+          isFocused: true
+        )
       ]
     )
-    XCTAssertEqual(requests, [])
+  }
+
+  func testSSHTerminalRepairRequestsUseInjectedTerminalRenderer() throws {
+    var repairRequests: [[PaneContentRenderRequest]] = []
+    let renderer = PaneContentRenderer(
+      render: { _ in AnyView(Text("Injected terminal host")) },
+      repairVisibleContent: { requests in
+        repairRequests.append(requests)
+      }
+    )
+    let surface = PaneContentRendererHarness(kind: .sshTerminal, fallbackTitle: "ssh").makeSurface(
+      paneContentRenderer: renderer)
+    repairRequests.removeAll()
+
+    surface.repairVisibleTerminalHostsAfterLayout()
+
+    XCTAssertEqual(
+      repairRequests,
+      [
+        [
+          PaneContentRenderRequest(
+            paneContentID: "pane-1",
+            displayIndex: 1,
+            title: "ssh",
+            kind: .sshTerminal,
+            isFocused: true
+          )
+        ]
+      ]
+    )
   }
 
 }
