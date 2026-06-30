@@ -39,7 +39,7 @@ Status values:
 | `command-system.02` | Key Routing And Shortcut Resolution | Command System | Complete | `docs/specs/2026-06-03-ibudo-command-system-02-design.md`; `docs/plans/2026-06-03-ibudo-command-system-02.md`; `docs/specs/2026-06-03-ibudo-command-system-02-completion.md` |
 | `command-system.03` | Command Palette Foundation | Command System | Complete | `docs/specs/2026-06-04-ibudo-command-system-03-design.md`; `docs/plans/2026-06-04-ibudo-command-system-03.md`; `docs/specs/2026-06-04-ibudo-command-system-03-completion.md` |
 | `settings-keymaps.03` | Keybinding Editor And Shortcut Hints | Settings and Keymaps | Not started |  |
-| `command-system.04` | Ibudo CLI And Control Contract | Command System | Not started |  |
+| `command-system.04` | Ibudo CLI And Control Contract | Command System | Complete | `docs/specs/2026-06-30-ibudo-command-system-04-design.md`; `docs/specs/2026-07-01-ibudo-command-system-04-completion.md` |
 | `activity-diagnostics.01` | Activity Event Store | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-01.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-01-completion.md` |
 | `activity-diagnostics.02` | Runtime Trace And Log Policy | Activity and Diagnostics | Complete | `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-design.md`; `docs/plans/2026-06-05-ibudo-activity-diagnostics-02.md`; `docs/specs/2026-06-05-ibudo-activity-diagnostics-02-completion.md` |
 
