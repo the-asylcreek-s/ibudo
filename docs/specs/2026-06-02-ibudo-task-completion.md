@@ -68,7 +68,7 @@ Status values:
 | `ssh.01` | SSH Architecture Boundary | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-01-design.md`; `docs/specs/2026-06-30-ibudo-ssh-01-completion.md` |
 | `terminal-context.01` | Terminal Tool Context Architecture Boundary | Terminal Context | Complete | `docs/architecture-decisions/27-terminal-tool-context-and-capabilities.md`; `docs/architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md` |
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
-| `file-preview.01` | File Surface Boundary | File Tree and Preview | Not started |  |
+| `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Not started |  |
 | `composer.01` | Composer Ownership Model | Composer | Not started |  |
 | `composer.02` | Basic Composer UI And Send Targets | Composer | Not started |  |
