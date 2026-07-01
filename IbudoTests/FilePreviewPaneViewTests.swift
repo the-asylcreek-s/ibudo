@@ -49,6 +49,96 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(scrollView.contentView.bounds.origin.y, 0, accuracy: 0.5)
   }
 
+  func testTextPreviewWrappedModeTracksViewportWidth() {
+    let longLine = String(repeating: "wide ", count: 200)
+    let content = FilePreviewTextContent(text: longLine)
+
+    let container = FilePreviewTextHost.makeContainer(content: content, wrapsLines: true)
+    let scrollView = container.scrollView
+    let textView = scrollView.documentView as? NSTextView
+
+    container.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+    container.layoutSubtreeIfNeeded()
+
+    XCTAssertEqual(scrollView.hasHorizontalScroller, false)
+    XCTAssertEqual(textView?.isHorizontallyResizable, false)
+    XCTAssertEqual(textView?.textContainer?.widthTracksTextView, true)
+    XCTAssertGreaterThanOrEqual(textView?.frame.width ?? 0, scrollView.contentSize.width)
+    XCTAssertEqual(textView?.frame.width ?? 0, scrollView.contentSize.width, accuracy: 0.5)
+  }
+
+  func testEmptyTextPreviewKeepsFirstLineNumberVisible() {
+    let content = FilePreviewTextContent(text: "")
+    let container = FilePreviewTextHost.makeContainer(content: content, wrapsLines: true)
+    let scrollView = container.scrollView
+
+    container.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+    container.layoutSubtreeIfNeeded()
+
+    XCTAssertEqual(container.gutterView.lineCount, 1)
+    XCTAssertEqual(
+      container.gutterView.visibleLineNumberRowsForTesting(in: scrollView.contentView.bounds),
+      [1]
+    )
+  }
+
+  func testWrappedContinuationRowsDoNotRepeatLogicalLineNumber() {
+    let longLine = String(repeating: "wide ", count: 120)
+    let content = FilePreviewTextContent(text: longLine)
+    let container = FilePreviewTextHost.makeContainer(content: content, wrapsLines: true)
+    let scrollView = container.scrollView
+
+    container.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
+    container.layoutSubtreeIfNeeded()
+    let rows = container.gutterView.visibleLineNumberRowsForTesting(
+      in: scrollView.contentView.bounds)
+
+    XCTAssertGreaterThan(rows.count, 1)
+    XCTAssertEqual(rows.compactMap(\.self), [1])
+    XCTAssertTrue(rows.dropFirst().allSatisfy { $0 == nil })
+  }
+
+  func testTextPreviewClearsHorizontalOffsetWhenWrappingTurnsOn() {
+    let longLine = String(repeating: "wide ", count: 200)
+    let content = FilePreviewTextContent(text: longLine)
+    let container = FilePreviewTextHost.makeContainer(content: content)
+    let scrollView = container.scrollView
+
+    container.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+    container.layoutSubtreeIfNeeded()
+    scrollView.contentView.scroll(to: NSPoint(x: 220, y: 0))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+
+    XCTAssertGreaterThan(scrollView.contentView.bounds.origin.x, 0)
+
+    FilePreviewTextHost.update(container, content: content, wrapsLines: true)
+
+    XCTAssertEqual(scrollView.contentView.bounds.origin.x, 0, accuracy: 0.5)
+  }
+
+  func testLineNumbersUseVerticalVisibilityWhenTextScrollsHorizontally() {
+    let longLine = String(repeating: "wide ", count: 300)
+    let content = FilePreviewTextContent(
+      text: [longLine, "short", "short", "short"].joined(separator: "\n"))
+    let container = FilePreviewTextHost.makeContainer(content: content)
+    let scrollView = container.scrollView
+
+    container.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
+    container.layoutSubtreeIfNeeded()
+    let visibleRect = scrollView.contentView.bounds
+    let initialLineNumbers = container.gutterView.visibleLogicalLineNumbersForTesting(
+      in: visibleRect)
+
+    scrollView.contentView.scroll(to: NSPoint(x: 900, y: 0))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+    let shiftedLineNumbers = container.gutterView.visibleLogicalLineNumbersForTesting(
+      in: visibleRect.offsetBy(dx: 100_000, dy: 0))
+
+    XCTAssertGreaterThan(scrollView.contentView.bounds.origin.x, 0)
+    XCTAssertEqual(shiftedLineNumbers, initialLineNumbers)
+    XCTAssertTrue(shiftedLineNumbers.contains(2))
+  }
+
   func testTextPreviewResizesDocumentViewWhenPaneResizes() {
     let content = FilePreviewTextContent(text: "short")
     let container = FilePreviewTextHost.makeContainer(content: content)

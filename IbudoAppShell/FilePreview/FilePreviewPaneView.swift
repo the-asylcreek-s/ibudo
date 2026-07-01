@@ -56,6 +56,7 @@ public struct FilePreviewPaneView: View {
   public let state: FilePreviewPaneState
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
+  @State private var wrapsTextLines = false
 
   public init(
     request: PaneContentRenderRequest,
@@ -123,6 +124,10 @@ public struct FilePreviewPaneView: View {
 
       Spacer(minLength: 0)
 
+      if showsTextWrapToggle {
+        Toggle("Wrap", isOn: $wrapsTextLines)
+          .toggleStyle(.button)
+      }
       Button("Copy Path") { dispatch(.copyPath) }
       Button("Reveal") { dispatch(.revealInFinder) }
       Button("Open") { dispatch(.openExternally) }
@@ -153,7 +158,7 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      FilePreviewTextView(content: content)
+      FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
     case .image(let content):
       FilePreviewImageView(content: content)
     case .native(let content):
@@ -204,5 +209,12 @@ public struct FilePreviewPaneView: View {
 
   private var path: String {
     request.paneContent.filePreviewContext?.location.path ?? request.title
+  }
+
+  private var showsTextWrapToggle: Bool {
+    if case .ready(.text) = state {
+      return true
+    }
+    return false
   }
 }
