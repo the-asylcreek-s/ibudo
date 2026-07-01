@@ -130,6 +130,18 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "terminal.reload_config")))
   }
 
+  func testCommandPaletteIncludesOpenLocalFilePreview() throws {
+    let runtime = try Self.runtime()
+
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("open local file preview")
+
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.first?.primaryAction.actionID,
+      "file_preview.choose_local_file"
+    )
+  }
+
   func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
     let database = try Self.migratedDatabase()
     let shellActions = ShellActionHandlers(

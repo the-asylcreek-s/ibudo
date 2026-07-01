@@ -16,7 +16,7 @@ extension BonsplitWorkspaceTabSurface {
     let reservation = reservePane(sourcePaneContentID ?? selectedPaneContentID(for: paneID))
     let tab = Tab(
       title: reservation.paneContent.effectiveTitle,
-      icon: "terminal"
+      icon: Self.tabIconName(for: reservation.paneContent)
     )
     let orientation: SplitOrientation = edge == .right ? .horizontal : .vertical
 

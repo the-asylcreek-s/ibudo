@@ -6,6 +6,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
@@ -209,6 +210,61 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     adapter.emitFocusChange("pane-1", focused: true)
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+  }
+
+  func testPaneContentRendererAcceptsInjectedFilePreviewRenderer() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    var terminalRequests: [PaneContentRenderRequest] = []
+    var filePreviewRequests: [PaneContentRenderRequest] = []
+    let renderer = runtime.terminalRuntimeBootstrap.paneContentRenderer(
+      renderFilePreview: { request in
+        filePreviewRequests.append(request)
+        return AnyView(Text("Injected runtime file preview"))
+      },
+      onRenderTerminal: { request in
+        terminalRequests.append(request)
+      }
+    )
+    let previewContext = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/workspace/README.md")
+    )
+    let previewPane = PaneContentRecord(
+      id: "preview-1",
+      displayIndex: 2,
+      kind: .filePreview,
+      filePreviewContext: previewContext,
+      fallbackTitle: "Preview"
+    )
+    let terminalPane = PaneContentRecord(
+      id: "pane-1",
+      displayIndex: 1,
+      kind: .terminal,
+      fallbackTitle: "Terminal 1"
+    )
+    let previewRequest = PaneContentRenderRequest(
+      paneContentID: previewPane.id,
+      displayIndex: previewPane.displayIndex,
+      title: previewPane.effectiveTitle,
+      kind: previewPane.kind,
+      paneContent: previewPane,
+      isFocused: false
+    )
+    let terminalRequest = PaneContentRenderRequest(
+      paneContentID: terminalPane.id,
+      displayIndex: terminalPane.displayIndex,
+      title: terminalPane.effectiveTitle,
+      kind: terminalPane.kind,
+      paneContent: terminalPane,
+      isFocused: true
+    )
+
+    assertRenderedContentDump(
+      renderer.renderFilePreview(previewRequest), contains: ["Injected runtime file preview"])
+    _ = renderer.render(terminalRequest)
+
+    XCTAssertEqual(filePreviewRequests, [previewRequest])
+    XCTAssertEqual(terminalRequests, [terminalRequest])
   }
 
   func testTerminalHostContainerRoutesBlurWhenFocusLeavesHost() {
@@ -729,6 +785,12 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
           displayIndex: 1,
           title: "Terminal 1",
           kind: .terminal,
+          paneContent: PaneContentRecord(
+            id: firstPaneID,
+            displayIndex: 1,
+            kind: .terminal,
+            fallbackTitle: "Terminal 1"
+          ),
           isFocused: false
         ),
         PaneContentRenderRequest(
@@ -736,6 +798,12 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
           displayIndex: 2,
           title: "Terminal 2",
           kind: .terminal,
+          paneContent: PaneContentRecord(
+            id: secondPaneID,
+            displayIndex: 2,
+            kind: .terminal,
+            fallbackTitle: "Terminal 2"
+          ),
           isFocused: true
         ),
       ])
@@ -1020,4 +1088,23 @@ private struct BootstrapResizeRequest: Equatable {
   var paneContentID: PaneContentID
   var size: CGSize
   var scale: CGFloat
+}
+
+@MainActor
+private func assertRenderedContentDump(
+  _ content: AnyView,
+  contains expectedFragments: [String],
+  file: StaticString = #filePath,
+  line: UInt = #line
+) {
+  let output = String(reflecting: content)
+
+  for fragment in expectedFragments {
+    XCTAssertTrue(
+      output.contains(fragment),
+      "Expected rendered content dump to contain \(fragment):\n\(output)",
+      file: file,
+      line: line
+    )
+  }
 }

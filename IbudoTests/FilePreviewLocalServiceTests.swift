@@ -1,0 +1,262 @@
+import AppKit
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import XCTest
+
+@testable import IbudoAppShell
+
+final class FilePreviewLocalServiceTests: XCTestCase {
+  private var temporaryDirectories: [URL] = []
+
+  override func tearDownWithError() throws {
+    for directory in temporaryDirectories {
+      try? FileManager.default.removeItem(at: directory)
+    }
+    temporaryDirectories.removeAll()
+  }
+
+  func testLoadsTextWithByteAndLineCaps() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("large.txt")
+    let content = (0..<25_000).map { _ in "x" }.joined(separator: "\n")
+    try content.write(to: file, atomically: true, encoding: .utf8)
+    let service = LocalFilePreviewService(
+      limits: LocalFilePreviewLimits(textReadByteLimit: 128, textLineLimit: 20)
+    )
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(
+      result.resolution, .text(.truncated(availableBytes: 128, totalBytes: content.utf8.count)))
+    guard case .text(let loaded) = result.content else {
+      return XCTFail("Expected text content")
+    }
+    XCTAssertEqual(loaded.lines.count, 20)
+    XCTAssertTrue(loaded.isByteTruncated)
+    XCTAssertTrue(loaded.isLineTruncated)
+    XCTAssertLessThan(loaded.totalLineCount, 25_000)
+  }
+
+  func testTextLineMetadataStaysBoundedToLoadedPrefix() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("huge-suffix.txt")
+    let prefix = (0..<20).map { _ in "x" }.joined(separator: "\n")
+    let suffix = (0..<10_000).map { _ in "y" }.joined(separator: "\n")
+    let content = prefix + "\n" + suffix
+    try content.write(to: file, atomically: true, encoding: .utf8)
+    let service = LocalFilePreviewService(
+      limits: LocalFilePreviewLimits(textReadByteLimit: prefix.utf8.count, textLineLimit: 100)
+    )
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(
+      result.resolution,
+      .text(.truncated(availableBytes: prefix.utf8.count, totalBytes: content.utf8.count)))
+    guard case .text(let loaded) = result.content else {
+      return XCTFail("Expected text content")
+    }
+    XCTAssertEqual(loaded.loadedByteCount, prefix.utf8.count)
+    XCTAssertEqual(loaded.totalLineCount, 20)
+    XCTAssertEqual(loaded.lines.count, 20)
+    XCTAssertTrue(loaded.isByteTruncated)
+    XCTAssertTrue(loaded.isLineTruncated)
+  }
+
+  func testClassifiesBinaryFromEightKiBSniffWithoutTextRead() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("payload.dat")
+    try Data([0x41, 0x00, 0x42]).write(to: file)
+    let service = LocalFilePreviewService()
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(result.resolution, .binary)
+    XCTAssertEqual(result.content, .empty)
+  }
+
+  func testTextCapSplitInsideMultiByteScalarStillLoadsTextPrefix() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("utf8.txt")
+    let content = "aé\nb"
+    try content.write(to: file, atomically: true, encoding: .utf8)
+    let service = LocalFilePreviewService(
+      limits: LocalFilePreviewLimits(
+        binarySniffByteLimit: 2, textReadByteLimit: 2, textLineLimit: 20)
+    )
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(
+      result.resolution, .text(.truncated(availableBytes: 1, totalBytes: content.utf8.count)))
+    guard case .text(let loaded) = result.content else {
+      return XCTFail("Expected text content")
+    }
+    XCTAssertEqual(loaded.text, "a")
+    XCTAssertEqual(loaded.loadedByteCount, 1)
+    XCTAssertTrue(loaded.isByteTruncated)
+  }
+
+  func testHandsQuickLookCandidateOffByURLWithoutEagerContentRead() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("report.pdf")
+    try Data([0x25, 0x50, 0x44, 0x46, 0x2D]).write(to: file)
+    let service = LocalFilePreviewService()
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(result.resolution, .quickLookCandidate)
+    XCTAssertEqual(result.content, .nativeDocument(LocalFilePreviewNativeDocument(url: file)))
+  }
+
+  func testRejectsResolvedPathOutsideRoot() async throws {
+    let root = try temporaryDirectory()
+    let outside = try temporaryDirectory().appendingPathComponent("outside.txt")
+    try "secret".write(to: outside, atomically: true, encoding: .utf8)
+    let link = root.appendingPathComponent("link.txt")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+    let service = LocalFilePreviewService()
+
+    let result = await service.load(try request(file: link.path, root: root.path))
+
+    XCTAssertEqual(result.resolution, .unreadable)
+    XCTAssertEqual(result.metadata.detectedType, .unreadable)
+    XCTAssertEqual(result.content, .empty)
+  }
+
+  @MainActor
+  func testExternalActionsRejectResolvedPathOutsideRoot() throws {
+    let root = try temporaryDirectory()
+    let outside = try temporaryDirectory().appendingPathComponent("outside.txt")
+    try "secret".write(to: outside, atomically: true, encoding: .utf8)
+    let link = root.appendingPathComponent("link.txt")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+    let location = try LocalFileLocation(path: link.path, rootPath: root.path)
+    let model = FilePreviewRuntimeModel(
+      workspaceID: "workspace-1",
+      tabID: "tab-1",
+      paneID: "pane-1",
+      context: FilePreviewPaneContext(location: location),
+      loader: { request in
+        FilePreviewRuntimeLoadResult(
+          request: request,
+          resolution: .unreadable,
+          metadata: FilePreviewPersistedMetadata(
+            displayName: "link.txt", detectedType: .unreadable),
+          content: .empty
+        )
+      },
+      traceRecorder: nil
+    )
+    var revealed = false
+    var opened = false
+    let actions = FilePreviewExternalActions(
+      modelLookup: { _ in model },
+      copyToPasteboard: { _ in true },
+      revealInFinder: { _ in
+        revealed = true
+        return true
+      },
+      openExternally: { _ in
+        opened = true
+        return true
+      }
+    )
+
+    let revealResult = actions.reveal(
+      FilePreviewPaneActionTarget(actionID: "file.preview.reveal", paneID: "pane-1"))
+    let openResult = actions.open(
+      FilePreviewPaneActionTarget(actionID: "file.preview.open_external", paneID: "pane-1"))
+
+    guard case .failed(let revealFailure) = revealResult else {
+      return XCTFail("Expected reveal failure")
+    }
+    guard case .failed(let openFailure) = openResult else {
+      return XCTFail("Expected open failure")
+    }
+    XCTAssertEqual(revealFailure.diagnostic.diagnosticCode, "file_preview_path_outside_root")
+    XCTAssertEqual(openFailure.diagnostic.diagnosticCode, "file_preview_path_outside_root")
+    XCTAssertFalse(revealed)
+    XCTAssertFalse(opened)
+  }
+
+  func testReportsImageMetadataAndURLHandle() async throws {
+    let root = try temporaryDirectory()
+    let file = root.appendingPathComponent("pixel.png")
+    try pngData().write(to: file)
+    let service = LocalFilePreviewService()
+
+    let result = await service.load(try request(file: file.path, root: root.path))
+
+    XCTAssertEqual(result.resolution, .image(.png))
+    guard case .image(let image) = result.content else {
+      return XCTFail("Expected image content")
+    }
+    XCTAssertEqual(image.url, file)
+    XCTAssertNotNil(image.image)
+    XCTAssertEqual(image.pixelWidth, 1)
+    XCTAssertEqual(image.pixelHeight, 1)
+  }
+
+  func testFileSizeConversionRejectsValuesOutsideIntRange() {
+    XCTAssertEqual(
+      LocalFilePreviewService.byteCount(fromFileSizeAttribute: NSNumber(value: 123)), 123)
+    XCTAssertNil(LocalFilePreviewService.byteCount(fromFileSizeAttribute: NSNumber(value: -1)))
+    XCTAssertNil(
+      LocalFilePreviewService.byteCount(fromFileSizeAttribute: NSNumber(value: UInt64(Int.max) + 1))
+    )
+    XCTAssertNil(
+      LocalFilePreviewService.byteCount(fromFileSizeAttribute: NSNumber(value: UInt64.max)))
+  }
+
+  @MainActor
+  func testExternalActionsReturnExplicitFailures() throws {
+    let actions = FilePreviewExternalActions(
+      modelLookup: { _ in nil },
+      copyToPasteboard: { _ in true },
+      revealInFinder: { _ in true },
+      openExternally: { _ in true }
+    )
+
+    let result = actions.copyPath(
+      FilePreviewPaneActionTarget(actionID: "file.preview.copy_path", paneID: "missing-pane"))
+
+    guard case .failed(let failure) = result else {
+      return XCTFail("Expected explicit failure")
+    }
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "file_preview_model_missing")
+  }
+
+  private func request(file path: String, root: String? = nil) throws
+    -> FilePreviewRuntimeLoadRequest
+  {
+    let location = try LocalFileLocation(path: path, rootPath: root)
+    return FilePreviewRuntimeLoadRequest(
+      requestID: "request-1",
+      identity: FilePreviewRequestIdentity(
+        workspaceID: "workspace-1",
+        tabID: "tab-1",
+        paneID: "pane-1",
+        location: location,
+        generation: .initial
+      )
+    )
+  }
+
+  private func temporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-file-preview-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    temporaryDirectories.append(url)
+    return url
+  }
+
+  private func pngData() -> Data {
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+    )!
+  }
+}

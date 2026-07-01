@@ -18,6 +18,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let activityEventStore: ActivityEventStore?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
+  let onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
 
   @MainActor
   func store() -> WorkspaceTabStore {
@@ -33,6 +34,7 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     storeBacked(
@@ -41,6 +43,7 @@ extension PaneActionHandlers {
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
+      onTabClosed: onTabClosed,
       surfaceForTab: surfaceForTab
     )
   }
@@ -51,6 +54,7 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
@@ -59,7 +63,8 @@ extension PaneActionHandlers {
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
-      surfaceForTab: surfaceForTab
+      surfaceForTab: surfaceForTab,
+      onTabClosed: onTabClosed
     )
 
     return PaneActionHandlers(
@@ -223,6 +228,7 @@ extension PaneActionHandlers {
         activityEventStore: runtime.activityEventStore,
         lastPaneExitPolicy: runtime.lastPaneExitPolicy,
         confirmation: confirmation,
+        onTabClosed: runtime.onTabClosed,
         surfaceForTab: runtime.surfaceForTab
       )
     }

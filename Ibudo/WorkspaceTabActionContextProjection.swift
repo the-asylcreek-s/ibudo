@@ -219,6 +219,7 @@ public final class WorkspaceTabActionContextProjection {
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
   private let onSessionFocusChanged: (() -> Void)?
+  private let onPaneContentClosed: ((PaneContentID) -> Void)?
 
   public init(
     workspaceTabStore: WorkspaceTabStore,
@@ -230,6 +231,7 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceSwitcherModelProvider:
       @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
@@ -255,6 +257,7 @@ public final class WorkspaceTabActionContextProjection {
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusChanged
+    self.onPaneContentClosed = onPaneContentClosed
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
@@ -274,6 +277,7 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceSwitcherModelProvider:
       @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
@@ -297,6 +301,7 @@ public final class WorkspaceTabActionContextProjection {
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusChanged
+    self.onPaneContentClosed = onPaneContentClosed
     self.model = selectedTabStore().workspaceTabStripModel()
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
@@ -431,10 +436,12 @@ public final class WorkspaceTabActionContextProjection {
       preflightClosePaneContent: { [workspaceTabStore] paneID in
         workspaceTabStore.preflightClosePaneContent(paneID, in: tab.id)
       },
-      closePaneContent: { [workspaceTabStore, weak bonsplitSurfaceRegistry] paneID in
+      closePaneContent: {
+        [workspaceTabStore, onPaneContentClosed, weak bonsplitSurfaceRegistry] paneID in
         let result = workspaceTabStore.closePaneContent(paneID, in: tab.id)
         if case .closed = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
+          onPaneContentClosed?(paneID)
         }
         return result
       },

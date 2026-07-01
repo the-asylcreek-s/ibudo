@@ -390,6 +390,27 @@ struct SessionRestorePlanner {
         ),
         validation.context != nil
       )
+    case .filePreview:
+      guard let filePreviewContext = payload.filePreviewContext else {
+        warn(
+          "missing_file_preview_context",
+          "File preview pane payload is missing local preview context",
+          recordID,
+          &warnings
+        )
+        return nil
+      }
+      return (
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: position,
+          kind: .filePreview,
+          filePreviewContext: FilePreviewSessionContextSanitizer.sanitized(filePreviewContext),
+          titleOverride: nil,
+          fallbackTitle: payload.generatedTitle
+        ),
+        false
+      )
     default:
       warn(
         "unsupported_pane_kind", "Pane kind is not restored in this version", recordID, &warnings)

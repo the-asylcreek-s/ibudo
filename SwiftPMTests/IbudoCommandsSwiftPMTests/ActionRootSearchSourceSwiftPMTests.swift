@@ -152,6 +152,81 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectFalse(actionIDs.contains("snippet.delete"))
   }
 
+  @MainActor @Test
+  func filePreviewChooserIsVisibleAndRequiredOpenActionsAreExcludedFromGenericRows() throws {
+    let registry = try ActionRegistry.builtIns(filePreviewActions: filePreviewHandlers())
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+          activePanelMode: .files
+        ),
+        activeContexts: [.workspaceTab, .fileTreePanel, .workspace],
+        paletteOpen: false
+      ))
+    let actionIDs = Set(rows.compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("file_preview.choose_local_file"))
+    expectFalse(actionIDs.contains("file_preview.open"))
+    expectFalse(actionIDs.contains("file_tree.open_preview"))
+  }
+
+  @MainActor @Test
+  func filePreviewCopySelectionRowRespectsInjectedSelectionAvailability() throws {
+    let unavailable = ActionUnavailable(
+      reason: "No selected text is available.",
+      diagnosticCode: "missing_file_preview_selection"
+    )
+    let registry = try ActionRegistry.builtIns(
+      filePreviewActions: filePreviewHandlers(
+        copySelectionAvailability: { _ in .unavailable(unavailable) }
+      ))
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          focusedPane: PaneActionContext(
+            id: "preview-1",
+            index: 0,
+            kind: .filePreview,
+            title: "README.md"
+          )
+        ),
+        activeContexts: [.filePreviewPane, .workspaceTab, .workspace],
+        paletteOpen: false
+      ))
+    let actionIDs = Set(rows.compactMap(\.actionID))
+
+    expectFalse(actionIDs.contains("file_preview.copy_selection"))
+    expectTrue(actionIDs.contains("file_preview.copy_path"))
+  }
+
+  @MainActor @Test
+  func filePreviewCopySelectionRowAppearsWhenSelectionAvailabilityIsAvailable() throws {
+    let registry = try ActionRegistry.builtIns(filePreviewActions: filePreviewHandlers())
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: ActionContextSnapshot(
+          focusedPane: PaneActionContext(
+            id: "preview-1",
+            index: 0,
+            kind: .filePreview,
+            title: "README.md"
+          )
+        ),
+        activeContexts: [.filePreviewPane, .workspaceTab, .workspace],
+        paletteOpen: false
+      ))
+    let actionIDs = Set(rows.compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("file_preview.copy_selection"))
+  }
+
   @Test
   func openPaletteActionIsExcludedWhenPaletteIsOpen() throws {
     let registry = try ActionRegistry(descriptors: [
@@ -441,4 +516,21 @@ private let actionRootSearchWorkspaceTabUnavailableHandler: ActionHandler = { _,
       reason: "Workspace tab action not configured for this test.",
       diagnosticCode: "workspace_tab_action_missing"
     ))
+}
+
+@MainActor
+private func filePreviewHandlers(
+  copySelectionAvailability: @escaping @MainActor @Sendable (FilePreviewPaneActionTarget) ->
+    ActionAvailability = { _ in .available }
+) -> FilePreviewActionHandlers {
+  FilePreviewActionHandlers(
+    openChooser: { .succeeded },
+    createOrFocusPreview: { _ in .succeeded },
+    refresh: { _ in .succeeded },
+    copyPath: { _ in .succeeded },
+    copySelectionAvailability: copySelectionAvailability,
+    copySelection: { _ in .succeeded },
+    revealInFinder: { _ in .succeeded },
+    openExternally: { _ in .succeeded }
+  )
 }

@@ -105,7 +105,8 @@ public struct ActionDispatcher: Sendable {
       actionID: failure.actionID,
       message: message,
       diagnosticCode: "invalid_payload",
-      recovery: .needsUserAction
+      recovery: .needsUserAction,
+      domain: diagnosticDomain(for: failure.actionID)
     )
   }
 
@@ -137,19 +138,25 @@ public struct ActionDispatcher: Sendable {
     actionID: ActionID,
     message: String,
     diagnosticCode: String,
-    recovery: RecoveryKind
+    recovery: RecoveryKind,
+    domain: DiagnosticDomain = .system
   ) -> ActionDispatchFailure {
     ActionDispatchFailure(
       message: message,
       diagnostic: ActionDispatchDiagnostic(
         actionID: actionID,
-        domain: .system,
+        domain: domain,
         severity: .error,
         recovery: recovery,
         message: message,
         diagnosticCode: diagnosticCode
       )
     )
+  }
+
+  private static func diagnosticDomain(for actionID: ActionID) -> DiagnosticDomain {
+    actionID.rawValue.hasPrefix("file_preview.") || actionID.rawValue.hasPrefix("file_tree.")
+      ? .fileTree : .system
   }
 }
 

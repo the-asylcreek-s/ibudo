@@ -9,6 +9,42 @@ import XCTest
 
 @MainActor
 final class PaneContentRendererTests: XCTestCase {
+  func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUseFilePreviewIcon() {
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.tabIconName(
+        for: PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .terminal,
+          fallbackTitle: "Terminal"
+        )
+      ),
+      "terminal"
+    )
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.tabIconName(
+        for: PaneContentRecord(
+          id: "pane-2",
+          displayIndex: 2,
+          kind: .sshTerminal,
+          fallbackTitle: "SSH"
+        )
+      ),
+      "terminal"
+    )
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.tabIconName(
+        for: PaneContentRecord(
+          id: "pane-3",
+          displayIndex: 3,
+          kind: .filePreview,
+          fallbackTitle: "README.md"
+        )
+      ),
+      "doc.text"
+    )
+  }
+
   func testInjectedTerminalRendererReceivesFocusedRenderRequest() throws {
     var requests: [PaneContentRenderRequest] = []
     let renderer = PaneContentRenderer { request in
@@ -33,6 +69,12 @@ final class PaneContentRendererTests: XCTestCase {
           displayIndex: 1,
           title: "Terminal 1",
           kind: .terminal,
+          paneContent: PaneContentRecord(
+            id: "pane-1",
+            displayIndex: 1,
+            kind: .terminal,
+            fallbackTitle: "Terminal 1"
+          ),
           isFocused: true
         )
       ]
@@ -69,6 +111,12 @@ final class PaneContentRendererTests: XCTestCase {
         displayIndex: 1,
         title: "Browser",
         kind: .browser,
+        paneContent: PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .browser,
+          fallbackTitle: "Browser"
+        ),
         isFocused: true
       )
     )
@@ -119,6 +167,64 @@ final class PaneContentRendererTests: XCTestCase {
           displayIndex: 1,
           title: "ssh",
           kind: .sshTerminal,
+          paneContent: PaneContentRecord(
+            id: "pane-1",
+            displayIndex: 1,
+            kind: .sshTerminal,
+            fallbackTitle: "ssh"
+          ),
+          isFocused: true
+        )
+      ]
+    )
+  }
+
+  func testInjectedFilePreviewRendererReceivesPreviewContext() throws {
+    let context = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/workspace/README.md"),
+      metadata: FilePreviewPersistedMetadata(displayName: "README.md", detectedType: .text)
+    )
+    var terminalRequests: [PaneContentRenderRequest] = []
+    var previewRequests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer(
+      render: { request in
+        terminalRequests.append(request)
+        return AnyView(Text("Injected terminal host"))
+      },
+      renderFilePreview: { request in
+        previewRequests.append(request)
+        return AnyView(Text("Injected file preview"))
+      }
+    )
+    let surface = PaneContentRendererHarness(
+      kind: .filePreview,
+      fallbackTitle: "Preview",
+      filePreviewContext: context
+    ).makeSurface(paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: ["Injected file preview"]
+    )
+
+    XCTAssertEqual(terminalRequests, [])
+    XCTAssertEqual(
+      previewRequests,
+      [
+        PaneContentRenderRequest(
+          paneContentID: "pane-1",
+          displayIndex: 1,
+          title: "README.md",
+          kind: .filePreview,
+          paneContent: PaneContentRecord(
+            id: "pane-1",
+            displayIndex: 1,
+            kind: .filePreview,
+            filePreviewContext: context,
+            fallbackTitle: "Preview"
+          ),
           isFocused: true
         )
       ]
@@ -148,6 +254,12 @@ final class PaneContentRendererTests: XCTestCase {
             displayIndex: 1,
             title: "ssh",
             kind: .sshTerminal,
+            paneContent: PaneContentRecord(
+              id: "pane-1",
+              displayIndex: 1,
+              kind: .sshTerminal,
+              fallbackTitle: "ssh"
+            ),
             isFocused: true
           )
         ]
@@ -180,10 +292,16 @@ private func assertRenderedContentDump(
 private final class PaneContentRendererHarness {
   private let kind: PaneKind
   private let fallbackTitle: String
+  private let filePreviewContext: FilePreviewPaneContext?
 
-  init(kind: PaneKind, fallbackTitle: String = "Terminal 1") {
+  init(
+    kind: PaneKind,
+    fallbackTitle: String = "Terminal 1",
+    filePreviewContext: FilePreviewPaneContext? = nil
+  ) {
     self.kind = kind
     self.fallbackTitle = fallbackTitle
+    self.filePreviewContext = filePreviewContext
   }
 
   func makeSurface(paneContentRenderer: PaneContentRenderer? = nil) -> BonsplitWorkspaceTabSurface {
@@ -199,6 +317,7 @@ private final class PaneContentRendererHarness {
           id: "pane-1",
           displayIndex: 1,
           kind: kind,
+          filePreviewContext: filePreviewContext,
           fallbackTitle: fallbackTitle
         )
       ],

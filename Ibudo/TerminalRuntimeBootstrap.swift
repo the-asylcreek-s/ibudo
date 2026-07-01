@@ -1,5 +1,6 @@
 import AppKit
 import IbudoAppShell
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
@@ -272,6 +273,22 @@ public final class TerminalRuntimeBootstrap {
   }
 
   func paneContentRenderer(
+    renderFilePreview: @escaping (PaneContentRenderRequest) -> AnyView = { request in
+      AnyView(
+        FilePreviewPaneView(
+          request: request,
+          state: .idle,
+          dispatch: { _ in
+            .unavailable(
+              ActionUnavailable(
+                reason: "File preview state is not available.",
+                diagnosticCode: "file_preview_state_unavailable"
+              ))
+          }
+        )
+      )
+    },
+    onRenderTerminal: (@MainActor (PaneContentRenderRequest) -> Void)? = nil,
     onObservedFocus: (@MainActor (PaneContentID) -> Void)? = nil
   ) -> PaneContentRenderer {
     if let onObservedFocus {
@@ -279,7 +296,8 @@ public final class TerminalRuntimeBootstrap {
     }
     return PaneContentRenderer(
       render: { [registry, hostRepairCoordinator] request in
-        AnyView(
+        onRenderTerminal?(request)
+        return AnyView(
           TerminalHostView(
             registry: registry,
             repairCoordinator: hostRepairCoordinator,
@@ -287,6 +305,7 @@ public final class TerminalRuntimeBootstrap {
             isFocused: request.isFocused
           ))
       },
+      renderFilePreview: renderFilePreview,
       repairVisibleContent: { [hostRepairCoordinator] requests in
         hostRepairCoordinator.schedulePostLayoutRepair(for: requests)
       }

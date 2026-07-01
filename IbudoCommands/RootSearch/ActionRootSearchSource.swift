@@ -77,7 +77,8 @@ public struct ActionRootSearchSource: Sendable {
 
   private static func searchCategory(for category: ActionCategory) -> String {
     switch category {
-    case .commandPalette, .settings, .workspace, .workspaceTab, .pane, .terminal, .ssh, .git:
+    case .commandPalette, .settings, .workspace, .workspaceTab, .pane, .terminal, .ssh,
+      .filePreview, .fileTree, .git:
       "Navigation"
     case .snippets:
       "Snippets"

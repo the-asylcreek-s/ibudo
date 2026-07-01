@@ -265,7 +265,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var sshTerminalContext: SSHTerminalPaneContext?
   var sanitizedEnvironmentOverrides: [String: String]
   var browserContext: EmptySessionPaneContextPayloadV1?
-  var filePreviewContext: EmptySessionPaneContextPayloadV1?
+  var filePreviewContext: FilePreviewPaneContext?
   var changesContext: EmptySessionPaneContextPayloadV1?
   var capturedPanelContext: EmptySessionPaneContextPayloadV1?
   var createdAt: Date
@@ -282,7 +282,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String],
     browserContext: EmptySessionPaneContextPayloadV1?,
-    filePreviewContext: EmptySessionPaneContextPayloadV1?,
+    filePreviewContext: FilePreviewPaneContext?,
     changesContext: EmptySessionPaneContextPayloadV1?,
     capturedPanelContext: EmptySessionPaneContextPayloadV1?,
     createdAt: Date,
@@ -327,7 +327,9 @@ struct SessionPanePayloadV1: Codable, Equatable {
       sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
       browserContext: nil,
-      filePreviewContext: nil,
+      filePreviewContext: pane.kind == .filePreview
+        ? pane.filePreviewContext.map(FilePreviewSessionContextSanitizer.sanitized)
+        : nil,
       changesContext: nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
@@ -373,6 +375,34 @@ enum SessionEnvironmentSanitizer {
 }
 
 struct EmptySessionPaneContextPayloadV1: Codable, Equatable {
+}
+
+enum FilePreviewSessionContextSanitizer {
+  static let maxDisplayNameLength = 256
+  static let maxContentTypeIdentifierLength = 128
+
+  static func sanitized(_ context: FilePreviewPaneContext) -> FilePreviewPaneContext {
+    var context = context
+    context.metadata = context.metadata.map(sanitized)
+    return context
+  }
+
+  private static func sanitized(
+    _ metadata: FilePreviewPersistedMetadata
+  ) -> FilePreviewPersistedMetadata {
+    FilePreviewPersistedMetadata(
+      displayName: bounded(metadata.displayName, maxLength: maxDisplayNameLength),
+      detectedType: metadata.detectedType,
+      byteCount: metadata.byteCount,
+      contentTypeIdentifier: metadata.contentTypeIdentifier.map {
+        bounded($0, maxLength: maxContentTypeIdentifierLength)
+      }
+    )
+  }
+
+  private static func bounded(_ value: String, maxLength: Int) -> String {
+    value.count <= maxLength ? value : String(value.prefix(maxLength))
+  }
 }
 
 struct SessionLayoutPayloadV1: Codable, Equatable {

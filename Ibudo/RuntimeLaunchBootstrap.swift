@@ -7,10 +7,19 @@ import IbudoDiagnostics
 @_spi(WorkspaceLifecycle) import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
+import SwiftUI
 
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
+typealias LocalFilePreviewChooser = @MainActor (URL?) -> LocalFilePreviewChooserResult
+
+enum LocalFilePreviewChooserResult: Equatable {
+  case selected(LocalFileLocation)
+  case cancelled
+  case unavailable(ActionUnavailable)
+  case failed(ActionDispatchFailure)
+}
 
 @MainActor
 extension WorkspaceStore {
@@ -94,6 +103,7 @@ final class IbudoRuntime {
   let terminalMetadataCoordinator: TerminalMetadataCoordinator
   let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  let filePreviewRuntimeStore: FilePreviewRuntimeStore
   let snippetStore: SnippetStore
   let actionDispatcher: ActionDispatcher
   let commandUsageStore: CommandUsageStore
@@ -125,6 +135,7 @@ final class IbudoRuntime {
     terminalMetadataCoordinator: TerminalMetadataCoordinator,
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    filePreviewRuntimeStore: FilePreviewRuntimeStore,
     snippetStore: SnippetStore,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
@@ -149,6 +160,7 @@ final class IbudoRuntime {
     self.terminalMetadataCoordinator = terminalMetadataCoordinator
     self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
+    self.filePreviewRuntimeStore = filePreviewRuntimeStore
     self.snippetStore = snippetStore
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -202,6 +214,59 @@ final class IbudoRuntime {
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func reconcileFilePreviewRuntimes() async {
+    await filePreviewRuntimeStore.reconcile(
+      workspaces: workspaceStore.workspaces.map {
+        FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+      }
+    )
+  }
+
+  func scheduleFilePreviewRuntimeReconcile() {
+    Task { @MainActor in
+      await reconcileFilePreviewRuntimes()
+    }
+  }
+
+  func filePreviewPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
+    { [weak self] request in
+      guard let self else {
+        return AnyView(
+          FilePreviewPaneView(
+            request: request,
+            state: .idle,
+            dispatch: { _ in
+              .unavailable(
+                ActionUnavailable(
+                  reason: "File preview runtime is not available.",
+                  diagnosticCode: "missing_file_preview_runtime"
+                ))
+            }
+          ))
+      }
+      return AnyView(
+        FilePreviewRuntimePaneBridge(
+          request: request,
+          runtimeStore: filePreviewRuntimeStore,
+          dispatch: { actionRequest in
+            let context = self.currentActionContext()
+            let result = self.commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+              actionRequest
+            ) {
+              RuntimeLaunchBootstrap.dispatchWithTrace(
+                actionRequest,
+                context: context,
+                runtime: self.commandRoutingRuntime,
+                source: "file_preview_pane"
+              )
+            }
+            self.postDispatchObserver?(actionRequest, result)
+            return result
+          }
+        ))
+    }
   }
 
   func refreshSnippets() {
@@ -330,6 +395,7 @@ final class IbudoRuntime {
       switch workspaceStore.commitDeletion(plan) {
       case .deleted(let workspaceID, let selectedWorkspaceID):
         activateSelectedWorkspace()
+        scheduleFilePreviewRuntimeReconcile()
         return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
       case .protectedDefault(let workspaceID):
         return .protectedDefault(workspaceID)
@@ -406,6 +472,7 @@ final class IbudoRuntime {
       activeTabIDs: Set(selectedStore.tabs.map(\.id))
     )
     workspaceProjectionInvalidationObserver?()
+    scheduleFilePreviewRuntimeReconcile()
   }
 }
 
@@ -479,7 +546,8 @@ enum RuntimeLaunchBootstrap {
     terminalMetadataVisiblePaneSync:
       (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
-    workspaceIDGenerator: WorkspaceIDGenerator = .uuid()
+    workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
+    localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -552,6 +620,36 @@ enum RuntimeLaunchBootstrap {
       let terminalConfigActions = TerminalConfigActionHandlers.reloadBacked(
         terminalConfigReloadCoordinator,
         configuration: configuration
+      )
+      let filePreviewRuntimeStore = FilePreviewRuntimeStore(
+        service: LocalFilePreviewService(),
+        traceRecorder: runtimeTraceRecorder,
+        contextUpdateHandler: { update in
+          guard
+            let owner = resolvedWorkspaceStore().workspace(containingPaneContentID: update.paneID),
+            owner.workspaceID == update.workspaceID,
+            owner.workspaceTabID == update.tabID,
+            let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
+            let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
+            pane.kind == .filePreview,
+            pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
+          else {
+            return
+          }
+
+          var updatedPane = pane
+          updatedPane.filePreviewContext = update.context
+          guard
+            case .replaced = owner.tabStore.replacePaneContent(
+              pane.id,
+              with: updatedPane,
+              in: tab.id
+            )
+          else {
+            return
+          }
+          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
+        }
       )
       let snippetActions = SnippetActionHandlers(
         snippet: { id in
@@ -659,6 +757,115 @@ enum RuntimeLaunchBootstrap {
           }
         }
       )
+      let filePreviewExternalActions = FilePreviewExternalActions(
+        modelLookup: filePreviewRuntimeStore.model(for:),
+        copyToPasteboard: { value in
+          copyToPasteboard(value)
+          return true
+        }
+      )
+      let filePreviewActions = FilePreviewActionHandlers(
+        openChooser: {
+          guard let runtime = runtimeBox.runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "File preview runtime is not available.",
+                diagnosticCode: "missing_file_preview_runtime"
+              ))
+          }
+          let context = runtime.currentActionContext()
+          let initialDirectory =
+            context.lastTerminalLikePane?.localCWD.map {
+              URL(fileURLWithPath: $0, isDirectory: true)
+            } ?? URL(fileURLWithPath: defaultTerminalCWD, isDirectory: true)
+          switch localFilePreviewChooser(initialDirectory) {
+          case .cancelled:
+            return .succeeded
+          case .selected(let location):
+            let request = ActionRequest(
+              id: "file_preview.open",
+              payload: ["path": .string(location.path)]
+            )
+            let result = runtime.actionDispatcher.dispatch(request, context: context)
+            runtime.postDispatchObserver?(request, result)
+            return filePreviewActionResult(from: result)
+          case .unavailable(let unavailable):
+            return .unavailable(unavailable)
+          case .failed(let failure):
+            return .failed(failure)
+          }
+        },
+        createOrFocusPreview: { location in
+          guard !localFilePreviewPathIsDirectory(location.path) else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Directories cannot be opened as file previews.",
+                diagnosticCode: "file_preview_directory_unsupported"
+              ))
+          }
+          let store = resolvedWorkspaceStore().selectedTabStore
+          let context = FilePreviewPaneContext(location: location)
+          let result: WorkspaceTabLocalFilePreviewCreateResult
+          if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: store.selectedTabID) {
+            if let existing = store.selectedTab?.paneContents.first(where: {
+              $0.kind == .filePreview
+                && $0.filePreviewContext?.location.matchesSameLocalFile(location) == true
+            }) {
+              switch surface.performFocus(paneContentID: existing.id) {
+              case .succeeded:
+                result = .focusedExisting(existing.id)
+              case .unavailable(let reason), .rejected(let reason):
+                result = .layoutRejected(reason)
+              }
+            } else if let paneContent = store.reserveLocalFilePreviewPaneContent(
+              context: context,
+              in: store.selectedTabID
+            ) {
+              switch surface.performAppendPaneContent(paneContent) {
+              case .succeeded:
+                result = .created(paneContent.id)
+              case .unavailable(let reason), .rejected(let reason):
+                result = .layoutRejected(reason)
+              }
+            } else {
+              result = .tabNotFound(store.selectedTabID)
+            }
+          } else {
+            result = store.createOrFocusLocalFilePreviewPane(context: context)
+          }
+          return handleFilePreviewCreateResult(
+            result,
+            runtimeStore: filePreviewRuntimeStore,
+            workspaceStore: resolvedWorkspaceStore(),
+            runtimeTraceRecorder: runtimeTraceRecorder
+          )
+        },
+        refresh: { target in
+          guard let model = filePreviewRuntimeStore.model(for: PaneContentID(target.paneID)) else {
+            return .failed(
+              ActionDispatchFailure(
+                message: "File preview model is not available.",
+                diagnostic: ActionDispatchDiagnostic(
+                  actionID: target.actionID,
+                  domain: .fileTree,
+                  severity: .error,
+                  recovery: .retryable,
+                  message: "File preview model is not available.",
+                  diagnosticCode: "file_preview_model_missing"
+                )
+              ))
+          }
+          Task { @MainActor in
+            await filePreviewRuntimeStore.refresh(paneID: model.paneID)
+          }
+          return .succeeded
+        },
+        copyPath: filePreviewExternalActions.copyPath,
+        copySelectionAvailability: filePreviewExternalActions.copySelectionAvailability,
+        copySelection: filePreviewExternalActions.copySelection,
+        revealInFinder: filePreviewExternalActions.reveal,
+        openExternally: filePreviewExternalActions.open
+      )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceActions: .runtimeBacked {
@@ -667,7 +874,10 @@ enum RuntimeLaunchBootstrap {
         workspaceTabActions: .storeBacked(
           storeProvider: { resolvedWorkspaceStore().selectedTabStore },
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-          terminalRuntimeRegistry: terminalRuntimeRegistry
+          terminalRuntimeRegistry: terminalRuntimeRegistry,
+          onTabClosed: { _ in
+            runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+          }
         ),
         paneActions: .storeBacked(
           storeProvider: { resolvedWorkspaceStore().selectedTabStore },
@@ -675,10 +885,14 @@ enum RuntimeLaunchBootstrap {
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
+          onTabClosed: { _ in
+            runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+          },
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
         terminalConfigActions: terminalConfigActions,
         sshActions: sshActions,
+        filePreviewActions: filePreviewActions,
         sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
           resetSessionRestore: { request, context, confirmation in
             guard Thread.isMainThread else {
@@ -807,6 +1021,13 @@ enum RuntimeLaunchBootstrap {
       }
       terminalRuntimeBootstrap.prepareExistingTerminals(
         in: workspaceTabStore, launchMode: workspaceLaunchState.initialTerminalLaunchMode)
+      Task { @MainActor in
+        await filePreviewRuntimeStore.reconcile(
+          workspaces: activeWorkspaceStore.workspaces.map {
+            FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+          }
+        )
+      }
       if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
         let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
       {
@@ -890,6 +1111,7 @@ enum RuntimeLaunchBootstrap {
         terminalMetadataCoordinator: terminalMetadataCoordinator,
         terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        filePreviewRuntimeStore: filePreviewRuntimeStore,
         snippetStore: snippetStore,
         snippets: initialSnippetState.snippets,
         snippetsLoadState: initialSnippetState.loadState,
@@ -1258,6 +1480,128 @@ enum RuntimeLaunchBootstrap {
       return (try store.listSnippets(), .idle)
     } catch {
       return ([], .failed("Could not load snippets."))
+    }
+  }
+
+  private static func defaultLocalFilePreviewChooser(
+    initialDirectory: URL?
+  ) -> LocalFilePreviewChooserResult {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.directoryURL = initialDirectory
+    guard panel.runModal() == .OK else {
+      return .cancelled
+    }
+    guard let url = panel.url else {
+      return .cancelled
+    }
+    do {
+      return .selected(try LocalFileLocation(path: url.path))
+    } catch {
+      return .failed(
+        ActionDispatchFailure(
+          message: "Selected file preview location is invalid.",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "file_preview.choose_local_file",
+            domain: .fileTree,
+            severity: .error,
+            recovery: .needsUserAction,
+            message: "Selected file preview location is invalid.",
+            diagnosticCode: "invalid_file_preview_location"
+          )
+        ))
+    }
+  }
+
+  private static func handleFilePreviewCreateResult(
+    _ result: WorkspaceTabLocalFilePreviewCreateResult,
+    runtimeStore: FilePreviewRuntimeStore,
+    workspaceStore: WorkspaceStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) -> FilePreviewActionResult {
+    switch result {
+    case .created(let paneID):
+      recordFilePreviewPaneEvent(
+        "file.preview.open", paneID: paneID, runtimeTraceRecorder: runtimeTraceRecorder)
+      scheduleFilePreviewReconcile(runtimeStore: runtimeStore, workspaceStore: workspaceStore)
+      return .succeeded
+    case .focusedExisting(let paneID):
+      recordFilePreviewPaneEvent(
+        "file.preview.focus_existing", paneID: paneID, runtimeTraceRecorder: runtimeTraceRecorder)
+      scheduleFilePreviewReconcile(runtimeStore: runtimeStore, workspaceStore: workspaceStore)
+      return .succeeded
+    case .tabNotFound:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab is no longer available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    case .invalidContext:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "File preview context is invalid.",
+          diagnosticCode: "invalid_file_preview_context"
+        ))
+    case .layoutRejected(let reason):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "File preview pane layout was rejected.",
+          diagnosticCode: reason
+        ))
+    }
+  }
+
+  private static func scheduleFilePreviewReconcile(
+    runtimeStore: FilePreviewRuntimeStore,
+    workspaceStore: WorkspaceStore
+  ) {
+    Task { @MainActor in
+      await runtimeStore.reconcile(
+        workspaces: workspaceStore.workspaces.map {
+          FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+        }
+      )
+    }
+  }
+
+  private static func recordFilePreviewPaneEvent(
+    _ name: String,
+    paneID: PaneContentID,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .paneLifecycle,
+      attributes: ["pane.id": .string(paneID.rawValue)]
+    ).finish(status: .succeeded)
+  }
+
+  private static func localFilePreviewPathIsDirectory(_ path: String) -> Bool {
+    var isDirectory = ObjCBool(false)
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+      return false
+    }
+    return isDirectory.boolValue
+  }
+
+  private static func filePreviewActionResult(from result: ActionDispatchResult)
+    -> FilePreviewActionResult
+  {
+    switch result {
+    case .succeeded:
+      return .succeeded
+    case .unavailable(let unavailable):
+      return .unavailable(unavailable)
+    case .failed(let failure):
+      return .failed(failure)
+    case .requiresConfirmation:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "File preview action requires confirmation.",
+          diagnosticCode: "file_preview_confirmation_required"
+        ))
     }
   }
 

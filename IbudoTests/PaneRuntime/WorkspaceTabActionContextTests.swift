@@ -51,7 +51,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
   func testActionContextIncludesWindowWorkspaceTabAndActivePanelMode() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
-    store.updateSidebarMode(.git, for: "tab-1")
+    store.showSidebarMode(.git, for: "tab-1")
 
     let context = store.actionContext(focusedWindowID: "window-1")
 
@@ -81,7 +81,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
   func testActionContextIncludesSnippetsPanelModeWhenSidebarIsVisible() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
-    store.updateSidebarMode(.snippets, for: "tab-1")
+    store.showSidebarMode(.snippets, for: "tab-1")
 
     let context = store.actionContext(focusedWindowID: "window-1")
 
@@ -132,6 +132,27 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/repo/subdir")
     XCTAssertNil(context.focusedPane?.remoteCWD)
     XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
+  }
+
+  func testFocusedFilePreviewContextDoesNotReplaceLastTerminalLikeCWD() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/repo"
+    )
+
+    XCTAssertEqual(
+      store.createOrFocusLocalFilePreviewPane(
+        location: try LocalFileLocation(path: "/repo/README.md")),
+      .created("pane-2")
+    )
+
+    let context = store.actionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(context.focusedPane?.id, "pane-2")
+    XCTAssertEqual(context.focusedPane?.kind, .filePreview)
+    XCTAssertNil(context.focusedPane?.localCWD)
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
+    XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/repo")
   }
 
   func testActionContextUsesNilLocalCWDForFocusedSSHTerminal() {

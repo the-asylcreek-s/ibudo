@@ -378,6 +378,65 @@ public final class WorkspaceTabStore {
     }
   }
 
+  @discardableResult
+  public func createOrFocusLocalFilePreviewPane(
+    location: LocalFileLocation,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabLocalFilePreviewCreateResult {
+    createOrFocusLocalFilePreviewPane(
+      context: FilePreviewPaneContext(location: location),
+      in: tabID,
+      now: now
+    )
+  }
+
+  @discardableResult
+  public func createOrFocusLocalFilePreviewPane(
+    context: FilePreviewPaneContext,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabLocalFilePreviewCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    guard !context.location.path.isEmpty else {
+      return .invalidContext
+    }
+
+    if let existingPane = tab.paneContents.first(where: {
+      $0.kind == .filePreview
+        && $0.filePreviewContext?.location.matchesSameLocalFile(context.location) == true
+    }) {
+      switch focusPaneContent(existingPane.id, in: targetTabID, now: now) {
+      case .focused, .unchanged:
+        return .focusedExisting(existingPane.id)
+      case .tabNotFound(let tabID):
+        return .tabNotFound(tabID)
+      case .notFound:
+        return .layoutRejected("file_preview_focus_missing")
+      case .restored, .cleared:
+        return .layoutRejected("file_preview_focus_rejected")
+      }
+    }
+
+    let pane = makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
+    var snapshot = tab.layoutState
+    snapshot.appendContent(pane.id, now: now)
+
+    switch applyBonsplitLayoutSnapshot(snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
+    {
+    case .applied:
+      return .created(pane.id)
+    case .rejected(let reason):
+      return .layoutRejected(reason)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    }
+  }
+
   public func reserveSSHTerminalPaneContent(
     hostIntent: SSHHostIntent,
     in tabID: WorkspaceTabID? = nil
@@ -387,6 +446,17 @@ public final class WorkspaceTabStore {
       return nil
     }
     return makeSSHTerminalPaneContent(hostIntent: hostIntent, in: targetTabID)
+  }
+
+  public func reserveLocalFilePreviewPaneContent(
+    context: FilePreviewPaneContext,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard tabs.contains(where: { $0.id == targetTabID }) else {
+      return nil
+    }
+    return makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
   }
 
   func replaceFocusedTerminalContext(_ context: TerminalPaneContext) {
@@ -1302,6 +1372,20 @@ extension WorkspaceTabStore {
       terminalContext: nil,
       sshTerminalContext: sshContext,
       fallbackTitle: "ssh \(sshContext.resolvedDisplayLabel)"
+    )
+  }
+
+  private func makeLocalFilePreviewPaneContent(
+    context: FilePreviewPaneContext,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentRecord {
+    let displayIndex = nextPaneDisplayIndex(for: tabID)
+    return PaneContentRecord(
+      id: nextFreshPaneContentID(),
+      displayIndex: displayIndex,
+      kind: .filePreview,
+      filePreviewContext: context,
+      fallbackTitle: "Preview \(displayIndex)"
     )
   }
 }

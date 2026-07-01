@@ -39,6 +39,38 @@ struct PaneFocusReducerSwiftPMTests {
     expectEqual(focus.focusHistory, ["pane-2", "pane-1"])
   }
 
+  @Test func testFocusingFilePreviewKeepsLastTerminalLikePane() throws {
+    var focus = WorkspaceTabFocusState(
+      focusedPaneContentID: "pane-terminal",
+      lastFocusedTerminalLikePaneContentID: "pane-terminal",
+      focusHistory: ["pane-terminal"]
+    )
+    let panes = [
+      PaneContentRecord(
+        id: "pane-terminal",
+        displayIndex: 1,
+        kind: .terminal,
+        fallbackTitle: "Terminal 1"
+      ),
+      PaneContentRecord(
+        id: "pane-preview",
+        displayIndex: 2,
+        kind: .filePreview,
+        filePreviewContext: FilePreviewPaneContext(
+          location: try LocalFileLocation(path: "/workspace/README.md")
+        ),
+        fallbackTitle: "Preview 2"
+      ),
+    ]
+
+    let result = PaneFocusReducer.focus("pane-preview", in: panes, state: &focus)
+
+    expectEqual(result, .focused("pane-preview"))
+    expectEqual(focus.focusedPaneContentID, "pane-preview")
+    expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-terminal")
+    expectEqual(focus.focusHistory, ["pane-preview", "pane-terminal"])
+  }
+
   @Test func testFocusHistoryIsDeduplicatedAndBounded() {
     var focus = WorkspaceTabFocusState()
     let panes = (1...25).map {

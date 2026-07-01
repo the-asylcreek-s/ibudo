@@ -212,6 +212,81 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
+  func testRestoredFilePreviewPaneLoadsCurrentLocalStateWithoutTerminalLaunch() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-session-preview-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let fileURL = directory.appendingPathComponent("restored-preview.txt")
+    try "Current restored preview".write(to: fileURL, atomically: true, encoding: .utf8)
+
+    let savedRows = try Self.multiWorkspaceRowsWithFilePreview(fileURL: fileURL)
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
+    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-preview"))
+    XCTAssertEqual(
+      harness.runtime.paneOwner(for: "pane-preview")?.workspaceID,
+      SessionRestoreFixture.workspaceID
+    )
+
+    await harness.runtime.reconcileFilePreviewRuntimes()
+
+    let model = try XCTUnwrap(harness.runtime.filePreviewRuntimeStore.model(for: "pane-preview"))
+    XCTAssertEqual(model.context.location.path, fileURL.path)
+    XCTAssertEqual(model.state.resolution?.detectedType, .text)
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: harness.runtime.workspaceStore,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 2)
+    )
+    let previewPayload = try XCTUnwrap(
+      snapshot.paneTabs.first { $0.id == "pane-preview" }?.payload
+    )
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(previewPayload.utf8)
+    )
+    XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .text)
+    XCTAssertEqual(payload.filePreviewContext?.metadata?.displayName, "restored-preview.txt")
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
+  }
+
+  func testLoadedFilePreviewMetadataWritesDurableSessionPayloadWithoutUnrelatedAction() async throws
+  {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-session-preview-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let fileURL = directory.appendingPathComponent("durable-preview.txt")
+    try "Durable restored preview".write(to: fileURL, atomically: true, encoding: .utf8)
+
+    let savedRows = try Self.multiWorkspaceRowsWithFilePreview(fileURL: fileURL)
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    await harness.runtime.reconcileFilePreviewRuntimes()
+    harness.scheduler.runScheduled()
+
+    let rows = try harness.sessionStore.currentSessionRows()
+    let previewPayload = try XCTUnwrap(
+      rows.paneTabs.first { $0.id == "pane-preview" }?.payload
+    )
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(previewPayload.utf8)
+    )
+    XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .text)
+    XCTAssertEqual(payload.filePreviewContext?.metadata?.displayName, "durable-preview.txt")
+    XCTAssertTrue(
+      harness.traceLines.records(named: "storage.session.write").contains {
+        $0.contains(#""reason":"file_preview.metadata""#)
+      }
+    )
+  }
+
   func testRestoredSSHLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
     let harness = try Self.harness(
@@ -698,6 +773,32 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
+  private static func multiWorkspaceRowsWithFilePreview(fileURL: URL) throws -> SessionRowSnapshot {
+    try multiWorkspaceRowsWithPaneC(
+      SessionRestoreFixture.panePayload(
+        id: "pane-preview",
+        tabID: "tab-b",
+        kind: .filePreview,
+        generatedTitle: fileURL.lastPathComponent,
+        terminalContext: nil,
+        filePreviewContext: FilePreviewPaneContext(
+          location: try LocalFileLocation(
+            path: fileURL.path,
+            rootPath: fileURL.deletingLastPathComponent().path
+          ),
+          mode: .text,
+          scroll: FilePreviewScrollPosition(line: 2, column: 1, verticalOffset: 12),
+          selection: FilePreviewSelection(start: 0, end: 7),
+          metadata: FilePreviewPersistedMetadata(
+            displayName: fileURL.lastPathComponent,
+            detectedType: .missing
+          )
+        )
+      ),
+      paneC: "pane-preview"
+    )
+  }
+
   private static func multiWorkspaceRowsWithPaneC(
     _ paneCPayload: SessionPanePayloadV1,
     paneC: PaneContentID
@@ -849,6 +950,23 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     }
     return URL(fileURLWithPath: marker)
   }
+}
+
+extension FilePreviewLoadState {
+  fileprivate var resolution: FilePreviewResolution? {
+    switch self {
+    case .idle, .loading:
+      nil
+    case .ready(let resolution, _), .failed(let resolution, _):
+      resolution
+    }
+  }
+}
+
+private func projectionDecoder() -> JSONDecoder {
+  let decoder = JSONDecoder()
+  decoder.dateDecodingStrategy = .iso8601
+  return decoder
 }
 
 @MainActor

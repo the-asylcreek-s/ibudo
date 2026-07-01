@@ -142,7 +142,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     let defaultTabIDs = controller.allTabIds
     let tabID = controller.createTab(
       title: initialPaneContent.effectiveTitle,
-      icon: "terminal",
+      icon: Self.tabIconName(for: initialPaneContent),
       inPane: controller.focusedPaneId
     )
     for defaultTabID in defaultTabIDs {
@@ -172,6 +172,15 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     repairVisibleTerminalHostsAfterLayout()
   }
 
+  public static func tabIconName(for paneContent: PaneContentRecord) -> String {
+    switch paneContent.kind {
+    case .filePreview:
+      "doc.text"
+    default:
+      "terminal"
+    }
+  }
+
   public func placeholderItem(for tabID: TabID) -> PanePlaceholderItem? {
     guard
       let contentID = tabIDMap[tabID],
@@ -189,7 +198,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   }
 
   public func renderRequest(for tabID: TabID, in paneID: PaneID) -> PaneContentRenderRequest? {
-    guard let pane = placeholderItem(for: tabID) else {
+    guard
+      let contentID = tabIDMap[tabID],
+      let content = contentByID[contentID]
+    else {
       return nil
     }
 
@@ -199,10 +211,11 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       && selectedTabID == tabID
 
     return PaneContentRenderRequest(
-      paneContentID: pane.id,
-      displayIndex: pane.displayIndex,
-      title: pane.title,
-      kind: pane.kind,
+      paneContentID: content.id,
+      displayIndex: content.displayIndex,
+      title: content.effectiveTitle,
+      kind: content.kind,
+      paneContent: content,
       isFocused: isFocused
     )
   }
@@ -214,6 +227,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     if request.kind.isTerminalLike {
       return paneContentRenderer.render(request)
+    }
+
+    if request.kind == .filePreview {
+      return paneContentRenderer.renderFilePreview(request)
     }
 
     return placeholderContentRenderer().render(request)

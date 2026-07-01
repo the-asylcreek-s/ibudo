@@ -60,6 +60,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var kind: PaneKind
   public var terminalContext: TerminalPaneContext?
   public var sshTerminalContext: SSHTerminalPaneContext?
+  public var filePreviewContext: FilePreviewPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
@@ -67,7 +68,17 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     titleOverride
       ?? terminalContext?.titleMetadata.programTitle
       ?? sshTerminalContext?.titleMetadata.programTitle
+      ?? filePreviewDefaultTitle
       ?? fallbackTitle
+  }
+
+  private var filePreviewDefaultTitle: String? {
+    guard kind == .filePreview, let path = filePreviewContext?.location.path else {
+      return nil
+    }
+
+    let basename = (path as NSString).lastPathComponent
+    return basename.isEmpty ? nil : basename
   }
 
   public init(
@@ -76,6 +87,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     kind: PaneKind,
     terminalContext: TerminalPaneContext? = nil,
     sshTerminalContext: SSHTerminalPaneContext? = nil,
+    filePreviewContext: FilePreviewPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
@@ -84,9 +96,18 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     self.kind = kind
     self.terminalContext = terminalContext
     self.sshTerminalContext = sshTerminalContext
+    self.filePreviewContext = filePreviewContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }
+}
+
+public enum WorkspaceTabLocalFilePreviewCreateResult: Equatable, Sendable {
+  case created(PaneContentID)
+  case focusedExisting(PaneContentID)
+  case tabNotFound(WorkspaceTabID)
+  case invalidContext
+  case layoutRejected(String)
 }
 
 public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {

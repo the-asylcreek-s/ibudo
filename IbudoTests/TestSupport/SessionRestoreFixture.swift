@@ -306,6 +306,7 @@ enum SessionRestoreFixture {
     lastProgramTitle: String? = nil,
     terminalContext: TerminalPaneContext? = terminalContext(),
     sshTerminalContext: SSHTerminalPaneContext? = nil,
+    filePreviewContext: FilePreviewPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String] = [:],
     version: Int = 1
   ) -> SessionPanePayloadV1 {
@@ -320,7 +321,7 @@ enum SessionRestoreFixture {
       sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
       browserContext: nil,
-      filePreviewContext: nil,
+      filePreviewContext: filePreviewContext,
       changesContext: nil,
       capturedPanelContext: nil,
       createdAt: now,

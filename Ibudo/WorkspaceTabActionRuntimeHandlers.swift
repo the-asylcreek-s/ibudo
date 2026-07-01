@@ -9,25 +9,32 @@ extension WorkspaceTabActionHandlers {
   static func storeBacked(
     _ store: WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil
+    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
-      terminalRuntimeRegistry: terminalRuntimeRegistry
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      onTabClosed: onTabClosed
     )
   }
 
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil
+    terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: createHandler(storeProvider, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
       select: selectHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
       rename: renameHandler(storeProvider),
-      close: closeHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
+      close: closeHandler(
+        storeProvider,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        onTabClosed: onTabClosed
+      ),
       toggleSnippetsSidebarAvailability: { _, _ in .available },
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(storeProvider)
     )
@@ -146,7 +153,8 @@ extension WorkspaceTabActionHandlers {
 
   private static func closeHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
   ) -> ActionHandler {
     { request, _, _ in
       guard Thread.isMainThread else {
@@ -165,7 +173,8 @@ extension WorkspaceTabActionHandlers {
         return closeWorkspaceTab(
           WorkspaceTabID(id),
           store: store,
-          terminalRuntimeRegistry: terminalRuntimeRegistry
+          terminalRuntimeRegistry: terminalRuntimeRegistry,
+          onTabClosed: onTabClosed
         )
       }
     }
@@ -190,7 +199,8 @@ extension WorkspaceTabActionHandlers {
   static func closeWorkspaceTab(
     _ tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
   ) -> ActionDispatchResult {
     let terminalPaneIDs = terminalPaneIDs(in: tabID, store: store)
     switch store.closeTab(tabID) {
@@ -198,6 +208,7 @@ extension WorkspaceTabActionHandlers {
       for paneID in terminalPaneIDs {
         terminalRuntimeRegistry?.destroy(paneID)
       }
+      onTabClosed?(tabID)
       return succeeded("workspace_tab.close")
     case .lastTabRejected:
       return .unavailable(

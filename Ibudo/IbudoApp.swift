@@ -122,6 +122,7 @@ struct IbudoApp: App {
           as? PaneLayoutLifecycleRecording,
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
+          renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
           onObservedFocus: { paneContentID in
             guard let owner = initializedRuntime.paneOwner(for: paneContentID),
               let tabID = owner.workspaceTabID
@@ -167,6 +168,11 @@ struct IbudoApp: App {
         onSessionFocusChanged: {
           initializedRuntime.sessionPersistenceCoordinator?
             .recordObservedFocusMutation(reason: "pane.focus")
+        },
+        onPaneContentClosed: { _ in
+          Task { @MainActor in
+            await initializedRuntime.reconcileFilePreviewRuntimes()
+          }
         },
         selectedWorkspaceContext: {
           initializedRuntime.workspaceStore.selectedWorkspaceActionContext()

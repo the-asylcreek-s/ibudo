@@ -828,6 +828,140 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
   }
 
+  func testPlannerRestoresValidFilePreviewContextAsPreviewPaneWithoutLaunchCandidate() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-preview")
+    let context = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/docs/../README.md", rootPath: "/repo"),
+      mode: .text,
+      scroll: FilePreviewScrollPosition(line: 4, column: 2, verticalOffset: 18),
+      selection: FilePreviewSelection(start: 3, end: 8),
+      metadata: FilePreviewPersistedMetadata(
+        displayName: "README.md",
+        detectedType: .missing,
+        byteCount: 42,
+        contentTypeIdentifier: "public.plain-text"
+      )
+    )
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: tabID,
+          focusedPaneID: paneID,
+          lastFocusedTerminalLikePaneID: nil,
+          focusHistory: [paneID]
+        )
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          kind: .filePreview,
+          generatedTitle: "README.md",
+          terminalContext: nil,
+          filePreviewContext: context
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-preview"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .filePreview)
+    XCTAssertEqual(pane.filePreviewContext, context)
+    XCTAssertNil(pane.terminalContext)
+    XCTAssertNil(pane.sshTerminalContext)
+    XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
+    XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
+    XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
+  }
+
+  func testPlannerBoundsRestoredFilePreviewMetadata() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-preview")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          kind: .filePreview,
+          generatedTitle: "README.md",
+          terminalContext: nil,
+          filePreviewContext: FilePreviewPaneContext(
+            location: try LocalFileLocation(path: "/repo/README.md", rootPath: "/repo"),
+            metadata: FilePreviewPersistedMetadata(
+              displayName: String(repeating: "d", count: 1_000),
+              detectedType: .text,
+              byteCount: 12,
+              contentTypeIdentifier: String(repeating: "u", count: 1_000)
+            )
+          )
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-preview"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let metadata = try XCTUnwrap(
+      restoredWorkspace(plan).tabs[0].paneContents[0].filePreviewContext?.metadata
+    )
+    XCTAssertLessThanOrEqual(metadata.displayName.count, 256)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(metadata.contentTypeIdentifier).count, 128)
+    XCTAssertEqual(metadata.detectedType, .text)
+    XCTAssertEqual(metadata.byteCount, 12)
+  }
+
+  func testPlannerPrunesFilePreviewWithoutRequiredContext() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-preview")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: paneID)],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          kind: .filePreview,
+          generatedTitle: "README.md",
+          terminalContext: nil
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-preview"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    XCTAssertEqual(
+      try restoredWorkspace(plan).tabs[0].paneContents.map(\.id.rawValue),
+      ["recovered-pane-tab-a"]
+    )
+    XCTAssertTrue(plan.warnings.contains { $0.code == "missing_file_preview_context" })
+    XCTAssertTrue(plan.warnings.contains { $0.code == "missing_restorable_panes" })
+  }
+
   func testPlannerKeepsInvalidSSHTerminalContextFirstClassWithoutLocalFallback() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
@@ -903,6 +1037,46 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertNil(pane.sshTerminalContext)
     XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), [paneID.rawValue])
     XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
+  }
+
+  func testPlannerDoesNotUpgradeLocalTerminalWithFilePathTitleIntoPreviewPane() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let tabID = WorkspaceTabID("tab-a")
+    let paneID = PaneContentID("pane-terminal")
+    let rows = try SessionRestoreFixture.rows(
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: tabID,
+          focusedPaneID: paneID,
+          lastFocusedTerminalLikePaneID: paneID,
+          focusHistory: [paneID]
+        )
+      ],
+      panes: [
+        SessionRestoreFixture.panePayload(
+          id: paneID,
+          tabID: tabID,
+          generatedTitle: "/repo/README.md",
+          lastProgramTitle: "/repo/README.md",
+          terminalContext: SessionRestoreFixture.terminalContext(programTitle: "/repo/README.md")
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabID,
+          paneIDs: [paneID],
+          slotIDs: ["slot-terminal"]
+        )
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, .terminal)
+    XCTAssertNotNil(pane.terminalContext)
+    XCTAssertNil(pane.filePreviewContext)
+    XCTAssertEqual(plan.restoredTerminalPaneIDs.map(\.rawValue), [paneID.rawValue])
   }
 
   func testPlannerPrunesDuplicatesAndPanesReferencingMissingTabsDeterministically() throws {

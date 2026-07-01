@@ -683,6 +683,8 @@ private struct DurableSessionActionPolicy {
     "pane.move_to_slot",
     "pane.split_with_pane",
     "ssh.new_pane",
+    "file_preview.open",
+    "file_tree.open_preview",
   ]
 
   func contains(_ actionID: ActionID) -> Bool {

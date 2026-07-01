@@ -10,6 +10,7 @@ extension ActionRegistry {
       paneActions: .unavailable,
       terminalConfigActions: .unavailable,
       sshActions: .unavailable,
+      filePreviewActions: .unavailable,
       snippetActions: .unavailable
     )
   }
@@ -21,6 +22,7 @@ extension ActionRegistry {
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
+    filePreviewActions: FilePreviewActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -32,6 +34,7 @@ extension ActionRegistry {
         paneActions: paneActions,
         terminalConfigActions: terminalConfigActions,
         sshActions: sshActions,
+        filePreviewActions: filePreviewActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))
@@ -89,6 +92,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       sshActions: sshActions
+    )
+  }
+
+  public static func builtIns(
+    filePreviewActions: FilePreviewActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      filePreviewActions: filePreviewActions
     )
   }
 }
@@ -258,6 +271,7 @@ public enum BuiltInActions {
     paneActions: .unavailable,
     terminalConfigActions: .unavailable,
     sshActions: .unavailable,
+    filePreviewActions: .unavailable,
     snippetActions: .unavailable
   )
 
@@ -268,6 +282,7 @@ public enum BuiltInActions {
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
+    filePreviewActions: FilePreviewActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -278,6 +293,7 @@ public enum BuiltInActions {
       paneActions: paneActions,
       terminalConfigActions: terminalConfigActions,
       sshActions: sshActions,
+      filePreviewActions: filePreviewActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -301,6 +317,7 @@ public enum BuiltInActions {
     paneActions: PaneActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
     sshActions: SSHActionHandlers,
+    filePreviewActions: FilePreviewActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -313,6 +330,7 @@ public enum BuiltInActions {
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
       + sshDescriptors(actions: sshActions)
+      + filePreviewDescriptors(actions: filePreviewActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors()
@@ -392,6 +410,15 @@ public enum BuiltInActions {
     "host": ActionPayloadField(.string),
     "user": ActionPayloadField(.string, required: false),
     "port": ActionPayloadField(.number, required: false),
+  ])
+
+  private static let filePreviewOpenPayloadSchema = ActionPayloadSchema(fields: [
+    "path": ActionPayloadField(.string),
+    "root_path": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let filePreviewPanePayloadSchema = ActionPayloadSchema(fields: [
+    "pane_id": ActionPayloadField(.string, required: false)
   ])
 
   private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
@@ -578,6 +605,86 @@ public enum BuiltInActions {
         sideEffects: [.mutatesSession],
         availability: actions.newPaneAvailability,
         handler: { request, context, _ in actions.newPane(request, context) }
+      ),
+    ]
+  }
+
+  private static func filePreviewDescriptors(actions: FilePreviewActionHandlers)
+    -> [ActionDescriptor]
+  {
+    [
+      descriptor(
+        id: "file_preview.choose_local_file",
+        title: "Open Local File Preview",
+        category: .filePreview,
+        context: .workspaceTab,
+        availability: actions.chooseLocalFileAvailability,
+        handler: { request, context, _ in actions.chooseLocalFile(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.open",
+        title: "Open File Preview",
+        category: .filePreview,
+        context: .workspaceTab,
+        payloadSchema: filePreviewOpenPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.openAvailability,
+        handler: { request, context, _ in actions.open(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.open_preview",
+        title: "Open Preview",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: filePreviewOpenPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.openAvailability,
+        handler: { request, context, _ in actions.open(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.refresh",
+        title: "Refresh Preview",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.refreshAvailability,
+        handler: { request, context, _ in actions.refresh(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.copy_path",
+        title: "Copy Preview Path",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.copyPathAvailability,
+        handler: { request, context, _ in actions.copyPath(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.copy_selection",
+        title: "Copy Preview Selection",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.copySelectionAvailability,
+        handler: { request, context, _ in actions.copySelection(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.reveal_in_finder",
+        title: "Reveal Preview in Finder",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.revealInFinderAvailability,
+        handler: { request, context, _ in actions.revealInFinder(request, context) }
+      ),
+      descriptor(
+        id: "file_preview.open_externally",
+        title: "Open Preview Externally",
+        category: .filePreview,
+        context: .filePreviewPane,
+        payloadSchema: filePreviewPanePayloadSchema,
+        availability: actions.openExternallyAvailability,
+        handler: { request, context, _ in actions.openExternally(request, context) }
       ),
     ]
   }

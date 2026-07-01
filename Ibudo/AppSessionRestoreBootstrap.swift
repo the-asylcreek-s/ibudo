@@ -244,6 +244,7 @@ enum AppSessionRestoreBootstrap {
     "missing_terminal_context",
     "missing_ssh_terminal_context",
     "invalid_ssh_terminal_context",
+    "missing_file_preview_context",
     "duplicate_pane",
     "missing_restorable_panes",
     "layout_missing_tab",

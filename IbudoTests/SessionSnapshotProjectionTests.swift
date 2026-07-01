@@ -271,6 +271,110 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertEqual(payload.sshTerminalContext?.connectionState, .idle)
   }
 
+  func testProjectionPersistsFilePreviewContextWithoutLoadedFileText() throws {
+    let loadedFileText = "fixture text that must never be stored in session payload"
+    let context = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/docs/../README.md", rootPath: "/repo"),
+      mode: .text,
+      scroll: FilePreviewScrollPosition(line: 12, column: 4, verticalOffset: 32),
+      selection: FilePreviewSelection(start: 3, end: 9),
+      metadata: FilePreviewPersistedMetadata(
+        displayName: "README.md",
+        detectedType: .text,
+        byteCount: loadedFileText.utf8.count,
+        contentTypeIdentifier: "public.plain-text"
+      )
+    )
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-preview",
+          displayIndex: 1,
+          kind: .filePreview,
+          filePreviewContext: context,
+          fallbackTitle: "README.md"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-preview"),
+        selectedSlotID: "slot-preview",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-preview", contentIDs: ["pane-preview"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-preview",
+        lastFocusedTerminalLikePaneContentID: nil,
+        focusHistory: ["pane-preview"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payloadJSON = try XCTUnwrap(snapshot.paneTabs.first?.payload)
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(payloadJSON.utf8)
+    )
+
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.filePreview.rawValue)
+    XCTAssertEqual(payload.kind, PaneKind.filePreview.rawValue)
+    XCTAssertEqual(payload.filePreviewContext, context)
+    XCTAssertNil(payload.terminalContext)
+    XCTAssertNil(payload.sshTerminalContext)
+    XCTAssertFalse(payloadJSON.contains(loadedFileText))
+  }
+
+  func testProjectionBoundsPersistedFilePreviewMetadata() throws {
+    let context = FilePreviewPaneContext(
+      location: try LocalFileLocation(path: "/repo/README.md", rootPath: "/repo"),
+      metadata: FilePreviewPersistedMetadata(
+        displayName: String(repeating: "d", count: 1_000),
+        detectedType: .text,
+        byteCount: 12,
+        contentTypeIdentifier: String(repeating: "u", count: 1_000)
+      )
+    )
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-preview",
+          displayIndex: 1,
+          kind: .filePreview,
+          filePreviewContext: context,
+          fallbackTitle: "README.md"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-preview"),
+        selectedSlotID: "slot-preview",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-preview", contentIDs: ["pane-preview"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        focusedPaneContentID: "pane-preview",
+        lastFocusedTerminalLikePaneContentID: nil,
+        focusHistory: ["pane-preview"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(try XCTUnwrap(snapshot.paneTabs.first?.payload).utf8)
+    )
+
+    let metadata = try XCTUnwrap(payload.filePreviewContext?.metadata)
+    XCTAssertLessThanOrEqual(metadata.displayName.count, 256)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(metadata.contentTypeIdentifier).count, 128)
+    XCTAssertEqual(metadata.detectedType, .text)
+    XCTAssertEqual(metadata.byteCount, 12)
+  }
+
   func testProjectionKeepsLocalTerminalWithSSHMetadataAsTerminal() throws {
     let store = WorkspaceTabStore.restoredFixture(
       paneContents: [

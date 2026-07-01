@@ -103,6 +103,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - target: IbudoAppShell
       - target: IbudoCore
@@ -164,6 +165,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - target: IbudoAppShell
       - target: IbudoCore
@@ -280,6 +282,7 @@ targets:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
+      - sdk: QuickLookUI.framework
       - target: IbudoCore
       - target: IbudoCommands
       - target: IbudoPaneRuntime
@@ -325,9 +328,12 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
+          - FilePreviewLocalServiceTests.swift
+          - FilePreviewRuntimeModelTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
+          - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -367,6 +373,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - sdk: XCTest.framework
       - target: IbudoCore
@@ -403,7 +410,10 @@ targets:
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellSSHPickerTests.swift
+      - IbudoTests/FilePreviewLocalServiceTests.swift
+      - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -441,6 +451,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - sdk: XCTest.framework
       - target: IbudoCore
@@ -488,6 +499,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
       - sdk: SwiftUI.framework
       - sdk: XCTest.framework
       - target: IbudoDebug

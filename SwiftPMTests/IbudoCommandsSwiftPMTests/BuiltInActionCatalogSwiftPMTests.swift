@@ -24,6 +24,14 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("workspace.delete"))
     expectTrue(registeredActionIDs.contains("workspace.next"))
     expectTrue(registeredActionIDs.contains("workspace.previous"))
+    expectTrue(registeredActionIDs.contains("file_preview.choose_local_file"))
+    expectTrue(registeredActionIDs.contains("file_preview.open"))
+    expectTrue(registeredActionIDs.contains("file_tree.open_preview"))
+    expectTrue(registeredActionIDs.contains("file_preview.refresh"))
+    expectTrue(registeredActionIDs.contains("file_preview.copy_path"))
+    expectTrue(registeredActionIDs.contains("file_preview.copy_selection"))
+    expectTrue(registeredActionIDs.contains("file_preview.reveal_in_finder"))
+    expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
   }
 
   @Test
@@ -38,6 +46,96 @@ struct BuiltInActionCatalogSwiftPMTests {
         .mutatesSession))
     expectTrue(
       try #require(registry.descriptor(for: "pane.close")).sideEffects.contains(.mutatesSession))
+  }
+
+  @Test
+  func filePreviewActionsHaveExpectedContextsPayloadsAndSideEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    let choose = try #require(registry.descriptor(for: "file_preview.choose_local_file"))
+    let open = try #require(registry.descriptor(for: "file_preview.open"))
+    let treeOpen = try #require(registry.descriptor(for: "file_tree.open_preview"))
+
+    expectEqual(choose.category, .filePreview)
+    expectEqual(choose.context, .workspaceTab)
+    expectEqual(choose.payloadSchema, .empty)
+    expectTrue(choose.sideEffects.isEmpty)
+
+    for descriptor in [open, treeOpen] {
+      expectEqual(Set(descriptor.payloadSchema.fields.keys), ["path", "root_path"])
+      expectEqual(descriptor.payloadSchema.fields["path"], ActionPayloadField(.string))
+      expectEqual(
+        descriptor.payloadSchema.fields["root_path"],
+        ActionPayloadField(.string, required: false)
+      )
+      expectTrue(descriptor.sideEffects.contains(.mutatesSession))
+    }
+
+    expectEqual(open.category, .filePreview)
+    expectEqual(open.context, .workspaceTab)
+    expectEqual(treeOpen.category, .fileTree)
+    expectEqual(treeOpen.context, .fileTreePanel)
+
+    for actionID in [
+      "file_preview.refresh",
+      "file_preview.copy_path",
+      "file_preview.copy_selection",
+      "file_preview.reveal_in_finder",
+      "file_preview.open_externally",
+    ] as [ActionID] {
+      let descriptor = try #require(registry.descriptor(for: actionID))
+
+      expectEqual(descriptor.category, .filePreview)
+      expectEqual(descriptor.context, .filePreviewPane)
+      expectEqual(descriptor.payloadSchema.fields, [
+        "pane_id": ActionPayloadField(.string, required: false)
+      ])
+      expectTrue(descriptor.sideEffects.isEmpty)
+    }
+  }
+
+  @Test
+  func filePreviewOpenPayloadValidationRequiresPathOnly() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "file_preview.open")),
+      .missingRequiredPayload(actionID: "file_preview.open", key: "path")
+    )
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "file_tree.open_preview")),
+      .missingRequiredPayload(actionID: "file_tree.open_preview", key: "path")
+    )
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo/file.md")])
+      ))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(
+          id: "file_tree.open_preview",
+          payload: ["path": .string("file.md"), "root_path": .string("/repo")]
+        )
+      ))
+  }
+
+  @Test
+  func defaultFilePreviewRuntimeIsUnavailable() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "file_preview.choose_local_file"),
+        context: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main")
+        )
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "File preview runtime is not available.",
+          diagnosticCode: "missing_file_preview_runtime"
+        ))
+    )
   }
 
   @Test
