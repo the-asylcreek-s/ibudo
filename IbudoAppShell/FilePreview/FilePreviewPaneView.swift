@@ -125,16 +125,25 @@ public struct FilePreviewPaneView: View {
       Spacer(minLength: 0)
 
       if showsTextWrapToggle {
-        Toggle("Wrap", isOn: $wrapsTextLines)
-          .toggleStyle(.button)
+        IconToggleButton(
+          systemName: "text.alignleft",
+          tooltip: "Wrap text",
+          isOn: $wrapsTextLines
+        )
       }
-      Button("Copy Path") { dispatch(.copyPath) }
-      Button("Reveal") { dispatch(.revealInFinder) }
-      Button("Open") { dispatch(.openExternally) }
-      Button("Refresh") { dispatch(.refresh) }
+      IconActionButton(systemName: "doc.on.doc", tooltip: "Copy path") {
+        dispatch(.copyPath)
+      }
+      IconActionButton(systemName: "folder", tooltip: "Reveal in Finder") {
+        dispatch(.revealInFinder)
+      }
+      IconActionButton(systemName: "arrow.up.right.square", tooltip: "Open externally") {
+        dispatch(.openExternally)
+      }
+      IconActionButton(systemName: "arrow.clockwise", tooltip: "Refresh preview") {
+        dispatch(.refresh)
+      }
     }
-    .buttonStyle(.bordered)
-    .controlSize(.small)
     .padding(.horizontal, 10)
     .padding(.vertical, 8)
   }
