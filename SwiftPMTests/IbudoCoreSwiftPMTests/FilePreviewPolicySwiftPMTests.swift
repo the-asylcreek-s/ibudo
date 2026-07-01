@@ -55,6 +55,18 @@ struct FilePreviewPolicySwiftPMTests {
     )
   }
 
+  @Test(arguments: ["mov", "mp4", "m4v", "mkv"])
+  func resolverClassifiesCommonVideoFilesAsQuickLookCandidates(pathExtension: String) {
+    let policy = FilePreviewPolicy(readLimit: .bytes(4096))
+
+    #expect(
+      policy.resolve(
+        metadata: .file(byteCount: 16, isReadable: true, pathExtension: pathExtension),
+        sniff: .bytes([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])
+      ) == .quickLookCandidate
+    )
+  }
+
   @Test
   func resolverMarksTextAsTruncatedWhenSniffDidNotCoverWholeReadableFile() {
     let policy = FilePreviewPolicy(readLimit: .bytes(4096))

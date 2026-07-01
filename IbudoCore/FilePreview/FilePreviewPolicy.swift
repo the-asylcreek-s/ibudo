@@ -177,7 +177,8 @@ public struct FilePreviewPolicy: Sendable, Equatable {
   ]
 
   private static let quickLookExtensions: Set<String> = [
-    "doc", "docx", "key", "numbers", "pages", "pdf", "ppt", "pptx", "rtf", "xls", "xlsx",
+    "doc", "docx", "key", "m4v", "mkv", "mov", "mp4", "numbers", "pages", "pdf", "ppt", "pptx",
+    "rtf", "xls", "xlsx",
   ]
 
   private static let binaryExtensions: Set<String> = [
