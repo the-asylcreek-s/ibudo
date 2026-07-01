@@ -216,9 +216,28 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
     PaneDropInteractionContainer(activeDropZone: activeDropZone) {
       contentArea
     } dropLayer: { size in
-      // Drop zones layer (above content, receives drops and taps)
       dropZonesLayer(size: size)
     }
+    .overlay {
+      PaneInteractionFocusBridge(
+        isFocused: isFocused,
+        requestFocus: requestFocusFromInteraction
+      )
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .allowsHitTesting(false)
+    }
+  }
+
+  private func requestFocusFromInteraction() -> Bool {
+    guard !isFocused else { return false }
+    if let onPaneFocusRequest = bonsplitController.onPaneFocusRequest {
+      if onPaneFocusRequest(pane.id) {
+        controller.focusPane(pane.id)
+      }
+      return true
+    }
+    controller.focusPane(pane.id)
+    return true
   }
 
   // MARK: - Content Area
@@ -282,23 +301,11 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
 
   @ViewBuilder
   private func dropZonesLayer(size: CGSize) -> some View {
-    // Keep tap-to-focus and drag-drop routing as separate layers.
-    //
     // Why: SwiftUI state propagation for `isTabDragActive` can lag behind the
     // actual AppKit drag lifecycle (especially over portal-hosted terminals),
     // causing a drag to start while this view is still non-hit-testable.
     // The drop layer therefore stays always available for `.tabTransfer`.
     ZStack {
-      Color.clear
-        .onTapGesture {
-          #if DEBUG
-            dlog("pane.focus pane=\(pane.id.id.uuidString.prefix(5))")
-          #endif
-          guard bonsplitController.onPaneFocusRequest?(pane.id) ?? true else { return }
-          controller.focusPane(pane.id)
-        }
-        .allowsHitTesting(!isTabDragActive)
-
       Color.clear
         .onDrop(
           of: [.tabTransfer],
@@ -319,6 +326,112 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
   private var emptyPaneView: some View {
     emptyPaneBuilder(pane.id)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct PaneInteractionFocusBridge: NSViewRepresentable {
+  let isFocused: Bool
+  let requestFocus: () -> Bool
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
+  func makeNSView(context: Context) -> PaneInteractionFocusView {
+    let view = PaneInteractionFocusView(frame: .zero)
+    context.coordinator.attach(to: view)
+    context.coordinator.isFocused = isFocused
+    context.coordinator.requestFocus = requestFocus
+    return view
+  }
+
+  func updateNSView(_ nsView: PaneInteractionFocusView, context: Context) {
+    context.coordinator.attach(to: nsView)
+    context.coordinator.isFocused = isFocused
+    context.coordinator.requestFocus = requestFocus
+    if isFocused {
+      context.coordinator.focusRequestPending = false
+    }
+  }
+
+  static func dismantleNSView(_ nsView: PaneInteractionFocusView, coordinator: Coordinator) {
+    coordinator.detach()
+  }
+
+  final class Coordinator {
+    weak var view: PaneInteractionFocusView?
+    var monitor: Any?
+    var isFocused = false
+    var focusRequestPending = false
+    var focusRequestResetScheduled = false
+    var requestFocus: (() -> Bool)?
+
+    deinit {
+      detach()
+    }
+
+    func attach(to view: PaneInteractionFocusView) {
+      self.view = view
+      guard monitor == nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+      ) { [weak self] event in
+        self?.handle(event)
+        return event
+      }
+    }
+
+    func detach() {
+      if let monitor {
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+      }
+      view = nil
+      requestFocus = nil
+      focusRequestPending = false
+      focusRequestResetScheduled = false
+    }
+
+    private func handle(_ event: NSEvent) {
+      guard !isFocused, !focusRequestPending else { return }
+      guard let view, let window = view.window else { return }
+      guard event.window === window else { return }
+      guard view.isPaneInteractionEligible else { return }
+      let location = view.convert(event.locationInWindow, from: nil)
+      guard view.bounds.contains(location) else { return }
+      guard requestFocus?() == true else { return }
+      focusRequestPending = true
+      scheduleFocusRequestReset()
+    }
+
+    private func scheduleFocusRequestReset() {
+      guard !focusRequestResetScheduled else { return }
+      focusRequestResetScheduled = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        focusRequestResetScheduled = false
+        if !isFocused {
+          focusRequestPending = false
+        }
+      }
+    }
+  }
+}
+
+private final class PaneInteractionFocusView: NSView {
+  var isPaneInteractionEligible: Bool {
+    !isHidden && !(superview?.isHiddenOrHasHiddenAncestor ?? false)
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+}
+
+private extension NSView {
+  var isHiddenOrHasHiddenAncestor: Bool {
+    if isHidden { return true }
+    return superview?.isHiddenOrHasHiddenAncestor ?? false
   }
 }
 
