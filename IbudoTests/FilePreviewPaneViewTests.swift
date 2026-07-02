@@ -25,6 +25,317 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(view.presentation, .text(title: "README.md", text: "first\nsecond"))
   }
 
+  func testMarkdownTextOffersRenderedPreviewControl() throws {
+    let view = FilePreviewPaneView(
+      request: try previewRequest(path: "/workspace/README.md"),
+      state: .ready(.text(FilePreviewTextContent(text: "# Title"))),
+      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
+    )
+
+    XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource, .renderedMarkdown])
+  }
+
+  func testMarkdownTextPresentationIncludesLocalSourceLocation() throws {
+    let view = FilePreviewPaneView(
+      request: try previewRequest(path: "/workspace/docs/index.md", rootPath: "/workspace"),
+      state: .ready(.text(FilePreviewTextContent(text: "# Title"))),
+      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
+    )
+
+    XCTAssertEqual(
+      view.textPresentation.sourceLocation,
+      try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace")
+    )
+  }
+
+  func testNonMarkdownTextDoesNotOfferRenderedPreviewControl() throws {
+    let view = FilePreviewPaneView(
+      request: try previewRequest(path: "/workspace/notes.txt"),
+      state: .ready(.text(FilePreviewTextContent(text: "# Title"))),
+      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
+    )
+
+    XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource])
+  }
+
+  func testTruncatedMarkdownDoesNotOfferRenderedPreviewControl() throws {
+    let view = FilePreviewPaneView(
+      request: try previewRequest(path: "/workspace/README.md"),
+      state: .ready(
+        .text(
+          FilePreviewTextContent(
+            text: "# Partial",
+            availability: .truncated(availableBytes: 9, totalBytes: 18)
+          ))),
+      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
+    )
+
+    XCTAssertEqual(view.textPresentation.capabilities, [.wrappedSource])
+  }
+
+  func testMarkdownPreviewPresentationSwitchesBetweenSourceAndRenderedText() throws {
+    let content = FilePreviewTextContent(text: "# Title")
+    let view = FilePreviewPaneView(
+      request: try previewRequest(path: "/workspace/README.md"),
+      state: .ready(.text(content)),
+      dispatch: { _ in .succeeded(ActionDispatchReceipt(actionID: "unused")) }
+    )
+
+    XCTAssertEqual(
+      view.textPresentation.presentation(mode: .source),
+      .text(title: "README.md", text: "# Title")
+    )
+    XCTAssertEqual(
+      view.textPresentation.presentation(mode: .renderedMarkdown),
+      .renderedMarkdown(title: "README.md", text: "# Title")
+    )
+  }
+
+  func testRenderedMarkdownContentUsesPlainTextCharacters() throws {
+    let content = try XCTUnwrap(FilePreviewRenderedMarkdownContent(markdown: "# Title"))
+
+    XCTAssertEqual(content.plainText, "Title")
+  }
+
+  func testRenderedMarkdownContentCacheReusesParsedContentAndEvictsLeastRecentEntry() throws {
+    var parsedMarkdown: [String] = []
+    let cache = FilePreviewRenderedMarkdownContentCache(limit: 2) { markdown, _ in
+      parsedMarkdown.append(markdown)
+      return FilePreviewRenderedMarkdownContent(markdown: markdown)
+    }
+
+    XCTAssertEqual(cache.content(for: "# One")?.plainText, "One")
+    XCTAssertEqual(cache.content(for: "# One")?.plainText, "One")
+    XCTAssertEqual(cache.content(for: "# Two")?.plainText, "Two")
+    XCTAssertEqual(cache.content(for: "# Three")?.plainText, "Three")
+    XCTAssertEqual(cache.content(for: "# One")?.plainText, "One")
+    XCTAssertEqual(parsedMarkdown, ["# One", "# Two", "# Three", "# One"])
+  }
+
+  func testRenderedMarkdownContentCacheSeparatesLocalSourceURLs() throws {
+    var parsedSources: [LocalFileLocation?] = []
+    let markdown = "[Link](child.md)"
+    let firstSource = URL(fileURLWithPath: "/workspace/docs/one.md")
+    let secondSource = URL(fileURLWithPath: "/workspace/notes/two.md")
+    let cache = FilePreviewRenderedMarkdownContentCache(limit: 3) { markdown, sourceLocation in
+      parsedSources.append(sourceLocation)
+      return FilePreviewRenderedMarkdownContent(markdown: markdown, sourceLocation: sourceLocation)
+    }
+
+    XCTAssertNotNil(cache.content(for: markdown, sourceURL: firstSource))
+    XCTAssertNotNil(cache.content(for: markdown, sourceURL: secondSource))
+    XCTAssertNotNil(cache.content(for: markdown, sourceURL: firstSource))
+
+    XCTAssertEqual(
+      parsedSources,
+      [
+        try LocalFileLocation(path: firstSource.path),
+        try LocalFileLocation(path: secondSource.path),
+      ])
+  }
+
+  func testRenderedMarkdownContentPreservesDocumentBlockBoundaries() throws {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: """
+          # Ibudo Architecture Decisions
+
+          This index links to the individual architecture decision records.
+
+          - [App State And Pane Model](architecture-decisions/01-app-state-and-pane-model.md)
+          - [Bonsplit Integration](architecture-decisions/02-bonsplit-integration.md)
+          """
+      ))
+
+    XCTAssertEqual(
+      content.plainText,
+      """
+      Ibudo Architecture Decisions
+
+      This index links to the individual architecture decision records.
+
+      App State And Pane Model
+      Bonsplit Integration
+      """
+    )
+  }
+
+  func testRenderedMarkdownContentModelsPipeTablesAsTableBlocks() throws {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: """
+          | Task | Status |
+          | --- | --- |
+          | file-preview.01 | Complete |
+          | markdown-preview.01 | In progress |
+          """
+      ))
+
+    guard case .table(let table) = content.blocks.first else {
+      return XCTFail("Expected a native table block")
+    }
+
+    XCTAssertEqual(table.headerPlainText, ["Task", "Status"])
+    XCTAssertEqual(
+      table.bodyPlainText,
+      [
+        ["file-preview.01", "Complete"],
+        ["markdown-preview.01", "In progress"],
+      ])
+    XCTAssertFalse(content.plainText.contains("---"))
+  }
+
+  func testRenderedMarkdownTableLayoutUsesFixedWrappingWidthAndPadsRows() throws {
+    let longEvidence = String(repeating: "wrapped evidence ", count: 24)
+    let table = FilePreviewRenderedMarkdownTable(
+      header: [
+        AttributedString("Task"),
+        AttributedString("Evidence"),
+        AttributedString("Result"),
+      ],
+      body: [
+        [
+          AttributedString("markdown-preview.01"),
+          AttributedString(longEvidence),
+        ],
+        [
+          AttributedString("markdown-preview.02"),
+          AttributedString("short"),
+          AttributedString("done"),
+        ],
+      ]
+    )
+
+    let layout = FilePreviewMarkdownTableLayout(table: table)
+
+    XCTAssertEqual(layout.columnCount, 3)
+    XCTAssertEqual(layout.rows.map(\.cells.count), [3, 3, 3])
+    XCTAssertEqual(layout.rows.map(\.isHeader), [true, false, false])
+    XCTAssertEqual(String(layout.rows[1].cells[1].characters), longEvidence)
+    XCTAssertEqual(String(layout.rows[1].cells[2].characters), "")
+    XCTAssertEqual(layout.cellTextWidth, 220)
+    XCTAssertEqual(layout.cellWidth, 238)
+    XCTAssertEqual(layout.rowSizing, .expandsToTallestWrappedCell)
+  }
+
+  func testRenderedMarkdownInlineRendererPreservesLinkAttributes() throws {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: "[OpenAI](https://openai.com) docs"
+      ))
+
+    guard case .paragraph(let text) = content.blocks.first else {
+      return XCTFail("Expected a paragraph block")
+    }
+
+    XCTAssertEqual(String(text.characters), "OpenAI docs")
+    XCTAssertEqual(text.runs.first?.link?.absoluteString, "https://openai.com")
+  }
+
+  func testRenderedMarkdownInlineRendererResolvesRelativeLinksFromLocalSourceFile() throws {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: "[ADR](architecture/01.md)",
+        sourceURL: URL(fileURLWithPath: "/workspace/docs/index.md")
+      ))
+
+    guard case .paragraph(let text) = content.blocks.first else {
+      return XCTFail("Expected a paragraph block")
+    }
+
+    XCTAssertEqual(String(text.characters), "ADR")
+    XCTAssertEqual(
+      text.runs.first?.link,
+      URL(fileURLWithPath: "/workspace/docs/architecture/01.md")
+    )
+  }
+
+  func testRenderedMarkdownRelativeFileLinkInsideRootDispatchesFilePreviewOpen() throws {
+    let source = try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace")
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: "[ADR](architecture/01.md)",
+        sourceLocation: source
+      ))
+
+    let link = try XCTUnwrap(firstLink(in: content))
+    let request = try XCTUnwrap(
+      FilePreviewMarkdownLinkActivation.filePreviewRequest(for: link, sourceLocation: source)
+    )
+
+    XCTAssertEqual(link, URL(fileURLWithPath: "/workspace/docs/architecture/01.md"))
+    XCTAssertEqual(
+      request,
+      ActionRequest(
+        id: "file_preview.open",
+        payload: [
+          "path": .string("/workspace/docs/architecture/01.md"),
+          "root_path": .string("/workspace"),
+        ])
+    )
+  }
+
+  func testRenderedMarkdownParentTraversalOutsideRootIsNotClickable() throws {
+    let source = try LocalFileLocation(
+      path: "/workspace/docs/index.md", rootPath: "/workspace/docs")
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: "[Outside](../outside.md)",
+        sourceLocation: source
+      ))
+
+    XCTAssertNil(firstLink(in: content))
+  }
+
+  func testRenderedMarkdownAbsoluteLocalLinksOutsideRootAreNotClickable() throws {
+    let source = try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace")
+
+    for markdown in ["[Etc](/etc/passwd)", "[Etc](file:///etc/passwd)"] {
+      let content = try XCTUnwrap(
+        FilePreviewRenderedMarkdownContent(markdown: markdown, sourceLocation: source))
+
+      XCTAssertNil(firstLink(in: content))
+    }
+  }
+
+  func testRenderedMarkdownHttpLinksRemainClickableURLs() throws {
+    let source = try LocalFileLocation(path: "/workspace/docs/index.md", rootPath: "/workspace")
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(
+        markdown: "[OpenAI](https://openai.com/docs)",
+        sourceLocation: source
+      ))
+
+    let link = try XCTUnwrap(firstLink(in: content))
+
+    XCTAssertEqual(link.absoluteString, "https://openai.com/docs")
+    XCTAssertNil(
+      FilePreviewMarkdownLinkActivation.filePreviewRequest(for: link, sourceLocation: source))
+  }
+
+  func testRenderedMarkdownInlineRendererDoesNotLinkRelativeDestinationsWithoutLocalSource()
+    throws
+  {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(markdown: "[ADR](architecture/01.md)")
+    )
+
+    guard case .paragraph(let text) = content.blocks.first else {
+      return XCTFail("Expected a paragraph block")
+    }
+
+    XCTAssertEqual(String(text.characters), "ADR")
+    XCTAssertNil(text.runs.first?.link)
+  }
+
+  func testRenderedMarkdownContentKeepsHtmlLiteral() throws {
+    let content = try XCTUnwrap(
+      FilePreviewRenderedMarkdownContent(markdown: "<span>raw</span>")
+    )
+
+    XCTAssertEqual(content.plainText, "<span>raw</span>")
+  }
+
   func testTextPreviewUsesNativeTextHost() {
     let text = (1...1_000).map { "line \($0)" }.joined(separator: "\n")
     let content = FilePreviewTextContent(text: text)
@@ -469,10 +780,16 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(hostCreations, 0)
   }
 
-  private func previewRequest() throws -> PaneContentRenderRequest {
+  private func previewRequest(
+    path: String = "/workspace/README.md",
+    rootPath: String? = nil
+  ) throws -> PaneContentRenderRequest {
     let context = FilePreviewPaneContext(
-      location: try LocalFileLocation(path: "/workspace/README.md"),
-      metadata: FilePreviewPersistedMetadata(displayName: "README.md", detectedType: .text)
+      location: try LocalFileLocation(path: path, rootPath: rootPath),
+      metadata: FilePreviewPersistedMetadata(
+        displayName: URL(fileURLWithPath: path).lastPathComponent,
+        detectedType: .text
+      )
     )
     let pane = PaneContentRecord(
       id: "pane-1",
@@ -516,6 +833,13 @@ final class FilePreviewPaneViewTests: XCTestCase {
       return false
     }
     return color.redComponent > 0.7 && color.greenComponent < 0.3 && color.blueComponent < 0.3
+  }
+
+  private func firstLink(in content: FilePreviewRenderedMarkdownContent) -> URL? {
+    guard case .paragraph(let text) = content.blocks.first else {
+      return nil
+    }
+    return text.runs.first { $0.link != nil }?.link
   }
 
 }

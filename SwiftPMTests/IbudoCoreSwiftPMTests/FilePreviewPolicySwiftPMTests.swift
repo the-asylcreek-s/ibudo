@@ -122,6 +122,18 @@ struct FilePreviewPolicySwiftPMTests {
   }
 
   @Test
+  func emptyMarkdownExtensionResolvesAsText() {
+    let policy = FilePreviewPolicy(readLimit: .bytes(4096))
+
+    #expect(
+      policy.resolve(
+        metadata: .file(byteCount: 0, isReadable: true, pathExtension: "markdown"),
+        sniff: .empty
+      ) == .text(.complete)
+    )
+  }
+
+  @Test
   func loadStateCarriesRequestIdentityForAsyncAcceptance() throws {
     let identity = try FilePreviewRequestIdentity(
       workspaceID: "workspace-1",

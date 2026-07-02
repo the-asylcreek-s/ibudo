@@ -45,10 +45,65 @@ public enum FilePreviewPanePresentation: Equatable {
   case idle(title: String, message: String, path: String)
   case loading
   case text(title: String, text: String)
+  case renderedMarkdown(title: String, text: String)
   case image(title: String, displayName: String)
   case native(FilePreviewNativePresentation)
   case metadata(title: String, message: String, path: String)
   case failed(title: String, message: String, path: String)
+}
+
+public enum FilePreviewTextPresentationCapability: Equatable {
+  case wrappedSource
+  case renderedMarkdown
+}
+
+public enum FilePreviewTextPresentationMode: Equatable {
+  case source
+  case renderedMarkdown
+}
+
+public struct FilePreviewPaneTextPresentation: Equatable {
+  public let title: String
+  public let path: String
+  let sourceLocation: LocalFileLocation?
+  public let content: FilePreviewTextContent?
+
+  public var capabilities: [FilePreviewTextPresentationCapability] {
+    guard let content else {
+      return []
+    }
+
+    if content.isCompleteMarkdown(at: path) {
+      return [.wrappedSource, .renderedMarkdown]
+    }
+
+    return [.wrappedSource]
+  }
+
+  public func allows(_ mode: FilePreviewTextPresentationMode) -> Bool {
+    switch mode {
+    case .source:
+      content != nil
+    case .renderedMarkdown:
+      capabilities.contains(.renderedMarkdown)
+    }
+  }
+
+  public func presentation(mode: FilePreviewTextPresentationMode) -> FilePreviewPanePresentation {
+    guard let content else {
+      return .metadata(title: "Preview unavailable", message: path, path: path)
+    }
+
+    switch mode {
+    case .source:
+      return .text(title: title, text: content.text)
+    case .renderedMarkdown:
+      if allows(.renderedMarkdown) {
+        return .renderedMarkdown(title: title, text: content.text)
+      }
+      return .text(title: title, text: content.text)
+    }
+  }
 }
 
 public struct FilePreviewPaneView: View {
@@ -57,6 +112,7 @@ public struct FilePreviewPaneView: View {
   private let nativeSessionProvider: (PaneContentID) -> FilePreviewNativeSession
   private let dispatchRequest: (ActionRequest) -> ActionDispatchResult
   @State private var wrapsTextLines = false
+  @State private var textPresentationMode = FilePreviewTextPresentationMode.source
 
   public init(
     request: PaneContentRenderRequest,
@@ -115,6 +171,14 @@ public struct FilePreviewPaneView: View {
     }
   }
 
+  public var textPresentation: FilePreviewPaneTextPresentation {
+    FilePreviewPaneTextPresentation(
+      title: request.title,
+      path: path,
+      sourceLocation: markdownSourceLocation,
+      content: readyTextContent)
+  }
+
   private var header: some View {
     HStack(spacing: 8) {
       Text(request.title)
@@ -129,6 +193,13 @@ public struct FilePreviewPaneView: View {
           systemName: "text.alignleft",
           tooltip: "Wrap text",
           isOn: $wrapsTextLines
+        )
+      }
+      if textPresentation.allows(.renderedMarkdown) {
+        IconToggleButton(
+          systemName: "doc.richtext",
+          tooltip: "Preview Markdown",
+          isOn: markdownPreviewBinding
         )
       }
       IconActionButton(systemName: "doc.on.doc", tooltip: "Copy path") {
@@ -167,7 +238,17 @@ public struct FilePreviewPaneView: View {
   private func readyContent(_ content: FilePreviewPaneContent) -> some View {
     switch content {
     case .text(let content):
-      FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+      if textPresentationMode == .renderedMarkdown, textPresentation.allows(.renderedMarkdown) {
+        FilePreviewMarkdownRenderedView(
+          markdown: content.text,
+          sourceLocation: textPresentation.sourceLocation,
+          dispatch: dispatchRequest
+        ) {
+          FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+        }
+      } else {
+        FilePreviewTextView(content: content, wrapsLines: wrapsTextLines)
+      }
     case .image(let content):
       FilePreviewImageView(content: content)
     case .native(let content):
@@ -180,7 +261,13 @@ public struct FilePreviewPaneView: View {
   private func readyPresentation(_ content: FilePreviewPaneContent) -> FilePreviewPanePresentation {
     switch content {
     case .text(let content):
-      .text(title: request.title, text: content.text)
+      FilePreviewPaneTextPresentation(
+        title: request.title,
+        path: path,
+        sourceLocation: markdownSourceLocation,
+        content: content
+      )
+      .presentation(mode: textPresentationMode)
     case .image(let content):
       .image(title: request.title, displayName: content.displayName)
     case .native(let content):
@@ -220,10 +307,49 @@ public struct FilePreviewPaneView: View {
     request.paneContent.filePreviewContext?.location.path ?? request.title
   }
 
+  private var markdownSourceLocation: LocalFileLocation? {
+    request.paneContent.filePreviewContext?.location
+  }
+
   private var showsTextWrapToggle: Bool {
     if case .ready(.text) = state {
       return true
     }
     return false
+  }
+
+  private var readyTextContent: FilePreviewTextContent? {
+    if case .ready(.text(let content)) = state {
+      return content
+    }
+    return nil
+  }
+
+  private var markdownPreviewBinding: Binding<Bool> {
+    Binding(
+      get: { textPresentationMode == .renderedMarkdown },
+      set: { isOn in
+        textPresentationMode = isOn ? .renderedMarkdown : .source
+      }
+    )
+  }
+}
+
+extension FilePreviewTextContent: Equatable {
+  public static func == (lhs: FilePreviewTextContent, rhs: FilePreviewTextContent) -> Bool {
+    lhs.text == rhs.text && lhs.lines == rhs.lines && lhs.availability == rhs.availability
+  }
+}
+
+extension FilePreviewTextContent {
+  fileprivate func isCompleteMarkdown(at path: String) -> Bool {
+    availability == .complete && path.markdownPathExtension != nil
+  }
+}
+
+extension String {
+  fileprivate var markdownPathExtension: String? {
+    let pathExtension = URL(fileURLWithPath: self).pathExtension.lowercased()
+    return ["md", "markdown"].contains(pathExtension) ? pathExtension : nil
   }
 }

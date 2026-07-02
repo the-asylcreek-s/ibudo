@@ -3,7 +3,7 @@ options:
   createIntermediateGroups: true
   deploymentTarget:
     macOS: "26.0"
-  transitivelyLinkDependencies: true
+  transitivelyLinkDependencies: false
   xcodeVersion: "1600"
 configs:
   Debug: debug
@@ -17,6 +17,9 @@ packages:
   GRDB:
     url: https://github.com/groue/GRDB.swift.git
     from: 7.11.0
+  Markdown:
+    url: https://github.com/swiftlang/swift-markdown.git
+    from: 0.7.0
   Bonsplit:
     path: vendor/bonsplit
   GhosttyKit:
@@ -289,6 +292,8 @@ targets:
       - package: Bonsplit
         product: Bonsplit
         link: false
+      - package: Markdown
+        product: Markdown
   IbudoTerminalRuntime:
     type: library.static
     platform: macOS

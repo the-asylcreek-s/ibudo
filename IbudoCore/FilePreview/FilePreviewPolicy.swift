@@ -168,8 +168,8 @@ public struct FilePreviewPolicy: Sendable, Equatable {
   }
 
   private static let textExtensions: Set<String> = [
-    "c", "cc", "cpp", "css", "csv", "h", "hpp", "html", "js", "json", "log", "md", "py",
-    "rb", "rs", "sh", "swift", "toml", "txt", "xml", "yaml", "yml",
+    "c", "cc", "cpp", "css", "csv", "h", "hpp", "html", "js", "json", "log", "markdown",
+    "md", "py", "rb", "rs", "sh", "swift", "toml", "txt", "xml", "yaml", "yml",
   ]
 
   private static let imageExtensions: Set<String> = [
