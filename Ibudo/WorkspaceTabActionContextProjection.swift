@@ -97,15 +97,25 @@ extension WorkspaceTabStore {
 
   func actionContext(
     focusedWindowID: String? = nil,
-    workspace: WorkspaceActionContext? = nil
+    workspace: WorkspaceActionContext? = nil,
+    terminalContextProviders: TerminalContextProviderStoreSnapshot = TerminalContextProviderStore()
+      .snapshot()
   ) -> ActionContextSnapshot {
     let tab = selectedTab
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: selectedWorkspaceTabContext(),
-      focusedPane: focusedPaneContext(for: tab),
-      lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
+      focusedPane: focusedPaneContext(
+        for: tab,
+        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+        terminalContextProviders: terminalContextProviders
+      ),
+      lastTerminalLikePane: lastTerminalLikePaneContext(
+        for: tab,
+        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+        terminalContextProviders: terminalContextProviders
+      ),
       activePanelMode: activePanelMode(for: tab)
     )
   }
@@ -113,15 +123,25 @@ extension WorkspaceTabStore {
   func actionContext(
     tabID: WorkspaceTabID,
     focusedWindowID: String? = nil,
-    workspace: WorkspaceActionContext? = nil
+    workspace: WorkspaceActionContext? = nil,
+    terminalContextProviders: TerminalContextProviderStoreSnapshot = TerminalContextProviderStore()
+      .snapshot()
   ) -> ActionContextSnapshot {
     let tab = tabs.first { $0.id == tabID }
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: workspaceTabContext(for: tabID),
-      focusedPane: focusedPaneContext(for: tab),
-      lastTerminalLikePane: lastTerminalLikePaneContext(for: tab),
+      focusedPane: focusedPaneContext(
+        for: tab,
+        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+        terminalContextProviders: terminalContextProviders
+      ),
+      lastTerminalLikePane: lastTerminalLikePaneContext(
+        for: tab,
+        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+        terminalContextProviders: terminalContextProviders
+      ),
       activePanelMode: activePanelMode(for: tab)
     )
   }
@@ -157,9 +177,28 @@ extension WorkspaceStore {
       selectedWorkspaceID: selectedWorkspaceID
     )
   }
+
+  func workspaceActionContext(containingTabID tabID: WorkspaceTabID) -> WorkspaceActionContext? {
+    guard
+      let owner = workspace(containingTabID: tabID),
+      let workspace = workspaces.first(where: { $0.id == owner.workspaceID })
+    else {
+      return nil
+    }
+
+    return WorkspaceActionContext(
+      id: workspace.id,
+      index: workspace.displayIndex,
+      name: workspace.name
+    )
+  }
 }
 
-private func focusedPaneContext(for tab: WorkspaceTabRecord?) -> PaneActionContext? {
+private func focusedPaneContext(
+  for tab: WorkspaceTabRecord?,
+  workspaceID: WorkspaceID,
+  terminalContextProviders: TerminalContextProviderStoreSnapshot
+) -> PaneActionContext? {
   guard
     let tab,
     let paneID = tab.focusState.focusedPaneContentID,
@@ -167,13 +206,25 @@ private func focusedPaneContext(for tab: WorkspaceTabRecord?) -> PaneActionConte
   else {
     return nil
   }
+  let resolvedTerminalContext =
+    pane.kind.isTerminalLike
+    ? TerminalContextResolver.resolve(
+      pane: pane,
+      workspaceID: workspaceID,
+      workspaceTabID: tab.id,
+      providers: terminalContextProviders,
+      now: Date()
+    )
+    : nil
 
   return PaneActionContext(
     id: pane.id,
     index: pane.displayIndex,
     kind: pane.kind,
     title: pane.effectiveTitle,
-    localCWD: pane.terminalContext?.effectiveCWD
+    localCWD: resolvedTerminalContext?.localCWD,
+    remoteCWD: resolvedTerminalContext?.remoteCWD?.path,
+    resolvedTerminalContext: resolvedTerminalContext
   )
 }
 
@@ -186,7 +237,9 @@ private func activePanelMode(for tab: WorkspaceTabRecord?) -> PanelModeID? {
 }
 
 private func lastTerminalLikePaneContext(
-  for tab: WorkspaceTabRecord?
+  for tab: WorkspaceTabRecord?,
+  workspaceID: WorkspaceID,
+  terminalContextProviders: TerminalContextProviderStoreSnapshot
 ) -> TerminalLikeActionContext? {
   guard
     let tab,
@@ -195,10 +248,19 @@ private func lastTerminalLikePaneContext(
   else {
     return nil
   }
+  let resolvedTerminalContext = TerminalContextResolver.resolve(
+    pane: pane,
+    workspaceID: workspaceID,
+    workspaceTabID: tab.id,
+    providers: terminalContextProviders,
+    now: Date()
+  )
 
   return TerminalLikeActionContext(
     id: pane.id,
-    localCWD: pane.terminalContext?.effectiveCWD
+    localCWD: resolvedTerminalContext.localCWD,
+    remoteCWD: resolvedTerminalContext.remoteCWD?.path,
+    resolvedTerminalContext: resolvedTerminalContext
   )
 }
 
@@ -211,6 +273,8 @@ public final class WorkspaceTabActionContextProjection {
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
   private let selectedWorkspaceContext: @MainActor () -> WorkspaceActionContext?
+  private let workspaceContextForTabID: @MainActor (WorkspaceTabID) -> WorkspaceActionContext?
+  private let terminalContextProviders: @MainActor () -> TerminalContextProviderStoreSnapshot
   private let workspaceSwitcherModelProvider: @MainActor () -> WorkspaceSwitcherModel?
   private weak var paneLayoutLifecycleRecorder: PaneLayoutLifecycleRecording?
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
@@ -234,6 +298,11 @@ public final class WorkspaceTabActionContextProjection {
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
     onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
+    workspaceContextForTabID:
+      @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot = {
+      TerminalContextProviderStore().snapshot()
+    },
     workspaceSwitcherModelProvider:
       @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
     dispatchAction:
@@ -250,6 +319,8 @@ public final class WorkspaceTabActionContextProjection {
       workspaceTabStore.tabs.contains(where: { $0.id == tabID }) ? workspaceTabStore : nil
     }
     self.selectedWorkspaceContext = selectedWorkspaceContext
+    self.workspaceContextForTabID = workspaceContextForTabID
+    self.terminalContextProviders = terminalContextProviders
     self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
@@ -281,6 +352,11 @@ public final class WorkspaceTabActionContextProjection {
     onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
     onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
+    workspaceContextForTabID:
+      @escaping @MainActor (WorkspaceTabID) -> WorkspaceActionContext? = { _ in nil },
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot = {
+      TerminalContextProviderStore().snapshot()
+    },
     workspaceSwitcherModelProvider:
       @escaping @MainActor () -> WorkspaceSwitcherModel? = { nil },
     dispatchAction:
@@ -295,6 +371,8 @@ public final class WorkspaceTabActionContextProjection {
     self.selectedTabStore = selectedTabStore
     self.tabStoreForTab = tabStoreForTab
     self.selectedWorkspaceContext = selectedWorkspaceContext
+    self.workspaceContextForTabID = workspaceContextForTabID
+    self.terminalContextProviders = terminalContextProviders
     self.workspaceSwitcherModelProvider = workspaceSwitcherModelProvider
     self.paneLayoutLifecycleRecorder = paneLayoutLifecycleRecorder
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
@@ -358,7 +436,8 @@ public final class WorkspaceTabActionContextProjection {
     selectedTabStore()
       .actionContext(
         focusedWindowID: focusedWindowID,
-        workspace: selectedWorkspaceContext()
+        workspace: selectedWorkspaceContext(),
+        terminalContextProviders: terminalContextProviders()
       )
   }
 
@@ -366,10 +445,12 @@ public final class WorkspaceTabActionContextProjection {
     tabID: WorkspaceTabID,
     focusedWindowID: String? = nil
   ) -> ActionContextSnapshot {
-    (tabStoreForTab(tabID) ?? selectedTabStore()).actionContext(
+    let workspace = workspaceContextForTabID(tabID) ?? selectedWorkspaceContext()
+    return (tabStoreForTab(tabID) ?? selectedTabStore()).actionContext(
       tabID: tabID,
       focusedWindowID: focusedWindowID,
-      workspace: selectedWorkspaceContext()
+      workspace: workspace,
+      terminalContextProviders: terminalContextProviders()
     )
   }
 

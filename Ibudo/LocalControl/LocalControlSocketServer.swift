@@ -487,6 +487,8 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     pid: Int32,
     capabilities: [String],
     actions: [String],
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot =
+      { TerminalContextProviderStore().snapshot() },
     runAction: LocalControlActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
       LocalControlSocketServer(
@@ -510,7 +512,11 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       bundleID: bundleID,
       pid: pid,
       bridge: LocalControlDispatchBridge(
-        resolver: LocalControlTargetResolver(workspaceStore: workspaceStore, identity: identity),
+        resolver: LocalControlTargetResolver(
+          workspaceStore: workspaceStore,
+          identity: identity,
+          terminalContextProviders: terminalContextProviders
+        ),
         dispatcher: dispatcher,
         runAction: runAction
       ),

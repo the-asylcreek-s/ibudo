@@ -117,6 +117,15 @@ public final class CommandPaletteController {
     refresh()
   }
 
+  public func refreshResultsIfOpen(replacingContext context: ActionContextSnapshot) {
+    guard isOpen else {
+      return
+    }
+    openedContext = context
+    closeActionList()
+    refresh()
+  }
+
   public func updateQuery(_ value: String) {
     query = value
     selectedIndex = 0

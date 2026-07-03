@@ -174,13 +174,20 @@ struct IbudoApp: App {
             previouslyFocusedPaneID: previouslyFocusedPaneID
           )
         },
-        onPaneContentClosed: { _ in
+        onPaneContentClosed: { paneID in
+          initializedRuntime.removeTerminalContextProviders(for: paneID)
           Task { @MainActor in
             await initializedRuntime.reconcileFilePreviewRuntimes()
           }
         },
         selectedWorkspaceContext: {
           initializedRuntime.workspaceStore.selectedWorkspaceActionContext()
+        },
+        workspaceContextForTabID: { tabID in
+          initializedRuntime.workspaceStore.workspaceActionContext(containingTabID: tabID)
+        },
+        terminalContextProviders: {
+          initializedRuntime.terminalContextProviderSnapshot()
         },
         workspaceSwitcherModelProvider: {
           initializedRuntime.workspaceStore.workspaceSwitcherModel()

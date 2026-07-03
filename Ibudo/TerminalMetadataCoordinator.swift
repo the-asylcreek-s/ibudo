@@ -61,6 +61,7 @@ final class TerminalMetadataCoordinator {
   private let policy: TerminalMetadataPolicy
   private let scheduler: TerminalMetadataScheduling
   private let onProjectionInvalidated: () -> Void
+  private let onTerminalContextMetadataChanged: () -> Void
   private let onSessionMetadataChanged: () -> Void
   private let syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)?
   private var pendingTitles: [PaneContentID: PendingTitle] = [:]
@@ -79,6 +80,7 @@ final class TerminalMetadataCoordinator {
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
     onSessionMetadataChanged: @escaping () -> Void = {},
     onProjectionInvalidated: @escaping () -> Void = {},
+    onTerminalContextMetadataChanged: @escaping () -> Void = {},
     syncVisiblePaneContent: ((WorkspaceTabID, PaneContentRecord) -> Void)? = nil
   ) {
     self.workspaceTabStore = workspaceTabStore
@@ -103,6 +105,7 @@ final class TerminalMetadataCoordinator {
     self.scheduler = scheduler
     self.onSessionMetadataChanged = onSessionMetadataChanged
     self.onProjectionInvalidated = onProjectionInvalidated
+    self.onTerminalContextMetadataChanged = onTerminalContextMetadataChanged
     self.syncVisiblePaneContent = syncVisiblePaneContent
   }
 
@@ -145,6 +148,7 @@ final class TerminalMetadataCoordinator {
       }
       if didMutateStore {
         onSessionMetadataChanged()
+        onTerminalContextMetadataChanged()
       }
       recordTrace("terminal.metadata.cwd_changed", paneContentID: paneContentID)
     case .ignored(let reason):

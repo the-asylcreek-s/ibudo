@@ -72,6 +72,7 @@ public struct PaneActionContext: Equatable, Sendable {
   public let title: String
   public let localCWD: String?
   public let remoteCWD: String?
+  public let resolvedTerminalContext: ResolvedTerminalContextSnapshot?
 
   public init(
     id: PaneContentID,
@@ -79,7 +80,8 @@ public struct PaneActionContext: Equatable, Sendable {
     kind: PaneKind,
     title: String,
     localCWD: String? = nil,
-    remoteCWD: String? = nil
+    remoteCWD: String? = nil,
+    resolvedTerminalContext: ResolvedTerminalContextSnapshot? = nil
   ) {
     self.id = id
     self.index = index
@@ -87,6 +89,16 @@ public struct PaneActionContext: Equatable, Sendable {
     self.title = title
     self.localCWD = localCWD
     self.remoteCWD = remoteCWD
+    self.resolvedTerminalContext = resolvedTerminalContext
+  }
+
+  public static func == (lhs: PaneActionContext, rhs: PaneActionContext) -> Bool {
+    lhs.id == rhs.id
+      && lhs.index == rhs.index
+      && lhs.kind == rhs.kind
+      && lhs.title == rhs.title
+      && lhs.localCWD == rhs.localCWD
+      && lhs.remoteCWD == rhs.remoteCWD
   }
 }
 
@@ -94,11 +106,24 @@ public struct TerminalLikeActionContext: Equatable, Sendable {
   public let id: PaneContentID
   public let localCWD: String?
   public let remoteCWD: String?
+  public let resolvedTerminalContext: ResolvedTerminalContextSnapshot?
 
-  public init(id: PaneContentID, localCWD: String? = nil, remoteCWD: String? = nil) {
+  public init(
+    id: PaneContentID,
+    localCWD: String? = nil,
+    remoteCWD: String? = nil,
+    resolvedTerminalContext: ResolvedTerminalContextSnapshot? = nil
+  ) {
     self.id = id
     self.localCWD = localCWD
     self.remoteCWD = remoteCWD
+    self.resolvedTerminalContext = resolvedTerminalContext
+  }
+
+  public static func == (lhs: TerminalLikeActionContext, rhs: TerminalLikeActionContext) -> Bool {
+    lhs.id == rhs.id
+      && lhs.localCWD == rhs.localCWD
+      && lhs.remoteCWD == rhs.remoteCWD
   }
 }
 

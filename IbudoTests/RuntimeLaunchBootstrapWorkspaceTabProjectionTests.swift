@@ -280,6 +280,42 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
   }
 
+  func testProviderMutationRefreshesRuntimeAndProjectionActionContext() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      selectedTabStore: { runtime.selectedWorkspaceTabStore },
+      selectedWorkspaceContext: {
+        runtime.workspaceStore.selectedWorkspaceActionContext()
+      },
+      terminalContextProviders: {
+        runtime.terminalContextProviderSnapshot()
+      }
+    )
+
+    XCTAssertEqual(
+      projection.actionContext().focusedPane?.localCWD,
+      runtime.workspaceTabStore
+        .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
+
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/nvim"),
+      for: "pane-1"
+    )
+
+    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, "/nvim")
+    XCTAssertEqual(projection.actionContext().focusedPane?.localCWD, "/nvim")
+    XCTAssertEqual(
+      projection.actionContext().focusedPane?.resolvedTerminalContext?.providerGeneration,
+      runtime.terminalContextProviderSnapshot().generation
+    )
+  }
+
   func testPostDispatchObserverRefreshesProjectionAfterWorkspaceAction() throws {
     var projection: WorkspaceTabActionContextProjection?
     var titlebarRefreshCount = 0
@@ -367,6 +403,36 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(focusChangeCount, 1)
   }
 
+  func testSurfaceDirectFocusInvalidatesRuntimeProjection() throws {
+    var projectionInvalidationCount = 0
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceProjectionInvalidationObserver: {
+        projectionInvalidationCount += 1
+      }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      onSessionFocusTransition: { previouslyFocusedPaneID in
+        runtime.recordObservedSessionFocusMutation(
+          reason: "pane.focus",
+          previouslyFocusedPaneID: previouslyFocusedPaneID
+        )
+      }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    projectionInvalidationCount = 0
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+
+    XCTAssertEqual(projectionInvalidationCount, 1)
+  }
+
   func testSurfaceDirectCloseInvokesSessionLayoutCallback() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     var layoutChangeCount = 0
@@ -382,6 +448,37 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
 
     XCTAssertEqual(layoutChangeCount, 1)
+  }
+
+  func testSurfaceDirectCloseInvalidatesRuntimeProjection() throws {
+    var projectionInvalidationCount = 0
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: try StorageTestFixture.migratedDatabase(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceProjectionInvalidationObserver: {
+        projectionInvalidationCount += 1
+      }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      onSessionLayoutChanged: {
+        runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+      },
+      onPaneContentClosed: { paneID in
+        runtime.removeTerminalContextProviders(for: paneID)
+      }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    projectionInvalidationCount = 0
+    let closingPaneID = try XCTUnwrap(surface.controller.allPaneIds.last)
+    XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
+
+    XCTAssertGreaterThanOrEqual(projectionInvalidationCount, 2)
   }
 }
 

@@ -53,7 +53,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _ in endpoint }
+      localControlEndpointFactory: { _, _, _, _, _, _ in endpoint }
     )
 
     runtime.applicationWillTerminate()
@@ -67,7 +67,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
     )
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 
@@ -189,6 +189,145 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, directory.path)
   }
 
+  func testShellCWDMetadataInvalidatesProjectionAndLocalControlFreshness() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    var projectionRefreshCount = 0
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceProjectionInvalidationObserver: {
+        projectionRefreshCount += 1
+      },
+      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+    )
+    let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
+    let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
+    let paneID = try XCTUnwrap(tab.focusState.focusedPaneContentID)
+    let address = try Self.localControlAddress(
+      workspace: workspace.id,
+      tab: tab.id,
+      pane: paneID,
+      appBootID: runtime.localControlRuntimeIdentity.appBootID,
+      contextGeneration: runtime.localControlRuntimeIdentity.contextGeneration
+    )
+    let bridge = LocalControlDispatchBridge(
+      resolver: LocalControlTargetResolver(
+        workspaceStore: runtime.workspaceStore,
+        identity: runtime.localControlRuntimeIdentity
+      ),
+      dispatcher: runtime.commandRoutingRuntime.dispatcher
+    )
+
+    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+
+    XCTAssertEqual(projectionRefreshCount, 1)
+    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, directory.path)
+    XCTAssertEqual(
+      runtime.localControlRuntimeIdentity.contextGeneration,
+      address.contextGeneration! + 1
+    )
+    let stale = bridge.normalizedAction(
+      requestID: "stale-shell-cwd",
+      address: address,
+      kind: .availability,
+      request: ActionRequest(id: "pane.focus")
+    )
+    guard case .failure(let failure) = stale else {
+      return XCTFail("Expected shell cwd mutation to stale the captured local-control address")
+    }
+    XCTAssertEqual(failure.code, .staleRequest)
+    XCTAssertEqual(failure.diagnosticCode, "context_generation_mismatch")
+  }
+
+  func testShellCWDMetadataRefreshesOpenCommandPaletteContext() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+
+    runtime.commandPaletteController.open(
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    adapter.emitMetadata(paneID, .workingDirectory(directory.path))
+
+    let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
+    XCTAssertEqual(openedContext.focusedWindowID, "window-1")
+    XCTAssertEqual(openedContext.focusedPane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.lastTerminalLikePane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.cwdSource, .shellReported)
+  }
+
+  func testTerminalContextProviderMutationRefreshesOpenCommandPaletteContext() throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+
+    runtime.commandPaletteController.open(
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: directory.path),
+      for: paneID
+    )
+
+    let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
+    XCTAssertEqual(openedContext.focusedWindowID, "window-1")
+    XCTAssertEqual(openedContext.focusedPane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.lastTerminalLikePane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
+  }
+
+  private static func localControlAddress(
+    workspace: WorkspaceID,
+    tab: WorkspaceTabID,
+    pane: PaneContentID,
+    appBootID: String,
+    contextGeneration: Int
+  ) throws -> LocalControlAddress {
+    let envelope: [String: Any] = [
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "shell-cwd-freshness",
+      "source": ["kind": "helper", "tool": "tests"],
+      "address": [
+        "window": "window:main",
+        "workspace": "workspace:\(workspace.rawValue)",
+        "workspace_tab": "tab:\(tab.rawValue)",
+        "pane": "pane:\(pane.rawValue)",
+        "origin_workspace": "workspace:\(workspace.rawValue)",
+        "origin_workspace_tab": "tab:\(tab.rawValue)",
+        "origin_pane": "pane:\(pane.rawValue)",
+        "app_boot_id": appBootID,
+        "context_generation": contextGeneration,
+      ],
+      "intent": ["kind": "app.ping"],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: envelope)
+    return try XCTUnwrap(LocalControlRequest.decode(from: data).address)
+  }
+
   func testObservedFocusStillRoutesThroughPaneFocus() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
@@ -239,7 +378,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      localControlEndpointFactory: { _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,

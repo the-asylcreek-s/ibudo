@@ -402,6 +402,32 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.results.sections.first?.rows.map(\.id), [second.id])
   }
 
+  func testRefreshResultsIfOpenCanReplaceCapturedContextBeforeSearching() {
+    var controller: CommandPaletteController!
+    let controllerContext = ActionContextSnapshot(focusedWindowID: "window-2")
+    let controllerRow = Self.row(actionID: "diagnostics.copy_action_context")
+    controller = CommandPaletteController(
+      searchRows: { _ in
+        guard controller.openedContext?.focusedWindowID == controllerContext.focusedWindowID else {
+          return []
+        }
+        return [RootSearchSection(title: "Results", rows: [controllerRow])]
+      },
+      dispatch: { _, _ in
+        XCTFail("Refreshing results should not dispatch.")
+        return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
+      },
+      recordUsage: { _ in XCTFail("Refreshing results should not record usage.") }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+
+    controller.refreshResultsIfOpen(replacingContext: controllerContext)
+
+    XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-2")
+    XCTAssertEqual(controller.results.sections.first?.rows.map(\.id), [controllerRow.id])
+  }
+
   func testMoveSelectionDoesNotChangeMainSelectionWhileActionListIsOpen() {
     let first = Self.snippetLikeRow()
     let second = Self.row(actionID: "diagnostics.copy_action_context")

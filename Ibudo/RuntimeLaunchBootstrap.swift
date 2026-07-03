@@ -4,7 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
@@ -16,7 +16,7 @@ typealias LocalFilePreviewChooser = @MainActor (URL?) -> LocalFilePreviewChooser
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
-    ActionPostDispatchObserver?
+    ActionPostDispatchObserver?, @escaping @MainActor () -> TerminalContextProviderStoreSnapshot
   ) throws ->
   LocalControlEndpointLifecycle?
 
@@ -75,6 +75,7 @@ enum WorkspaceDeletionRuntimeResult: Equatable {
 struct WorkspaceRuntimeAccess {
   let workspaceStore: WorkspaceStore
   let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  let terminalContextProviders: @MainActor () -> TerminalContextProviderStoreSnapshot
 
   var selectedTabStore: WorkspaceTabStore {
     workspaceStore.selectedTabStore
@@ -89,9 +90,12 @@ struct WorkspaceRuntimeAccess {
   }
 
   func selectedActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    var context = selectedTabStore.actionContext(focusedWindowID: focusedWindowID)
-    context.workspace = workspaceStore.selectedWorkspaceActionContext()
-    return context
+    let workspace = workspaceStore.selectedWorkspaceActionContext()
+    return selectedTabStore.actionContext(
+      focusedWindowID: focusedWindowID,
+      workspace: workspace,
+      terminalContextProviders: terminalContextProviders()
+    )
   }
 
   func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
@@ -125,6 +129,7 @@ final class IbudoRuntime {
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+  private var terminalContextProviderStore: TerminalContextProviderStore
   private(set) var snippets: [Snippet]
   private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var workspaceDeletionConfirmedPrompts:
@@ -160,7 +165,8 @@ final class IbudoRuntime {
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     postDispatchObserver: ActionPostDispatchObserver?,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
-    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
+    terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore()
   ) {
     self.configuration = configuration
     self.database = database
@@ -188,6 +194,7 @@ final class IbudoRuntime {
     self.postDispatchObserver = postDispatchObserver
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
+    self.terminalContextProviderStore = terminalContextProviderStore
   }
 
   var selectedWorkspaceTabStore: WorkspaceTabStore {
@@ -230,7 +237,34 @@ final class IbudoRuntime {
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    recordTerminalContextTrace(in: context)
+    return context
+  }
+
+  func terminalContextProviderSnapshot() -> TerminalContextProviderStoreSnapshot {
+    terminalContextProviderStore.snapshot()
+  }
+
+  func recordNvimTerminalContextProvider(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) {
+    terminalContextProviderStore.recordNvimProvider(provider, for: paneID)
+    terminalContextProviderDidMutate()
+  }
+
+  func recordTmuxTerminalContextProvider(
+    _ provider: TmuxTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) {
+    terminalContextProviderStore.recordTmuxProvider(provider, for: paneID)
+    terminalContextProviderDidMutate()
+  }
+
+  func removeTerminalContextProviders(for paneID: PaneContentID) {
+    terminalContextProviderStore.removeRecordedProviders(for: paneID)
+    terminalContextProviderDidMutate()
   }
 
   func applicationWillTerminate() {
@@ -240,6 +274,7 @@ final class IbudoRuntime {
 
   func recordObservedSessionLayoutMutation(reason: String) {
     sessionPersistenceCoordinator?.recordObservedLayoutMutation(reason: reason)
+    refreshActionContextProjection()
     localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
   }
 
@@ -248,14 +283,44 @@ final class IbudoRuntime {
     previouslyFocusedPaneID: PaneContentID? = nil
   ) {
     sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: reason)
+    refreshActionContextProjection()
     localControlRuntimeIdentity.recordContextMutation(
       from: workspaceStore,
       additionalFocusedPaneID: previouslyFocusedPaneID
     )
   }
 
+  private func terminalContextProviderDidMutate() {
+    refreshActionContextProjection(refreshingCommandPaletteContext: true)
+    localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
+  }
+
+  private func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
+    workspaceProjectionInvalidationObserver?()
+    if refreshingCommandPaletteContext {
+      RuntimeLaunchBootstrap.refreshCommandPaletteResultsIfOpen(
+        controller: commandPaletteController
+      ) { focusedWindowID in
+        currentActionContext(focusedWindowID: focusedWindowID)
+      }
+    } else {
+      commandPaletteController.refreshResultsIfOpen()
+    }
+  }
+
   func recordCurrentLocalControlFocusObservation() {
     localControlRuntimeIdentity.recordCurrentFocusObservation(from: workspaceStore)
+  }
+
+  private func recordTerminalContextTrace(in context: ActionContextSnapshot) {
+    let recorder = TerminalContextTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    var recordedPaneIDs = Set<PaneContentID>()
+    for resolvedContext in [
+      context.focusedPane?.resolvedTerminalContext,
+      context.lastTerminalLikePane?.resolvedTerminalContext,
+    ].compactMap({ $0 }) where recordedPaneIDs.insert(resolvedContext.paneContentID).inserted {
+      recorder.record(resolvedContext)
+    }
   }
 
   func reconcileFilePreviewRuntimes() async {
@@ -1032,6 +1097,14 @@ enum RuntimeLaunchBootstrap {
       workspaceStore = workspaceLaunchState.workspaceStore
       let activeWorkspaceStore = resolvedWorkspaceStore()
       let workspaceTabStore = activeWorkspaceStore.selectedTabStore
+      let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
+        workspaceStore: activeWorkspaceStore,
+        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        terminalContextProviders: {
+          runtimeBox.runtime?.terminalContextProviderSnapshot()
+            ?? TerminalContextProviderStore().snapshot()
+        }
+      )
       let terminalMetadataCoordinator = TerminalMetadataCoordinator(
         workspaceTabStore: workspaceTabStore,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
@@ -1056,6 +1129,16 @@ enum RuntimeLaunchBootstrap {
         onProjectionInvalidated: {
           terminalMetadataProjectionInvalidationObserver?()
         },
+        onTerminalContextMetadataChanged: {
+          workspaceProjectionInvalidationObserver?()
+          Self.refreshCommandPaletteResultsIfOpen(
+            controller: controllerBox.controller
+          ) { focusedWindowID in
+            runtimeBox.runtime?.currentActionContext(focusedWindowID: focusedWindowID)
+              ?? workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+          }
+          localControlRuntimeIdentity.recordContextMutation(from: resolvedWorkspaceStore())
+        },
         syncVisiblePaneContent: { workspaceTabID, paneContent in
           terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
         }
@@ -1064,10 +1147,6 @@ enum RuntimeLaunchBootstrap {
         [weak terminalMetadataCoordinator] paneContentID, signal in
         terminalMetadataCoordinator?.handle(signal, for: paneContentID)
       }
-      let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
-        workspaceStore: activeWorkspaceStore,
-        bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
-      )
       let effectivePostDispatchObserver = composeActionPostDispatchObservers(
         postDispatchObserver,
         { request, result in
@@ -1159,6 +1238,10 @@ enum RuntimeLaunchBootstrap {
         commandRoutingRuntime: commandRoutingRuntime,
         runtimeTraceRecorder: runtimeTraceRecorder,
         postDispatchObserver: effectivePostDispatchObserver,
+        terminalContextProviders: {
+          runtimeBox.runtime?.terminalContextProviderSnapshot()
+            ?? TerminalContextProviderStore().snapshot()
+        },
         factory: localControlEndpointFactory
       )
       localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
@@ -1230,7 +1313,8 @@ enum RuntimeLaunchBootstrap {
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
         postDispatchObserver: effectivePostDispatchObserver,
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
-        workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
+        workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver,
+        terminalContextProviderStore: TerminalContextProviderStore()
       )
       runtimeBox.runtime = runtime
       if workspaceLaunchState.didApplyRestoredState {
@@ -1252,6 +1336,7 @@ enum RuntimeLaunchBootstrap {
     commandRoutingRuntime: CommandRoutingRuntime,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     postDispatchObserver: ActionPostDispatchObserver?,
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
     factory: LocalControlEndpointFactory
   ) -> LocalControlEndpointLifecycle? {
     let span = runtimeTraceRecorder.startSpan(
@@ -1264,7 +1349,8 @@ enum RuntimeLaunchBootstrap {
         workspaceStore,
         commandRoutingRuntime,
         runtimeTraceRecorder,
-        postDispatchObserver
+        postDispatchObserver,
+        terminalContextProviders
       )
       span.finish(
         status: .succeeded,
@@ -1335,7 +1421,8 @@ enum RuntimeLaunchBootstrap {
     workspaceStore: WorkspaceStore,
     commandRoutingRuntime: CommandRoutingRuntime,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    postDispatchObserver: ActionPostDispatchObserver?
+    postDispatchObserver: ActionPostDispatchObserver?,
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot
   ) throws -> LocalControlEndpointLifecycle? {
     let store = LocalControlDiscoveryStore()
     return try LocalControlEndpointRuntime.start(
@@ -1348,6 +1435,7 @@ enum RuntimeLaunchBootstrap {
       pid: getpid(),
       capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
       actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
+      terminalContextProviders: terminalContextProviders,
       runAction: { request, context, _ in
         CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
           request,
@@ -1852,6 +1940,19 @@ enum RuntimeLaunchBootstrap {
           )
         ))
     }
+  }
+
+  @MainActor
+  fileprivate static func refreshCommandPaletteResultsIfOpen(
+    controller: CommandPaletteController?,
+    replacementContext: @MainActor (String?) -> ActionContextSnapshot
+  ) {
+    guard let controller, controller.isOpen else {
+      return
+    }
+    controller.refreshResultsIfOpen(
+      replacingContext: replacementContext(controller.openedContext?.focusedWindowID)
+    )
   }
 
   private static func defaultShellActions(

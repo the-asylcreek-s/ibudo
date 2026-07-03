@@ -81,6 +81,49 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       fileURL.path)
   }
 
+  func testChooseLocalFileUsesResolverDerivedLastTerminalCWD() throws {
+    let defaultDirectory = try runtimeTemporaryDirectory()
+    let providerDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: defaultDirectory)
+      try? FileManager.default.removeItem(at: providerDirectory)
+    }
+    let fileURL = providerDirectory.appendingPathComponent("provider-readme.txt")
+    try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
+    var chooserInitialDirectory: URL?
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: defaultDirectory.path,
+      localFilePreviewChooser: { initialDirectory in
+        chooserInitialDirectory = initialDirectory
+        return .selected(try! LocalFileLocation(path: fileURL.path))
+      }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available, workingDirectory: providerDirectory.path),
+      for: paneID
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_preview.choose_local_file"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(
+      result,
+      ActionDispatchResult.succeeded(
+        ActionDispatchReceipt(actionID: "file_preview.choose_local_file")
+      )
+    )
+    XCTAssertEqual(chooserInitialDirectory?.path, providerDirectory.path)
+  }
+
   func testOpenPreviewCreatesPaneAndStartsRuntimeLoad() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -223,46 +223,30 @@ struct LocalControlEndpoint {
   private func selectedContextBody() -> (
     data: [String: LocalControlJSONValue], target: [String: String]
   ) {
-    guard let workspace = workspaceStore.selectedWorkspace,
-      let tab = workspace.tabStore.selectedTab
-    else {
+    switch bridge.resolver.resolve(address: nil, freshness: .none) {
+    case .failure:
       return (["context_generation": .number(Double(identity.contextGeneration))], [:])
+    case .success(let target):
+      var handles = target.canonicalTargetHandles
+      if let paneID = target.actionContext.focusedPane?.id {
+        handles["pane"] = "pane:\(paneID.rawValue)"
+      }
+      return (contextBody(context: target.actionContext), handles)
     }
-    let target = LocalControlResolvedTarget(
-      workspaceID: workspace.id,
-      workspaceTabID: tab.id,
-      tabStore: workspace.tabStore,
-      paneID: tab.focusState.focusedPaneContentID,
-      focusedPaneIDAtResolution: tab.focusState.focusedPaneContentID,
-      actionContext: workspace.tabStore.actionContext(
-        tabID: tab.id,
-        workspace: WorkspaceActionContext(
-          id: workspace.id,
-          index: workspace.displayIndex,
-          name: workspace.name
-        )
-      ),
-      canonicalTargetHandles: [
-        "window": "window:main",
-        "workspace": "workspace:\(workspace.id.rawValue)",
-        "workspace_tab": "tab:\(tab.id.rawValue)",
-      ]
-    )
-    var handles = target.canonicalTargetHandles
-    if let paneID = target.actionContext.focusedPane?.id {
-      handles["pane"] = "pane:\(paneID.rawValue)"
-    }
-    return (contextBody(context: target.actionContext), handles)
   }
 
   private func contextBody(
     context: ActionContextSnapshot
   ) -> [String: LocalControlJSONValue] {
-    [
+    let resolvedTerminalContext =
+      context.focusedPane?.resolvedTerminalContext
+      ?? context.lastTerminalLikePane?.resolvedTerminalContext
+    return [
       "context_generation": .number(Double(identity.contextGeneration)),
       "selected_workspace": context.workspace.map(workspaceBody) ?? .null,
       "selected_tab": context.workspaceTab.map(tabBody) ?? .null,
       "focused_pane": context.focusedPane.map(paneBody) ?? .null,
+      "resolved_terminal_context": resolvedTerminalContext.map(terminalContextBody) ?? .null,
     ]
   }
 
@@ -291,6 +275,31 @@ struct LocalControlEndpoint {
       "index": .number(Double(pane.index)),
       "kind": .string(pane.kind.rawValue),
       "title": .string(pane.title),
+    ])
+  }
+
+  private func terminalContextBody(
+    _ context: ResolvedTerminalContextSnapshot
+  ) -> LocalControlJSONValue {
+    .object([
+      "pane_id": .string(context.paneContentID.rawValue),
+      "pane_kind": .string(context.paneKind.rawValue),
+      "cwd_source": .string(context.cwdSource.rawValue),
+      "has_local_cwd": .bool(context.localCWD != nil),
+      "has_remote_cwd": .bool(context.remoteCWD != nil),
+      "unavailable_reasons": .array(
+        context.unavailableReasons.map { .string($0.rawValue) }
+      ),
+      "provider_statuses": .array(context.providerStatuses.map(providerStatusBody)),
+    ])
+  }
+
+  private func providerStatusBody(
+    _ status: TerminalContextProviderStatusSnapshot
+  ) -> LocalControlJSONValue {
+    .object([
+      "kind": .string(status.kind.rawValue),
+      "status": .string(status.status.rawValue),
     ])
   }
 

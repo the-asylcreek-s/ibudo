@@ -3,10 +3,8 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
-import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import XCTest
-
-@testable import Ibudo
 
 @MainActor
 final class LocalControlEndpointTests: XCTestCase {
@@ -568,7 +566,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _ in
+      localControlEndpointFactory: { _, _, _, _, _, _ in
         throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
       }
     )
@@ -586,7 +584,7 @@ final class LocalControlEndpointTests: XCTestCase {
       database: database,
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -648,7 +646,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let firstTab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -1030,6 +1028,106 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertNil(run.data?["targets"])
     XCTAssertEqual(fixture.workspaceStore.selectedWorkspaceID, "base")
     XCTAssertEqual(fixture.workspaceStore.selectedTabStore.selectedTabID, "tab-one-a")
+  }
+
+  func testContextCurrentReportsResolverDerivedLocalTerminalContext() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/provider-cwd"),
+      for: "pane-two-b-1"
+    )
+    let endpoint = fixture.endpoint()
+    let address = fixture.validPaneAddress(
+      workspace: "workspace:workspace-two",
+      workspaceTab: "tab:tab-two-b",
+      pane: "pane:pane-two-b-1"
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(address: address, intent: ["kind": "context.current"])
+    )
+
+    XCTAssertTrue(response.ok)
+    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolved["pane_id"], .string("pane-two-b-1"))
+    XCTAssertEqual(resolved["pane_kind"], .string("terminal"))
+    XCTAssertEqual(resolved["cwd_source"], .string("nvim_plugin"))
+    XCTAssertEqual(resolved["has_local_cwd"], .bool(true))
+    XCTAssertEqual(resolved["has_remote_cwd"], .bool(false))
+    XCTAssertNil(resolved["provider_generation"])
+    XCTAssertTrue(
+      resolved["provider_statuses"]?.arrayValue?.contains {
+        $0.objectValue?["kind"] == .string("nvim")
+          && $0.objectValue?["status"] == .string("available")
+      } == true
+    )
+    XCTAssertEqual(response.body?["focused_pane"]?.objectValue?["kind"], .string("terminal"))
+  }
+
+  func testContextCurrentReportsAddressedSSHRemoteContextWithoutLocalCWD() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.replacePane(
+      id: "pane-two-b-1",
+      in: "tab-two-b",
+      with: PaneContentRecord(
+        id: "pane-two-b-1",
+        displayIndex: 1,
+        kind: .sshTerminal,
+        sshTerminalContext: SSHTerminalPaneContext(
+          hostIntent: SSHHostIntent(rawHost: "prod"),
+          reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+        ),
+        fallbackTitle: "ssh prod"
+      )
+    )
+    let endpoint = fixture.endpoint()
+    let address = fixture.validPaneAddress(
+      workspace: "workspace:workspace-two",
+      workspaceTab: "tab:tab-two-b",
+      pane: "pane:pane-two-b-1"
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(address: address, intent: ["kind": "context.current"])
+    )
+
+    XCTAssertTrue(response.ok)
+    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolved["pane_kind"], .string("sshTerminal"))
+    XCTAssertEqual(resolved["cwd_source"], .string("ssh_remote"))
+    XCTAssertEqual(resolved["has_local_cwd"], .bool(false))
+    XCTAssertEqual(resolved["has_remote_cwd"], .bool(true))
+    XCTAssertEqual(resolved["provider_statuses"]?.arrayValue?.count, 5)
+  }
+
+  func testProviderMutationMakesFreshnessAddressStale() throws {
+    let fixture = LocalControlEndpointFixture()
+    let address = fixture.address(
+      workspace: "workspace:base",
+      workspaceTab: "tab:tab-one-a",
+      pane: "pane:pane-one-a-1",
+      originWorkspace: "workspace:base",
+      originWorkspaceTab: "tab:tab-one-a",
+      originPane: "pane:pane-one-a-1",
+      appBootID: fixture.identity.appBootID,
+      contextGeneration: fixture.identity.contextGeneration
+    )
+    fixture.recordNvimProvider(
+      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/provider-cwd"),
+      for: "pane-one-a-1"
+    )
+
+    let result = fixture.bridge().normalizedAction(
+      requestID: "stale-provider-context",
+      address: address,
+      kind: .run,
+      request: ActionRequest(id: "pane.focus")
+    )
+
+    XCTAssertEqual(result.failure?.code, .staleRequest)
+    XCTAssertEqual(result.failure?.diagnosticCode, "context_generation_mismatch")
   }
 
   func testLiveEndpointSocketRoutesPaneFocusThroughEndpoint() async throws {
@@ -2219,6 +2317,7 @@ private final class LocalControlEndpointFixture {
   let workspaceStore: WorkspaceStore
   let identity: LocalControlRuntimeIdentity
   let traceLines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+  private var terminalContextProviders = TerminalContextProviderStore()
 
   init(duplicateBaseTabDisplayIndex: Bool = false) {
     let secondBaseTabIndex = duplicateBaseTabDisplayIndex ? 1 : 2
@@ -2266,7 +2365,10 @@ private final class LocalControlEndpointFixture {
     LocalControlDispatchBridge(
       resolver: LocalControlTargetResolver(
         workspaceStore: workspaceStore,
-        identity: identity
+        identity: identity,
+        terminalContextProviders: { [weak self] in
+          self?.terminalContextProviders.snapshot() ?? TerminalContextProviderStore().snapshot()
+        }
       ),
       dispatcher: ActionDispatcher(registry: Self.registry())
     )
@@ -2284,7 +2386,13 @@ private final class LocalControlEndpointFixture {
       bundleID: "com.ibudo.tests",
       pid: getpid(),
       bridge: LocalControlDispatchBridge(
-        resolver: LocalControlTargetResolver(workspaceStore: workspaceStore, identity: identity),
+        resolver: LocalControlTargetResolver(
+          workspaceStore: workspaceStore,
+          identity: identity,
+          terminalContextProviders: { [weak self] in
+            self?.terminalContextProviders.snapshot() ?? TerminalContextProviderStore().snapshot()
+          }
+        ),
         dispatcher: dispatcher,
         runAction: runAction
       ),
@@ -2294,6 +2402,23 @@ private final class LocalControlEndpointFixture {
       ),
       sourcePolicy: sourcePolicy
     )
+  }
+
+  func recordNvimProvider(
+    _ provider: NvimTerminalContextProviderSnapshot, for paneID: PaneContentID
+  ) {
+    terminalContextProviders.recordNvimProvider(provider, for: paneID)
+    identity.recordContextMutation(from: workspaceStore)
+  }
+
+  func replacePane(id paneID: PaneContentID, in tabID: WorkspaceTabID, with pane: PaneContentRecord)
+  {
+    for workspace in workspaceStore.workspaces
+    where workspace.tabStore.tabs.contains(where: { $0.id == tabID }) {
+      _ = workspace.tabStore.replacePaneContent(paneID, with: pane, in: tabID)
+      identity.recordContextMutation(from: workspaceStore)
+      return
+    }
   }
 
   func response(from endpoint: LocalControlEndpoint, request: [String: Any]) throws

@@ -18,6 +18,9 @@ struct LocalControlResolvedTarget {
 struct LocalControlTargetResolver {
   let workspaceStore: WorkspaceStore
   let identity: LocalControlRuntimeIdentity
+  var terminalContextProviders: @MainActor () -> TerminalContextProviderStoreSnapshot = {
+    TerminalContextProviderStore().snapshot()
+  }
 
   func resolve(
     address: LocalControlAddress?,
@@ -51,18 +54,26 @@ struct LocalControlTargetResolver {
       index: workspace.record.displayIndex,
       name: workspace.record.name
     )
+    let providers = terminalContextProviders()
     var context = workspace.record.tabStore.actionContext(
       tabID: tab.record.id,
-      workspace: workspaceContext
+      workspace: workspaceContext,
+      terminalContextProviders: providers
     )
     if let pane {
-      context.focusedPane = paneContext(for: pane.record)
+      context.focusedPane = paneContext(
+        for: pane.record,
+        workspaceID: workspace.record.id,
+        workspaceTabID: tab.record.id,
+        providers: providers
+      )
       context.lastTerminalLikePane =
         pane.record.kind.isTerminalLike
-        ? TerminalLikeActionContext(
-          id: pane.record.id,
-          localCWD: pane.record.terminalContext?.effectiveCWD,
-          remoteCWD: pane.record.sshTerminalContext?.effectiveRemoteCWD?.path
+        ? terminalLikeContext(
+          for: pane.record,
+          workspaceID: workspace.record.id,
+          workspaceTabID: tab.record.id,
+          providers: providers
         )
         : context.lastTerminalLikePane
     }
@@ -487,14 +498,51 @@ struct LocalControlTargetResolver {
     }
   }
 
-  private func paneContext(for pane: PaneContentRecord) -> PaneActionContext {
-    PaneActionContext(
+  private func paneContext(
+    for pane: PaneContentRecord,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    providers: TerminalContextProviderStoreSnapshot
+  ) -> PaneActionContext {
+    let terminalContext =
+      pane.kind.isTerminalLike
+      ? TerminalContextResolver.resolve(
+        pane: pane,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        providers: providers,
+        now: identity.now()
+      )
+      : nil
+    return PaneActionContext(
       id: pane.id,
       index: pane.displayIndex,
       kind: pane.kind,
       title: pane.effectiveTitle,
-      localCWD: pane.terminalContext?.effectiveCWD,
-      remoteCWD: pane.sshTerminalContext?.effectiveRemoteCWD?.path
+      localCWD: terminalContext?.localCWD,
+      remoteCWD: terminalContext?.remoteCWD?.path,
+      resolvedTerminalContext: terminalContext
+    )
+  }
+
+  private func terminalLikeContext(
+    for pane: PaneContentRecord,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    providers: TerminalContextProviderStoreSnapshot
+  ) -> TerminalLikeActionContext {
+    let terminalContext = TerminalContextResolver.resolve(
+      pane: pane,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      providers: providers,
+      now: identity.now()
+    )
+    return TerminalLikeActionContext(
+      id: pane.id,
+      localCWD: terminalContext.localCWD,
+      remoteCWD: terminalContext.remoteCWD?.path,
+      resolvedTerminalContext: terminalContext
     )
   }
 

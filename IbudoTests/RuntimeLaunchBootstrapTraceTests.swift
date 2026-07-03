@@ -2,6 +2,7 @@ import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
 
@@ -219,6 +220,120 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     _ = try Self.parseTraceObject(from: lines.lines, named: "storage.activity_event.append")
   }
 
+  func testTerminalContextTraceRecordsSelectedAndSkippedProvidersWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/private/secret-project",
+        capabilities: [.reportLocalCWD, .reportFocusedFile]
+      ),
+      for: paneID
+    )
+    runtime.recordTmuxTerminalContextProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        activePaneID: "%99",
+        activePaneCWD: "/private/other-secret",
+        capabilities: [.reportLocalCWD, .reportActivePane]
+      ),
+      for: paneID
+    )
+
+    _ = runtime.currentActionContext()
+
+    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
+    let attributes = try XCTUnwrap(record["attributes"] as? [String: Any])
+    let events = try Self.traceEvents(in: record)
+    let resolved = try XCTUnwrap(events.first(named: "terminal.context.resolved"))
+    let selected = try XCTUnwrap(events.first(named: "terminal.context.provider_selected"))
+    let skipped = try XCTUnwrap(
+      events.first(named: "terminal.context.provider_skipped", providerKind: "tmux"))
+
+    XCTAssertEqual(record["category"] as? String, "diagnostics")
+    XCTAssertEqual(
+      attributes["workspace.id"] as? String, WorkspaceStore.defaultWorkspaceID.rawValue)
+    XCTAssertEqual(attributes["workspace_tab.id"] as? String, "tab-1")
+    XCTAssertEqual(attributes["pane.id"] as? String, paneID.rawValue)
+    XCTAssertEqual(attributes["pane.kind"] as? String, PaneKind.terminal.rawValue)
+    XCTAssertEqual(resolved.attributes["cwd.source"] as? String, "nvim_plugin")
+    XCTAssertEqual(resolved.attributes["cwd.local.resolved"] as? Bool, true)
+    XCTAssertEqual(resolved.attributes["cwd.remote.resolved"] as? Bool, false)
+    XCTAssertEqual(selected.attributes["provider.kind"] as? String, "nvim")
+    XCTAssertEqual(selected.attributes["provider.status"] as? String, "available")
+    XCTAssertEqual(selected.attributes["provider.capability.0"] as? String, "report_local_cwd")
+    XCTAssertEqual(skipped.attributes["provider.status"] as? String, "available")
+    XCTAssertEqual(skipped.attributes["diagnostic.code"] as? String, "provider_not_selected")
+    XCTAssertFalse(lines.joined.contains("/private/secret-project"))
+    XCTAssertFalse(lines.joined.contains("/private/other-secret"))
+    XCTAssertFalse(lines.joined.contains("%99"))
+  }
+
+  func testTerminalContextTraceRecordsStaleAndInvalidProvidersWithoutRawDetails() throws {
+    let lines = TraceTestLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        focusedFilePath: "/Users/asyl/secret-token.txt",
+        workingDirectory: "relative/path-with-token",
+        toolContext: TerminalToolContextSnapshot(
+          providerKind: .nvimPlugin,
+          displayName: "Bearer raw-helper-token",
+          displayDetails: ["command output with secret"]
+        ),
+        capabilities: [.reportFocusedFile, .reportLocalCWD]
+      ),
+      for: paneID
+    )
+    runtime.recordTmuxTerminalContextProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .stale,
+        activePaneID: "raw-pane-id",
+        activePaneCWD: "/Users/asyl/stale-secret",
+        capabilities: [.reportActivePane],
+        unavailableReasons: [.staleContext]
+      ),
+      for: paneID
+    )
+
+    _ = runtime.currentActionContext()
+
+    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
+    let events = try Self.traceEvents(in: record)
+    let stale = try XCTUnwrap(
+      events.first(named: "terminal.context.provider_stale", providerKind: "tmux"))
+    let invalid = try XCTUnwrap(
+      events.first(named: "terminal.context.provider_invalid", providerKind: "nvim"))
+
+    XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
+    XCTAssertEqual(stale.attributes["provider.capability.0"] as? String, "report_active_pane")
+    XCTAssertEqual(invalid.attributes["diagnostic.code"] as? String, "invalid_context")
+    XCTAssertEqual(invalid.attributes["provider.capability.0"] as? String, "report_focused_file")
+    XCTAssertFalse(lines.joined.contains("relative/path-with-token"))
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/secret-token.txt"))
+    XCTAssertFalse(lines.joined.contains("Bearer raw-helper-token"))
+    XCTAssertFalse(lines.joined.contains("command output with secret"))
+    XCTAssertFalse(lines.joined.contains("raw-pane-id"))
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/stale-secret"))
+  }
+
   private static func commandRoutingWithUnavailableCopyAction() throws -> CommandRoutingRuntime {
     try CommandRoutingLaunchBootstrap.runtime(
       configuration: nil,
@@ -250,6 +365,16 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     }
     return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
   }
+
+  private static func traceEvents(in record: [String: Any]) throws -> [TraceEventObject] {
+    let events = try XCTUnwrap(record["events"] as? [[String: Any]])
+    return events.map { event in
+      TraceEventObject(
+        name: event["name"] as? String,
+        attributes: event["attributes"] as? [String: Any] ?? [:]
+      )
+    }
+  }
 }
 
 private enum RuntimeLaunchTraceParseError: Error {
@@ -258,6 +383,20 @@ private enum RuntimeLaunchTraceParseError: Error {
 
 private enum TraceStubFailure: Error {
   case generic
+}
+
+private struct TraceEventObject {
+  let name: String?
+  let attributes: [String: Any]
+}
+
+extension Array where Element == TraceEventObject {
+  fileprivate func first(named name: String, providerKind: String? = nil) -> TraceEventObject? {
+    first {
+      $0.name == name
+        && (providerKind == nil || $0.attributes["provider.kind"] as? String == providerKind)
+    }
+  }
 }
 
 private final class TraceTestLineSink: @unchecked Sendable {
@@ -274,5 +413,9 @@ private final class TraceTestLineSink: @unchecked Sendable {
     lock.lock()
     storage.append(line)
     lock.unlock()
+  }
+
+  var joined: String {
+    lines.joined(separator: "\n")
   }
 }

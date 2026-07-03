@@ -335,6 +335,7 @@ targets:
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - FilePreviewLocalServiceTests.swift
           - FilePreviewRuntimeModelTests.swift
+          - LocalControlEndpointTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift

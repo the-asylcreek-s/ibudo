@@ -1,0 +1,538 @@
+import Foundation
+
+public enum TerminalContextCWDSource: String, Sendable, Codable, Equatable {
+  case nvimPlugin = "nvim_plugin"
+  case tmuxActivePane = "tmux_active_pane"
+  case shellReported = "shell_reported"
+  case sshRemote = "ssh_remote"
+  case requested
+  case none
+}
+
+public enum TerminalContextProviderStatus: String, Sendable, Codable, Equatable {
+  case available
+  case unavailable
+  case stale
+  case invalid
+  case notRegistered = "not_registered"
+  case notApplicable = "not_applicable"
+}
+
+public enum TerminalContextProviderKind: String, Sendable, Codable, Equatable {
+  case shell
+  case requestedCWD = "requested"
+  case ssh
+  case tmux
+  case nvimPlugin = "nvim"
+}
+
+public enum TerminalContextCapability: String, Sendable, Codable, Equatable {
+  case reportLocalCWD = "report_local_cwd"
+  case reportRemoteCWD = "report_remote_cwd"
+  case describeRemoteLocation = "describe_remote_location"
+  case reportFocusedFile = "report_focused_file"
+  case reportActivePane = "report_active_pane"
+  case reportRunningProgram = "report_running_program"
+}
+
+public enum TerminalContextUnavailableReason: String, Sendable, Codable, Equatable {
+  case providerUnavailable = "provider_unavailable"
+  case providerNotRegistered = "provider_not_registered"
+  case providerNotApplicable = "provider_not_applicable"
+  case staleContext = "stale_context"
+  case invalidContext = "invalid_context"
+  case unsupportedPaneKind = "unsupported_pane_kind"
+  case noReportedCWD = "no_reported_cwd"
+  case noRemoteCWD = "remote_cwd_unavailable"
+}
+
+public enum TerminalContextProviderDetailLimits {
+  public static let maxStringLength = 256
+  public static let maxListCount = 16
+
+  public static func bounded(_ value: String?) -> String? {
+    value.map { String($0.prefix(maxStringLength)) }
+  }
+
+  public static func bounded(_ values: [String]) -> [String] {
+    values.prefix(maxListCount).map { String($0.prefix(maxStringLength)) }
+  }
+
+  public static func bounded<T>(_ values: [T]) -> [T] {
+    Array(values.prefix(maxListCount))
+  }
+
+}
+
+public struct TerminalToolContextSnapshot: Sendable, Codable, Equatable {
+  public static let maxStringLength = TerminalContextProviderDetailLimits.maxStringLength
+  public static let maxListCount = TerminalContextProviderDetailLimits.maxListCount
+
+  public var providerKind: TerminalContextProviderKind
+  public var displayName: String?
+  public var displayDetails: [String]
+
+  public init(
+    providerKind: TerminalContextProviderKind,
+    displayName: String? = nil,
+    displayDetails: [String] = []
+  ) {
+    self.providerKind = providerKind
+    self.displayName = TerminalContextProviderDetailLimits.bounded(displayName)
+    self.displayDetails = TerminalContextProviderDetailLimits.bounded(displayDetails)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case providerKind
+    case displayName
+    case displayDetails
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      providerKind: try container.decode(TerminalContextProviderKind.self, forKey: .providerKind),
+      displayName: try container.decodeIfPresent(String.self, forKey: .displayName),
+      displayDetails: try container.decodeIfPresent([String].self, forKey: .displayDetails) ?? []
+    )
+  }
+}
+
+public struct TerminalContextProviderStatusSnapshot: Sendable, Codable, Equatable {
+  public var kind: TerminalContextProviderKind
+  public var status: TerminalContextProviderStatus
+
+  public init(
+    kind: TerminalContextProviderKind,
+    status: TerminalContextProviderStatus
+  ) {
+    self.kind = kind
+    self.status = status
+  }
+}
+
+public struct ShellTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
+  public var status: TerminalContextProviderStatus
+  public var reportedCWD: String?
+  public var toolContext: TerminalToolContextSnapshot?
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    status: TerminalContextProviderStatus = .notRegistered,
+    reportedCWD: String? = nil,
+    toolContext: TerminalToolContextSnapshot? = nil,
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.status = status
+    self.reportedCWD = reportedCWD
+    self.toolContext = toolContext
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case status
+    case reportedCWD
+    case toolContext
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
+        ?? .notRegistered,
+      reportedCWD: try container.decodeIfPresent(String.self, forKey: .reportedCWD),
+      toolContext: try container.decodeIfPresent(
+        TerminalToolContextSnapshot.self,
+        forKey: .toolContext
+      ),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+}
+
+public struct RequestedCWDTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
+  public var status: TerminalContextProviderStatus
+  public var requestedCWD: String?
+  public var toolContext: TerminalToolContextSnapshot?
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    status: TerminalContextProviderStatus = .notRegistered,
+    requestedCWD: String? = nil,
+    toolContext: TerminalToolContextSnapshot? = nil,
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.status = status
+    self.requestedCWD = requestedCWD
+    self.toolContext = toolContext
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case status
+    case requestedCWD
+    case toolContext
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
+        ?? .notRegistered,
+      requestedCWD: try container.decodeIfPresent(String.self, forKey: .requestedCWD),
+      toolContext: try container.decodeIfPresent(
+        TerminalToolContextSnapshot.self,
+        forKey: .toolContext
+      ),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+}
+
+public struct SSHTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
+  public var status: TerminalContextProviderStatus
+  public var remoteCWD: RemoteLocation?
+  public var toolContext: TerminalToolContextSnapshot?
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    status: TerminalContextProviderStatus = .notRegistered,
+    remoteCWD: RemoteLocation? = nil,
+    toolContext: TerminalToolContextSnapshot? = nil,
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.status = status
+    self.remoteCWD = remoteCWD
+    self.toolContext = toolContext
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case status
+    case remoteCWD
+    case toolContext
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
+        ?? .notRegistered,
+      remoteCWD: try container.decodeIfPresent(RemoteLocation.self, forKey: .remoteCWD),
+      toolContext: try container.decodeIfPresent(
+        TerminalToolContextSnapshot.self,
+        forKey: .toolContext
+      ),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+}
+
+public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
+  public var status: TerminalContextProviderStatus
+  public var activePaneID: String?
+  public var activePaneCWD: String?
+  public var toolContext: TerminalToolContextSnapshot?
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    status: TerminalContextProviderStatus = .notRegistered,
+    activePaneID: String? = nil,
+    activePaneCWD: String? = nil,
+    toolContext: TerminalToolContextSnapshot? = nil,
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.status = status
+    self.activePaneID = TerminalContextProviderDetailLimits.bounded(activePaneID)
+    self.activePaneCWD = activePaneCWD
+    self.toolContext = toolContext
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case status
+    case activePaneID
+    case activePaneCWD
+    case toolContext
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
+        ?? .notRegistered,
+      activePaneID: try container.decodeIfPresent(String.self, forKey: .activePaneID),
+      activePaneCWD: try container.decodeIfPresent(String.self, forKey: .activePaneCWD),
+      toolContext: try container.decodeIfPresent(
+        TerminalToolContextSnapshot.self,
+        forKey: .toolContext
+      ),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+}
+
+public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
+  public var status: TerminalContextProviderStatus
+  public var focusedFilePath: String?
+  public var workingDirectory: String?
+  public var toolContext: TerminalToolContextSnapshot?
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    status: TerminalContextProviderStatus = .notRegistered,
+    focusedFilePath: String? = nil,
+    workingDirectory: String? = nil,
+    toolContext: TerminalToolContextSnapshot? = nil,
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.status = status
+    self.focusedFilePath = focusedFilePath
+    self.workingDirectory = workingDirectory
+    self.toolContext = toolContext
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case status
+    case focusedFilePath
+    case workingDirectory
+    case toolContext
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
+        ?? .notRegistered,
+      focusedFilePath: try container.decodeIfPresent(String.self, forKey: .focusedFilePath),
+      workingDirectory: try container.decodeIfPresent(String.self, forKey: .workingDirectory),
+      toolContext: try container.decodeIfPresent(
+        TerminalToolContextSnapshot.self,
+        forKey: .toolContext
+      ),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+}
+
+public struct ResolvedTerminalContextSnapshot: Sendable, Codable, Equatable {
+  public var workspaceID: WorkspaceID
+  public var workspaceTabID: WorkspaceTabID
+  public var paneContentID: PaneContentID
+  public var paneKind: PaneKind
+  public var resolvedAt: Date
+  public var localCWD: String?
+  public var remoteCWD: RemoteLocation?
+  public var providerGeneration: UInt64?
+  public var cwdSource: TerminalContextCWDSource
+  public var providerStatuses: [TerminalContextProviderStatusSnapshot]
+  public var toolContexts: [TerminalToolContextSnapshot]
+  public var shell: ShellTerminalContextProviderSnapshot
+  public var requestedCWD: RequestedCWDTerminalContextProviderSnapshot
+  public var ssh: SSHTerminalContextProviderSnapshot
+  public var tmux: TmuxTerminalContextProviderSnapshot
+  public var nvim: NvimTerminalContextProviderSnapshot
+  public var capabilities: [TerminalContextCapability]
+  public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public init(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    paneKind: PaneKind,
+    resolvedAt: Date,
+    localCWD: String? = nil,
+    remoteCWD: RemoteLocation? = nil,
+    providerGeneration: UInt64? = nil,
+    cwdSource: TerminalContextCWDSource = .none,
+    providerStatuses: [TerminalContextProviderStatusSnapshot] = [],
+    toolContexts: [TerminalToolContextSnapshot] = [],
+    shell: ShellTerminalContextProviderSnapshot = ShellTerminalContextProviderSnapshot(),
+    requestedCWD: RequestedCWDTerminalContextProviderSnapshot =
+      RequestedCWDTerminalContextProviderSnapshot(),
+    ssh: SSHTerminalContextProviderSnapshot = SSHTerminalContextProviderSnapshot(),
+    tmux: TmuxTerminalContextProviderSnapshot = TmuxTerminalContextProviderSnapshot(),
+    nvim: NvimTerminalContextProviderSnapshot = NvimTerminalContextProviderSnapshot(),
+    capabilities: [TerminalContextCapability] = [],
+    unavailableReasons: [TerminalContextUnavailableReason] = []
+  ) {
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
+    self.paneContentID = paneContentID
+    self.paneKind = paneKind
+    self.resolvedAt = resolvedAt
+    self.localCWD = localCWD
+    self.remoteCWD = remoteCWD
+    self.providerGeneration = providerGeneration
+    self.cwdSource = cwdSource
+    self.providerStatuses = TerminalContextProviderDetailLimits.bounded(providerStatuses)
+    self.toolContexts = TerminalContextProviderDetailLimits.bounded(toolContexts)
+    self.shell = shell
+    self.requestedCWD = requestedCWD
+    self.ssh = ssh
+    self.tmux = tmux
+    self.nvim = nvim
+    self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
+    self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case workspaceID
+    case workspaceTabID
+    case paneContentID
+    case paneKind
+    case resolvedAt
+    case localCWD
+    case remoteCWD
+    case providerGeneration
+    case cwdSource
+    case providerStatuses
+    case toolContexts
+    case shell
+    case requestedCWD
+    case ssh
+    case tmux
+    case nvim
+    case capabilities
+    case unavailableReasons
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let paneKindRawValue = try container.decode(String.self, forKey: .paneKind)
+
+    guard let paneKind = PaneKind(rawValue: paneKindRawValue) else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .paneKind,
+        in: container,
+        debugDescription: "Unknown pane kind: \(paneKindRawValue)"
+      )
+    }
+
+    self.init(
+      workspaceID: WorkspaceID(try container.decode(String.self, forKey: .workspaceID)),
+      workspaceTabID: WorkspaceTabID(try container.decode(String.self, forKey: .workspaceTabID)),
+      paneContentID: PaneContentID(try container.decode(String.self, forKey: .paneContentID)),
+      paneKind: paneKind,
+      resolvedAt: try container.decode(Date.self, forKey: .resolvedAt),
+      localCWD: try container.decodeIfPresent(String.self, forKey: .localCWD),
+      remoteCWD: try container.decodeIfPresent(RemoteLocation.self, forKey: .remoteCWD),
+      providerGeneration: try container.decodeIfPresent(UInt64.self, forKey: .providerGeneration),
+      cwdSource: try container.decodeIfPresent(TerminalContextCWDSource.self, forKey: .cwdSource)
+        ?? .none,
+      providerStatuses: try container.decodeIfPresent(
+        [TerminalContextProviderStatusSnapshot].self,
+        forKey: .providerStatuses
+      ) ?? [],
+      toolContexts: try container.decodeIfPresent(
+        [TerminalToolContextSnapshot].self,
+        forKey: .toolContexts
+      ) ?? [],
+      shell: try container.decodeIfPresent(
+        ShellTerminalContextProviderSnapshot.self,
+        forKey: .shell
+      ) ?? ShellTerminalContextProviderSnapshot(),
+      requestedCWD: try container.decodeIfPresent(
+        RequestedCWDTerminalContextProviderSnapshot.self,
+        forKey: .requestedCWD
+      ) ?? RequestedCWDTerminalContextProviderSnapshot(),
+      ssh: try container.decodeIfPresent(SSHTerminalContextProviderSnapshot.self, forKey: .ssh)
+        ?? SSHTerminalContextProviderSnapshot(),
+      tmux: try container.decodeIfPresent(TmuxTerminalContextProviderSnapshot.self, forKey: .tmux)
+        ?? TmuxTerminalContextProviderSnapshot(),
+      nvim: try container.decodeIfPresent(NvimTerminalContextProviderSnapshot.self, forKey: .nvim)
+        ?? NvimTerminalContextProviderSnapshot(),
+      capabilities: try container.decodeIfPresent(
+        [TerminalContextCapability].self,
+        forKey: .capabilities
+      ) ?? [],
+      unavailableReasons: try container.decodeIfPresent(
+        [TerminalContextUnavailableReason].self,
+        forKey: .unavailableReasons
+      ) ?? []
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(workspaceID.rawValue, forKey: .workspaceID)
+    try container.encode(workspaceTabID.rawValue, forKey: .workspaceTabID)
+    try container.encode(paneContentID.rawValue, forKey: .paneContentID)
+    try container.encode(paneKind.rawValue, forKey: .paneKind)
+    try container.encode(resolvedAt, forKey: .resolvedAt)
+    try container.encodeIfPresent(localCWD, forKey: .localCWD)
+    try container.encodeIfPresent(remoteCWD, forKey: .remoteCWD)
+    try container.encodeIfPresent(providerGeneration, forKey: .providerGeneration)
+    try container.encode(cwdSource, forKey: .cwdSource)
+    try container.encode(providerStatuses, forKey: .providerStatuses)
+    try container.encode(toolContexts, forKey: .toolContexts)
+    try container.encode(shell, forKey: .shell)
+    try container.encode(requestedCWD, forKey: .requestedCWD)
+    try container.encode(ssh, forKey: .ssh)
+    try container.encode(tmux, forKey: .tmux)
+    try container.encode(nvim, forKey: .nvim)
+    try container.encode(capabilities, forKey: .capabilities)
+    try container.encode(unavailableReasons, forKey: .unavailableReasons)
+  }
+}
