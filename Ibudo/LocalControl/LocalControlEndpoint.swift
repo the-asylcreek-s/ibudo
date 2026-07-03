@@ -38,13 +38,34 @@ struct LocalControlSourcePolicy {
 }
 
 @MainActor
+struct LocalControlNvimProviderLifecycle {
+  var register: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in
+    false
+  }
+  var update: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in
+    false
+  }
+  var heartbeat: @MainActor (String, Date, TimeInterval, Date, PaneContentID) -> Bool = {
+    _, _, _, _, _ in false
+  }
+  var unregister: @MainActor (String, PaneContentID) -> Bool = { _, _ in false }
+  var provider: @MainActor (PaneContentID) -> NvimTerminalContextProviderSnapshot = { _ in
+    NvimTerminalContextProviderSnapshot()
+  }
+}
+
+@MainActor
 struct LocalControlEndpoint {
+  private static let nvimFreshnessWindow: TimeInterval = 15
+
   let identity: LocalControlRuntimeIdentity
   let workspaceStore: WorkspaceStore
   let bundleID: String
   let pid: Int32
   let bridge: LocalControlDispatchBridge
   let traceRecorder: LocalControlTraceRecorder
+  var nvimTraceRecorder: NvimRuntimeTraceRecorder?
+  var nvimLifecycle = LocalControlNvimProviderLifecycle()
   var sourcePolicy = LocalControlSourcePolicy()
 
   func handle(_ data: Data) -> Data {
@@ -182,7 +203,309 @@ struct LocalControlEndpoint {
           target.canonicalTargetHandles
         )
       }
+    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+      return nvimLifecycleResponse(request: request, intent: intent)
     }
+  }
+
+  private func nvimLifecycleResponse(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard request.source.kind == "helper", request.source.tool == "nvim" else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .unsupportedSource,
+            diagnosticCode: "unsupported_source_tool"
+          )
+        ),
+        [:]
+      )
+    }
+    guard let instanceID = request.source.instanceID, !instanceID.isEmpty else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .unauthorizedSource,
+            diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
+          )
+        ),
+        [:]
+      )
+    }
+    let freshness: LocalControlFreshnessRequirement =
+      intent == .nvimRegister || intent == .nvimUpdate ? .paneTarget : .paneTargetCurrentAppBoot
+    let target: LocalControlResolvedTarget
+    switch bridge.resolver.resolve(address: request.address, freshness: freshness) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let resolved):
+      target = resolved
+    }
+    guard target.actionContext.focusedPane?.kind == .terminal else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .controlUnavailable,
+            diagnosticCode: "nvim_terminal_unavailable",
+            detail: "Nvim registration is available only for local terminal panes."
+          )
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+    guard let paneID = target.paneID else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+
+    switch (intent, request.nvimEndpointPayload) {
+    case (.nvimRegister, .registration(let payload)):
+      let provider = nvimProvider(from: payload, instanceID: instanceID)
+      guard nvimLifecycle.register(provider, paneID) else {
+        return (
+          failure(
+            requestID: request.requestID,
+            error: LocalControlRequestError(
+              code: .controlUnavailable,
+              diagnosticCode: "nvim_provider_unavailable"
+            )
+          ),
+          target.canonicalTargetHandles
+        )
+      }
+      identity.recordContextMutation(from: workspaceStore)
+      recordNvimRegistered(
+        provider: provider,
+        payload: payload,
+        target: target,
+        requestID: request.requestID,
+        instanceID: instanceID
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    case (.nvimUpdate, .update(let payload)):
+      let provider = nvimProvider(from: payload, instanceID: instanceID)
+      guard nvimLifecycle.update(provider, paneID) else {
+        return nvimInstanceMismatch(request: request, target: target)
+      }
+      identity.recordContextMutation(from: workspaceStore)
+      recordNvimUpdated(
+        provider: provider,
+        payload: payload,
+        target: target,
+        requestID: request.requestID,
+        instanceID: instanceID
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    case (.nvimHeartbeat, .heartbeat):
+      let provider = nvimLifecycle.provider(paneID)
+      guard provider.instanceID == instanceID else {
+        return nvimInstanceMismatch(request: request, target: target)
+      }
+      let receivedAt = identity.now()
+      let lastSeenAt = receivedAt
+      let staleAfter = nvimStaleDeadline(after: lastSeenAt)
+      guard staleAfter > receivedAt.timeIntervalSince1970 else {
+        return (
+          failure(
+            requestID: request.requestID,
+            error: LocalControlRequestError(
+              code: .staleRequest,
+              diagnosticCode: "nvim_heartbeat_stale"
+            )
+          ),
+          target.canonicalTargetHandles
+        )
+      }
+      let didMutate = nvimLifecycle.heartbeat(
+        instanceID, lastSeenAt, staleAfter, receivedAt, paneID)
+      if didMutate {
+        identity.recordContextMutation(from: workspaceStore)
+      }
+      nvimTraceRecorder?.recordHeartbeat(
+        workspaceID: target.workspaceID,
+        workspaceTabID: target.workspaceTabID,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        cwdSource: provider.workingDirectory == nil ? .none : .nvimPlugin,
+        revivedProvider: didMutate,
+        providerStatus: .available
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    case (.nvimUnregister, .unregister):
+      let provider = nvimLifecycle.provider(paneID)
+      guard nvimLifecycle.unregister(instanceID, paneID) else {
+        return nvimInstanceMismatch(request: request, target: target)
+      }
+      identity.recordContextMutation(from: workspaceStore)
+      nvimTraceRecorder?.recordUnregistered(
+        workspaceID: target.workspaceID,
+        workspaceTabID: target.workspaceTabID,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        cwdSource: provider.workingDirectory == nil ? .none : .nvimPlugin,
+        providerStatus: .notRegistered
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    default:
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .invalidRequest)
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+  }
+
+  private func nvimLifecycleSuccess(
+    request: LocalControlRequest,
+    target: LocalControlResolvedTarget
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    (
+      .success(
+        requestID: request.requestID,
+        data: ["context_generation": .number(Double(identity.contextGeneration))],
+        target: target.canonicalTargetHandles
+      ),
+      target.canonicalTargetHandles
+    )
+  }
+
+  private func nvimInstanceMismatch(
+    request: LocalControlRequest,
+    target: LocalControlResolvedTarget
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    (
+      failure(
+        requestID: request.requestID,
+        error: LocalControlRequestError(
+          code: .staleRequest,
+          diagnosticCode: "nvim_instance_mismatch"
+        )
+      ),
+      target.canonicalTargetHandles
+    )
+  }
+
+  private func nvimProvider(
+    from payload: LocalControlNvimRegistrationPayload,
+    instanceID: String
+  ) -> NvimTerminalContextProviderSnapshot {
+    let cwd = NvimTrustedFilePolicy(registeredCWD: payload.cwd).registeredCWD
+    let currentFile = NvimTrustedFilePolicy(
+      registeredCWD: nil, currentFilePath: payload.currentFile
+    )
+    .currentFilePath
+    let buffers = NvimTrustedFilePolicy(registeredCWD: nil, bufferFilePaths: payload.buffers)
+      .bufferFilePaths
+    let observedAt = identity.now()
+    return NvimTerminalContextProviderSnapshot(
+      status: .available,
+      workingDirectory: cwd,
+      instanceID: instanceID,
+      currentFilePath: currentFile,
+      bufferFilePaths: buffers,
+      rpcAddress: payload.rpcAddress,
+      nvimCapabilities: payload.capabilities,
+      lastSeenAt: observedAt,
+      staleAfter: nvimStaleDeadline(after: observedAt),
+      capabilities: terminalContextCapabilities(for: payload, cwd: cwd, currentFile: currentFile)
+    )
+  }
+
+  private func nvimStaleDeadline(after lastSeenAt: Date) -> TimeInterval {
+    lastSeenAt.timeIntervalSince1970 + Self.nvimFreshnessWindow
+  }
+
+  private func terminalContextCapabilities(
+    for payload: LocalControlNvimRegistrationPayload,
+    cwd: String?,
+    currentFile: String?
+  ) -> [TerminalContextCapability] {
+    var capabilities: [TerminalContextCapability] = []
+    if cwd != nil {
+      capabilities.append(.reportLocalCWD)
+    }
+    if currentFile != nil {
+      capabilities.append(.reportFocusedFile)
+    }
+    return capabilities
+  }
+
+  private func recordNvimRegistered(
+    provider: NvimTerminalContextProviderSnapshot,
+    payload: LocalControlNvimRegistrationPayload,
+    target: LocalControlResolvedTarget,
+    requestID: String,
+    instanceID: String
+  ) {
+    guard let paneID = target.paneID else {
+      return
+    }
+    nvimTraceRecorder?.recordRegistered(
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      paneID: paneID,
+      requestID: requestID,
+      instanceID: instanceID,
+      cwdSource: provider.workingDirectory == nil ? .none : .nvimPlugin,
+      providerStatus: provider.status,
+      diagnosticCode: nil,
+      diagnosticCodes: nvimLifecycleDiagnosticCodes(payload: payload, provider: provider)
+    )
+  }
+
+  private func recordNvimUpdated(
+    provider: NvimTerminalContextProviderSnapshot,
+    payload: LocalControlNvimRegistrationPayload,
+    target: LocalControlResolvedTarget,
+    requestID: String,
+    instanceID: String
+  ) {
+    guard let paneID = target.paneID else {
+      return
+    }
+    nvimTraceRecorder?.recordUpdated(
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      paneID: paneID,
+      requestID: requestID,
+      instanceID: instanceID,
+      cwdSource: provider.workingDirectory == nil ? .none : .nvimPlugin,
+      providerStatus: provider.status,
+      diagnosticCode: nil,
+      diagnosticCodes: nvimLifecycleDiagnosticCodes(payload: payload, provider: provider)
+    )
+  }
+
+  private func nvimLifecycleDiagnosticCodes(
+    payload: LocalControlNvimRegistrationPayload,
+    provider: NvimTerminalContextProviderSnapshot
+  ) -> [String] {
+    var diagnostics: [String] = []
+    if provider.workingDirectory == nil {
+      diagnostics.append("nvim_cwd_invalid")
+    }
+    if payload.currentFile != nil, provider.currentFilePath == nil {
+      diagnostics.append("nvim_invalid_current_file_dropped")
+    }
+    let boundedBuffers = payload.buffers.prefix(TerminalContextProviderDetailLimits.maxListCount)
+    if boundedBuffers.count != provider.bufferFilePaths.count {
+      diagnostics.append("nvim_invalid_buffer_dropped")
+    }
+    return diagnostics
   }
 
   private func endpointTargetHandles(
@@ -213,11 +536,50 @@ struct LocalControlEndpoint {
     case .failure(let error):
       return (failure(requestID: request.requestID, error: error), [:])
     case .success(let action):
+      if let error = nvimActionSourceError(request: request, action: action) {
+        return (
+          failure(requestID: request.requestID, error: error),
+          action.target.canonicalTargetHandles
+        )
+      }
       return (
         bridge.dispatch(normalizedAction: action, kind: kind),
         action.target.canonicalTargetHandles
       )
     }
+  }
+
+  private func nvimActionSourceError(
+    request: LocalControlRequest,
+    action: LocalControlNormalizedAction
+  ) -> LocalControlRequestError? {
+    guard ["tool.nvim.open_file", "tool.nvim.open_file_in_ibudo"].contains(action.request.id)
+    else {
+      return nil
+    }
+    guard request.source.kind == "helper", request.source.tool == "nvim" else {
+      return LocalControlRequestError(
+        code: .unsupportedSource,
+        diagnosticCode: "unsupported_source_tool"
+      )
+    }
+    guard let sourceInstanceID = request.source.instanceID, !sourceInstanceID.isEmpty else {
+      return LocalControlRequestError(
+        code: .unauthorizedSource,
+        diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
+      )
+    }
+    guard let paneID = action.target.paneID else {
+      return LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
+    }
+    let provider = nvimLifecycle.provider(paneID)
+    guard provider.instanceID == sourceInstanceID else {
+      return LocalControlRequestError(
+        code: .staleRequest,
+        diagnosticCode: "nvim_instance_mismatch"
+      )
+    }
+    return nil
   }
 
   private func selectedContextBody() -> (

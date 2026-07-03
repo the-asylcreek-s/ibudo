@@ -2,7 +2,7 @@ import Foundation
 import IbudoCore
 import Testing
 
-@testable import IbudoPaneRuntime
+@_spi(TerminalContextProviderWriters) @testable import IbudoPaneRuntime
 
 struct TerminalContextResolverSwiftPMTests {
   private let now = Date(timeIntervalSince1970: 42)
@@ -50,14 +50,19 @@ struct TerminalContextResolverSwiftPMTests {
   }
 
   @Test func testNvimOverridesTmuxShellAndRequestedWhenAvailable() {
-    let nvimCWD = longLocalPath(named: "nvim")
+    let nvimCWD = "/nvim"
     var providers = TerminalContextProviderStore()
     providers.setTmuxProvider(
       TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
       for: "pane-1"
     )
     providers.setNvimProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: nvimCWD),
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: nvimCWD,
+        instanceID: "nvim-1",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
       for: "pane-1"
     )
 
@@ -79,6 +84,8 @@ struct TerminalContextResolverSwiftPMTests {
     providers.setNvimProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
+        instanceID: "nvim-1",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
         toolContext: TerminalToolContextSnapshot(
           providerKind: .nvimPlugin,
           displayName: "nvim",
@@ -108,9 +115,9 @@ struct TerminalContextResolverSwiftPMTests {
 
     expectEqual(snapshot.localCWD, "/tmux")
     expectEqual(snapshot.cwdSource, .tmuxActivePane)
-    expectEqual(snapshot.nvim.status, .available)
+    expectEqual(snapshot.nvim.status, .unavailable)
     #expect(snapshot.nvim.workingDirectory == nil)
-    expectEqual(snapshot.unavailableReasons, [])
+    expectEqual(snapshot.unavailableReasons, [.providerUnavailable])
     expectEqual(snapshot.toolContexts.map(\.providerKind), [.nvimPlugin, .tmux])
     expectEqual(snapshot.capabilities, [
       .reportFocusedFile,
@@ -403,6 +410,324 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(thirdSnapshot.providerGeneration, providers.generation)
   }
 
+  @Test func testNvimRegistrationUpdateHeartbeatAndUnregisterAdvanceGenerationByInstance() {
+    var providers = TerminalContextProviderStore()
+    let firstGeneration = providers.generation
+
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        currentFilePath: "/nvim/main.swift",
+        bufferFilePaths: ["/nvim/main.swift"],
+        rpcAddress: "unix:///tmp/nvim.sock",
+        supportedOpenModes: [.currentWindow],
+        nvimCapabilities: [.openFileInCurrentWindow],
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
+        capabilities: [.reportFocusedFile]
+      ),
+      for: "pane-1"
+    )
+    let registrationGeneration = providers.generation
+
+    providers.recordNvimUpdate(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim-updated",
+        instanceID: "nvim-1",
+        currentFilePath: "/nvim-updated/app.swift",
+        bufferFilePaths: ["/nvim-updated/app.swift", "/nvim-updated/package.swift"],
+        rpcAddress: "unix:///tmp/nvim-updated.sock",
+        supportedOpenModes: [.verticalSplit],
+        nvimCapabilities: [.openFileInVerticalSplit],
+        lastSeenAt: now.addingTimeInterval(1),
+        staleAfter: now.addingTimeInterval(16).timeIntervalSince1970,
+        capabilities: [.reportFocusedFile]
+      ),
+      for: "pane-1"
+    )
+    let updateGeneration = providers.generation
+
+    providers.recordNvimHeartbeat(
+      instanceID: "nvim-1",
+      lastSeenAt: now.addingTimeInterval(2),
+      receivedAt: now.addingTimeInterval(2),
+      staleAfter: now.addingTimeInterval(17).timeIntervalSince1970,
+      for: "pane-1"
+    )
+    let freshHeartbeatGeneration = providers.generation
+
+    providers.unregisterNvimProvider(instanceID: "other", for: "pane-1")
+    let mismatchUnregisterGeneration = providers.generation
+
+    providers.unregisterNvimProvider(instanceID: "nvim-1", for: "pane-1")
+
+    #expect(firstGeneration != registrationGeneration)
+    #expect(registrationGeneration != updateGeneration)
+    expectEqual(freshHeartbeatGeneration, updateGeneration)
+    expectEqual(mismatchUnregisterGeneration, updateGeneration)
+    #expect(providers.generation != mismatchUnregisterGeneration)
+    expectEqual(providers.snapshot().nvimProvider(for: "pane-1").status, .notRegistered)
+  }
+
+  @Test func testNvimHeartbeatRevivesPreviouslyStaleProviderAndAdvancesGeneration() {
+    var providers = TerminalContextProviderStore()
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .stale,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: now.addingTimeInterval(-20),
+        staleAfter: now.addingTimeInterval(-1).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    let staleGeneration = providers.generation
+
+    providers.recordNvimHeartbeat(
+      instanceID: "nvim-1",
+      lastSeenAt: now,
+      receivedAt: now,
+      staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
+      for: "pane-1"
+    )
+
+    let provider = providers.snapshot().nvimProvider(for: "pane-1")
+    #expect(providers.generation != staleGeneration)
+    expectEqual(provider.status, .available)
+    expectEqual(provider.lastSeenAt, now)
+    expectEqual(provider.staleAfter, now.addingTimeInterval(15).timeIntervalSince1970)
+  }
+
+  @Test func testStaleNvimFallsBackWithoutMutatingProviderRecord() {
+    var providers = TerminalContextProviderStore()
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      for: "pane-1"
+    )
+    let generation = providers.generation
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now.addingTimeInterval(16)
+    )
+
+    expectEqual(snapshot.localCWD, "/tmux")
+    expectEqual(snapshot.cwdSource, .tmuxActivePane)
+    expectEqual(snapshot.nvim.status, .stale)
+    expectEqual(snapshot.nvim.unavailableReasons, [.staleContext])
+    expectEqual(providers.generation, generation)
+    expectEqual(providers.snapshot().nvimProvider(for: "pane-1").status, .available)
+
+    providers.recordNvimHeartbeat(
+      instanceID: "nvim-1",
+      lastSeenAt: now.addingTimeInterval(16),
+      receivedAt: now.addingTimeInterval(16),
+      staleAfter: now.addingTimeInterval(31).timeIntervalSince1970,
+      for: "pane-1"
+    )
+
+    let revivedSnapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now.addingTimeInterval(20)
+    )
+
+    #expect(providers.generation != generation)
+    expectEqual(revivedSnapshot.localCWD, "/nvim")
+    expectEqual(revivedSnapshot.cwdSource, .nvimPlugin)
+    expectEqual(revivedSnapshot.nvim.status, .available)
+  }
+
+  @Test func testFreshNvimRequiresInstanceID() {
+    var providers = TerminalContextProviderStore()
+    providers.setNvimProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/tmux")
+    expectEqual(snapshot.cwdSource, .tmuxActivePane)
+    expectEqual(snapshot.nvim.status, .unavailable)
+    expectEqual(snapshot.nvim.unavailableReasons, [.providerUnavailable])
+  }
+
+  @Test func testFreshNvimRequiresStaleDeadline() {
+    var providers = TerminalContextProviderStore()
+    providers.setNvimProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1"
+      ),
+      for: "pane-1"
+    )
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/tmux")
+    expectEqual(snapshot.cwdSource, .tmuxActivePane)
+    expectEqual(snapshot.nvim.status, .unavailable)
+    expectEqual(snapshot.nvim.unavailableReasons, [.providerUnavailable])
+
+    let generation = providers.generation
+    providers.recordNvimHeartbeat(
+      instanceID: "nvim-1",
+      lastSeenAt: now,
+      receivedAt: now,
+      staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
+      for: "pane-1"
+    )
+
+    let revivedSnapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    #expect(providers.generation != generation)
+    expectEqual(revivedSnapshot.localCWD, "/nvim")
+    expectEqual(revivedSnapshot.cwdSource, .nvimPlugin)
+    expectEqual(revivedSnapshot.nvim.status, .available)
+  }
+
+  @Test func testNvimHeartbeatKeepsProviderFreshForResolverPrecedence() {
+    var providers = TerminalContextProviderStore()
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      for: "pane-1"
+    )
+    providers.recordNvimHeartbeat(
+      instanceID: "nvim-1",
+      lastSeenAt: now.addingTimeInterval(10),
+      receivedAt: now.addingTimeInterval(10),
+      staleAfter: now.addingTimeInterval(25).timeIntervalSince1970,
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now.addingTimeInterval(20)
+    )
+
+    expectEqual(snapshot.localCWD, "/nvim")
+    expectEqual(snapshot.cwdSource, .nvimPlugin)
+    expectEqual(snapshot.nvim.status, .available)
+  }
+
+  @Test func testNvimRegistrationReplacesPaneProviderWithNewInstance() {
+    var providers = TerminalContextProviderStore()
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/first",
+        instanceID: "nvim-1",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/second",
+        instanceID: "nvim-2",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+
+    let provider = providers.snapshot().nvimProvider(for: "pane-1")
+    expectEqual(provider.instanceID, "nvim-2")
+    expectEqual(provider.workingDirectory, "/second")
+  }
+
+  @Test func testNvimUpdateWithMismatchedInstanceLeavesProviderAndGenerationUnchanged() {
+    var providers = TerminalContextProviderStore()
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/first",
+        instanceID: "nvim-1",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    let generation = providers.generation
+    let recordedProvider = providers.snapshot().nvimProvider(for: "pane-1")
+
+    providers.recordNvimUpdate(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/second",
+        instanceID: "nvim-2",
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+
+    expectEqual(providers.generation, generation)
+    expectEqual(providers.snapshot().nvimProvider(for: "pane-1"), recordedProvider)
+  }
+
   private func terminalPane(
     id: PaneContentID,
     requestedCWD: String,
@@ -415,11 +740,6 @@ struct TerminalContextResolverSwiftPMTests {
       terminalContext: TerminalPaneContext(requestedCWD: requestedCWD, reportedCWD: reportedCWD),
       fallbackTitle: "Terminal"
     )
-  }
-
-  private func longLocalPath(named leaf: String) -> String {
-    "/Users/asyl/" + Array(repeating: "long-path-component", count: 30)
-      .joined(separator: "/") + "/" + leaf
   }
 
   private func tabRecord(

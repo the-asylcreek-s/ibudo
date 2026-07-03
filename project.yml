@@ -70,9 +70,13 @@ targets:
           - Assets.xcassets
           - Info.plist
           - shell-integration
+          - tool-integrations
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/tool-integrations
         type: folder
         buildPhase: resources
     info:
@@ -132,9 +136,13 @@ targets:
           - Assets.xcassets
           - Info.plist
           - shell-integration
+          - tool-integrations
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/tool-integrations
         type: folder
         buildPhase: resources
     info:
@@ -340,6 +348,7 @@ targets:
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
+          - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -421,6 +430,7 @@ targets:
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift

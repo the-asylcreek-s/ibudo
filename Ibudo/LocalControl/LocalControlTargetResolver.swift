@@ -286,6 +286,10 @@ struct LocalControlTargetResolver {
     guard appBootID == identity.appBootID else {
       throw LocalControlRequestError(code: .staleRequest, diagnosticCode: "app_boot_id_mismatch")
     }
+    if freshness == .paneTargetCurrentAppBoot {
+      _ = try resolvedOriginIdentity(address: address, requiresPane: true)
+      return
+    }
     guard let contextGeneration = address?.contextGeneration else {
       throw LocalControlRequestError(
         code: .invalidRequest,
@@ -303,7 +307,7 @@ struct LocalControlTargetResolver {
       return
     case .workspaceTab:
       _ = try resolvedOriginIdentity(address: address, requiresPane: false)
-    case .paneTarget:
+    case .paneTarget, .paneTargetCurrentAppBoot:
       _ = try resolvedOriginIdentity(address: address, requiresPane: true)
     case .originPane:
       let origin = try resolvedOriginIdentity(address: address, requiresPane: true)
@@ -567,11 +571,12 @@ enum LocalControlFreshnessRequirement: Equatable {
   case none
   case workspaceTab
   case paneTarget
+  case paneTargetCurrentAppBoot
   case originPane
 
   var defaultsToFocusedPane: Bool {
     switch self {
-    case .paneTarget, .originPane:
+    case .paneTarget, .paneTargetCurrentAppBoot, .originPane:
       true
     case .none, .workspaceTab:
       false

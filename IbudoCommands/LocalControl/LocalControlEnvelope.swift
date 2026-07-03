@@ -205,6 +205,32 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case appIdentify = "app.identify"
   case appCapabilities = "app.capabilities"
   case contextCurrent = "context.current"
+  case nvimRegister = "tool_context.nvim.register"
+  case nvimUpdate = "tool_context.nvim.update"
+  case nvimHeartbeat = "tool_context.nvim.heartbeat"
+  case nvimUnregister = "tool_context.nvim.unregister"
+}
+
+public struct LocalControlNvimRegistrationPayload: Equatable, Sendable {
+  public let cwd: String?
+  public let currentFile: String?
+  public let buffers: [String]
+  public let rpcAddress: String?
+  public let capabilities: [NvimTerminalContextCapability]
+  public let lastSeenAt: Date?
+  public let staleAfter: TimeInterval?
+}
+
+public enum LocalControlNvimIntentPayload: Equatable, Sendable {
+  case registration(LocalControlNvimRegistrationPayload)
+  case update(LocalControlNvimRegistrationPayload)
+  case heartbeat(LocalControlNvimFreshnessPayload)
+  case unregister
+}
+
+public struct LocalControlNvimFreshnessPayload: Equatable, Sendable {
+  public let lastSeenAt: Date?
+  public let staleAfter: TimeInterval?
 }
 
 public enum LocalControlIntent: Equatable, Sendable {
@@ -224,6 +250,7 @@ public struct LocalControlRequest: Equatable, Sendable {
   public let source: LocalControlSource
   public let address: LocalControlAddress?
   public let intent: LocalControlIntent
+  public let nvimEndpointPayload: LocalControlNvimIntentPayload?
 
   public static func decode(from data: Data) throws -> LocalControlRequest {
     do {
@@ -293,6 +320,56 @@ extension LocalControlRequest: Decodable {
     }
     address = try container.decodeIfPresent(LocalControlAddress.self, forKey: .address)
     intent = try container.decode(LocalControlIntent.self, forKey: .intent)
+    nvimEndpointPayload = try Self.decodeNvimEndpointPayload(
+      from: container.superDecoder(forKey: .intent),
+      intent: intent
+    )
+    try Self.validateSource(source, for: intent)
+  }
+
+  private static func validateSource(
+    _ source: LocalControlSource,
+    for intent: LocalControlIntent
+  ) throws {
+    guard intent.requiresNvimSource else {
+      return
+    }
+    guard source.tool == "nvim" else {
+      throw LocalControlRequestError(
+        code: .unsupportedSource,
+        diagnosticCode: "unsupported_source_tool"
+      )
+    }
+    guard let instanceID = source.instanceID, !instanceID.isEmpty else {
+      throw LocalControlRequestError(
+        code: .unauthorizedSource,
+        diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
+      )
+    }
+  }
+
+  private static func decodeNvimEndpointPayload(
+    from decoder: Decoder,
+    intent: LocalControlIntent
+  ) throws -> LocalControlNvimIntentPayload? {
+    guard case .endpoint(let endpoint) = intent else {
+      return nil
+    }
+    let container = try decoder.container(keyedBy: LocalControlIntent.CodingKeys.self)
+    switch endpoint {
+    case .nvimRegister:
+      return .registration(try container.decodeNvimRegistrationPayload())
+    case .nvimUpdate:
+      return .update(try container.decodeNvimRegistrationPayload())
+    case .nvimHeartbeat:
+      return .heartbeat(try container.decodeNvimFreshnessPayload())
+    case .nvimUnregister:
+      try container.rejectNullPayloadIfPresent()
+      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
+      return .unregister
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent:
+      return nil
+    }
   }
 }
 
@@ -339,6 +416,197 @@ extension LocalControlIntent: Decodable {
       throw LocalControlRequestError(code: .invalidRequest)
     }
     self = .endpoint(endpoint)
+  }
+}
+
+extension LocalControlIntent {
+  fileprivate var requiresNvimSource: Bool {
+    switch self {
+    case .endpoint(.nvimRegister),
+      .endpoint(.nvimUpdate),
+      .endpoint(.nvimHeartbeat),
+      .endpoint(.nvimUnregister):
+      return true
+    case .action(_, let request):
+      return request.id == "tool.nvim.open_file" || request.id == "tool.nvim.open_file_in_ibudo"
+    case .endpoint:
+      return false
+    }
+  }
+}
+
+private struct StrictEmptyLocalControlPayload: Decodable {
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    guard container.allKeys.isEmpty else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+  }
+}
+
+private struct LocalControlNvimRegistrationPayloadDecoder: Decodable {
+  let cwd: String?
+  let currentFile: String?
+  let buffers: [String]
+  let rpcAddress: String?
+  let capabilities: [NvimTerminalContextCapability]
+  let lastSeenAt: Date?
+  let staleAfter: TimeInterval?
+
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case cwd
+    case currentFile = "current_file"
+    case buffers
+    case rpcAddress = "rpc_address"
+    case capabilities
+    case lastSeenAt = "last_seen_at"
+    case staleAfter = "stale_after"
+  }
+
+  init(from decoder: Decoder) throws {
+    try Self.validateKeys(
+      decoder,
+      allowed: CodingKeys.allCases.map(\.stringValue)
+    )
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    cwd = Self.bound(try container.decodeIfPresent(String.self, forKey: .cwd))
+    currentFile = Self.bound(try container.decodeIfPresent(String.self, forKey: .currentFile))
+    buffers = TerminalContextProviderDetailLimits.bounded(
+      try container.decodeIfPresent([String].self, forKey: .buffers) ?? []
+    )
+    rpcAddress = Self.bound(try container.decodeIfPresent(String.self, forKey: .rpcAddress))
+    capabilities = TerminalContextProviderDetailLimits.bounded(
+      try container.decodeIfPresent([NvimTerminalContextCapability].self, forKey: .capabilities)
+        ?? []
+    )
+    lastSeenAt = try container.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+    staleAfter = try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
+  }
+
+  private static func bound(_ value: String?) -> String? {
+    TerminalContextProviderDetailLimits.bounded(value)
+  }
+
+  private static func validateKeys(_ decoder: Decoder, allowed: [String]) throws {
+    let container = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    let allowed = Set(allowed)
+    guard container.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+  }
+}
+
+private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
+  let lastSeenAt: Date?
+  let staleAfter: TimeInterval?
+
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case lastSeenAt = "last_seen_at"
+    case staleAfter = "stale_after"
+  }
+
+  init(from decoder: Decoder) throws {
+    try Self.validateKeys(
+      decoder,
+      allowed: CodingKeys.allCases.map(\.stringValue)
+    )
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    lastSeenAt = try container.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+    staleAfter = try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
+  }
+
+  fileprivate init(lastSeenAt: Date?, staleAfter: TimeInterval?) {
+    self.lastSeenAt = lastSeenAt
+    self.staleAfter = staleAfter
+  }
+
+  private static func validateKeys(_ decoder: Decoder, allowed: [String]) throws {
+    let container = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    let allowed = Set(allowed)
+    guard container.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+  }
+}
+
+extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
+  fileprivate func decodeNvimRegistrationPayload() throws -> LocalControlNvimRegistrationPayload {
+    try rejectNullPayloadIfPresent()
+    let decoded =
+      try decodeIfPresent(LocalControlNvimRegistrationPayloadDecoder.self, forKey: .payload)
+      ?? LocalControlNvimRegistrationPayloadDecoder.empty
+    return LocalControlNvimRegistrationPayload(
+      cwd: decoded.cwd,
+      currentFile: decoded.currentFile,
+      buffers: decoded.buffers,
+      rpcAddress: decoded.rpcAddress,
+      capabilities: decoded.capabilities,
+      lastSeenAt: decoded.lastSeenAt,
+      staleAfter: decoded.staleAfter
+    )
+  }
+
+  fileprivate func decodeNvimFreshnessPayload() throws -> LocalControlNvimFreshnessPayload {
+    try rejectNullPayloadIfPresent()
+    let decoded =
+      try decodeIfPresent(LocalControlNvimFreshnessPayloadDecoder.self, forKey: .payload)
+      ?? LocalControlNvimFreshnessPayloadDecoder(lastSeenAt: nil, staleAfter: nil)
+    return LocalControlNvimFreshnessPayload(
+      lastSeenAt: decoded.lastSeenAt,
+      staleAfter: decoded.staleAfter
+    )
+  }
+
+  fileprivate func rejectNullPayloadIfPresent() throws {
+    guard contains(.payload), try decodeNil(forKey: .payload) else {
+      return
+    }
+    throw LocalControlRequestError(code: .invalidRequest)
+  }
+}
+
+extension LocalControlNvimRegistrationPayloadDecoder {
+  fileprivate static let empty = LocalControlNvimRegistrationPayloadDecoder(
+    cwd: nil,
+    currentFile: nil,
+    buffers: [],
+    rpcAddress: nil,
+    capabilities: [],
+    lastSeenAt: nil,
+    staleAfter: nil
+  )
+
+  private init(
+    cwd: String?,
+    currentFile: String?,
+    buffers: [String],
+    rpcAddress: String?,
+    capabilities: [NvimTerminalContextCapability],
+    lastSeenAt: Date?,
+    staleAfter: TimeInterval?
+  ) {
+    self.cwd = cwd
+    self.currentFile = currentFile
+    self.buffers = buffers
+    self.rpcAddress = rpcAddress
+    self.capabilities = capabilities
+    self.lastSeenAt = lastSeenAt
+    self.staleAfter = staleAfter
+  }
+}
+
+private struct LocalControlAnyCodingKey: CodingKey {
+  let stringValue: String
+  let intValue: Int?
+
+  init?(stringValue: String) {
+    self.stringValue = stringValue
+    intValue = nil
+  }
+
+  init?(intValue: Int) {
+    stringValue = "\(intValue)"
+    self.intValue = intValue
   }
 }
 

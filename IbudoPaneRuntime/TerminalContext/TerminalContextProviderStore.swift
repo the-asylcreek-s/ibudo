@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCore
 
 public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
@@ -66,6 +67,72 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     for paneID: PaneContentID
   ) {
     nvimProvidersByPaneID[paneID] = provider
+    advanceGeneration()
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func recordNvimRegistration(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) {
+    nvimProvidersByPaneID[paneID] = provider
+    advanceGeneration()
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func recordNvimUpdate(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) {
+    guard
+      let recordedProvider = nvimProvidersByPaneID[paneID],
+      let recordedInstanceID = recordedProvider.instanceID,
+      recordedInstanceID == provider.instanceID
+    else {
+      return
+    }
+
+    nvimProvidersByPaneID[paneID] = provider
+    advanceGeneration()
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func recordNvimHeartbeat(
+    instanceID: String,
+    lastSeenAt: Date,
+    receivedAt: Date,
+    staleAfter: TimeInterval,
+    for paneID: PaneContentID
+  ) {
+    guard
+      var recordedProvider = nvimProvidersByPaneID[paneID],
+      recordedProvider.instanceID == instanceID
+    else {
+      return
+    }
+
+    let didReviveProvider = recordedProvider.status == .stale
+      || recordedProvider.status == .unavailable
+      || recordedProvider.staleAfter == nil
+      || recordedProvider.staleAfter.map { receivedAt.timeIntervalSince1970 > $0 } == true
+
+    recordedProvider.status = .available
+    recordedProvider.lastSeenAt = lastSeenAt
+    recordedProvider.staleAfter = staleAfter
+    recordedProvider.unavailableReasons = []
+    nvimProvidersByPaneID[paneID] = recordedProvider
+
+    if didReviveProvider {
+      advanceGeneration()
+    }
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func unregisterNvimProvider(
+    instanceID: String,
+    for paneID: PaneContentID
+  ) {
+    guard nvimProvidersByPaneID[paneID]?.instanceID == instanceID else {
+      return
+    }
+
+    nvimProvidersByPaneID[paneID] = nil
     advanceGeneration()
   }
 

@@ -53,7 +53,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _ in endpoint }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in endpoint }
     )
 
     runtime.applicationWillTerminate()
@@ -67,7 +67,7 @@ extension RuntimeLaunchBootstrapTests {
       database: Self.migratedDatabase(),
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
-      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
 
@@ -203,7 +203,7 @@ extension RuntimeLaunchBootstrapTests {
       workspaceProjectionInvalidationObserver: {
         projectionRefreshCount += 1
       },
-      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -287,7 +287,13 @@ extension RuntimeLaunchBootstrapTests {
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
 
     runtime.recordNvimTerminalContextProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: directory.path),
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: directory.path,
+        instanceID: "nvim-1",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
+      ),
       for: paneID
     )
 
@@ -378,7 +384,7 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: Self.testTraceRecorder(),
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,

@@ -90,7 +90,7 @@ public enum TerminalContextResolver {
     now: Date
   ) -> ResolvedTerminalContextSnapshot {
     let terminalContext = pane.terminalContext
-    let nvim = normalizedNvim(providers.nvimProvider(for: pane.id))
+    let nvim = normalizedNvim(providers.nvimProvider(for: pane.id), now: now)
     let tmux = normalizedTmux(providers.tmuxProvider(for: pane.id))
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
@@ -194,14 +194,18 @@ public enum TerminalContextResolver {
   }
 
   private static func normalizedNvim(
-    _ provider: NvimTerminalContextProviderSnapshot
+    _ provider: NvimTerminalContextProviderSnapshot,
+    now: Date
   ) -> NvimTerminalContextProviderSnapshot {
     guard provider.status == .available else {
       return provider
     }
 
     guard let workingDirectory = provider.workingDirectory else {
-      return provider
+      var unavailable = provider
+      unavailable.status = .unavailable
+      unavailable.unavailableReasons = [.providerUnavailable]
+      return unavailable
     }
 
     guard workingDirectory.isAbsoluteLocalPath else {
@@ -209,6 +213,20 @@ public enum TerminalContextResolver {
       invalid.status = .invalid
       invalid.unavailableReasons = [.invalidContext]
       return invalid
+    }
+
+    guard provider.instanceID != nil, let staleAfter = provider.staleAfter else {
+      var unavailable = provider
+      unavailable.status = .unavailable
+      unavailable.unavailableReasons = [.providerUnavailable]
+      return unavailable
+    }
+
+    guard now.timeIntervalSince1970 <= staleAfter else {
+      var stale = provider
+      stale.status = .stale
+      stale.unavailableReasons = [.staleContext]
+      return stale
     }
 
     return provider

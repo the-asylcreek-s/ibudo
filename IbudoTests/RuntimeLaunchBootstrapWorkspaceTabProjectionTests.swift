@@ -304,7 +304,13 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
         .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
 
     runtime.recordNvimTerminalContextProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/nvim"),
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
+      ),
       for: "pane-1"
     )
 

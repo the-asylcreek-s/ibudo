@@ -176,7 +176,7 @@ struct FilePreviewActionSwiftPMTests {
       reason: "Directories cannot be opened directly as file previews.",
       diagnosticCode: "file_preview_directory_unavailable"
     )
-    let handlers = Self.handlers(createOrFocus: { _ in .unavailable(unavailable) })
+    let handlers = Self.handlers(createOrFocus: { _, _ in .unavailable(unavailable) })
 
     let result = handlers.open(
       ActionRequest(id: "file_preview.open", payload: ["path": .string("/repo")]),
@@ -320,7 +320,9 @@ struct FilePreviewActionSwiftPMTests {
   private static func handlers(
     recorder: Recorder = Recorder(),
     openChooser: (@MainActor @Sendable () -> FilePreviewActionResult)? = nil,
-    createOrFocus: (@MainActor @Sendable (LocalFileLocation) -> FilePreviewActionResult)? = nil,
+    createOrFocus: (
+      @MainActor @Sendable (LocalFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
+    )? = nil,
     copySelectionAvailability: (
       @MainActor @Sendable (FilePreviewPaneActionTarget) -> ActionAvailability
     )? =
@@ -366,7 +368,10 @@ private final class Recorder: @unchecked Sendable {
     return .succeeded
   }
 
-  func createOrFocus(_ location: LocalFileLocation) -> FilePreviewActionResult {
+  func createOrFocus(
+    _ location: LocalFileLocation,
+    context _: ActionContextSnapshot
+  ) -> FilePreviewActionResult {
     createdLocations.append(location)
     return .succeeded
   }

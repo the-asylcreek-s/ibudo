@@ -489,6 +489,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     actions: [String],
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot =
       { TerminalContextProviderStore().snapshot() },
+    nvimLifecycle: LocalControlNvimProviderLifecycle = LocalControlNvimProviderLifecycle(),
     runAction: LocalControlActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
       LocalControlSocketServer(
@@ -523,7 +524,9 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       traceRecorder: LocalControlTraceRecorder(
         runtimeTraceRecorder: runtimeTraceRecorder,
         identity: identity
-      )
+      ),
+      nvimTraceRecorder: NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
+      nvimLifecycle: nvimLifecycle
     )
     let handler: LocalControlSocketServer.Handler = { data in
       try Task.checkCancellation()

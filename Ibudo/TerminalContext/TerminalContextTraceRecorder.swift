@@ -83,6 +83,9 @@ struct TerminalContextTraceRecorder {
     }
     switch provider.status {
     case .stale:
+      if provider.kind == .nvimPlugin {
+        return "terminal.context.nvim.stale"
+      }
       return "terminal.context.provider_stale"
     case .invalid:
       return "terminal.context.provider_invalid"

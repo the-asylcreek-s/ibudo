@@ -235,6 +235,9 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       NvimTerminalContextProviderSnapshot(
         status: .available,
         workingDirectory: "/private/secret-project",
+        instanceID: "nvim-1",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
         capabilities: [.reportLocalCWD, .reportFocusedFile]
       ),
       for: paneID
@@ -334,6 +337,352 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains("/Users/asyl/stale-secret"))
   }
 
+  func testTerminalContextTraceRecordsExactNvimStaleEventName() throws {
+    let lines = TraceTestLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/Users/asyl/raw-nvim-cwd",
+        instanceID: "nvim-raw-instance",
+        lastSeenAt: Date(timeIntervalSince1970: 1),
+        staleAfter: 1,
+        capabilities: [.reportLocalCWD]
+      ),
+      for: paneID
+    )
+
+    _ = runtime.currentActionContext()
+
+    let record = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.resolve")
+    let events = try Self.traceEvents(in: record)
+    let stale = try XCTUnwrap(events.first(named: "terminal.context.nvim.stale"))
+
+    XCTAssertEqual(stale.attributes["provider.kind"] as? String, "nvim")
+    XCTAssertEqual(stale.attributes["provider.status"] as? String, "stale")
+    XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/raw-nvim-cwd"))
+    XCTAssertFalse(lines.joined.contains("nvim-raw-instance"))
+  }
+
+  func testNvimRuntimeTraceRecordsLifecycleEventsWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let recorder = NvimRuntimeTraceRecorder(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+
+    recorder.recordRegistered(
+      workspaceID: "workspace-with-long-name",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: String(repeating: "r", count: 200),
+      instanceID: String(repeating: "n", count: 200),
+      cwdSource: .nvimPlugin,
+      providerStatus: .available,
+      diagnosticCode: nil
+    )
+    recorder.recordUpdated(
+      workspaceID: "workspace-with-long-name",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "update-request",
+      instanceID: "nvim-1",
+      cwdSource: .nvimPlugin,
+      providerStatus: .available,
+      diagnosticCode: nil,
+      diagnosticCodes: [
+        "nvim_invalid_current_file_dropped",
+        "nvim_invalid_buffer_dropped",
+      ]
+    )
+    recorder.recordHeartbeat(
+      workspaceID: "workspace-with-long-name",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "heartbeat-request",
+      instanceID: "nvim-1",
+      cwdSource: .nvimPlugin,
+      revivedProvider: false,
+      providerStatus: .available
+    )
+    recorder.recordUnregistered(
+      workspaceID: "workspace-with-long-name",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "unregister-request",
+      instanceID: "nvim-1",
+      cwdSource: .none,
+      providerStatus: .notRegistered
+    )
+
+    let registered = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.registered"
+    )
+    let updated = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.updated"
+    )
+    let heartbeat = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.heartbeat"
+    )
+    let unregistered = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.unregistered"
+    )
+
+    let registeredAttributes = try XCTUnwrap(registered["attributes"] as? [String: Any])
+    let updatedAttributes = try XCTUnwrap(updated["attributes"] as? [String: Any])
+    let heartbeatAttributes = try XCTUnwrap(heartbeat["attributes"] as? [String: Any])
+    let unregisteredAttributes = try XCTUnwrap(unregistered["attributes"] as? [String: Any])
+    XCTAssertEqual(registeredAttributes["workspace.id"] as? String, "workspace-with-long-name")
+    XCTAssertEqual(registeredAttributes["provider.kind"] as? String, "nvim")
+    XCTAssertEqual(registeredAttributes["provider.status"] as? String, "available")
+    XCTAssertEqual(registeredAttributes["cwd.source"] as? String, "nvim_plugin")
+    XCTAssertEqual(
+      registeredAttributes["request.id"] as? String, String(repeating: "r", count: 128))
+    XCTAssertEqual((registeredAttributes["source.instance_id"] as? String)?.count, 128)
+    XCTAssertEqual(updatedAttributes["request.id"] as? String, "update-request")
+    XCTAssertEqual(
+      updatedAttributes["diagnostic.code"] as? String,
+      "nvim_invalid_current_file_dropped"
+    )
+    XCTAssertEqual(
+      updatedAttributes["diagnostic.code.1"] as? String,
+      "nvim_invalid_buffer_dropped"
+    )
+    XCTAssertEqual(heartbeatAttributes["request.id"] as? String, "heartbeat-request")
+    XCTAssertEqual(heartbeatAttributes["cwd.source"] as? String, "nvim_plugin")
+    XCTAssertEqual(heartbeatAttributes["provider.status"] as? String, "available")
+    XCTAssertEqual(heartbeatAttributes["provider.revived"] as? Bool, false)
+    XCTAssertEqual(unregisteredAttributes["request.id"] as? String, "unregister-request")
+    XCTAssertEqual(unregisteredAttributes["cwd.source"] as? String, "none")
+    XCTAssertEqual(unregisteredAttributes["provider.status"] as? String, "not_registered")
+    XCTAssertFalse(lines.joined.contains(String(repeating: "n", count: 200)))
+    XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
+  }
+
+  func testNvimRuntimeTraceRecordsRoutingEventsWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let recorder = NvimRuntimeTraceRecorder(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+
+    recorder.recordOpenRequested(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: String(repeating: "r", count: 200),
+      instanceID: "nvim-1",
+      openMode: .verticalSplit,
+      capabilityNames: [.openFileInVerticalSplit]
+    )
+    recorder.recordOpenSucceeded(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "request-1",
+      instanceID: "nvim-1",
+      openMode: .verticalSplit
+    )
+    recorder.recordOpenFailed(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "request-2",
+      instanceID: "nvim-1",
+      openMode: .verticalSplit,
+      controlErrorCode: "control_unavailable",
+      diagnosticCode: "nvim_rpc_rejected"
+    )
+    recorder.recordFilePreviewRequested(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "request-3",
+      instanceID: "nvim-1",
+      capabilityNames: [.openFileInCurrentWindow]
+    )
+    recorder.recordFilePreviewRejected(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      requestID: "request-4",
+      instanceID: "nvim-1",
+      controlErrorCode: "invalid_request",
+      diagnosticCode: "nvim_path_outside_trusted_context"
+    )
+
+    let requested = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.open_requested"
+    )
+    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_succeeded")
+    let failed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.open_failed"
+    )
+    let previewRequested = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.file_preview_requested"
+    )
+    let previewRejected = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.file_preview_rejected"
+    )
+    let requestedAttributes = try XCTUnwrap(requested["attributes"] as? [String: Any])
+    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
+    let previewRequestedAttributes = try XCTUnwrap(
+      previewRequested["attributes"] as? [String: Any])
+    let previewRejectedAttributes = try XCTUnwrap(
+      previewRejected["attributes"] as? [String: Any])
+
+    XCTAssertEqual(requestedAttributes["request.id"] as? String, String(repeating: "r", count: 128))
+    XCTAssertEqual(requestedAttributes["open.mode"] as? String, "vertical_split")
+    XCTAssertEqual(
+      requestedAttributes["provider.capability.0"] as? String,
+      "open_file_vertical_split"
+    )
+    XCTAssertEqual(failedAttributes["control.error_code"] as? String, "control_unavailable")
+    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "nvim_rpc_rejected")
+    XCTAssertEqual(
+      previewRequestedAttributes["provider.capability.0"] as? String,
+      "open_file_current_window"
+    )
+    XCTAssertEqual(previewRejectedAttributes["control.error_code"] as? String, "invalid_request")
+    XCTAssertEqual(
+      previewRejectedAttributes["diagnostic.code"] as? String,
+      "nvim_path_outside_trusted_context"
+    )
+    XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
+  }
+
+  func testNvimRoutingActionsEmitBoundedTraceEvents() throws {
+    let directory = try runtimeTemporaryDirectory()
+    let otherDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: otherDirectory)
+    }
+    let acceptedFile = directory.appendingPathComponent("accepted.swift")
+    let rejectedFile = otherDirectory.appendingPathComponent("rejected.swift")
+    let rawFileContents = "let token = \"raw-file-content-token\"\n"
+    try rawFileContents.write(to: acceptedFile, atomically: true, encoding: .utf8)
+    try rawFileContents.write(to: rejectedFile, atomically: true, encoding: .utf8)
+    let lines = TraceTestLineSink()
+    let fakeRPC = TraceRecordingNvimRPCClient()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      nvimRPCClient: fakeRPC
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: directory.path,
+        instanceID: "nvim-1",
+        bufferFilePaths: [acceptedFile.path],
+        rpcAddress: "/tmp/ibudo-nvim.sock",
+        supportedOpenModes: [.currentWindow, .verticalSplit],
+        nvimCapabilities: [.openFileInCurrentWindow, .openFileInVerticalSplit],
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970,
+        capabilities: [.reportLocalCWD]
+      ),
+      for: paneID
+    )
+
+    let openResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: ["path": .string(acceptedFile.path), "mode": .string("vertical_split")]
+      ),
+      context: runtime.currentActionContext()
+    )
+    let failedOpenResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "tool.nvim.open_file", payload: ["path": .string(rejectedFile.path)]),
+      context: runtime.currentActionContext()
+    )
+    let previewResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(acceptedFile.path)]),
+      context: runtime.currentActionContext()
+    )
+    let rejectedPreviewResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "tool.nvim.open_file_in_ibudo", payload: ["path": .string(rejectedFile.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file")))
+    guard case .failed(let openFailure) = failedOpenResult else {
+      return XCTFail("Expected failed open result")
+    }
+    XCTAssertEqual(
+      openFailure.diagnostic.diagnosticCode,
+      "nvim_path_outside_trusted_context"
+    )
+    XCTAssertEqual(
+      previewResult,
+      .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))
+    )
+    guard case .failed(let previewFailure) = rejectedPreviewResult else {
+      return XCTFail("Expected rejected preview result")
+    }
+    XCTAssertEqual(
+      previewFailure.diagnostic.diagnosticCode,
+      "nvim_path_outside_trusted_context"
+    )
+
+    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_requested")
+    _ = try Self.parseTraceObject(from: lines.lines, named: "terminal.context.nvim.open_succeeded")
+    let failed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.open_failed"
+    )
+    _ = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.file_preview_requested"
+    )
+    let rejected = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.nvim.file_preview_rejected"
+    )
+    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
+    let rejectedAttributes = try XCTUnwrap(rejected["attributes"] as? [String: Any])
+
+    XCTAssertEqual(failedAttributes["request.id"] as? String, "tool.nvim.open_file")
+    XCTAssertEqual(
+      failedAttributes["diagnostic.code"] as? String,
+      "nvim_path_outside_trusted_context"
+    )
+    XCTAssertEqual(
+      rejectedAttributes["request.id"] as? String,
+      "tool.nvim.open_file_in_ibudo"
+    )
+    XCTAssertEqual(
+      rejectedAttributes["diagnostic.code"] as? String,
+      "nvim_path_outside_trusted_context"
+    )
+    XCTAssertFalse(lines.joined.contains(acceptedFile.path))
+    XCTAssertFalse(lines.joined.contains(rejectedFile.path))
+    XCTAssertFalse(
+      lines.joined.contains(rawFileContents.trimmingCharacters(in: .whitespacesAndNewlines)))
+    XCTAssertFalse(lines.joined.contains("/tmp/ibudo-nvim.sock"))
+  }
+
   private static func commandRoutingWithUnavailableCopyAction() throws -> CommandRoutingRuntime {
     try CommandRoutingLaunchBootstrap.runtime(
       configuration: nil,
@@ -417,5 +766,14 @@ private final class TraceTestLineSink: @unchecked Sendable {
 
   var joined: String {
     lines.joined(separator: "\n")
+  }
+}
+
+private final class TraceRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
+  private(set) var requests: [NvimRPCOpenFileRequest] = []
+
+  func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
+    requests.append(request)
+    return .success(())
   }
 }

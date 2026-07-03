@@ -58,6 +58,8 @@ public enum LocalControlActionAllowlist {
     "ssh.open_new_pane_modal",
     "ssh.new_pane",
     "diagnostics.copy_action_context",
+    "tool.nvim.open_file",
+    "tool.nvim.open_file_in_ibudo",
   ]
 
   public static let allowedEndpointIntents: [LocalControlEndpointIntent] = [
@@ -65,6 +67,10 @@ public enum LocalControlActionAllowlist {
     .appIdentify,
     .appCapabilities,
     .contextCurrent,
+    .nvimRegister,
+    .nvimUpdate,
+    .nvimHeartbeat,
+    .nvimUnregister,
   ]
 
   public static let endpointCapabilityStrings: [String] =

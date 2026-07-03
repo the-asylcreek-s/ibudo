@@ -46,6 +46,26 @@ public enum TerminalContextUnavailableReason: String, Sendable, Codable, Equatab
   case noRemoteCWD = "remote_cwd_unavailable"
 }
 
+public enum NvimOpenFileMode: String, Sendable, Codable, Equatable {
+  case currentWindow = "current_window"
+  case verticalSplit = "vertical_split"
+  case horizontalSplit = "horizontal_split"
+}
+
+public enum NvimTerminalContextCapability: String, Sendable, Codable, Equatable {
+  case openFileInCurrentWindow = "open_file_current_window"
+  case openFileInVerticalSplit = "open_file_vertical_split"
+  case openFileInHorizontalSplit = "open_file_horizontal_split"
+}
+
+public enum NvimTerminalContextDiagnosticCode: String, Sendable, Codable, Equatable {
+  case instanceMissing = "nvim_instance_missing"
+  case instanceStale = "nvim_instance_stale"
+  case pathOutsideTrustedContext = "nvim_path_outside_trusted_context"
+  case rpcUnavailable = "nvim_rpc_unavailable"
+  case rpcRejected = "nvim_rpc_rejected"
+}
+
 public enum TerminalContextProviderDetailLimits {
   public static let maxStringLength = 256
   public static let maxListCount = 16
@@ -322,23 +342,56 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
 
 public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
   public var status: TerminalContextProviderStatus
-  public var focusedFilePath: String?
+  public var instanceID: String?
+  public var currentFilePath: String?
   public var workingDirectory: String?
+  public var bufferFilePaths: [String]
+  public var rpcAddress: String?
+  public var supportedOpenModes: [NvimOpenFileMode]
+  public var nvimCapabilities: [NvimTerminalContextCapability]
+  public var lastSeenAt: Date?
+  public var staleAfter: TimeInterval?
   public var toolContext: TerminalToolContextSnapshot?
   public var capabilities: [TerminalContextCapability]
   public var unavailableReasons: [TerminalContextUnavailableReason]
+
+  public var focusedFilePath: String? {
+    get {
+      currentFilePath
+    }
+    set {
+      currentFilePath = TerminalContextProviderDetailLimits.bounded(newValue)
+    }
+  }
 
   public init(
     status: TerminalContextProviderStatus = .notRegistered,
     focusedFilePath: String? = nil,
     workingDirectory: String? = nil,
+    instanceID: String? = nil,
+    currentFilePath: String? = nil,
+    bufferFilePaths: [String] = [],
+    rpcAddress: String? = nil,
+    supportedOpenModes: [NvimOpenFileMode] = [],
+    nvimCapabilities: [NvimTerminalContextCapability] = [],
+    lastSeenAt: Date? = nil,
+    staleAfter: TimeInterval? = nil,
     toolContext: TerminalToolContextSnapshot? = nil,
     capabilities: [TerminalContextCapability] = [],
     unavailableReasons: [TerminalContextUnavailableReason] = []
   ) {
     self.status = status
-    self.focusedFilePath = focusedFilePath
-    self.workingDirectory = workingDirectory
+    self.instanceID = TerminalContextProviderDetailLimits.bounded(instanceID)
+    self.currentFilePath = TerminalContextProviderDetailLimits.bounded(
+      currentFilePath ?? focusedFilePath
+    )
+    self.workingDirectory = TerminalContextProviderDetailLimits.bounded(workingDirectory)
+    self.bufferFilePaths = TerminalContextProviderDetailLimits.bounded(bufferFilePaths)
+    self.rpcAddress = TerminalContextProviderDetailLimits.bounded(rpcAddress)
+    self.supportedOpenModes = TerminalContextProviderDetailLimits.bounded(supportedOpenModes)
+    self.nvimCapabilities = TerminalContextProviderDetailLimits.bounded(nvimCapabilities)
+    self.lastSeenAt = lastSeenAt
+    self.staleAfter = staleAfter
     self.toolContext = toolContext
     self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
     self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
@@ -346,8 +399,16 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
 
   private enum CodingKeys: String, CodingKey {
     case status
+    case instanceID
+    case currentFilePath
     case focusedFilePath
     case workingDirectory
+    case bufferFilePaths
+    case rpcAddress
+    case supportedOpenModes
+    case nvimCapabilities
+    case lastSeenAt
+    case staleAfter
     case toolContext
     case capabilities
     case unavailableReasons
@@ -360,6 +421,20 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
         ?? .notRegistered,
       focusedFilePath: try container.decodeIfPresent(String.self, forKey: .focusedFilePath),
       workingDirectory: try container.decodeIfPresent(String.self, forKey: .workingDirectory),
+      instanceID: try container.decodeIfPresent(String.self, forKey: .instanceID),
+      currentFilePath: try container.decodeIfPresent(String.self, forKey: .currentFilePath),
+      bufferFilePaths: try container.decodeIfPresent([String].self, forKey: .bufferFilePaths) ?? [],
+      rpcAddress: try container.decodeIfPresent(String.self, forKey: .rpcAddress),
+      supportedOpenModes: try container.decodeIfPresent(
+        [NvimOpenFileMode].self,
+        forKey: .supportedOpenModes
+      ) ?? [],
+      nvimCapabilities: try container.decodeIfPresent(
+        [NvimTerminalContextCapability].self,
+        forKey: .nvimCapabilities
+      ) ?? [],
+      lastSeenAt: try container.decodeIfPresent(Date.self, forKey: .lastSeenAt),
+      staleAfter: try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter),
       toolContext: try container.decodeIfPresent(
         TerminalToolContextSnapshot.self,
         forKey: .toolContext
@@ -373,6 +448,24 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
         forKey: .unavailableReasons
       ) ?? []
     )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(status, forKey: .status)
+    try container.encodeIfPresent(instanceID, forKey: .instanceID)
+    try container.encodeIfPresent(currentFilePath, forKey: .currentFilePath)
+    try container.encodeIfPresent(focusedFilePath, forKey: .focusedFilePath)
+    try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
+    try container.encode(bufferFilePaths, forKey: .bufferFilePaths)
+    try container.encodeIfPresent(rpcAddress, forKey: .rpcAddress)
+    try container.encode(supportedOpenModes, forKey: .supportedOpenModes)
+    try container.encode(nvimCapabilities, forKey: .nvimCapabilities)
+    try container.encodeIfPresent(lastSeenAt, forKey: .lastSeenAt)
+    try container.encodeIfPresent(staleAfter, forKey: .staleAfter)
+    try container.encodeIfPresent(toolContext, forKey: .toolContext)
+    try container.encode(capabilities, forKey: .capabilities)
+    try container.encode(unavailableReasons, forKey: .unavailableReasons)
   }
 }
 

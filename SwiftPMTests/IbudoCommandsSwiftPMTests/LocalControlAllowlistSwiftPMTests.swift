@@ -28,9 +28,42 @@ struct LocalControlAllowlistSwiftPMTests {
       .appIdentify,
       .appCapabilities,
       .contextCurrent,
+      .nvimRegister,
+      .nvimUpdate,
+      .nvimHeartbeat,
+      .nvimUnregister,
     ] {
       expectTrue(LocalControlActionAllowlist.allowsEndpointIntent(intent))
     }
+  }
+
+  @Test
+  func nvimActionsAreTheOnlyNewToolActionsAllowlisted() throws {
+    let registry = try ActionRegistry(
+      descriptors: [
+        Self.descriptor(id: "tool.nvim.open_file"),
+        Self.descriptor(id: "tool.nvim.open_file_in_ibudo"),
+        Self.descriptor(id: "file_preview.open"),
+        Self.descriptor(id: "tool.tmux.open_file"),
+      ]
+    )
+
+    expectEqual(
+      LocalControlActionAllowlist.decision(for: "tool.nvim.open_file", registry: registry),
+      .allowed(canonicalID: "tool.nvim.open_file")
+    )
+    expectEqual(
+      LocalControlActionAllowlist.decision(for: "tool.nvim.open_file_in_ibudo", registry: registry),
+      .allowed(canonicalID: "tool.nvim.open_file_in_ibudo")
+    )
+    expectEqual(
+      LocalControlActionAllowlist.decision(for: "file_preview.open", registry: registry),
+      .rejected(.notAllowlisted(canonicalID: "file_preview.open"))
+    )
+    expectEqual(
+      LocalControlActionAllowlist.decision(for: "tool.tmux.open_file", registry: registry),
+      .rejected(.notAllowlisted(canonicalID: "tool.tmux.open_file"))
+    )
   }
 
   @Test

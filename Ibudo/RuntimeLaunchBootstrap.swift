@@ -16,7 +16,8 @@ typealias LocalFilePreviewChooser = @MainActor (URL?) -> LocalFilePreviewChooser
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
-    ActionPostDispatchObserver?, @escaping @MainActor () -> TerminalContextProviderStoreSnapshot
+    ActionPostDispatchObserver?, @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
+    LocalControlNvimProviderLifecycle
   ) throws ->
   LocalControlEndpointLifecycle?
 
@@ -254,6 +255,64 @@ final class IbudoRuntime {
     terminalContextProviderDidMutate()
   }
 
+  func recordNvimRegistration(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) -> Bool {
+    let generation = terminalContextProviderStore.generation
+    terminalContextProviderStore.recordNvimRegistration(provider, for: paneID)
+    let didMutate = terminalContextProviderStore.generation != generation
+    if didMutate {
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return didMutate
+  }
+
+  func recordNvimUpdate(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    for paneID: PaneContentID
+  ) -> Bool {
+    let generation = terminalContextProviderStore.generation
+    terminalContextProviderStore.recordNvimUpdate(provider, for: paneID)
+    let didMutate = terminalContextProviderStore.generation != generation
+    if didMutate {
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return didMutate
+  }
+
+  func recordNvimHeartbeat(
+    instanceID: String,
+    lastSeenAt: Date,
+    staleAfter: TimeInterval,
+    receivedAt: Date,
+    for paneID: PaneContentID
+  ) -> Bool {
+    let generation = terminalContextProviderStore.generation
+    terminalContextProviderStore.recordNvimHeartbeat(
+      instanceID: instanceID,
+      lastSeenAt: lastSeenAt,
+      receivedAt: receivedAt,
+      staleAfter: staleAfter,
+      for: paneID
+    )
+    let didMutate = terminalContextProviderStore.generation != generation
+    if didMutate {
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return didMutate
+  }
+
+  func unregisterNvimProvider(instanceID: String, for paneID: PaneContentID) -> Bool {
+    let generation = terminalContextProviderStore.generation
+    terminalContextProviderStore.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+    let didMutate = terminalContextProviderStore.generation != generation
+    if didMutate {
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return didMutate
+  }
+
   func recordTmuxTerminalContextProvider(
     _ provider: TmuxTerminalContextProviderSnapshot,
     for paneID: PaneContentID
@@ -290,9 +349,11 @@ final class IbudoRuntime {
     )
   }
 
-  private func terminalContextProviderDidMutate() {
+  private func terminalContextProviderDidMutate(recordingLocalControlMutation: Bool = true) {
     refreshActionContextProjection(refreshingCommandPaletteContext: true)
-    localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
+    if recordingLocalControlMutation {
+      localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
+    }
   }
 
   private func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
@@ -655,6 +716,7 @@ enum RuntimeLaunchBootstrap {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
+    nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
@@ -939,7 +1001,7 @@ enum RuntimeLaunchBootstrap {
             return .failed(failure)
           }
         },
-        createOrFocusPreview: { location in
+        createOrFocusPreview: { location, context in
           guard !localFilePreviewPathIsDirectory(location.path) else {
             return .unavailable(
               ActionUnavailable(
@@ -947,14 +1009,18 @@ enum RuntimeLaunchBootstrap {
                 diagnosticCode: "file_preview_directory_unsupported"
               ))
           }
-          let store = resolvedWorkspaceStore().selectedTabStore
+          let store =
+            workspaceTabStoreForContext(context) ?? resolvedWorkspaceStore().selectedTabStore
+          let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
           let context = FilePreviewPaneContext(location: location)
           let result: WorkspaceTabLocalFilePreviewCreateResult
-          if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: store.selectedTabID) {
-            if let existing = store.selectedTab?.paneContents.first(where: {
-              $0.kind == .filePreview
-                && $0.filePreviewContext?.location.matchesSameLocalFile(location) == true
-            }) {
+          if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: targetTabID) {
+            if let existing = store.tabs.first(where: { $0.id == targetTabID })?.paneContents.first(
+              where: {
+                $0.kind == .filePreview
+                  && $0.filePreviewContext?.location.matchesSameLocalFile(location) == true
+              })
+            {
               switch surface.performFocus(paneContentID: existing.id) {
               case .succeeded:
                 result = .focusedExisting(existing.id)
@@ -963,7 +1029,7 @@ enum RuntimeLaunchBootstrap {
               }
             } else if let paneContent = store.reserveLocalFilePreviewPaneContent(
               context: context,
-              in: store.selectedTabID
+              in: targetTabID
             ) {
               switch surface.performAppendPaneContent(paneContent) {
               case .succeeded:
@@ -972,10 +1038,10 @@ enum RuntimeLaunchBootstrap {
                 result = .layoutRejected(reason)
               }
             } else {
-              result = .tabNotFound(store.selectedTabID)
+              result = .tabNotFound(targetTabID)
             }
           } else {
-            result = store.createOrFocusLocalFilePreviewPane(context: context)
+            result = store.createOrFocusLocalFilePreviewPane(context: context, in: targetTabID)
           }
           return handleFilePreviewCreateResult(
             result,
@@ -1010,6 +1076,77 @@ enum RuntimeLaunchBootstrap {
         revealInFinder: filePreviewExternalActions.reveal,
         openExternally: filePreviewExternalActions.open
       )
+      let nvimActions = NvimActionHandlers(
+        openFileAvailability: { request, context in
+          guard Thread.isMainThread else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Nvim action must run on the main thread.",
+                diagnosticCode: "nvim_off_main_thread"
+              ))
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(nvimActionUnavailable("nvim_instance_missing"))
+            }
+            return nvimOpenFileAvailability(request, context: context, runtime: runtime)
+          }
+        },
+        openFile: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              nvimActionFailure("tool.nvim.open_file", diagnosticCode: "nvim_off_main_thread")
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(nvimActionUnavailable("nvim_instance_missing"))
+            }
+            return openFileInRegisteredNvim(
+              request,
+              context: context,
+              runtime: runtime,
+              rpcClient: nvimRPCClient
+            )
+          }
+        },
+        openFileInIbudoAvailability: { _, context in
+          guard Thread.isMainThread else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Nvim action must run on the main thread.",
+                diagnosticCode: "nvim_off_main_thread"
+              ))
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(nvimActionUnavailable("nvim_instance_missing"))
+            }
+            switch nvimOpenFileTarget(paneID: nil, context: context, runtime: runtime) {
+            case .success:
+              return .available
+            case .failure(let unavailable):
+              return .unavailable(unavailable)
+            }
+          }
+        },
+        openFileInIbudo: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              nvimActionFailure(
+                "tool.nvim.open_file_in_ibudo",
+                diagnosticCode: "nvim_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(nvimActionUnavailable("nvim_instance_missing"))
+            }
+            return openFilePreviewFromRegisteredNvim(request, context: context, runtime: runtime)
+          }
+        }
+      )
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceActions: .runtimeBacked {
@@ -1039,6 +1176,7 @@ enum RuntimeLaunchBootstrap {
         terminalConfigActions: terminalConfigActions,
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
+        nvimActions: nvimActions,
         sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
           resetSessionRestore: { request, context, confirmation in
             guard Thread.isMainThread else {
@@ -1242,6 +1380,31 @@ enum RuntimeLaunchBootstrap {
           runtimeBox.runtime?.terminalContextProviderSnapshot()
             ?? TerminalContextProviderStore().snapshot()
         },
+        nvimLifecycle: LocalControlNvimProviderLifecycle(
+          register: { provider, paneID in
+            runtimeBox.runtime?.recordNvimRegistration(provider, for: paneID) ?? false
+          },
+          update: { provider, paneID in
+            runtimeBox.runtime?.recordNvimUpdate(provider, for: paneID) ?? false
+          },
+          heartbeat: { instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
+            runtimeBox.runtime?.recordNvimHeartbeat(
+              instanceID: instanceID,
+              lastSeenAt: lastSeenAt,
+              staleAfter: staleAfter,
+              receivedAt: receivedAt,
+              for: paneID
+            ) ?? false
+          },
+          unregister: { instanceID, paneID in
+            runtimeBox.runtime?.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+              ?? false
+          },
+          provider: { paneID in
+            runtimeBox.runtime?.terminalContextProviderSnapshot().nvimProvider(for: paneID)
+              ?? NvimTerminalContextProviderSnapshot()
+          }
+        ),
         factory: localControlEndpointFactory
       )
       localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
@@ -1337,6 +1500,7 @@ enum RuntimeLaunchBootstrap {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     postDispatchObserver: ActionPostDispatchObserver?,
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
+    nvimLifecycle: LocalControlNvimProviderLifecycle,
     factory: LocalControlEndpointFactory
   ) -> LocalControlEndpointLifecycle? {
     let span = runtimeTraceRecorder.startSpan(
@@ -1350,7 +1514,8 @@ enum RuntimeLaunchBootstrap {
         commandRoutingRuntime,
         runtimeTraceRecorder,
         postDispatchObserver,
-        terminalContextProviders
+        terminalContextProviders,
+        nvimLifecycle
       )
       span.finish(
         status: .succeeded,
@@ -1367,6 +1532,563 @@ enum RuntimeLaunchBootstrap {
       )
       return nil
     }
+  }
+
+  private struct NvimOpenFileTarget {
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let paneID: PaneContentID
+    let provider: NvimTerminalContextProviderSnapshot
+  }
+
+  private struct NvimTraceTarget {
+    let recorder: NvimRuntimeTraceRecorder
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let paneID: PaneContentID
+    let instanceID: String
+
+    func recordOpenRequested(
+      requestID: String,
+      openMode: NvimOpenFileMode,
+      capabilityNames: [NvimTerminalContextCapability]
+    ) {
+      recorder.recordOpenRequested(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        requestID: requestID,
+        instanceID: instanceID,
+        openMode: openMode,
+        capabilityNames: capabilityNames
+      )
+    }
+
+    func recordOpenSucceeded(requestID: String, openMode: NvimOpenFileMode) {
+      recorder.recordOpenSucceeded(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        requestID: requestID,
+        instanceID: instanceID,
+        openMode: openMode
+      )
+    }
+
+    func recordOpenFailed(
+      requestID: String,
+      openMode: NvimOpenFileMode?,
+      controlErrorCode: String?,
+      diagnosticCode: String?
+    ) {
+      recorder.recordOpenFailed(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        requestID: requestID,
+        instanceID: instanceID,
+        openMode: openMode,
+        controlErrorCode: controlErrorCode,
+        diagnosticCode: diagnosticCode
+      )
+    }
+
+    func recordFilePreviewRequested(
+      requestID: String,
+      capabilityNames: [NvimTerminalContextCapability]
+    ) {
+      recorder.recordFilePreviewRequested(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        requestID: requestID,
+        instanceID: instanceID,
+        capabilityNames: capabilityNames
+      )
+    }
+
+    func recordFilePreviewRejected(
+      requestID: String,
+      controlErrorCode: String?,
+      diagnosticCode: String?
+    ) {
+      recorder.recordFilePreviewRejected(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        requestID: requestID,
+        instanceID: instanceID,
+        controlErrorCode: controlErrorCode,
+        diagnosticCode: diagnosticCode
+      )
+    }
+  }
+
+  private enum NvimOpenFileTargetResolution {
+    case success(NvimOpenFileTarget)
+    case failure(ActionUnavailable)
+  }
+
+  private static func nvimOpenFileAvailability(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime
+  ) -> ActionAvailability {
+    switch nvimOpenFileTarget(
+      paneID: nvimPayloadString("pane_id", in: request),
+      context: context,
+      runtime: runtime
+    ) {
+    case .success:
+      return .available
+    case .failure(let unavailable):
+      return .unavailable(unavailable)
+    }
+  }
+
+  private static func openFileInRegisteredNvim(
+    _ request: NvimOpenFileRequest,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime,
+    rpcClient: any NvimRPCClient
+  ) -> ActionDispatchResult {
+    let location: LocalFileLocation
+    do {
+      location = try LocalFileLocation(path: request.path)
+    } catch {
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_path")
+      )
+    }
+    let target: NvimOpenFileTarget
+    switch nvimOpenFileTarget(paneID: request.paneID, context: context, runtime: runtime) {
+    case .success(let resolvedTarget):
+      target = resolvedTarget
+    case .failure(let unavailable):
+      return .unavailable(unavailable)
+    }
+    let traceTarget = nvimTraceTarget(runtime: runtime, target: target)
+    guard nvimSupportedOpenModes(for: target.provider).contains(request.mode) else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "invalid_request",
+        diagnosticCode: "invalid_nvim_open_mode"
+      )
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "invalid_nvim_open_mode")
+      )
+    }
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: target.provider.workingDirectory,
+      acceptedWorkspaceRoots: context.repo.map { [$0.root] } ?? [],
+      currentFilePath: target.provider.currentFilePath,
+      bufferFilePaths: target.provider.bufferFilePaths
+    )
+    guard policy.accepts(location.path) else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "invalid_request",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
+      )
+      return .failed(
+        nvimActionFailure(
+          "tool.nvim.open_file",
+          diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
+        )
+      )
+    }
+    guard let rpcAddress = target.provider.rpcAddress, !rpcAddress.isEmpty else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue
+      )
+      return .unavailable(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue)
+      )
+    }
+    guard let instanceID = target.provider.instanceID, !instanceID.isEmpty else {
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.instanceMissing.rawValue
+      )
+      return .unavailable(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    traceTarget?.recordOpenRequested(
+      requestID: "tool.nvim.open_file",
+      openMode: request.mode,
+      capabilityNames: target.provider.nvimCapabilities
+    )
+    let rpcRequest = NvimRPCOpenFileRequest(
+      rpcAddress: rpcAddress,
+      paneID: target.paneID,
+      instanceID: instanceID,
+      path: location.path,
+      mode: request.mode
+    )
+    switch rpcClient.openFile(rpcRequest) {
+    case .success:
+      traceTarget?.recordOpenSucceeded(requestID: "tool.nvim.open_file", openMode: request.mode)
+      return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file"))
+    case .failure(.timeout):
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "timeout",
+        diagnosticCode: "nvim_rpc_timeout"
+      )
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file", diagnosticCode: "nvim_rpc_timeout")
+      )
+    case .failure(.unavailable):
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue
+      )
+      return .unavailable(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue)
+      )
+    case .failure(.rejected(let detail)):
+      traceTarget?.recordOpenFailed(
+        requestID: "tool.nvim.open_file",
+        openMode: request.mode,
+        controlErrorCode: "rejected",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.rpcRejected.rawValue
+      )
+      return .failed(
+        nvimActionFailure(
+          "tool.nvim.open_file",
+          diagnosticCode: NvimTerminalContextDiagnosticCode.rpcRejected.rawValue,
+          message: boundedNvimRejectionDetail(detail)
+        )
+      )
+    }
+  }
+
+  private static func openFilePreviewFromRegisteredNvim(
+    _ request: NvimOpenInIbudoRequest,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime
+  ) -> ActionDispatchResult {
+    let location: LocalFileLocation
+    do {
+      location = try LocalFileLocation(path: request.path)
+    } catch {
+      return .failed(
+        nvimActionFailure("tool.nvim.open_file_in_ibudo", diagnosticCode: "invalid_nvim_path")
+      )
+    }
+    let target: NvimOpenFileTarget
+    switch nvimOpenFileTarget(paneID: nil, context: context, runtime: runtime) {
+    case .success(let resolvedTarget):
+      target = resolvedTarget
+    case .failure(let unavailable):
+      return .unavailable(unavailable)
+    }
+    let traceTarget = nvimTraceTarget(runtime: runtime, target: target)
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: target.provider.workingDirectory,
+      acceptedWorkspaceRoots: context.repo.map { [$0.root] } ?? [],
+      currentFilePath: target.provider.currentFilePath,
+      bufferFilePaths: target.provider.bufferFilePaths
+    )
+    guard policy.accepts(location.path) else {
+      traceTarget?.recordFilePreviewRejected(
+        requestID: "tool.nvim.open_file_in_ibudo",
+        controlErrorCode: "invalid_request",
+        diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
+      )
+      return .failed(
+        nvimActionFailure(
+          "tool.nvim.open_file_in_ibudo",
+          diagnosticCode: NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
+        )
+      )
+    }
+    traceTarget?.recordFilePreviewRequested(
+      requestID: "tool.nvim.open_file_in_ibudo",
+      capabilityNames: target.provider.nvimCapabilities
+    )
+    let previewRequest = ActionRequest(
+      id: "file_preview.open",
+      payload: ["path": .string(location.path)]
+    )
+    let result = runtime.actionDispatcher.dispatch(previewRequest, context: context)
+    runtime.postDispatchObserver?(previewRequest, result)
+    switch result {
+    case .succeeded:
+      return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))
+    case .unavailable(let unavailable):
+      traceTarget?.recordFilePreviewRejected(
+        requestID: "tool.nvim.open_file_in_ibudo",
+        controlErrorCode: "control_unavailable",
+        diagnosticCode: unavailable.diagnosticCode
+      )
+      return result
+    case .failed(let failure):
+      traceTarget?.recordFilePreviewRejected(
+        requestID: "tool.nvim.open_file_in_ibudo",
+        controlErrorCode: "failed",
+        diagnosticCode: failure.diagnostic.diagnosticCode
+      )
+      return result
+    case .requiresConfirmation:
+      traceTarget?.recordFilePreviewRejected(
+        requestID: "tool.nvim.open_file_in_ibudo",
+        controlErrorCode: "confirmation_required",
+        diagnosticCode: nil
+      )
+      return result
+    }
+  }
+
+  private static func nvimOpenFileTarget(
+    paneID requestedPaneID: String?,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime
+  ) -> NvimOpenFileTargetResolution {
+    let location: NvimOpenFileTargetLocation
+    if let explicitPaneID = nvimExplicitTargetPaneID(requestedPaneID) {
+      switch nvimExplicitTargetLocation(paneID: explicitPaneID, runtime: runtime) {
+      case .success(let explicitLocation):
+        location = explicitLocation
+      case .failure(let unavailable):
+        return .failure(unavailable)
+      }
+    } else {
+      guard let paneID = nvimContextTargetPaneID(context: context) else {
+        return .failure(
+          nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+        )
+      }
+      guard nvimPaneKind(for: paneID, context: context) == .terminal else {
+        return .failure(
+          nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+        )
+      }
+      location = NvimOpenFileTargetLocation(
+        workspaceID: context.workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+        workspaceTabID: context.workspaceTab?.id ?? runtime.workspaceTabStore.selectedTabID,
+        paneID: paneID
+      )
+    }
+    let paneID = location.paneID
+    let provider = runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID)
+    guard provider.status == .available else {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    guard let instanceID = provider.instanceID, !instanceID.isEmpty else {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    if let resolvedInstanceID = nvimResolvedInstanceID(for: paneID, context: context),
+      resolvedInstanceID != instanceID
+    {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    guard provider.lastSeenAt != nil, let staleAfter = provider.staleAfter else {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceStale.rawValue))
+    }
+    guard Date().timeIntervalSince1970 <= staleAfter else {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceStale.rawValue))
+    }
+    return .success(
+      NvimOpenFileTarget(
+        workspaceID: location.workspaceID,
+        workspaceTabID: location.workspaceTabID,
+        paneID: paneID,
+        provider: provider
+      ))
+  }
+
+  private struct NvimOpenFileTargetLocation {
+    let workspaceID: WorkspaceID
+    let workspaceTabID: WorkspaceTabID
+    let paneID: PaneContentID
+  }
+
+  private enum NvimOpenFileTargetLocationResolution {
+    case success(NvimOpenFileTargetLocation)
+    case failure(ActionUnavailable)
+  }
+
+  private static func nvimExplicitTargetLocation(
+    paneID: PaneContentID,
+    runtime: IbudoRuntime
+  ) -> NvimOpenFileTargetLocationResolution {
+    guard
+      let owner = runtime.paneOwner(for: paneID),
+      let workspaceTabID = owner.workspaceTabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == workspaceTabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID }),
+      pane.kind == .terminal
+    else {
+      return .failure(
+        nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue)
+      )
+    }
+    return .success(
+      NvimOpenFileTargetLocation(
+        workspaceID: owner.workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID
+      ))
+  }
+
+  private static func nvimPaneKind(
+    for paneID: PaneContentID,
+    context: ActionContextSnapshot
+  ) -> PaneKind? {
+    if context.focusedPane?.id == paneID {
+      return context.focusedPane?.kind
+    }
+    if context.lastTerminalLikePane?.id == paneID {
+      return .terminal
+    }
+    return nil
+  }
+
+  private static func nvimSupportedOpenModes(
+    for provider: NvimTerminalContextProviderSnapshot
+  ) -> [NvimOpenFileMode] {
+    if !provider.supportedOpenModes.isEmpty {
+      return provider.supportedOpenModes
+    }
+    return provider.nvimCapabilities.compactMap(nvimOpenFileMode(for:))
+  }
+
+  private static func nvimOpenFileMode(
+    for capability: NvimTerminalContextCapability
+  ) -> NvimOpenFileMode? {
+    switch capability {
+    case .openFileInCurrentWindow:
+      return .currentWindow
+    case .openFileInVerticalSplit:
+      return .verticalSplit
+    case .openFileInHorizontalSplit:
+      return .horizontalSplit
+    }
+  }
+
+  private static func nvimPayloadString(_ key: String, in request: ActionRequest) -> String? {
+    guard case .string(let value) = request.payload[key] else {
+      return nil
+    }
+    return value
+  }
+
+  private static func nvimExplicitTargetPaneID(_ requestedPaneID: String?) -> PaneContentID? {
+    if let requestedPaneID, !requestedPaneID.isEmpty {
+      return PaneContentID(requestedPaneID)
+    }
+    return nil
+  }
+
+  private static func nvimContextTargetPaneID(
+    context: ActionContextSnapshot
+  ) -> PaneContentID? {
+    if let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike {
+      return focusedPane.id
+    }
+    return context.lastTerminalLikePane?.id
+  }
+
+  private static func nvimTraceTarget(
+    runtime: IbudoRuntime,
+    target: NvimOpenFileTarget
+  ) -> NvimTraceTarget? {
+    guard let instanceID = target.provider.instanceID, !instanceID.isEmpty else {
+      return nil
+    }
+    return NvimTraceTarget(
+      recorder: NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtime.runtimeTraceRecorder),
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      paneID: target.paneID,
+      instanceID: instanceID
+    )
+  }
+
+  private static func nvimResolvedInstanceID(
+    for paneID: PaneContentID,
+    context: ActionContextSnapshot
+  ) -> String? {
+    if context.focusedPane?.id == paneID {
+      return context.focusedPane?.resolvedTerminalContext?.nvim.instanceID
+    }
+    if context.lastTerminalLikePane?.id == paneID {
+      return context.lastTerminalLikePane?.resolvedTerminalContext?.nvim.instanceID
+    }
+    return nil
+  }
+
+  nonisolated private static func nvimActionUnavailable(_ diagnosticCode: String)
+    -> ActionUnavailable
+  {
+    ActionUnavailable(reason: nvimDiagnosticMessage(diagnosticCode), diagnosticCode: diagnosticCode)
+  }
+
+  nonisolated private static func nvimActionFailure(
+    _ actionID: ActionID,
+    diagnosticCode: String,
+    message: String? = nil
+  ) -> ActionDispatchFailure {
+    let message = message ?? nvimDiagnosticMessage(diagnosticCode)
+    return ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+
+  nonisolated private static func nvimDiagnosticMessage(_ diagnosticCode: String) -> String {
+    switch diagnosticCode {
+    case NvimTerminalContextDiagnosticCode.instanceStale.rawValue:
+      return "Nvim instance is stale."
+    case NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue:
+      return "Nvim file path is outside the trusted context."
+    case NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue:
+      return "Nvim RPC is unavailable."
+    case NvimTerminalContextDiagnosticCode.rpcRejected.rawValue:
+      return "Nvim rejected the file open request."
+    case "nvim_rpc_timeout":
+      return "Nvim RPC timed out."
+    case "invalid_nvim_open_mode":
+      return "Nvim open mode is invalid."
+    case "invalid_nvim_path":
+      return "Nvim file path is invalid."
+    default:
+      return "Nvim instance is unavailable."
+    }
+  }
+
+  nonisolated private static func boundedNvimRejectionDetail(_ detail: String) -> String {
+    guard let bounded = LocalControlErrorDetail.bound(detail), !bounded.isEmpty else {
+      return nvimDiagnosticMessage(NvimTerminalContextDiagnosticCode.rpcRejected.rawValue)
+    }
+    return bounded
   }
 
   private static func recordLocalControlContextMutationIfNeeded(
@@ -1422,7 +2144,8 @@ enum RuntimeLaunchBootstrap {
     commandRoutingRuntime: CommandRoutingRuntime,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     postDispatchObserver: ActionPostDispatchObserver?,
-    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot
+    terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
+    nvimLifecycle: LocalControlNvimProviderLifecycle
   ) throws -> LocalControlEndpointLifecycle? {
     let store = LocalControlDiscoveryStore()
     return try LocalControlEndpointRuntime.start(
@@ -1436,6 +2159,7 @@ enum RuntimeLaunchBootstrap {
       capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
       actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
       terminalContextProviders: terminalContextProviders,
+      nvimLifecycle: nvimLifecycle,
       runAction: { request, context, _ in
         CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
           request,

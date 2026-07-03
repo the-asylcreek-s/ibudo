@@ -106,7 +106,12 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
-        status: .available, workingDirectory: providerDirectory.path),
+        status: .available,
+        workingDirectory: providerDirectory.path,
+        instanceID: "nvim-1",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+      ),
       for: paneID
     )
 

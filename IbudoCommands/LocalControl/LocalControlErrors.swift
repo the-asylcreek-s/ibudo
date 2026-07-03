@@ -183,8 +183,17 @@ extension LocalControlResponse {
     switch failure.diagnostic.diagnosticCode {
     case "unknown_action":
       .unknownAction
-    case "invalid_payload":
+    case "invalid_payload", "invalid_nvim_open_mode", "invalid_nvim_path",
+      "invalid_nvim_pane_id",
+      NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue:
       .invalidPayload
+    case NvimTerminalContextDiagnosticCode.instanceMissing.rawValue,
+      NvimTerminalContextDiagnosticCode.instanceStale.rawValue,
+      NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue,
+      NvimTerminalContextDiagnosticCode.rpcRejected.rawValue:
+      .actionUnavailable
+    case "nvim_rpc_timeout":
+      .timeout
     default:
       .internalError
     }

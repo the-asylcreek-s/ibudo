@@ -55,6 +55,242 @@ import Testing
   }
 }
 
+@Test func localControlDecodesNvimEndpointPayloadsWithoutWideningActionPayloads() throws {
+  let request = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nvim_register",
+      "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
+      "intent": {
+        "kind": "tool_context.nvim.register",
+        "payload": {
+          "cwd": "/repo",
+          "current_file": "/repo/Sources/App.swift",
+          "buffers": ["/repo/Sources/App.swift", "/repo/README.md"],
+          "rpc_address": "/tmp/nvim.sock",
+          "capabilities": ["open_file_current_window", "open_file_vertical_split"],
+          "last_seen_at": "2026-07-03T09:00:00Z",
+          "stale_after": 15
+        }
+      }
+    }
+    """))
+
+  expectEqual(request.intent, .endpoint(.nvimRegister))
+  guard case .registration(let registration) = request.nvimEndpointPayload
+  else {
+    Issue.record("Expected nvim registration payload")
+    return
+  }
+
+  expectEqual(registration.cwd, "/repo")
+  expectEqual(registration.currentFile, "/repo/Sources/App.swift")
+  expectEqual(registration.buffers, ["/repo/Sources/App.swift", "/repo/README.md"])
+  expectEqual(registration.rpcAddress, "/tmp/nvim.sock")
+  expectEqual(registration.capabilities, [.openFileInCurrentWindow, .openFileInVerticalSplit])
+  expectEqual(registration.lastSeenAt, ISO8601DateFormatter().date(from: "2026-07-03T09:00:00Z"))
+  expectEqual(registration.staleAfter, 15)
+
+  let nestedActionPayloadError = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nested_action_payload_after_nvim",
+      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+      "intent": {
+        "action_id": "tool.nvim.open_file",
+        "payload": { "path": "/repo/file.swift", "nested": { "still": "rejected" } }
+      }
+    }
+    """)
+  expectEqual(nestedActionPayloadError.code, .invalidRequest)
+}
+
+@Test func localControlDecodesNvimHeartbeatAndUnregisterPayloads() throws {
+  let heartbeat = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nvim_heartbeat",
+      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+      "intent": {
+        "kind": "tool_context.nvim.heartbeat",
+        "payload": { "last_seen_at": "2026-07-03T09:00:01Z", "stale_after": 10 }
+      }
+    }
+    """))
+
+  expectEqual(heartbeat.intent, .endpoint(.nvimHeartbeat))
+  guard case .heartbeat(let freshness) = heartbeat.nvimEndpointPayload
+  else {
+    Issue.record("Expected nvim heartbeat payload")
+    return
+  }
+
+  expectEqual(freshness.lastSeenAt, ISO8601DateFormatter().date(from: "2026-07-03T09:00:01Z"))
+  expectEqual(freshness.staleAfter, 10)
+
+  let unregister = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nvim_unregister",
+      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+      "intent": {
+        "kind": "tool_context.nvim.unregister",
+        "payload": {}
+      }
+    }
+    """))
+
+  expectEqual(unregister.intent, .endpoint(.nvimUnregister))
+  guard case .unregister = unregister.nvimEndpointPayload
+  else {
+    Issue.record("Expected nvim unregister payload")
+    return
+  }
+}
+
+@Test func localControlRequiresNvimSourceForNvimEndpointAndActions() throws {
+  let missingInstance = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_missing_nvim_instance",
+      "source": { "kind": "helper", "tool": "nvim" },
+      "intent": { "kind": "tool_context.nvim.register", "payload": {} }
+    }
+    """)
+  expectEqual(missingInstance.code, .unauthorizedSource)
+  expectEqual(missingInstance.diagnosticCode, "nvim_instance_missing")
+
+  let wrongTool = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_wrong_nvim_tool",
+      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+      "intent": { "kind": "tool_context.nvim.update", "payload": {} }
+    }
+    """)
+  expectEqual(wrongTool.code, .unsupportedSource)
+  expectEqual(wrongTool.diagnosticCode, "unsupported_source_tool")
+
+  let wrongActionTool = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_wrong_nvim_action_tool",
+      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+      "intent": { "action_id": "tool.nvim.open_file", "payload": { "path": "/repo/file.swift" } }
+    }
+    """)
+  expectEqual(wrongActionTool.code, .unsupportedSource)
+  expectEqual(wrongActionTool.diagnosticCode, "unsupported_source_tool")
+}
+
+@Test func localControlBoundsNvimEndpointPayloadFields() throws {
+  let longString = String(repeating: "x", count: TerminalContextProviderDetailLimits.maxStringLength + 5)
+  let longBuffers = Array(repeating: "\"/repo/file.swift\"", count: TerminalContextProviderDetailLimits.maxListCount + 3)
+    .joined(separator: ",")
+
+  let request = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_nvim_bounded",
+      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+      "intent": {
+        "kind": "tool_context.nvim.update",
+        "payload": {
+          "cwd": "/repo/\(longString)",
+          "current_file": "/repo/\(longString)",
+          "buffers": [\(longBuffers)],
+          "rpc_address": "/tmp/\(longString)"
+        }
+      }
+    }
+    """))
+
+  expectEqual(request.intent, .endpoint(.nvimUpdate))
+  guard case .update(let update) = request.nvimEndpointPayload
+  else {
+    Issue.record("Expected nvim update payload")
+    return
+  }
+
+  expectEqual(update.cwd?.count, TerminalContextProviderDetailLimits.maxStringLength)
+  expectEqual(update.currentFile?.count, TerminalContextProviderDetailLimits.maxStringLength)
+  expectEqual(update.buffers.count, TerminalContextProviderDetailLimits.maxListCount)
+  expectEqual(update.rpcAddress?.count, TerminalContextProviderDetailLimits.maxStringLength)
+}
+
+@Test func localControlRejectsMalformedNvimEndpointPayloads() throws {
+  for malformedPayload in [
+    #"{"cwd": "/repo", "unknown": true}"#,
+    #"{"buffers": [{"path": "/repo/file.swift"}]}"#,
+    #"{"capabilities": ["open_file_current_window"], "extra": []}"#,
+    #"null"#,
+  ] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_nvim_register_payload",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": \(malformedPayload)
+        }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+
+  for malformedPayload in [
+    #"{"last_seen_at": "2026-07-03T09:00:01Z", "unknown": true}"#,
+    #"{"last_seen_at": {"nested": true}}"#,
+    #"null"#,
+  ] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_nvim_heartbeat_payload",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.heartbeat",
+          "payload": \(malformedPayload)
+        }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+
+  for malformedPayload in [
+    #"{"reason": "done"}"#,
+    #"[]"#,
+    #""done""#,
+    #"true"#,
+    #"null"#,
+  ] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_nvim_unregister_payload",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.unregister",
+          "payload": \(malformedPayload)
+        }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
 @Test func localControlRejectsMalformedAndUnsupportedEnvelopesWithStableCodes() throws {
   let invalidJSON = try localControlDecodeError("{")
   expectEqual(invalidJSON.code, .invalidJSON)

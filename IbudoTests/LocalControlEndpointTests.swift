@@ -566,7 +566,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _ in
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in
         throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
       }
     )
@@ -584,7 +584,7 @@ final class LocalControlEndpointTests: XCTestCase {
       database: database,
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -646,7 +646,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let firstTab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -1033,7 +1033,13 @@ final class LocalControlEndpointTests: XCTestCase {
   func testContextCurrentReportsResolverDerivedLocalTerminalContext() throws {
     let fixture = LocalControlEndpointFixture()
     fixture.recordNvimProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/provider-cwd"),
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/provider-cwd",
+        instanceID: "nvim-1",
+        lastSeenAt: fixture.now,
+        staleAfter: fixture.now.addingTimeInterval(30).timeIntervalSince1970
+      ),
       for: "pane-two-b-1"
     )
     let endpoint = fixture.endpoint()
@@ -1063,6 +1069,710 @@ final class LocalControlEndpointTests: XCTestCase {
       } == true
     )
     XCTAssertEqual(response.body?["focused_pane"]?.objectValue?["kind"], .string("terminal"))
+  }
+
+  func testNvimLifecycleRegisterUpdateHeartbeatAndUnregisterMutatesProviderState() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "/workspace/project/Sources/App.swift",
+          "buffers": ["/workspace/project/Sources/App.swift", "relative-secret"],
+          "rpc_address": "/tmp/ibudo-nvim.sock",
+          "capabilities": ["open_file_current_window"],
+          "last_seen_at": "2001-01-01T00:16:40Z",
+        ],
+        requestID: "nvim-register"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    XCTAssertEqual(
+      register.body?["context_generation"], .number(Double(fixture.identity.contextGeneration)))
+    let registered = fixture.nvimProvider(for: paneID)
+    XCTAssertEqual(registered.status, .available)
+    XCTAssertEqual(registered.instanceID, "nvim-1")
+    XCTAssertEqual(registered.workingDirectory, "/workspace/project")
+    XCTAssertEqual(registered.currentFilePath, "/workspace/project/Sources/App.swift")
+    XCTAssertEqual(registered.bufferFilePaths, ["/workspace/project/Sources/App.swift"])
+    XCTAssertEqual(registered.rpcAddress, "/tmp/ibudo-nvim.sock")
+    XCTAssertEqual(registered.staleAfter, fixture.now.addingTimeInterval(15).timeIntervalSince1970)
+
+    let contextAfterRegister = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "context.current"],
+        requestID: "context-after-register"
+      )
+    )
+    let resolvedAfterRegister = try XCTUnwrap(
+      contextAfterRegister.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolvedAfterRegister["cwd_source"], .string("nvim_plugin"))
+
+    let updateGeneration = fixture.identity.contextGeneration
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.update",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "/workspace/project/Sources/Updated.swift",
+          "buffers": ["/workspace/project/Sources/Updated.swift"],
+        ],
+        requestID: "nvim-update"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    XCTAssertGreaterThan(fixture.identity.contextGeneration, updateGeneration)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).currentFilePath,
+      "/workspace/project/Sources/Updated.swift"
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+
+    let heartbeatGeneration = fixture.identity.contextGeneration
+    let heartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.heartbeat",
+        payload: [
+          "last_seen_at": "2001-01-01T00:17:10Z"
+        ],
+        requestID: "nvim-heartbeat"
+      )
+    )
+
+    XCTAssertTrue(heartbeat.ok)
+    XCTAssertEqual(fixture.identity.contextGeneration, heartbeatGeneration)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).lastSeenAt,
+      fixture.now
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+
+    let staleAddress = fixture.validPaneAddress()
+    let unregister = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: staleAddress,
+        kind: "tool_context.nvim.unregister",
+        requestID: "nvim-unregister"
+      )
+    )
+
+    XCTAssertTrue(unregister.ok)
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).status, .notRegistered)
+  }
+
+  func testNvimLifecycleDoesNotAllowHelperFreshnessBeyondFifteenSeconds() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/project",
+          "last_seen_at": "2001-01-01T00:16:40Z",
+          "stale_after": 120,
+        ],
+        requestID: "nvim-register-long-freshness"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+
+    let heartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.heartbeat",
+        payload: [
+          "last_seen_at": "2001-01-01T00:17:10Z",
+          "stale_after": 120,
+        ],
+        requestID: "nvim-heartbeat-long-freshness"
+      )
+    )
+
+    XCTAssertTrue(heartbeat.ok)
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).lastSeenAt, fixture.now)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+  }
+
+  func testNvimLifecycleIgnoresFutureHelperLastSeenAtForRegisterAndUpdate() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "/workspace/project/Sources/App.swift",
+          "last_seen_at": "2001-01-01T00:17:10Z",
+        ],
+        requestID: "nvim-register-future-last-seen"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).lastSeenAt, fixture.now)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.update",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "/workspace/project/Sources/Updated.swift",
+          "last_seen_at": "2001-01-01T00:18:10Z",
+        ],
+        requestID: "nvim-update-future-last-seen"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).currentFilePath, "/workspace/project/Sources/Updated.swift")
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).lastSeenAt, fixture.now)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+  }
+
+  func testNvimHeartbeatIgnoresOldHelperLastSeenAtAndRefreshesProvider() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/project",
+          "last_seen_at": "2001-01-01T00:16:40Z",
+          "stale_after": 30,
+        ],
+        requestID: "nvim-register-before-expired-heartbeat"
+      )
+    )
+    XCTAssertTrue(register.ok)
+
+    let providerBeforeHeartbeat = fixture.nvimProvider(for: paneID)
+    let generationBeforeHeartbeat = fixture.identity.contextGeneration
+
+    let heartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.heartbeat",
+        payload: [
+          "last_seen_at": "2001-01-01T00:16:00Z",
+          "stale_after": 1,
+        ],
+        requestID: "nvim-expired-heartbeat"
+      )
+    )
+
+    XCTAssertTrue(heartbeat.ok)
+    XCTAssertEqual(fixture.identity.contextGeneration, generationBeforeHeartbeat)
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).lastSeenAt, fixture.now)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).staleAfter,
+      fixture.now.addingTimeInterval(15).timeIntervalSince1970
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID).workingDirectory, providerBeforeHeartbeat.workingDirectory)
+
+    let current = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "context.current"],
+        requestID: "context-after-expired-heartbeat"
+      )
+    )
+    let resolved = try XCTUnwrap(current.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolved["cwd_source"], .string("nvim_plugin"))
+  }
+
+  func testNvimRegistrationRejectionsDoNotMutateProviderState() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+    let originalGeneration = fixture.identity.contextGeneration
+
+    let staleBoot = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: fixture.validPaneAddress().merging(["app_boot_id": "old-boot"]) { _, new in new },
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-stale-boot"
+      )
+    )
+    XCTAssertFalse(staleBoot.ok)
+    XCTAssertEqual(staleBoot.error?.diagnosticCode, "app_boot_id_mismatch")
+
+    let wrongPane = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: fixture.validPaneAddress(pane: "pane:missing"),
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-wrong-pane"
+      )
+    )
+    XCTAssertFalse(wrongPane.ok)
+    XCTAssertEqual(wrongPane.error?.diagnosticCode, "pane_stale")
+
+    let missingInstance = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim"],
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-missing-instance"
+      )
+    )
+    XCTAssertFalse(missingInstance.ok)
+    XCTAssertEqual(missingInstance.error?.diagnosticCode, "nvim_instance_missing")
+
+    let unsupportedSource = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tests", "instance_id": "nvim-1"],
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-unsupported-source"
+      )
+    )
+    XCTAssertFalse(unsupportedSource.ok)
+    XCTAssertEqual(unsupportedSource.error?.diagnosticCode, "unsupported_source_tool")
+
+    fixture.replacePane(
+      id: paneID,
+      in: "tab-one-a",
+      with: PaneContentRecord(
+        id: paneID,
+        displayIndex: 1,
+        kind: .sshTerminal,
+        sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+        fallbackTitle: "ssh prod"
+      )
+    )
+    let sshPane = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-ssh-pane"
+      )
+    )
+    XCTAssertFalse(sshPane.ok)
+    XCTAssertEqual(sshPane.error?.diagnosticCode, "nvim_terminal_unavailable")
+
+    XCTAssertEqual(fixture.nvimProvider(for: paneID).status, .notRegistered)
+    XCTAssertEqual(fixture.identity.contextGeneration, originalGeneration + 1)
+  }
+
+  func testNvimInvalidCWDDoesNotContributeNvimPluginContext() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "relative/project",
+          "current_file": "/workspace/project/Sources/App.swift",
+          "buffers": ["/workspace/project/Sources/App.swift", "../secret"],
+        ],
+        requestID: "nvim-invalid-cwd"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    let provider = fixture.nvimProvider(for: "pane-one-a-1")
+    XCTAssertNil(provider.workingDirectory)
+    XCTAssertEqual(provider.currentFilePath, "/workspace/project/Sources/App.swift")
+    XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/Sources/App.swift"])
+
+    let current = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "context.current"],
+        requestID: "context-after-invalid-cwd"
+      )
+    )
+    let resolved = try XCTUnwrap(current.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertNotEqual(resolved["cwd_source"], .string("nvim_plugin"))
+  }
+
+  func testNvimLifecycleReportsDroppedInvalidCurrentFileAndBuffers() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "relative-file.swift",
+          "buffers": ["/workspace/project/valid.swift", "../secret-buffer.swift"],
+        ],
+        requestID: "nvim-register-invalid-optional-context"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    var provider = fixture.nvimProvider(for: "pane-one-a-1")
+    XCTAssertNil(provider.currentFilePath)
+    XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/valid.swift"])
+    let registeredTrace = try XCTUnwrap(
+      fixture.traceLines.lines.first {
+        $0.contains("\"name\":\"terminal.context.nvim.registered\"")
+      }
+    )
+    XCTAssertTrue(
+      registeredTrace.contains("\"diagnostic.code\":\"nvim_invalid_current_file_dropped\""))
+    XCTAssertTrue(registeredTrace.contains("\"diagnostic.code.1\":\"nvim_invalid_buffer_dropped\""))
+    XCTAssertFalse(registeredTrace.contains("relative-file.swift"))
+    XCTAssertFalse(registeredTrace.contains("secret-buffer.swift"))
+
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.update",
+        payload: [
+          "cwd": "/workspace/project",
+          "current_file": "still-relative.swift",
+          "buffers": ["../secret-update.swift", "/workspace/project/updated.swift"],
+        ],
+        requestID: "nvim-update-invalid-optional-context"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    provider = fixture.nvimProvider(for: "pane-one-a-1")
+    XCTAssertNil(provider.currentFilePath)
+    XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/updated.swift"])
+    let updatedTrace = try XCTUnwrap(
+      fixture.traceLines.lines.first {
+        $0.contains("\"name\":\"terminal.context.nvim.updated\"")
+      }
+    )
+    XCTAssertTrue(
+      updatedTrace.contains("\"diagnostic.code\":\"nvim_invalid_current_file_dropped\""))
+    XCTAssertTrue(updatedTrace.contains("\"diagnostic.code.1\":\"nvim_invalid_buffer_dropped\""))
+    XCTAssertFalse(updatedTrace.contains("still-relative.swift"))
+    XCTAssertFalse(updatedTrace.contains("secret-update.swift"))
+  }
+
+  func testNvimRegistrationRequiresCurrentContextGenerationButUnregisterDoesNot() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let staleAddress = fixture.validPaneAddress()
+
+    fixture.recordNvimProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/workspace/project",
+        instanceID: "nvim-1"
+      ),
+      for: "pane-one-a-1"
+    )
+
+    let staleRegister = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: staleAddress,
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-stale-register"
+      )
+    )
+    XCTAssertFalse(staleRegister.ok)
+    XCTAssertEqual(staleRegister.error?.diagnosticCode, "context_generation_mismatch")
+
+    let staleUpdate = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: staleAddress,
+        kind: "tool_context.nvim.update",
+        payload: ["cwd": "/workspace/project"],
+        requestID: "nvim-stale-update"
+      )
+    )
+    XCTAssertFalse(staleUpdate.ok)
+    XCTAssertEqual(staleUpdate.error?.diagnosticCode, "context_generation_mismatch")
+
+    let unregister = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        address: staleAddress,
+        kind: "tool_context.nvim.unregister",
+        requestID: "nvim-stale-unregister"
+      )
+    )
+    XCTAssertTrue(unregister.ok)
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1").status, .notRegistered)
+  }
+
+  func testNvimUnregisterInstanceMismatchDoesNotMutateProviderState() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    fixture.recordNvimProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/workspace/project",
+        instanceID: "other-nvim"
+      ),
+      for: "pane-one-a-1"
+    )
+    let generation = fixture.identity.contextGeneration
+
+    let unregister = try fixture.response(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        kind: "tool_context.nvim.unregister",
+        requestID: "nvim-instance-mismatch"
+      )
+    )
+
+    XCTAssertFalse(unregister.ok)
+    XCTAssertEqual(unregister.error?.diagnosticCode, "nvim_instance_mismatch")
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1").instanceID, "other-nvim")
+    XCTAssertEqual(fixture.identity.contextGeneration, generation)
+  }
+
+  func testNvimOpenFileInIbudoHelperEnvelopeDispatchesForTrustedMatchingInstance() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      Self.freshNvimProvider(cwd: "/workspace/project"),
+      for: "pane-one-a-1"
+    )
+    let providerBefore = fixture.nvimProvider(for: "pane-one-a-1")
+    var dispatchedRequests: [ActionRequest] = []
+    var dispatchedPaneIDs: [PaneContentID?] = []
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { request, context, confirmation in
+        XCTAssertEqual(confirmation, .none)
+        dispatchedRequests.append(request)
+        dispatchedPaneIDs.append(context.focusedPane?.id)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-preview-accepted"
+      )
+    )
+
+    XCTAssertTrue(response.ok)
+    XCTAssertEqual(
+      response.body?["receipt"]?.objectValue?["action_id"], .string("tool.nvim.open_file_in_ibudo"))
+    XCTAssertEqual(response.target?["workspace"], "workspace:base")
+    XCTAssertEqual(response.target?["workspace_tab"], "tab:tab-one-a")
+    XCTAssertEqual(response.target?["pane"], "pane:pane-one-a-1")
+    XCTAssertEqual(dispatchedRequests.map(\.id), ["tool.nvim.open_file_in_ibudo"])
+    XCTAssertEqual(
+      dispatchedRequests.first?.payload["path"], .string("/workspace/project/Sources/App.swift"))
+    XCTAssertEqual(dispatchedPaneIDs, ["pane-one-a-1"])
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1"), providerBefore)
+  }
+
+  func testNvimOpenFileInIbudoHelperEnvelopeRejectsStaleContextGenerationWithoutDispatch()
+    throws
+  {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      Self.freshNvimProvider(cwd: "/workspace/project"),
+      for: "pane-one-a-1"
+    )
+    let providerBefore = fixture.nvimProvider(for: "pane-one-a-1")
+    var didDispatch = false
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { _, _, _ in
+        didDispatch = true
+        return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))
+      }
+    )
+    var staleAddress = fixture.validPaneAddress()
+    staleAddress["context_generation"] = fixture.identity.contextGeneration - 1
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        address: staleAddress,
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-preview-stale-generation"
+      )
+    )
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, .staleRequest)
+    XCTAssertEqual(response.error?.diagnosticCode, "context_generation_mismatch")
+    XCTAssertFalse(didDispatch)
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1"), providerBefore)
+  }
+
+  func testNvimOpenFileInIbudoHelperEnvelopeRejectsMissingAndMismatchedSourceInstance()
+    throws
+  {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      Self.freshNvimProvider(cwd: "/workspace/project"),
+      for: "pane-one-a-1"
+    )
+    let providerBefore = fixture.nvimProvider(for: "pane-one-a-1")
+    var didDispatch = false
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { _, _, _ in
+        didDispatch = true
+        return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file_in_ibudo"))
+      }
+    )
+
+    let missingInstance = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim"],
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-preview-missing-instance"
+      )
+    )
+    let mismatchedInstance = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "other-nvim"],
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-preview-wrong-instance"
+      )
+    )
+
+    XCTAssertFalse(missingInstance.ok)
+    XCTAssertEqual(missingInstance.error?.code, .unauthorizedSource)
+    XCTAssertEqual(missingInstance.error?.diagnosticCode, "nvim_instance_missing")
+    XCTAssertFalse(mismatchedInstance.ok)
+    XCTAssertEqual(mismatchedInstance.error?.code, .staleRequest)
+    XCTAssertEqual(mismatchedInstance.error?.diagnosticCode, "nvim_instance_mismatch")
+    XCTAssertFalse(didDispatch)
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1"), providerBefore)
+  }
+
+  func testNvimOpenFileHelperEnvelopeRejectsMissingAndMismatchedSourceInstance()
+    throws
+  {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      Self.freshNvimProvider(cwd: "/workspace/project"),
+      for: "pane-one-a-1"
+    )
+    let providerBefore = fixture.nvimProvider(for: "pane-one-a-1")
+    var didDispatch = false
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(registry: Self.nvimPreviewActionRegistry()),
+      runAction: { _, _, _ in
+        didDispatch = true
+        return .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file"))
+      }
+    )
+
+    let missingInstance = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim"],
+        actionID: "tool.nvim.open_file",
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-file-missing-instance"
+      )
+    )
+    let mismatchedInstance = try fixture.response(
+      from: endpoint,
+      request: Self.nvimActionRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "other-nvim"],
+        actionID: "tool.nvim.open_file",
+        path: "/workspace/project/Sources/App.swift",
+        requestID: "nvim-open-file-wrong-instance"
+      )
+    )
+
+    XCTAssertFalse(missingInstance.ok)
+    XCTAssertEqual(missingInstance.error?.code, .unauthorizedSource)
+    XCTAssertEqual(missingInstance.error?.diagnosticCode, "nvim_instance_missing")
+    XCTAssertFalse(mismatchedInstance.ok)
+    XCTAssertEqual(mismatchedInstance.error?.code, .staleRequest)
+    XCTAssertEqual(mismatchedInstance.error?.diagnosticCode, "nvim_instance_mismatch")
+    XCTAssertFalse(didDispatch)
+    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1"), providerBefore)
   }
 
   func testContextCurrentReportsAddressedSSHRemoteContextWithoutLocalCWD() throws {
@@ -2115,6 +2825,79 @@ extension LocalControlEndpointTests {
     return envelope
   }
 
+  fileprivate static func nvimRequest(
+    fixture: LocalControlEndpointFixture,
+    source: [String: Any] = ["kind": "helper", "tool": "nvim", "instance_id": "nvim-1"],
+    address: [String: Any]? = nil,
+    kind: String,
+    payload: [String: Any]? = nil,
+    requestID: String
+  ) -> [String: Any] {
+    var intent: [String: Any] = ["kind": kind]
+    if let payload {
+      intent["payload"] = payload
+    }
+    return request(
+      source: source,
+      address: address ?? fixture.validPaneAddress(),
+      intent: intent,
+      requestID: requestID
+    )
+  }
+
+  fileprivate static func nvimActionRequest(
+    fixture: LocalControlEndpointFixture,
+    source: [String: Any] = ["kind": "helper", "tool": "nvim", "instance_id": "nvim-1"],
+    address: [String: Any]? = nil,
+    actionID: String = "tool.nvim.open_file_in_ibudo",
+    path: String,
+    sourceLabel: String? = nil,
+    requestID: String
+  ) -> [String: Any] {
+    var payload: [String: Any] = ["path": path]
+    if let sourceLabel {
+      payload["source_label"] = sourceLabel
+    }
+    return request(
+      source: source,
+      address: address ?? fixture.validPaneAddress(),
+      intent: [
+        "kind": "action.run",
+        "action_id": actionID,
+        "payload": payload,
+      ],
+      requestID: requestID
+    )
+  }
+
+  fileprivate static func freshNvimProvider(cwd: String) -> NvimTerminalContextProviderSnapshot {
+    NvimTerminalContextProviderSnapshot(
+      status: .available,
+      workingDirectory: cwd,
+      instanceID: "nvim-1",
+      lastSeenAt: Date(timeIntervalSinceReferenceDate: 1_000),
+      staleAfter: Date(timeIntervalSinceReferenceDate: 1_030).timeIntervalSince1970
+    )
+  }
+
+  fileprivate static func nvimPreviewActionRegistry() -> ActionRegistry {
+    try! ActionRegistry(descriptors: [
+      LocalControlEndpointFixture.descriptor(
+        id: "tool.nvim.open_file",
+        fields: [
+          "path": ActionPayloadField(.string),
+          "mode": ActionPayloadField(.string, required: false),
+          "pane_id": ActionPayloadField(.string, required: false),
+        ]),
+      LocalControlEndpointFixture.descriptor(
+        id: "tool.nvim.open_file_in_ibudo",
+        fields: [
+          "path": ActionPayloadField(.string),
+          "source_label": ActionPayloadField(.string, required: false),
+        ]),
+    ])
+  }
+
   fileprivate static func appPingRequest(requestID: String = "ping-1") throws -> Data {
     let envelope: [String: Any] = [
       "protocol": "ibudo-control",
@@ -2400,6 +3183,45 @@ private final class LocalControlEndpointFixture {
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
         identity: identity
       ),
+      nvimTraceRecorder: NvimRuntimeTraceRecorder(
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
+      ),
+      nvimLifecycle: LocalControlNvimProviderLifecycle(
+        register: { [weak self] provider, paneID in
+          guard let self else { return false }
+          let generation = terminalContextProviders.generation
+          terminalContextProviders.recordNvimRegistration(provider, for: paneID)
+          return terminalContextProviders.generation != generation
+        },
+        update: { [weak self] provider, paneID in
+          guard let self else { return false }
+          let generation = terminalContextProviders.generation
+          terminalContextProviders.recordNvimUpdate(provider, for: paneID)
+          return terminalContextProviders.generation != generation
+        },
+        heartbeat: { [weak self] instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
+          guard let self else { return false }
+          let generation = terminalContextProviders.generation
+          terminalContextProviders.recordNvimHeartbeat(
+            instanceID: instanceID,
+            lastSeenAt: lastSeenAt,
+            receivedAt: receivedAt,
+            staleAfter: staleAfter,
+            for: paneID
+          )
+          return terminalContextProviders.generation != generation
+        },
+        unregister: { [weak self] instanceID, paneID in
+          guard let self else { return false }
+          let generation = terminalContextProviders.generation
+          terminalContextProviders.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+          return terminalContextProviders.generation != generation
+        },
+        provider: { [weak self] paneID in
+          self?.terminalContextProviders.snapshot().nvimProvider(for: paneID)
+            ?? NvimTerminalContextProviderSnapshot()
+        }
+      ),
       sourcePolicy: sourcePolicy
     )
   }
@@ -2409,6 +3231,10 @@ private final class LocalControlEndpointFixture {
   ) {
     terminalContextProviders.recordNvimProvider(provider, for: paneID)
     identity.recordContextMutation(from: workspaceStore)
+  }
+
+  func nvimProvider(for paneID: PaneContentID) -> NvimTerminalContextProviderSnapshot {
+    terminalContextProviders.snapshot().nvimProvider(for: paneID)
   }
 
   func replacePane(id paneID: PaneContentID, in tabID: WorkspaceTabID, with pane: PaneContentRecord)

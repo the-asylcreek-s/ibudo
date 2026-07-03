@@ -115,7 +115,13 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     )
     var providers = TerminalContextProviderStore()
     providers.recordNvimProvider(
-      NvimTerminalContextProviderSnapshot(status: .available, workingDirectory: "/nvim"),
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970
+      ),
       for: "pane-1"
     )
     let pane = PaneContentRecord(

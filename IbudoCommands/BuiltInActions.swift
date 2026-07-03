@@ -11,6 +11,7 @@ extension ActionRegistry {
       terminalConfigActions: .unavailable,
       sshActions: .unavailable,
       filePreviewActions: .unavailable,
+      nvimActions: .unavailable,
       snippetActions: .unavailable
     )
   }
@@ -23,6 +24,7 @@ extension ActionRegistry {
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
+    nvimActions: NvimActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -35,6 +37,7 @@ extension ActionRegistry {
         terminalConfigActions: terminalConfigActions,
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
+        nvimActions: nvimActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))
@@ -102,6 +105,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       filePreviewActions: filePreviewActions
+    )
+  }
+
+  public static func builtIns(
+    nvimActions: NvimActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      nvimActions: nvimActions
     )
   }
 }
@@ -283,6 +296,7 @@ public enum BuiltInActions {
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
+    nvimActions: NvimActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -294,6 +308,7 @@ public enum BuiltInActions {
       terminalConfigActions: terminalConfigActions,
       sshActions: sshActions,
       filePreviewActions: filePreviewActions,
+      nvimActions: nvimActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -318,6 +333,7 @@ public enum BuiltInActions {
     terminalConfigActions: TerminalConfigActionHandlers,
     sshActions: SSHActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
+    nvimActions: NvimActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -331,6 +347,7 @@ public enum BuiltInActions {
       + terminalConfigDescriptors(actions: terminalConfigActions)
       + sshDescriptors(actions: sshActions)
       + filePreviewDescriptors(actions: filePreviewActions)
+      + NvimActionHandlers.descriptors(actions: nvimActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors()

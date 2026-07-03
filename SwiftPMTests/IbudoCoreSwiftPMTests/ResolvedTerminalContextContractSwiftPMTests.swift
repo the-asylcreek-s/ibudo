@@ -40,6 +40,83 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(TerminalContextUnavailableReason.unsupportedPaneKind.rawValue == "unsupported_pane_kind")
     #expect(TerminalContextUnavailableReason.noReportedCWD.rawValue == "no_reported_cwd")
     #expect(TerminalContextUnavailableReason.noRemoteCWD.rawValue == "remote_cwd_unavailable")
+
+    #expect(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue == "nvim_instance_missing")
+    #expect(NvimTerminalContextDiagnosticCode.instanceStale.rawValue == "nvim_instance_stale")
+    #expect(
+      NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue
+        == "nvim_path_outside_trusted_context"
+    )
+    #expect(NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue == "nvim_rpc_unavailable")
+    #expect(NvimTerminalContextDiagnosticCode.rpcRejected.rawValue == "nvim_rpc_rejected")
+  }
+
+  @Test
+  func nvimOpenFileModesUseStablePluginRawValues() {
+    #expect(NvimOpenFileMode.currentWindow.rawValue == "current_window")
+    #expect(NvimOpenFileMode.verticalSplit.rawValue == "vertical_split")
+    #expect(NvimOpenFileMode.horizontalSplit.rawValue == "horizontal_split")
+  }
+
+  @Test
+  func nvimSnapshotCodableDefaultsAndAliasesStaySourceCompatible() throws {
+    let legacyData = """
+      {
+        "status": "available",
+        "focusedFilePath": "/Users/asyl/project/Sources/App.swift",
+        "workingDirectory": "/Users/asyl/project"
+      }
+      """.data(using: .utf8)!
+
+    let decoded = try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: legacyData)
+
+    #expect(decoded.status == .available)
+    #expect(decoded.currentFilePath == "/Users/asyl/project/Sources/App.swift")
+    #expect(decoded.focusedFilePath == "/Users/asyl/project/Sources/App.swift")
+    #expect(decoded.workingDirectory == "/Users/asyl/project")
+    #expect(decoded.instanceID == nil)
+    #expect(decoded.bufferFilePaths.isEmpty)
+    #expect(decoded.rpcAddress == nil)
+    #expect(decoded.supportedOpenModes.isEmpty)
+    #expect(decoded.nvimCapabilities.isEmpty)
+    #expect(decoded.lastSeenAt == nil)
+    #expect(decoded.staleAfter == nil)
+  }
+
+  @Test
+  func nvimSnapshotStoresBoundedProviderDetails() throws {
+    let longValue = "/Users/asyl/" + Array(repeating: "long-path-component", count: 30)
+      .joined(separator: "/")
+    let snapshot = NvimTerminalContextProviderSnapshot(
+      status: .available,
+      workingDirectory: longValue,
+      instanceID: String(repeating: "i", count: 400),
+      currentFilePath: longValue,
+      bufferFilePaths: Array(repeating: longValue, count: 40),
+      rpcAddress: String(repeating: "r", count: 400),
+      supportedOpenModes: Array(repeating: .verticalSplit, count: 40),
+      nvimCapabilities: Array(repeating: .openFileInVerticalSplit, count: 40)
+    )
+
+    #expect(snapshot.instanceID?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(snapshot.currentFilePath?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(snapshot.focusedFilePath == snapshot.currentFilePath)
+    #expect(snapshot.workingDirectory?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(snapshot.bufferFilePaths.count == TerminalContextProviderDetailLimits.maxListCount)
+    #expect(snapshot.bufferFilePaths.first?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(snapshot.rpcAddress?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(snapshot.supportedOpenModes.count == TerminalContextProviderDetailLimits.maxListCount)
+    #expect(snapshot.nvimCapabilities.count == TerminalContextProviderDetailLimits.maxListCount)
+  }
+
+  @Test
+  func nvimFocusedFilePathRemainsMutableSourceCompatibleAlias() {
+    var snapshot = NvimTerminalContextProviderSnapshot()
+
+    snapshot.focusedFilePath = "/Users/asyl/project/Sources/App.swift"
+
+    #expect(snapshot.focusedFilePath == "/Users/asyl/project/Sources/App.swift")
+    #expect(snapshot.currentFilePath == "/Users/asyl/project/Sources/App.swift")
   }
 
   @Test
@@ -183,8 +260,8 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(requested.requestedCWD == longValue)
     #expect(ssh.remoteCWD?.path == longValue)
     #expect(tmux.activePaneCWD == longValue)
-    #expect(nvim.focusedFilePath == longValue)
-    #expect(nvim.workingDirectory == longValue)
+    #expect(nvim.focusedFilePath?.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(nvim.workingDirectory?.count == TerminalContextProviderDetailLimits.maxStringLength)
 
     let data = """
       {
@@ -249,5 +326,60 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(terminal.effectiveCWD == "/reported")
     #expect(ssh.effectiveRemoteCWD?.path == "/reported")
     #expect(ssh.effectiveRemoteCWD?.trust == .reported)
+  }
+
+  @Test
+  func nvimTrustedFilePolicyAcceptsCWDWorkspaceCurrentFileAndBuffers() {
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: "/Users/asyl/project",
+      acceptedWorkspaceRoots: ["/Users/asyl/workspace"],
+      currentFilePath: "/Users/asyl/current/File.swift",
+      bufferFilePaths: [
+        "/Users/asyl/buffer/One.swift",
+        "/Users/asyl/buffer/Two.swift",
+      ]
+    )
+
+    #expect(policy.accepts("/Users/asyl/project/Sources/App.swift"))
+    #expect(policy.accepts("/Users/asyl/workspace/Package.swift"))
+    #expect(policy.accepts("/Users/asyl/current/File.swift"))
+    #expect(policy.accepts("/Users/asyl/buffer/Two.swift"))
+  }
+
+  @Test
+  func nvimTrustedFilePolicyRejectsUnsafeAndOutOfContextPaths() {
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: "/Users/asyl/project",
+      acceptedWorkspaceRoots: ["/Users/asyl/workspace"],
+      currentFilePath: "/Users/asyl/current/File.swift",
+      bufferFilePaths: ["/Users/asyl/buffer/One.swift"]
+    )
+
+    #expect(!policy.accepts(""))
+    #expect(!policy.accepts("Sources/App.swift"))
+    #expect(!policy.accepts("file:///Users/asyl/project/Sources/App.swift"))
+    #expect(!policy.accepts("ssh://host/Users/asyl/project/Sources/App.swift"))
+    #expect(!policy.accepts("/Users/asyl/project/../secret.swift"))
+    #expect(!policy.accepts("/Users/asyl/project\u{0}/Sources/App.swift"))
+    #expect(!policy.accepts("/Users/asyl/project-other/Sources/App.swift"))
+    #expect(!policy.accepts("/Users/asyl/outside/File.swift"))
+  }
+
+  @Test
+  func nvimTrustedFilePolicyDoesNotAuthorizeTruncatedPathInputs() {
+    let truncatedPath = "/Users/asyl/" + String(
+      repeating: "a",
+      count: TerminalContextProviderDetailLimits.maxStringLength - "/Users/asyl/".count
+    )
+    let overlongActualPath = truncatedPath + "/actual"
+    let policy = NvimTrustedFilePolicy(
+      registeredCWD: nil,
+      acceptedWorkspaceRoots: [overlongActualPath],
+      currentFilePath: overlongActualPath,
+      bufferFilePaths: [overlongActualPath]
+    )
+
+    #expect(!policy.accepts(truncatedPath))
+    #expect(!policy.accepts(truncatedPath + "/File.swift"))
   }
 }
