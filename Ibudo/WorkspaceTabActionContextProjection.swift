@@ -218,7 +218,7 @@ public final class WorkspaceTabActionContextProjection {
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
-  private let onSessionFocusChanged: (() -> Void)?
+  private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
   private let onPaneContentClosed: ((PaneContentID) -> Void)?
 
   public init(
@@ -231,6 +231,7 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
     onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceSwitcherModelProvider:
@@ -256,7 +257,7 @@ public final class WorkspaceTabActionContextProjection {
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
-    self.onSessionFocusChanged = onSessionFocusChanged
+    self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.onPaneContentClosed = onPaneContentClosed
     self.model = workspaceTabStore.workspaceTabStripModel()
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
@@ -277,6 +278,7 @@ public final class WorkspaceTabActionContextProjection {
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
+    onSessionFocusTransition: ((PaneContentID?) -> Void)? = nil,
     onPaneContentClosed: ((PaneContentID) -> Void)? = nil,
     selectedWorkspaceContext: @escaping @MainActor () -> WorkspaceActionContext? = { nil },
     workspaceSwitcherModelProvider:
@@ -300,7 +302,7 @@ public final class WorkspaceTabActionContextProjection {
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
-    self.onSessionFocusChanged = onSessionFocusChanged
+    self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.onPaneContentClosed = onPaneContentClosed
     self.model = selectedTabStore().workspaceTabStripModel()
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
@@ -423,10 +425,14 @@ public final class WorkspaceTabActionContextProjection {
       },
       focusPaneContent: {
         [workspaceTabStore, onSessionFocusChanged, weak bonsplitSurfaceRegistry] paneID in
+        let previouslyFocusedPaneID = workspaceTabStore.tabs
+          .first(where: { $0.id == tab.id })?
+          .focusState
+          .focusedPaneContentID
         let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
         if case .focused = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
-          onSessionFocusChanged?()
+          onSessionFocusChanged?(previouslyFocusedPaneID)
         }
         if case .unchanged = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()

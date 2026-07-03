@@ -13,6 +13,12 @@ typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatch
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
 typealias LocalFilePreviewChooser = @MainActor (URL?) -> LocalFilePreviewChooserResult
+typealias LocalControlEndpointFactory =
+  @MainActor (
+    LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
+    ActionPostDispatchObserver?
+  ) throws ->
+  LocalControlEndpointLifecycle?
 
 enum LocalFilePreviewChooserResult: Equatable {
   case selected(LocalFileLocation)
@@ -49,6 +55,11 @@ struct WorkspaceTabStoreMutationNotification {
     self.result = result
     self.persistsSession = persistsSession
   }
+}
+
+@MainActor
+private final class LocalControlEndpointEnvironmentReference {
+  var endpoint: LocalControlEndpointLifecycle?
 }
 
 enum WorkspaceDeletionRuntimeResult: Equatable {
@@ -106,6 +117,8 @@ final class IbudoRuntime {
   let filePreviewRuntimeStore: FilePreviewRuntimeStore
   let snippetStore: SnippetStore
   let actionDispatcher: ActionDispatcher
+  let localControlRuntimeIdentity: LocalControlRuntimeIdentity
+  let localControlEndpoint: LocalControlEndpointLifecycle?
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
@@ -140,6 +153,8 @@ final class IbudoRuntime {
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
     actionDispatcher: ActionDispatcher,
+    localControlRuntimeIdentity: LocalControlRuntimeIdentity,
+    localControlEndpoint: LocalControlEndpointLifecycle?,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
@@ -165,6 +180,8 @@ final class IbudoRuntime {
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.actionDispatcher = actionDispatcher
+    self.localControlRuntimeIdentity = localControlRuntimeIdentity
+    self.localControlEndpoint = localControlEndpoint
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
@@ -214,6 +231,31 @@ final class IbudoRuntime {
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+  }
+
+  func applicationWillTerminate() {
+    localControlEndpoint?.stop()
+    sessionPersistenceCoordinator?.flushForAppTermination()
+  }
+
+  func recordObservedSessionLayoutMutation(reason: String) {
+    sessionPersistenceCoordinator?.recordObservedLayoutMutation(reason: reason)
+    localControlRuntimeIdentity.recordContextMutation(from: workspaceStore)
+  }
+
+  func recordObservedSessionFocusMutation(
+    reason: String,
+    previouslyFocusedPaneID: PaneContentID? = nil
+  ) {
+    sessionPersistenceCoordinator?.recordObservedFocusMutation(reason: reason)
+    localControlRuntimeIdentity.recordContextMutation(
+      from: workspaceStore,
+      additionalFocusedPaneID: previouslyFocusedPaneID
+    )
+  }
+
+  func recordCurrentLocalControlFocusObservation() {
+    localControlRuntimeIdentity.recordCurrentFocusObservation(from: workspaceStore)
   }
 
   func reconcileFilePreviewRuntimes() async {
@@ -547,7 +589,9 @@ enum RuntimeLaunchBootstrap {
       (@MainActor (WorkspaceTabID, PaneContentRecord) -> Void)? = nil,
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
-    localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser
+    localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
+    localControlEndpointFactory: @escaping LocalControlEndpointFactory =
+      defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
@@ -590,6 +634,8 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         adapterFactory: terminalRuntimeAdapterFactory
       )
+      let localControlRuntimeIdentity = LocalControlRuntimeIdentity()
+      let localControlEndpointEnvironmentReference = LocalControlEndpointEnvironmentReference()
       let terminalLaunchCWDResolver = TerminalLaunchCWDResolver(
         defaultTerminalCWD: defaultTerminalCWD,
         warningRecorder: { warning in
@@ -603,7 +649,20 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         cwdResolver: terminalLaunchCWDResolver,
         configuration: configuration,
-        configResolver: TerminalConfigRuntimeBridge().resolve
+        configResolver: TerminalConfigRuntimeBridge().resolve,
+        localControlEnvironmentProvider: { workspaceTabID, _ in
+          guard
+            let endpoint = localControlEndpointEnvironmentReference.endpoint,
+            let owner = resolvedWorkspaceStore().workspace(containingTabID: workspaceTabID)
+          else {
+            return nil
+          }
+          return TerminalLocalControlEnvironmentContext(
+            socketPath: endpoint.socketPath,
+            appBootID: localControlRuntimeIdentity.appBootID,
+            workspaceID: owner.workspaceID
+          )
+        }
       )
       var sessionPersistenceCoordinator: SessionPersistenceCoordinator?
       let bonsplitWorkspaceTabSurfaceRegistry = BonsplitWorkspaceTabSurfaceRegistry()
@@ -700,15 +759,35 @@ enum RuntimeLaunchBootstrap {
           }
         }
       )
+      let workspaceTabStoreForContext:
+        @MainActor @Sendable (ActionContextSnapshot) ->
+          WorkspaceTabStore? =
+          { context in
+            let store = resolvedWorkspaceStore()
+            if let tabID = context.workspaceTab?.id {
+              return store.workspace(containingTabID: tabID)?.tabStore
+            }
+            if let workspaceID = context.workspace?.id {
+              return store.workspaceRuntimeOwner(for: workspaceID)?.tabStore
+            }
+            return nil
+          }
       let sshActions = SSHActionHandlers(
         openPicker: {
           runOnMainActor { openSSHPicker() }
         },
-        createPane: { intent in
+        createPane: { intent, context in
           MainActor.assumeIsolated {
-            let store = resolvedWorkspaceStore().selectedTabStore
-            if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: store.selectedTabID) {
-              guard let paneContent = store.reserveSSHTerminalPaneContent(hostIntent: intent) else {
+            let store =
+              workspaceTabStoreForContext(context) ?? resolvedWorkspaceStore().selectedTabStore
+            let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
+            if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: targetTabID) {
+              guard
+                let paneContent = store.reserveSSHTerminalPaneContent(
+                  hostIntent: intent,
+                  in: targetTabID
+                )
+              else {
                 return .unavailable(
                   ActionUnavailable(
                     reason: "Workspace tab is no longer available.",
@@ -717,7 +796,7 @@ enum RuntimeLaunchBootstrap {
               }
               switch surface.performAppendPaneContent(paneContent) {
               case .succeeded:
-                terminalRuntimeBootstrap.prepare(paneContent, in: store.selectedTabID)
+                terminalRuntimeBootstrap.prepare(paneContent, in: targetTabID)
                 terminalRuntimeRegistry.focus(paneContent.id)
                 return .succeeded
               case .unavailable(let reason):
@@ -732,9 +811,9 @@ enum RuntimeLaunchBootstrap {
               }
             }
 
-            switch store.createSSHTerminalPane(hostIntent: intent) {
+            switch store.createSSHTerminalPane(hostIntent: intent, in: targetTabID) {
             case .created(let paneContentID):
-              if let tab = store.selectedTab,
+              if let tab = store.tabs.first(where: { $0.id == targetTabID }),
                 let paneContent = tab.paneContents.first(where: { $0.id == paneContentID })
               {
                 terminalRuntimeBootstrap.prepare(paneContent, in: tab.id)
@@ -873,6 +952,7 @@ enum RuntimeLaunchBootstrap {
         },
         workspaceTabActions: .storeBacked(
           storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+          storeProviderForContext: workspaceTabStoreForContext,
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           onTabClosed: { _ in
@@ -881,6 +961,7 @@ enum RuntimeLaunchBootstrap {
         ),
         paneActions: .storeBacked(
           storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+          storeProviderForContext: workspaceTabStoreForContext,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
@@ -991,12 +1072,29 @@ enum RuntimeLaunchBootstrap {
         postDispatchObserver,
         { request, result in
           initializedSessionPersistenceCoordinator.recordDispatch(request: request, result: result)
+          recordLocalControlContextMutationIfNeeded(
+            request: request,
+            result: result,
+            registry: registry,
+            isDurableSessionAction: initializedSessionPersistenceCoordinator
+              .isDurableSessionAction,
+            identity: localControlRuntimeIdentity,
+            workspaceStore: activeWorkspaceStore
+          )
         }
       )
       let effectiveWorkspaceTabMutationObserver = composeWorkspaceTabStoreMutationObservers(
         workspaceTabMutationObserver,
         { notification in
           initializedSessionPersistenceCoordinator.recordWorkspaceTabStoreMutation(notification)
+          recordLocalControlWorkspaceTabMutationIfNeeded(
+            notification,
+            registry: registry,
+            isDurableSessionAction: initializedSessionPersistenceCoordinator
+              .isDurableSessionAction,
+            identity: localControlRuntimeIdentity,
+            workspaceStore: activeWorkspaceStore
+          )
         }
       )
       let terminalExitRouter = TerminalExitRouter(
@@ -1019,28 +1117,6 @@ enum RuntimeLaunchBootstrap {
         [weak terminalExitRouter] paneContentID, report in
         terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
       }
-      terminalRuntimeBootstrap.prepareExistingTerminals(
-        in: workspaceTabStore, launchMode: workspaceLaunchState.initialTerminalLaunchMode)
-      Task { @MainActor in
-        await filePreviewRuntimeStore.reconcile(
-          workspaces: activeWorkspaceStore.workspaces.map {
-            FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-          }
-        )
-      }
-      if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
-        let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
-      {
-        terminalRuntimeBootstrap.prepareRestoredTerminals(
-          in: restoredWorkspaces,
-          restoredLocalTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? []),
-          restoredSSHTerminalPaneIDs: Set(restorePlan?.restoredSSHTerminalPaneIDs ?? [])
-        )
-      }
-      bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
-        to: workspaceTabStore.selectedTabID,
-        activeTabIDs: Set(workspaceTabStore.tabs.map(\.id))
-      )
       let actionDispatcher = ActionDispatcher(
         registry: registry,
         availabilityRejectionObserver: { request, context, unavailable in
@@ -1077,6 +1153,37 @@ enum RuntimeLaunchBootstrap {
         CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(runtime, recorder: recorder)
         return runtime
       }
+      let localControlEndpoint = startLocalControlEndpoint(
+        identity: localControlRuntimeIdentity,
+        workspaceStore: activeWorkspaceStore,
+        commandRoutingRuntime: commandRoutingRuntime,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        postDispatchObserver: effectivePostDispatchObserver,
+        factory: localControlEndpointFactory
+      )
+      localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
+      terminalRuntimeBootstrap.prepareExistingTerminals(
+        in: workspaceTabStore, launchMode: workspaceLaunchState.initialTerminalLaunchMode)
+      Task { @MainActor in
+        await filePreviewRuntimeStore.reconcile(
+          workspaces: activeWorkspaceStore.workspaces.map {
+            FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+          }
+        )
+      }
+      if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
+        let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
+      {
+        terminalRuntimeBootstrap.prepareRestoredTerminals(
+          in: restoredWorkspaces,
+          restoredLocalTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? []),
+          restoredSSHTerminalPaneIDs: Set(restorePlan?.restoredSSHTerminalPaneIDs ?? [])
+        )
+      }
+      bonsplitWorkspaceTabSurfaceRegistry.transitionSelection(
+        to: workspaceTabStore.selectedTabID,
+        activeTabIDs: Set(workspaceTabStore.tabs.map(\.id))
+      )
       let controller = commandPaletteController(
         registry: registry,
         controllerBox: controllerBox,
@@ -1116,6 +1223,8 @@ enum RuntimeLaunchBootstrap {
         snippets: initialSnippetState.snippets,
         snippetsLoadState: initialSnippetState.loadState,
         actionDispatcher: actionDispatcher,
+        localControlRuntimeIdentity: localControlRuntimeIdentity,
+        localControlEndpoint: localControlEndpoint,
         commandUsageStore: usageStore,
         commandPaletteController: controller,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
@@ -1135,6 +1244,122 @@ enum RuntimeLaunchBootstrap {
       runtimeSpan.fail(error: error)
       throw error
     }
+  }
+
+  private static func startLocalControlEndpoint(
+    identity: LocalControlRuntimeIdentity,
+    workspaceStore: WorkspaceStore,
+    commandRoutingRuntime: CommandRoutingRuntime,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    postDispatchObserver: ActionPostDispatchObserver?,
+    factory: LocalControlEndpointFactory
+  ) -> LocalControlEndpointLifecycle? {
+    let span = runtimeTraceRecorder.startSpan(
+      name: "startup.local_control",
+      category: .startup
+    )
+    do {
+      let endpoint = try factory(
+        identity,
+        workspaceStore,
+        commandRoutingRuntime,
+        runtimeTraceRecorder,
+        postDispatchObserver
+      )
+      span.finish(
+        status: .succeeded,
+        attributes: ["local_control.status": .string(endpoint == nil ? "disabled" : "started")]
+      )
+      return endpoint
+    } catch {
+      span.finish(
+        status: .succeeded,
+        attributes: [
+          "local_control.status": .string("degraded"),
+          "local_control.error": .string(String(describing: error)),
+        ]
+      )
+      return nil
+    }
+  }
+
+  private static func recordLocalControlContextMutationIfNeeded(
+    request: ActionRequest,
+    result: ActionDispatchResult,
+    registry: ActionRegistry,
+    isDurableSessionAction: (ActionID) -> Bool,
+    identity: LocalControlRuntimeIdentity,
+    workspaceStore: WorkspaceStore
+  ) {
+    guard case .succeeded(let receipt) = result else {
+      return
+    }
+    guard
+      isDurableSessionAction(receipt.actionID)
+        || actionMutatesSession(receipt.actionID, registry: registry)
+    else {
+      return
+    }
+    identity.recordContextMutation(from: workspaceStore)
+  }
+
+  private static func recordLocalControlWorkspaceTabMutationIfNeeded(
+    _ notification: WorkspaceTabStoreMutationNotification,
+    registry: ActionRegistry,
+    isDurableSessionAction: (ActionID) -> Bool,
+    identity: LocalControlRuntimeIdentity,
+    workspaceStore: WorkspaceStore
+  ) {
+    guard case .succeeded(let receipt) = notification.result else {
+      return
+    }
+    guard
+      notification.persistsSession
+        || isDurableSessionAction(receipt.actionID)
+        || actionMutatesSession(receipt.actionID, registry: registry)
+    else {
+      return
+    }
+    identity.recordContextMutation(from: workspaceStore)
+  }
+
+  private static func actionMutatesSession(
+    _ actionID: ActionID,
+    registry: ActionRegistry
+  ) -> Bool {
+    registry.descriptor(for: actionID)?.sideEffects.contains(.mutatesSession) == true
+  }
+
+  private static func defaultLocalControlEndpointFactory(
+    identity: LocalControlRuntimeIdentity,
+    workspaceStore: WorkspaceStore,
+    commandRoutingRuntime: CommandRoutingRuntime,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    postDispatchObserver: ActionPostDispatchObserver?
+  ) throws -> LocalControlEndpointLifecycle? {
+    let store = LocalControlDiscoveryStore()
+    return try LocalControlEndpointRuntime.start(
+      store: store,
+      identity: identity,
+      workspaceStore: workspaceStore,
+      dispatcher: commandRoutingRuntime.dispatcher,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      bundleID: Bundle.main.bundleIdentifier ?? "com.ibudo.app",
+      pid: getpid(),
+      capabilities: LocalControlActionAllowlist.endpointCapabilityStrings,
+      actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
+      runAction: { request, context, _ in
+        CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+          request,
+          context: context,
+          runtime: commandRoutingRuntime,
+          source: "local_control",
+          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder),
+          confirmAction: { _, _, _ in false },
+          postDispatchObserver: postDispatchObserver
+        )
+      }
+    )
   }
 
   private static func defaultRuntimeTraceRecorder() -> RuntimeTraceRecorder {

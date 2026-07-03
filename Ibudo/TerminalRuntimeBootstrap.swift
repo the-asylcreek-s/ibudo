@@ -36,6 +36,16 @@ struct TerminalCWDResolutionWarning: Equatable {
   let resolvedCWD: String
 }
 
+@MainActor
+struct TerminalLocalControlEnvironmentContext: Equatable {
+  let socketPath: String
+  let appBootID: String
+  let workspaceID: WorkspaceID
+}
+
+typealias TerminalLocalControlEnvironmentProvider =
+  @MainActor (WorkspaceTabID, PaneContentRecord) -> TerminalLocalControlEnvironmentContext?
+
 private struct TerminalCWDResolution {
   let resolvedCWD: String
   let warning: TerminalCWDResolutionWarning?
@@ -102,6 +112,7 @@ public final class TerminalRuntimeBootstrap {
   private let configResolver: TerminalRuntimeConfigResolver?
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
   private let activityEventStore: ActivityEventStore?
+  private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
   private var recordedRestoredLaunchPaneIDs = Set<PaneContentID>()
 
@@ -112,7 +123,8 @@ public final class TerminalRuntimeBootstrap {
     activityEventStore: ActivityEventStore? = nil,
     cwdResolver: TerminalLaunchCWDResolver? = nil,
     configuration: ConfigurationBootstrapResult? = nil,
-    configResolver: TerminalRuntimeConfigResolver? = nil
+    configResolver: TerminalRuntimeConfigResolver? = nil,
+    localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider? = nil
   ) {
     self.registry = registry
     self.defaultTerminalCWD = defaultTerminalCWD
@@ -120,6 +132,7 @@ public final class TerminalRuntimeBootstrap {
     self.activityEventStore = activityEventStore
     self.configuration = configuration
     self.configResolver = configResolver
+    self.localControlEnvironmentProvider = localControlEnvironmentProvider
     self.cwdResolver =
       cwdResolver
       ?? TerminalLaunchCWDResolver(
@@ -202,7 +215,7 @@ public final class TerminalRuntimeBootstrap {
     in workspaceTabID: WorkspaceTabID,
     isRestoredLaunch: Bool
   ) {
-    let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
+    let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
     let cwdResolution = terminalCWD(for: paneContent, in: workspaceTabID)
     let shouldRecordRestoredLaunch =
       isRestoredLaunch && recordedRestoredLaunchPaneIDs.insert(paneContent.id).inserted
@@ -242,7 +255,7 @@ public final class TerminalRuntimeBootstrap {
     guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.hostIntent) else {
       return
     }
-    let environment = Self.terminalEnvironment(for: paneContent, in: workspaceTabID)
+    let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
     let result = registry.prepareSSHTerminal(
       SSHTerminalLaunchRequest(
         workspaceTabID: workspaceTabID,
@@ -576,11 +589,28 @@ public final class TerminalRuntimeBootstrap {
     return TerminalCWDResolution(resolvedCWD: resolvedCWD, warning: warning)
   }
 
-  static func terminalEnvironment(
+  private func terminalEnvironment(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID
   ) -> [String: String] {
+    Self.terminalEnvironment(
+      for: paneContent,
+      in: workspaceTabID,
+      localControl: localControlEnvironmentProvider?(workspaceTabID, paneContent)
+    )
+  }
+
+  static func terminalEnvironment(
+    for paneContent: PaneContentRecord,
+    in workspaceTabID: WorkspaceTabID,
+    localControl: TerminalLocalControlEnvironmentContext? = nil
+  ) -> [String: String] {
     var environment = paneContent.terminalContext?.environmentOverrides ?? [:]
+    if let localControl {
+      environment["IBUDO_SOCKET_PATH"] = localControl.socketPath
+      environment["IBUDO_APP_BOOT_ID"] = localControl.appBootID
+      environment["IBUDO_WORKSPACE_ID"] = localControl.workspaceID.rawValue
+    }
     environment["IBUDO_WORKSPACE_TAB_ID"] = workspaceTabID.rawValue
     environment["IBUDO_PANE_ID"] = paneContent.id.rawValue
     environment["IBUDO_PANE_INDEX"] = "\(paneContent.displayIndex)"

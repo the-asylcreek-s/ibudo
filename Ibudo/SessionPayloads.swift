@@ -361,6 +361,7 @@ enum SessionEnvironmentSanitizer {
     "IBUDO_PANE_ID",
     "IBUDO_PANE_INDEX",
     "IBUDO_SOCKET_PATH",
+    "IBUDO_APP_BOOT_ID",
   ]
   private static let secretFragments = ["TOKEN", "SECRET", "PASSWORD", "KEY", "CREDENTIAL"]
 

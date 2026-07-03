@@ -417,6 +417,7 @@ targets:
       - IbudoTests/AppShellSSHPickerTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
+      - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift

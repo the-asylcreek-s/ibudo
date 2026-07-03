@@ -53,6 +53,58 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.prepareRequests.last?.requestedCWD, "/tmp/ibudo-bootstrap")
   }
 
+  func testSplitTerminalEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      localControlEndpointFactory: { _, _, _, _, _ in endpoint }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(
+      adapter.prepareRequests.last?.environment,
+      [
+        "IBUDO_SOCKET_PATH": "/tmp/ibudo-control.sock",
+        "IBUDO_APP_BOOT_ID": runtime.localControlRuntimeIdentity.appBootID,
+        "IBUDO_WORKSPACE_ID": WorkspaceStore.defaultWorkspaceID.rawValue,
+        "IBUDO_WORKSPACE_TAB_ID": "tab-1",
+        "IBUDO_PANE_ID": "pane-2",
+        "IBUDO_PANE_INDEX": "2",
+      ]
+    )
+  }
+
+  func testInitialTerminalEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      localControlEndpointFactory: { _, _, _, _, _ in endpoint }
+    )
+
+    XCTAssertEqual(
+      adapter.prepareRequests.first?.environment,
+      [
+        "IBUDO_SOCKET_PATH": "/tmp/ibudo-control.sock",
+        "IBUDO_APP_BOOT_ID": runtime.localControlRuntimeIdentity.appBootID,
+        "IBUDO_WORKSPACE_ID": WorkspaceStore.defaultWorkspaceID.rawValue,
+        "IBUDO_WORKSPACE_TAB_ID": "tab-1",
+        "IBUDO_PANE_ID": "pane-1",
+        "IBUDO_PANE_INDEX": "1",
+      ]
+    )
+  }
+
   func testAcceptedSplitInheritsLiveReportedTerminalCWD() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let defaultCWD = try Self.temporaryDirectory()
@@ -109,6 +161,63 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         "IBUDO_PANE_INDEX": "1",
       ]
     )
+  }
+
+  func testSSHPaneEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let endpoint = StubLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      localControlEndpointFactory: { _, _, _, _, _ in endpoint }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    let sshPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
+    )
+    XCTAssertEqual(
+      adapter.sshPrepareRequests.last?.environment,
+      [
+        "IBUDO_SOCKET_PATH": "/tmp/ibudo-control.sock",
+        "IBUDO_APP_BOOT_ID": runtime.localControlRuntimeIdentity.appBootID,
+        "IBUDO_WORKSPACE_ID": WorkspaceStore.defaultWorkspaceID.rawValue,
+        "IBUDO_WORKSPACE_TAB_ID": "tab-1",
+        "IBUDO_PANE_ID": sshPane.id.rawValue,
+        "IBUDO_PANE_INDEX": "\(sshPane.displayIndex)",
+      ]
+    )
+  }
+
+  func testEndpointStartupFailureOmitsLocalControlIdentityFromLaterTerminalLaunch() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(
+      adapter: adapter,
+      localControlEndpointFactory: { _, _, _, _, _ in
+        throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
+      }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    let result = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_SOCKET_PATH"])
+    XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_APP_BOOT_ID"])
+    XCTAssertNil(adapter.prepareRequests.last?.environment["IBUDO_WORKSPACE_ID"])
+    XCTAssertEqual(adapter.prepareRequests.last?.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
+    XCTAssertEqual(adapter.prepareRequests.last?.environment["IBUDO_PANE_ID"], "pane-2")
+    XCTAssertEqual(adapter.prepareRequests.last?.environment["IBUDO_PANE_INDEX"], "2")
   }
 
   func testPaneFocusRoutesToPreparedTerminalHandle() throws {
@@ -821,7 +930,8 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     database: AppDatabase? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
-    defaultTerminalCWD: String = "/tmp/ibudo-bootstrap"
+    defaultTerminalCWD: String = "/tmp/ibudo-bootstrap",
+    localControlEndpointFactory: @escaping LocalControlEndpointFactory = { _, _, _, _, _ in nil }
   ) throws -> IbudoRuntime {
     let resolvedDatabase: AppDatabase
     if let database {
@@ -837,7 +947,8 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: defaultTerminalCWD,
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      localControlEndpointFactory: localControlEndpointFactory
     )
   }
 
@@ -1000,6 +1111,19 @@ private final class RuntimeTraceLineSink: @unchecked Sendable {
 
   func records(named name: String) throws -> [[String: Any]] {
     try records().filter { $0["name"] as? String == name }
+  }
+}
+
+private final class StubLocalControlEndpoint: LocalControlEndpointLifecycle {
+  let socketPath: String
+  private(set) var didStop = false
+
+  init(socketPath: String) {
+    self.socketPath = socketPath
+  }
+
+  func stop() {
+    didStop = true
   }
 }
 

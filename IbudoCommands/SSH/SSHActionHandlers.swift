@@ -19,6 +19,20 @@ public struct SSHActionHandlers: Sendable {
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult
   ) {
+    self.init(
+      availability: availability,
+      openPicker: openPicker,
+      createPane: { intent, _ in createPane(intent) }
+    )
+  }
+
+  public init(
+    availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    openPicker: @escaping @MainActor @Sendable () throws -> Void,
+    createPane:
+      @escaping @MainActor @Sendable (SSHHostIntent, ActionContextSnapshot) ->
+      SSHPaneCreationResult
+  ) {
     self.openNewPaneModalAvailability = availability
     self.openNewPaneModal = { request, _ in
       guard Thread.isMainThread else {
@@ -40,7 +54,7 @@ public struct SSHActionHandlers: Sendable {
     }
 
     self.newPaneAvailability = availability
-    self.newPane = { request, _ in
+    self.newPane = { request, context in
       do {
         let intent = try Self.hostIntent(from: request)
         _ = try SSHArgvBuilder().buildInvocation(for: intent)
@@ -52,7 +66,7 @@ public struct SSHActionHandlers: Sendable {
               "ssh_off_main_thread"
             ))
         }
-        switch MainActor.assumeIsolated({ createPane(intent) }) {
+        switch MainActor.assumeIsolated({ createPane(intent, context) }) {
         case .succeeded:
           return Self.succeeded(request.id)
         case .unavailable(let unavailable):

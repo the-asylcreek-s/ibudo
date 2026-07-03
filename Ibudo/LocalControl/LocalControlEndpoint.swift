@@ -1,0 +1,310 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+
+@MainActor
+struct LocalControlSourcePolicy {
+  var unsupportedTools: Set<String> = []
+
+  func validate(_ source: LocalControlSource) -> LocalControlRequestError? {
+    guard source.kind == "helper" else {
+      return LocalControlRequestError(
+        code: .unsupportedSource,
+        diagnosticCode: "unsupported_source_kind"
+      )
+    }
+    guard Self.isTrustedToolName(source.tool) else {
+      return LocalControlRequestError(
+        code: .unauthorizedSource,
+        diagnosticCode: "untrusted_source_tool"
+      )
+    }
+    guard !unsupportedTools.contains(source.tool) else {
+      return LocalControlRequestError(
+        code: .unsupportedSource,
+        diagnosticCode: "unsupported_source_tool"
+      )
+    }
+    return nil
+  }
+
+  private static func isTrustedToolName(_ tool: String) -> Bool {
+    tool.allSatisfy { character in
+      character.isASCII && (character.isLetter || character.isNumber || ".-_".contains(character))
+    }
+  }
+}
+
+@MainActor
+struct LocalControlEndpoint {
+  let identity: LocalControlRuntimeIdentity
+  let workspaceStore: WorkspaceStore
+  let bundleID: String
+  let pid: Int32
+  let bridge: LocalControlDispatchBridge
+  let traceRecorder: LocalControlTraceRecorder
+  var sourcePolicy = LocalControlSourcePolicy()
+
+  func handle(_ data: Data) -> Data {
+    let request: LocalControlRequest
+    do {
+      request = try LocalControlRequest.decode(from: data)
+    } catch let error as LocalControlRequestError {
+      let response = failure(requestID: LocalControlRequest.safeRequestID(from: data), error: error)
+      traceRecorder.recordRequest(request: nil, response: response)
+      return response.encoded()
+    } catch {
+      let response = LocalControlResponse.failure(
+        requestID: LocalControlRequest.safeRequestID(from: data),
+        code: .invalidRequest
+      )
+      traceRecorder.recordRequest(request: nil, response: response)
+      return response.encoded()
+    }
+
+    let response: LocalControlResponse
+    var targetHandles: [String: String] = [:]
+    if let sourceError = sourcePolicy.validate(request.source) {
+      response = failure(requestID: request.requestID, error: sourceError)
+    } else {
+      switch request.intent {
+      case .endpoint(let intent):
+        let result = endpointResponse(request: request, intent: intent)
+        response = result.response
+        targetHandles = result.targetHandles
+      case .action(let kind, let actionRequest):
+        let result = actionResponse(request: request, kind: kind, actionRequest: actionRequest)
+        response = result.response
+        targetHandles = result.targetHandles
+      }
+    }
+    traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
+    return response.encoded()
+  }
+
+  private func endpointResponse(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard LocalControlActionAllowlist.allowsEndpointIntent(intent) else {
+      return (
+        LocalControlResponse.failure(
+          requestID: request.requestID,
+          code: .controlUnavailable,
+          diagnosticCode: "endpoint_intent_unavailable"
+        ),
+        [:]
+      )
+    }
+
+    switch intent {
+    case .appPing:
+      let targetHandles: [String: String]
+      switch endpointTargetHandles(for: request) {
+      case .failure(let error):
+        return (failure(requestID: request.requestID, error: error), [:])
+      case .success(let handles):
+        targetHandles = handles
+      }
+      return (
+        .success(
+          requestID: request.requestID,
+          data: [
+            "protocol": .string(LocalControlProtocol.name),
+            "schema_version": .number(Double(LocalControlProtocol.schemaVersion)),
+            "app_boot_id": .string(identity.appBootID),
+            "instance_id": .string(identity.instanceID),
+            "ready": .bool(true),
+          ],
+          target: targetHandles
+        ),
+        targetHandles
+      )
+    case .appIdentify:
+      let targetHandles: [String: String]
+      switch endpointTargetHandles(for: request) {
+      case .failure(let error):
+        return (failure(requestID: request.requestID, error: error), [:])
+      case .success(let handles):
+        targetHandles = handles
+      }
+      let context = selectedContextBody()
+      var data: [String: LocalControlJSONValue] = [
+        "app_boot_id": .string(identity.appBootID),
+        "instance_id": .string(identity.instanceID),
+        "pid": .number(Double(pid)),
+        "bundle_id": .string(bundleID),
+        "capabilities": .array(capabilityValues()),
+      ]
+      data.merge(context.data) { _, new in new }
+      return (
+        .success(requestID: request.requestID, data: data, target: context.target),
+        targetHandles
+      )
+    case .appCapabilities:
+      let targetHandles: [String: String]
+      switch endpointTargetHandles(for: request) {
+      case .failure(let error):
+        return (failure(requestID: request.requestID, error: error), [:])
+      case .success(let handles):
+        targetHandles = handles
+      }
+      return (
+        .success(
+          requestID: request.requestID,
+          data: [
+            "schema_version": .number(Double(LocalControlProtocol.schemaVersion)),
+            "capabilities": .array(capabilityValues()),
+            "endpoint_intents": .array(
+              LocalControlActionAllowlist.endpointCapabilityStrings.map { .string($0) }
+            ),
+            "action_ids": .array(
+              LocalControlActionAllowlist.allowedActionIDs.map { .string($0.rawValue) }
+            ),
+          ],
+          target: targetHandles
+        ),
+        targetHandles
+      )
+    case .contextCurrent:
+      switch bridge.resolver.resolve(address: request.address, freshness: .none) {
+      case .failure(let error):
+        return (failure(requestID: request.requestID, error: error), [:])
+      case .success(let target):
+        return (
+          .success(
+            requestID: request.requestID,
+            data: contextBody(context: target.actionContext),
+            target: target.canonicalTargetHandles
+          ),
+          target.canonicalTargetHandles
+        )
+      }
+    }
+  }
+
+  private func endpointTargetHandles(
+    for request: LocalControlRequest
+  ) -> Result<[String: String], LocalControlRequestError> {
+    guard request.address?.pane != nil else {
+      return .success([:])
+    }
+    switch bridge.resolver.resolve(address: request.address, freshness: .paneTarget) {
+    case .failure(let error):
+      return .failure(error)
+    case .success(let target):
+      return .success(target.canonicalTargetHandles)
+    }
+  }
+
+  private func actionResponse(
+    request: LocalControlRequest,
+    kind: LocalControlActionIntentKind,
+    actionRequest: ActionRequest
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    switch bridge.normalizedAction(
+      requestID: request.requestID,
+      address: request.address,
+      kind: kind,
+      request: actionRequest
+    ) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let action):
+      return (
+        bridge.dispatch(normalizedAction: action, kind: kind),
+        action.target.canonicalTargetHandles
+      )
+    }
+  }
+
+  private func selectedContextBody() -> (
+    data: [String: LocalControlJSONValue], target: [String: String]
+  ) {
+    guard let workspace = workspaceStore.selectedWorkspace,
+      let tab = workspace.tabStore.selectedTab
+    else {
+      return (["context_generation": .number(Double(identity.contextGeneration))], [:])
+    }
+    let target = LocalControlResolvedTarget(
+      workspaceID: workspace.id,
+      workspaceTabID: tab.id,
+      tabStore: workspace.tabStore,
+      paneID: tab.focusState.focusedPaneContentID,
+      focusedPaneIDAtResolution: tab.focusState.focusedPaneContentID,
+      actionContext: workspace.tabStore.actionContext(
+        tabID: tab.id,
+        workspace: WorkspaceActionContext(
+          id: workspace.id,
+          index: workspace.displayIndex,
+          name: workspace.name
+        )
+      ),
+      canonicalTargetHandles: [
+        "window": "window:main",
+        "workspace": "workspace:\(workspace.id.rawValue)",
+        "workspace_tab": "tab:\(tab.id.rawValue)",
+      ]
+    )
+    var handles = target.canonicalTargetHandles
+    if let paneID = target.actionContext.focusedPane?.id {
+      handles["pane"] = "pane:\(paneID.rawValue)"
+    }
+    return (contextBody(context: target.actionContext), handles)
+  }
+
+  private func contextBody(
+    context: ActionContextSnapshot
+  ) -> [String: LocalControlJSONValue] {
+    [
+      "context_generation": .number(Double(identity.contextGeneration)),
+      "selected_workspace": context.workspace.map(workspaceBody) ?? .null,
+      "selected_tab": context.workspaceTab.map(tabBody) ?? .null,
+      "focused_pane": context.focusedPane.map(paneBody) ?? .null,
+    ]
+  }
+
+  private func workspaceBody(_ workspace: WorkspaceActionContext) -> LocalControlJSONValue {
+    .object([
+      "id": .string(workspace.id.rawValue),
+      "handle": .string("workspace:\(workspace.id.rawValue)"),
+      "index": .number(Double(workspace.index)),
+      "name": .string(workspace.name),
+    ])
+  }
+
+  private func tabBody(_ tab: WorkspaceTabContext) -> LocalControlJSONValue {
+    .object([
+      "id": .string(tab.id.rawValue),
+      "handle": .string("tab:\(tab.id.rawValue)"),
+      "index": .number(Double(tab.index)),
+      "title": .string(tab.title),
+    ])
+  }
+
+  private func paneBody(_ pane: PaneActionContext) -> LocalControlJSONValue {
+    .object([
+      "id": .string(pane.id.rawValue),
+      "handle": .string("pane:\(pane.id.rawValue)"),
+      "index": .number(Double(pane.index)),
+      "kind": .string(pane.kind.rawValue),
+      "title": .string(pane.title),
+    ])
+  }
+
+  private func capabilityValues() -> [LocalControlJSONValue] {
+    LocalControlActionAllowlist.endpointCapabilityStrings.map { .string($0) }
+  }
+
+  private func failure(requestID: String?, error: LocalControlRequestError) -> LocalControlResponse
+  {
+    LocalControlResponse.failure(
+      requestID: requestID,
+      code: error.code,
+      diagnosticCode: error.diagnosticCode,
+      detail: error.detail
+    )
+  }
+}

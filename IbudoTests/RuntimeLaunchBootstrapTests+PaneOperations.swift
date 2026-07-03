@@ -50,6 +50,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertFalse(surface.controller.isSplitZoomed)
   }
 
+  func testPaneRenameUsesContextWorkspaceWhenItIsNotSelected() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let baseStore = runtime.selectedWorkspaceTabStore
+    _ = runtime.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+    let baseContext = baseStore.actionContext(
+      tabID: "tab-1",
+      focusedWindowID: "window-1",
+      workspace: WorkspaceActionContext(id: "base", index: 1, name: "base")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.rename",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "title": .string("Base renamed"),
+        ]
+      ),
+      context: baseContext
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.rename")))
+    XCTAssertEqual(baseStore.selectedTab?.paneContents.first?.effectiveTitle, "Base renamed")
+    XCTAssertNotEqual(selectedStore.selectedTab?.paneContents.first?.effectiveTitle, "Base renamed")
+  }
+
   func testRequiredPayloadPaneActionsDispatchThroughSurfaceMethods() throws {
     let (reorderRuntime, reorderSurface, reorderAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
@@ -207,6 +242,43 @@ extension RuntimeLaunchBootstrapTests {
     let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     let focusedTabID = try XCTUnwrap(surface.controller.selectedTab(inPane: focusedPaneID)?.id)
     XCTAssertEqual(surface.placeholderItem(for: focusedTabID)?.id, sshPane.id)
+  }
+
+  func testSSHNewPaneDispatchUsesContextTabWhenItIsNotSelected() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let store = runtime.workspaceTabStore
+    let selectedTabID = store.selectedTabID
+    guard case .created(let targetTabID) = store.createTab() else {
+      return XCTFail("Expected workspace tab creation to succeed")
+    }
+    let targetContext = store.actionContext(
+      tabID: targetTabID,
+      focusedWindowID: "window-1",
+      workspace: runtime.workspaceStore.selectedWorkspaceActionContext()
+    )
+    XCTAssertEqual(store.selectTab(selectedTabID), .selected(selectedTabID))
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: targetContext
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane")))
+    let selectedTab = try XCTUnwrap(store.tabs.first { $0.id == selectedTabID })
+    let targetTab = try XCTUnwrap(store.tabs.first { $0.id == targetTabID })
+    XCTAssertNil(selectedTab.paneContents.first { $0.kind == .sshTerminal })
+    let sshPane = try XCTUnwrap(targetTab.paneContents.first { $0.kind == .sshTerminal })
+    XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
   }
 
   func testSSHNewPaneDispatchCreatesAndPreparesWithoutRegisteredSurface() throws {

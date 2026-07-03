@@ -1,0 +1,290 @@
+import IbudoCore
+import Testing
+
+@testable import IbudoCommands
+
+struct LocalControlAllowlistSwiftPMTests {
+  @Test
+  func includedActionIDsAreAcceptedWhenRegistered() throws {
+    let registry = try ActionRegistry(
+      descriptors: LocalControlActionAllowlist.allowedActionIDs.map { Self.descriptor(id: $0) }
+    )
+
+    for actionID in LocalControlActionAllowlist.allowedActionIDs {
+      let decision = LocalControlActionAllowlist.decision(for: actionID, registry: registry)
+
+      guard case .allowed(let canonicalID) = decision else {
+        Issue.record("Expected action to be allowed")
+        continue
+      }
+      expectEqual(canonicalID, actionID)
+    }
+  }
+
+  @Test
+  func endpointReadIntentsAreAccepted() {
+    for intent in [
+      LocalControlEndpointIntent.appPing,
+      .appIdentify,
+      .appCapabilities,
+      .contextCurrent,
+    ] {
+      expectTrue(LocalControlActionAllowlist.allowsEndpointIntent(intent))
+    }
+  }
+
+  @Test
+  func excludedRegisteredActionsAreRejectedBeforeDispatch() throws {
+    let executed = ExecutionProbe()
+    let excluded: [ActionID] = [
+      "pane.clear_title",
+      "workspace_tab.next",
+      "workspace_tab.previous",
+      "file_preview.open",
+      "file_tree.open_preview",
+      "workspace.delete",
+      "git.open",
+      "terminal.clear",
+      "terminal_config.set_default_profile",
+      "session_restore.reset",
+    ]
+    let registry = try ActionRegistry(
+      descriptors: excluded.map { actionID in
+        Self.descriptor(id: actionID) { request, _, _ in
+          executed.markExecuted()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: registry)
+
+    for actionID in excluded {
+      let response = LocalControlActionAllowlist.dispatch(
+        ActionRequest(id: actionID),
+        requestID: actionID.rawValue,
+        dispatcher: dispatcher,
+        context: ActionContextSnapshot()
+      )
+
+      expectFalse(executed.didExecute)
+      expectEqual(response.error?.code, .actionUnavailable)
+      expectEqual(response.error?.diagnosticCode, "action_not_allowlisted")
+    }
+  }
+
+  @Test
+  func unknownActionMapsToUnknownActionEnvelope() throws {
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "missing.action"),
+      requestID: "req_unknown",
+      dispatcher: ActionDispatcher(registry: try ActionRegistry(descriptors: [])),
+      context: ActionContextSnapshot()
+    )
+
+    expectEqual(response.ok, false)
+    expectEqual(response.error?.code, .unknownAction)
+    expectEqual(response.error?.diagnosticCode, "unknown_action")
+  }
+
+  @Test
+  func registeredButNonAllowlistedActionMapsToActionUnavailableEnvelope() throws {
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "git.open"),
+      requestID: "req_non_allowlisted",
+      dispatcher: ActionDispatcher(
+        registry: try ActionRegistry(descriptors: [Self.descriptor(id: "git.open")])
+      ),
+      context: ActionContextSnapshot()
+    )
+
+    expectEqual(response.ok, false)
+    expectEqual(response.error?.code, .actionUnavailable)
+    expectEqual(response.error?.diagnosticCode, "action_not_allowlisted")
+  }
+
+  @Test
+  func aliasIsAcceptedOnlyWhenCanonicalActionIDIsAllowlisted() throws {
+    let registry = try ActionRegistry(
+      descriptors: [Self.descriptor(id: "pane.focus_left")],
+      deprecatedAliases: ["pane.left": "pane.focus_left"]
+    )
+
+    let decision = LocalControlActionAllowlist.decision(for: "pane.left", registry: registry)
+
+    guard case .allowed(let canonicalID) = decision else {
+      Issue.record("Expected alias to resolve to allowlisted canonical action")
+      return
+    }
+    expectEqual(canonicalID, "pane.focus_left")
+  }
+
+  @Test
+  func aliasIsRejectedWhenOnlyAliasSpellingLooksAllowlisted() throws {
+    let registry = try ActionRegistry(
+      descriptors: [Self.descriptor(id: "git.open")],
+      deprecatedAliases: ["pane.focus_left": "git.open"]
+    )
+
+    let decision = LocalControlActionAllowlist.decision(for: "pane.focus_left", registry: registry)
+
+    expectEqual(decision, .rejected(.notAllowlisted(canonicalID: "git.open")))
+  }
+
+  @Test
+  func succeededDispatchMapsToSuccessEnvelopeWithReceiptAndTargets() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(
+        descriptors: [
+          Self.descriptor(id: "pane.focus") { request, _, _ in
+            .succeeded(ActionDispatchReceipt(actionID: request.id))
+          }
+        ]
+      ))
+
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "pane.focus"),
+      requestID: "req_success",
+      dispatcher: dispatcher,
+      context: ActionContextSnapshot(),
+      canonicalTargetHandles: ["pane": "pane:pane-1"]
+    )
+
+    expectEqual(response.ok, true)
+    expectEqual(
+      response.data?["receipt"],
+      Optional(LocalControlJSONValue.object(["action_id": .string("pane.focus")]))
+    )
+    expectEqual(response.target, ["pane": "pane:pane-1"])
+  }
+
+  @Test
+  func unavailableAndHiddenAvailabilityMapToActionUnavailableEnvelope() throws {
+    let unavailable = ActionUnavailable(reason: "No pane.", diagnosticCode: "missing_pane")
+    let hidden = ActionUnavailable(reason: "Hidden.", diagnosticCode: "hidden_pane")
+
+    let unavailableResponse = LocalControlResponse.localControlAvailabilityResponse(
+      requestID: "req_unavailable",
+      actionID: "pane.focus",
+      availability: .unavailable(unavailable)
+    )
+    let hiddenResponse = LocalControlResponse.localControlAvailabilityResponse(
+      requestID: "req_hidden",
+      actionID: "pane.focus",
+      availability: .hidden(hidden)
+    )
+
+    expectEqual(unavailableResponse.error?.code, .actionUnavailable)
+    expectEqual(unavailableResponse.error?.diagnosticCode, "missing_pane")
+    expectEqual(hiddenResponse.error?.code, .actionUnavailable)
+    expectEqual(hiddenResponse.error?.diagnosticCode, "hidden_pane")
+  }
+
+  @Test
+  func invalidPayloadMapsToInvalidPayloadEnvelope() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(
+        descriptors: [
+          Self.descriptor(
+            id: "pane.rename",
+            payloadSchema: ActionPayloadSchema(fields: ["title": ActionPayloadField(.string)])
+          )
+        ]
+      ))
+
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "pane.rename", payload: ["title": .bool(true)]),
+      requestID: "req_invalid_payload",
+      dispatcher: dispatcher,
+      context: ActionContextSnapshot()
+    )
+
+    expectEqual(response.error?.code, .invalidPayload)
+    expectEqual(response.error?.diagnosticCode, "invalid_payload")
+  }
+
+  @Test
+  func confirmationRequiredMapsWithoutAutoConfirming() throws {
+    let executed = ExecutionProbe()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(
+        descriptors: [
+          Self.descriptor(
+            id: "workspace_tab.close",
+            sideEffects: [.mutatesSession],
+            requiresConfirmation: true
+          ) { request, _, _ in
+            executed.markExecuted()
+            return .succeeded(ActionDispatchReceipt(actionID: request.id))
+          }
+        ]
+      ))
+
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "workspace_tab.close"),
+      requestID: "req_confirmation",
+      dispatcher: dispatcher,
+      context: ActionContextSnapshot()
+    )
+
+    expectFalse(executed.didExecute)
+    expectEqual(response.error?.code, .confirmationRequired)
+    expectEqual(response.error?.diagnosticCode, "confirmation_required")
+  }
+
+  @Test
+  func unexpectedDispatchFailureMapsToInternalErrorEnvelope() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(
+        descriptors: [
+          Self.descriptor(id: "pane.focus") { request, _, _ in
+            .failed(
+              ActionDispatchFailure(
+                message: "Unexpected failure.",
+                diagnostic: ActionDispatchDiagnostic(
+                  actionID: request.id,
+                  domain: .system,
+                  severity: .error,
+                  recovery: .retryable,
+                  message: "Unexpected failure.",
+                  diagnosticCode: "test_unexpected_failure"
+                )
+              )
+            )
+          }
+        ]
+      ))
+
+    let response = LocalControlActionAllowlist.dispatch(
+      ActionRequest(id: "pane.focus"),
+      requestID: "req_failure",
+      dispatcher: dispatcher,
+      context: ActionContextSnapshot()
+    )
+
+    expectEqual(response.error?.code, .internalError)
+    expectEqual(response.error?.diagnosticCode, "test_unexpected_failure")
+  }
+
+  private static func descriptor(
+    id: ActionID,
+    payloadSchema: ActionPayloadSchema = .empty,
+    sideEffects: ActionSideEffects = [],
+    requiresConfirmation: Bool = false,
+    handler: @escaping ActionHandler = { request, _, _ in
+      .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: "Test Action",
+      category: .system,
+      context: .workspace,
+      payloadSchema: payloadSchema,
+      sideEffects: sideEffects,
+      requiresConfirmation: requiresConfirmation,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      handler: handler
+    )
+  }
+}

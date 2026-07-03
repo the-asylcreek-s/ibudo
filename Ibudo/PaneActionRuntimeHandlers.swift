@@ -13,6 +13,7 @@ private typealias PaneActionSurfaceLookup =
 
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let storeProvider: @MainActor () -> WorkspaceTabStore
+  let storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
   let terminalRuntimeRegistry: TerminalRuntimeRegistry?
   let runtimeTraceRecorder: RuntimeTraceRecorder?
   let activityEventStore: ActivityEventStore?
@@ -23,6 +24,21 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   @MainActor
   func store() -> WorkspaceTabStore {
     storeProvider()
+  }
+
+  @MainActor
+  func scoped(to context: ActionContextSnapshot) -> PaneActionRuntimeContext {
+    let store = storeProviderForContext?(context) ?? storeProvider()
+    return PaneActionRuntimeContext(
+      storeProvider: { store },
+      storeProviderForContext: nil,
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore,
+      lastPaneExitPolicy: lastPaneExitPolicy,
+      surfaceForTab: surfaceForTab,
+      onTabClosed: onTabClosed
+    )
   }
 }
 
@@ -50,6 +66,7 @@ extension PaneActionHandlers {
 
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
@@ -59,6 +76,7 @@ extension PaneActionHandlers {
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
       storeProvider: storeProvider,
+      storeProviderForContext: storeProviderForContext,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
@@ -118,7 +136,8 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
-        focusedPaneAvailability(request: request, context: context, store: runtime.store())
+        let runtime = runtime.scoped(to: context)
+        return focusedPaneAvailability(request: request, context: context, store: runtime.store())
       }
     }
   }
@@ -128,7 +147,8 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
-        closeAvailability(
+        let runtime = runtime.scoped(to: context)
+        return closeAvailability(
           request: request,
           context: context,
           store: runtime.store(),
@@ -144,7 +164,8 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
-        adjacentPaneAvailability(
+        let runtime = runtime.scoped(to: context)
+        return adjacentPaneAvailability(
           request: request,
           direction: direction,
           context: context,
@@ -160,7 +181,8 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { request, context in
       MainActor.assumeIsolated {
-        maximizeAvailability(request: request, context: context, store: runtime.store())
+        let runtime = runtime.scoped(to: context)
+        return maximizeAvailability(request: request, context: context, store: runtime.store())
       }
     }
   }
@@ -171,7 +193,8 @@ extension PaneActionHandlers {
   ) -> ActionAvailabilityEvaluator {
     { _, context in
       MainActor.assumeIsolated {
-        workspaceTabNextAvailability(
+        let runtime = runtime.scoped(to: context)
+        return workspaceTabNextAvailability(
           store: runtime.store(),
           context: context,
           direction: direction
@@ -183,13 +206,14 @@ extension PaneActionHandlers {
   private static func tabGotoAvailability(
     _ runtime: PaneActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
-    { request, _ in
+    { request, context in
       MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
         switch WorkspaceTabGotoTarget.resolve(request: request, tabs: runtime.store().tabs) {
         case .success:
-          .available
+          return .available
         case .failure(let unavailable):
-          .unavailable(unavailable)
+          return .unavailable(unavailable)
         }
       }
     }
@@ -416,6 +440,7 @@ extension PaneActionHandlers {
         return paneOffMainThreadFailure(actionID: request.id)
       }
       return MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
         let store = runtime.store()
         let target = PaneActionTarget.resolve(
           request: request,
@@ -507,6 +532,7 @@ extension PaneActionHandlers {
         return paneOffMainThreadFailure(actionID: request.id)
       }
       return MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
         var traceAttributes = [
           "workspace_tab.navigation": RuntimeTraceAttributeValue.string(navigation)
         ]

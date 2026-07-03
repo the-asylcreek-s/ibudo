@@ -137,6 +137,7 @@ struct IbudoApp: App {
               ]
             )
             let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
+            initializedRuntime.recordCurrentLocalControlFocusObservation()
             let result = initializedRuntime.commandRoutingRuntime
               .dispatchSuppressingActionMediatedObservations(request) {
                 RuntimeLaunchBootstrap.dispatchWithTrace(
@@ -162,12 +163,16 @@ struct IbudoApp: App {
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
         onSessionLayoutChanged: {
-          initializedRuntime.sessionPersistenceCoordinator?
-            .recordObservedLayoutMutation(reason: "pane.layout.geometry")
+          initializedRuntime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
         },
         onSessionFocusChanged: {
-          initializedRuntime.sessionPersistenceCoordinator?
-            .recordObservedFocusMutation(reason: "pane.focus")
+          initializedRuntime.recordObservedSessionFocusMutation(reason: "pane.focus")
+        },
+        onSessionFocusTransition: { previouslyFocusedPaneID in
+          initializedRuntime.recordObservedSessionFocusMutation(
+            reason: "pane.focus",
+            previouslyFocusedPaneID: previouslyFocusedPaneID
+          )
         },
         onPaneContentClosed: { _ in
           Task { @MainActor in
@@ -205,7 +210,7 @@ struct IbudoApp: App {
       )
       runtime = initializedRuntime
       appDelegate.onApplicationWillTerminate = {
-        initializedRuntime.sessionPersistenceCoordinator?.flushForAppTermination()
+        initializedRuntime.applicationWillTerminate()
       }
       appDelegate.onMainWindowMetadataChanged = { window in
         windowMetadataCache.recordObservedWindow(window)

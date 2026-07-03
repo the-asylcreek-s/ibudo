@@ -4,6 +4,9 @@ import IbudoCore
 import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
+typealias WorkspaceTabStoreForActionContextProvider =
+  @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
+
 @MainActor
 extension WorkspaceTabActionHandlers {
   static func storeBacked(
@@ -22,35 +25,53 @@ extension WorkspaceTabActionHandlers {
 
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
-      create: createHandler(storeProvider, terminalRuntimeBootstrap: terminalRuntimeBootstrap),
-      select: selectHandler(storeProvider, terminalRuntimeRegistry: terminalRuntimeRegistry),
-      rename: renameHandler(storeProvider),
+      create: createHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap
+      ),
+      select: selectHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      ),
+      rename: renameHandler(storeProvider, storeProviderForContext: storeProviderForContext),
       close: closeHandler(
         storeProvider,
+        storeProviderForContext: storeProviderForContext,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
         onTabClosed: onTabClosed
       ),
       toggleSnippetsSidebarAvailability: { _, _ in .available },
-      toggleSnippetsSidebar: toggleSnippetsSidebarHandler(storeProvider)
+      toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext
+      )
     )
   }
 
   private static func createHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
   ) -> ActionHandler {
-    { _, _, _ in
+    { _, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.create")
       }
 
       return MainActor.assumeIsolated {
-        let store = storeProvider()
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
         let result = store.createTab()
         if case .created(let tabID) = result,
           let tab = store.tabs.first(where: { $0.id == tabID })
@@ -66,9 +87,10 @@ extension WorkspaceTabActionHandlers {
 
   private static func selectHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?
   ) -> ActionHandler {
-    { request, _, _ in
+    { request, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.select")
       }
@@ -81,7 +103,11 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        let store = storeProvider()
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
         let tabID = WorkspaceTabID(id)
         switch store.selectTab(tabID) {
         case .selected:
@@ -112,9 +138,10 @@ extension WorkspaceTabActionHandlers {
   }
 
   private static func renameHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
   ) -> ActionHandler {
-    { request, _, _ in
+    { request, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.rename")
       }
@@ -134,7 +161,11 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        let store = storeProvider()
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
         switch store.renameTab(WorkspaceTabID(id), title: title) {
         case .renamed:
           return succeeded("workspace_tab.rename")
@@ -153,10 +184,11 @@ extension WorkspaceTabActionHandlers {
 
   private static func closeHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
   ) -> ActionHandler {
-    { request, _, _ in
+    { request, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.close")
       }
@@ -169,7 +201,11 @@ extension WorkspaceTabActionHandlers {
       }
 
       return MainActor.assumeIsolated {
-        let store = storeProvider()
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
         return closeWorkspaceTab(
           WorkspaceTabID(id),
           store: store,
@@ -181,19 +217,33 @@ extension WorkspaceTabActionHandlers {
   }
 
   private static func toggleSnippetsSidebarHandler(
-    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
   ) -> ActionHandler {
-    { request, _, _ in
+    { request, context, _ in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: request.id)
       }
 
       return MainActor.assumeIsolated {
-        let store = storeProvider()
-        store.toggleSidebarMode(.snippets, for: store.selectedTabID)
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        store.toggleSidebarMode(.snippets, for: tabID)
         return succeeded(request.id)
       }
     }
+  }
+
+  private static func resolvedStore(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    context: ActionContextSnapshot
+  ) -> WorkspaceTabStore {
+    storeProviderForContext?(context) ?? storeProvider()
   }
 
   static func closeWorkspaceTab(

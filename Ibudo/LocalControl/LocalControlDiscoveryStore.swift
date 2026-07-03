@@ -1,0 +1,256 @@
+import Darwin
+import Foundation
+import IbudoCommands
+
+final class LocalControlDiscoveryStore {
+  enum StartupError: Error, Equatable {
+    case noUsableRuntimeDirectory
+    case socketPathTooLong
+  }
+
+  struct Publication: Equatable {
+    let directoryURL: URL
+    let socketPath: String
+    let record: LocalControlDiscoveryRecord
+  }
+
+  static let socketName = "c.sock"
+  static let sunPathCapacity = 104
+
+  let discoveryRecordURL: URL
+  private let candidates: [URL]
+  private let currentUserID: Int
+  private let fileManager: FileManager
+  private let metadataProvider: (String) -> LocalControlEndpointFileMetadata?
+  private let processIsAlive: (Int32) -> Bool
+  private let createDirectoryHandler: (URL) throws -> Void
+
+  init(
+    candidates: [URL]? = nil,
+    discoveryRecordURL: URL? = nil,
+    currentUserID: Int = Int(getuid()),
+    fileManager: FileManager = .default,
+    metadata: ((String) -> LocalControlEndpointFileMetadata?)? = nil,
+    processIsAlive: @escaping (Int32) -> Bool = { kill($0, 0) == 0 },
+    createDirectory: ((URL) throws -> Void)? = nil
+  ) {
+    self.candidates = candidates ?? LocalControlDiscoveryStore.defaultCandidates()
+    let resolvedDiscoveryRecordURL =
+      discoveryRecordURL
+      ?? Self.defaultDiscoveryRecordURL(currentUserID: currentUserID)
+    self.discoveryRecordURL = resolvedDiscoveryRecordURL
+    self.currentUserID = currentUserID
+    self.fileManager = fileManager
+    self.metadataProvider =
+      metadata
+      ?? {
+        Self.defaultMetadata(
+          forPath: $0,
+          fileManager: fileManager,
+          discoveryRecordURL: resolvedDiscoveryRecordURL
+        )
+      }
+    self.processIsAlive = processIsAlive
+    self.createDirectoryHandler =
+      createDirectory ?? { url in
+        try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+        try fileManager.setAttributes(
+          [.posixPermissions: NSNumber(value: Int16(0o700))],
+          ofItemAtPath: url.path
+        )
+      }
+  }
+
+  func preparePublication(
+    appBootID: String,
+    instanceID: String,
+    bundleID: String,
+    pid: Int32,
+    capabilities: [String],
+    actions: [String],
+    startedAt: Date = Date()
+  ) throws -> Publication {
+    guard
+      let publication = try preparePublications(
+        appBootID: appBootID,
+        instanceID: instanceID,
+        bundleID: bundleID,
+        pid: pid,
+        capabilities: capabilities,
+        actions: actions,
+        startedAt: startedAt
+      ).first
+    else {
+      throw StartupError.noUsableRuntimeDirectory
+    }
+    return publication
+  }
+
+  func preparePublications(
+    appBootID: String,
+    instanceID: String,
+    bundleID: String,
+    pid: Int32,
+    capabilities: [String],
+    actions: [String],
+    startedAt: Date = Date()
+  ) throws -> [Publication] {
+    var publications: [Publication] = []
+    for candidate in candidates {
+      let socketPath = candidate.appendingPathComponent(Self.socketName).path
+      guard Self.socketPathFitsDarwinLimit(socketPath) else {
+        continue
+      }
+
+      do {
+        try createDirectoryHandler(candidate)
+        try removeStaleSocketIfSafe(atPath: socketPath)
+        let record = LocalControlDiscoveryRecord(
+          protocolName: LocalControlProtocol.name,
+          schemaVersion: LocalControlProtocol.schemaVersion,
+          appBootID: appBootID,
+          instanceID: instanceID,
+          pid: pid,
+          bundleID: bundleID,
+          socketPath: socketPath,
+          startedAt: startedAt,
+          capabilities: capabilities,
+          actions: actions
+        )
+        publications.append(
+          Publication(directoryURL: candidate, socketPath: socketPath, record: record)
+        )
+      } catch {
+        continue
+      }
+    }
+
+    guard !publications.isEmpty else {
+      throw StartupError.noUsableRuntimeDirectory
+    }
+    return publications
+  }
+
+  func publish(_ publication: Publication) throws {
+    let parent = discoveryRecordURL.deletingLastPathComponent()
+    try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+    let temporaryURL = parent.appendingPathComponent(
+      ".\(discoveryRecordURL.lastPathComponent).tmp-\(UUID().uuidString)")
+    let data = try JSONEncoder.localControl.encode(publication.record)
+    try data.write(to: temporaryURL, options: [.atomic])
+    if fileManager.fileExists(atPath: discoveryRecordURL.path) {
+      _ = try fileManager.replaceItemAt(discoveryRecordURL, withItemAt: temporaryURL)
+    } else {
+      try fileManager.moveItem(at: temporaryURL, to: discoveryRecordURL)
+    }
+  }
+
+  func readDiscoveryRecord() throws -> LocalControlDiscoveryRecord? {
+    guard fileManager.fileExists(atPath: discoveryRecordURL.path) else {
+      return nil
+    }
+    return try JSONDecoder.localControl.decode(
+      LocalControlDiscoveryRecord.self,
+      from: Data(contentsOf: discoveryRecordURL)
+    )
+  }
+
+  func cleanUp(_ publication: Publication) {
+    if let record = try? readDiscoveryRecord(),
+      record.instanceID == publication.record.instanceID,
+      record.socketPath == publication.record.socketPath
+    {
+      try? fileManager.removeItem(at: discoveryRecordURL)
+    }
+  }
+
+  @discardableResult
+  func removeStaleSocketIfSafe(atPath path: String) throws -> Bool {
+    guard let metadata = metadataProvider(path),
+      metadata.kind == .socket,
+      metadata.ownerUserID == currentUserID
+    else {
+      return false
+    }
+
+    guard let processID = metadata.processID else {
+      return false
+    }
+
+    if processIsAlive(processID) {
+      return false
+    }
+
+    try fileManager.removeItem(atPath: path)
+    return true
+  }
+
+  static func socketPathFitsDarwinLimit(_ path: String) -> Bool {
+    let address = sockaddr_un()
+    return path.utf8.count < MemoryLayout.size(ofValue: address.sun_path)
+  }
+
+  private static func defaultCandidates(currentUserID: Int = Int(getuid())) -> [URL] {
+    [
+      URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true),
+      FileManager.default.temporaryDirectory
+        .appendingPathComponent("ibudo-\(currentUserID)", isDirectory: true),
+    ]
+  }
+
+  private static func defaultDiscoveryRecordURL(currentUserID: Int) -> URL {
+    URL(fileURLWithPath: "/tmp/ibudo-\(currentUserID)", isDirectory: true)
+      .appendingPathComponent("endpoint.json")
+  }
+
+  private static func defaultMetadata(
+    forPath path: String,
+    fileManager: FileManager,
+    discoveryRecordURL: URL
+  ) -> LocalControlEndpointFileMetadata? {
+    var statBuffer = stat()
+    guard lstat(path, &statBuffer) == 0 else {
+      return nil
+    }
+
+    let kind: LocalControlEndpointFileMetadata.Kind
+    switch statBuffer.st_mode & S_IFMT {
+    case S_IFSOCK:
+      kind = .socket
+    case S_IFREG:
+      kind = .regular
+    default:
+      kind = .other
+    }
+
+    let modificationDate =
+      (try? fileManager.attributesOfItem(atPath: path)[.modificationDate] as? Date)
+      ?? Date(timeIntervalSince1970: TimeInterval(statBuffer.st_mtimespec.tv_sec))
+    let processID = defaultDiscoveryRecordProcessID(
+      socketPath: path,
+      discoveryRecordURL: discoveryRecordURL
+    )
+    return LocalControlEndpointFileMetadata(
+      ownerUserID: Int(statBuffer.st_uid),
+      kind: kind,
+      modificationDate: modificationDate,
+      processID: processID
+    )
+  }
+
+  private static func defaultDiscoveryRecordProcessID(
+    socketPath: String,
+    discoveryRecordURL: URL
+  ) -> Int32? {
+    guard let data = try? Data(contentsOf: discoveryRecordURL),
+      let record = try? JSONDecoder.localControl.decode(
+        LocalControlDiscoveryRecord.self, from: data),
+      record.protocolName == LocalControlProtocol.name,
+      record.schemaVersion == LocalControlProtocol.schemaVersion,
+      record.socketPath == socketPath
+    else {
+      return nil
+    }
+    return record.pid
+  }
+}

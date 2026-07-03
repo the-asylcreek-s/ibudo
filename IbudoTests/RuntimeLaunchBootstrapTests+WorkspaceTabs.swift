@@ -1115,6 +1115,38 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-3")
   }
 
+  func testWorkspaceTabGotoUsesContextWorkspaceWhenItIsNotSelected() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    let baseStore = runtime.selectedWorkspaceTabStore
+    _ = baseStore.createTab()
+    _ = baseStore.selectTab("tab-1")
+    _ = runtime.createWorkspace(name: "Feature")
+    let selectedStore = runtime.selectedWorkspaceTabStore
+    _ = selectedStore.createTab()
+    _ = selectedStore.selectTab("tab-3")
+    let baseContext = baseStore.actionContext(
+      tabID: "tab-1",
+      focusedWindowID: "window-1",
+      workspace: WorkspaceActionContext(id: "base", index: 1, name: "base")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)]),
+      context: baseContext
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+    XCTAssertEqual(baseStore.selectedTabID, "tab-2")
+    XCTAssertEqual(selectedStore.selectedTabID, "tab-3")
+  }
+
   func testWorkspaceTabGotoRejectsMissingPositiveIndex() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -1386,6 +1418,51 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(event.context.scopeID, "tab-1")
     XCTAssertNotNil(event.traceID)
     XCTAssertNotNil(event.spanID)
+  }
+
+  func testWorkspaceTabCreateUsesContextWorkspaceWhenItIsNotSelected() throws {
+    let runtime = try Self.runtime()
+    let selectedWorkspaceID = runtime.workspaceStore.selectedWorkspaceID
+    guard
+      case .created(let targetWorkspaceID) = runtime.workspaceStore.createWorkspace(name: "Feature")
+    else {
+      return XCTFail("Expected workspace creation to succeed")
+    }
+    let targetWorkspace = try XCTUnwrap(
+      runtime.workspaceStore.workspaces.first { $0.id == targetWorkspaceID }
+    )
+    let targetTab = try XCTUnwrap(targetWorkspace.tabStore.selectedTab)
+    let targetContext = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(
+        id: targetWorkspace.id,
+        index: targetWorkspace.displayIndex,
+        name: targetWorkspace.name
+      ),
+      workspaceTab: WorkspaceTabContext(
+        id: targetTab.id,
+        index: targetTab.displayIndex,
+        title: targetTab.actionContextTitle
+      )
+    )
+    XCTAssertEqual(
+      runtime.workspaceStore.selectWorkspace(selectedWorkspaceID),
+      .selected(selectedWorkspaceID)
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: targetContext
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
+    let selectedWorkspace = try XCTUnwrap(
+      runtime.workspaceStore.workspaces.first { $0.id == selectedWorkspaceID }
+    )
+    let updatedTargetWorkspace = try XCTUnwrap(
+      runtime.workspaceStore.workspaces.first { $0.id == targetWorkspaceID }
+    )
+    XCTAssertEqual(selectedWorkspace.tabStore.tabs.count, 1)
+    XCTAssertEqual(updatedTargetWorkspace.tabStore.tabs.count, 2)
   }
 }
 

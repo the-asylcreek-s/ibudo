@@ -1369,6 +1369,7 @@ final class SessionRestorePlannerTests: XCTestCase {
       "IBUDO_PANE_ID": "pane-a",
       "IBUDO_PANE_INDEX": "1",
       "IBUDO_SOCKET_PATH": "/tmp/socket",
+      "IBUDO_APP_BOOT_ID": "boot-1",
       "PATH": "/custom",
       "SECRET_TOKEN": "secret",
       "SHELL": "/bin/zsh",
@@ -1377,6 +1378,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     let persistedSanitizedEnvironment = [
       "CUSTOM_VALUE": "restored",
       "IBUDO_SOCKET_PATH": "/tmp/socket",
+      "IBUDO_APP_BOOT_ID": "boot-1",
       "PATH": "/custom",
       "SAFE_FLAG": "1",
       "SECRET_TOKEN": "secret",
@@ -1412,6 +1414,9 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertNil(
       workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides[
         "IBUDO_SOCKET_PATH"])
+    XCTAssertNil(
+      workspace.tabs[0].paneContents[0].terminalContext?.environmentOverrides[
+        "IBUDO_APP_BOOT_ID"])
     XCTAssertEqual(
       workspace.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
   }

@@ -328,6 +328,18 @@ public final class WorkspaceStore {
     return nil
   }
 
+  public func workspaceRuntimeOwner(for workspaceID: WorkspaceID) -> WorkspaceRuntimeOwner? {
+    guard let workspace = workspace(for: workspaceID) else {
+      return nil
+    }
+    return WorkspaceRuntimeOwner(
+      workspaceID: workspace.id,
+      workspaceTabID: workspace.tabStore.selectedTabID,
+      paneContentID: nil,
+      tabStore: workspace.tabStore
+    )
+  }
+
   private func workspace(for id: WorkspaceID) -> WorkspaceRecord? {
     workspaces.first { $0.id == id }
   }

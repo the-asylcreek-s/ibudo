@@ -46,6 +46,41 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(observedRequestID, "workspace_tab.next")
   }
 
+  func testRuntimeAppTerminationStopsLocalControlEndpointAndFlushesSession() throws {
+    let endpoint = StubRuntimeSetupLocalControlEndpoint(socketPath: "/tmp/ibudo-control.sock")
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      localControlEndpointFactory: { _, _, _, _, _ in endpoint }
+    )
+
+    runtime.applicationWillTerminate()
+
+    XCTAssertTrue(endpoint.didStop)
+  }
+
+  func testRuntimeObservedLayoutAndFocusMutationsAdvanceLocalControlGeneration() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      localControlEndpointFactory: { _, _, _, _, _ in nil }
+    )
+    let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
+
+    runtime.recordObservedSessionLayoutMutation(reason: "pane.layout.geometry")
+    runtime.recordObservedSessionFocusMutation(reason: "pane.focus")
+
+    XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 2)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertEqual(
+      runtime.localControlRuntimeIdentity.focusObservation(for: paneID)?.paneID, paneID)
+  }
+
   func testRuntimeCreatesPaletteControllerAndUsageStore() throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
@@ -185,7 +220,7 @@ extension RuntimeLaunchBootstrapTests {
       )
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
 
     adapter.emitObservedFocus("pane-2", focused: true)
 
@@ -194,6 +229,41 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID,
       "pane-2"
     )
+  }
+
+  func testSurfaceFocusTransitionRecordsPreviousAndCurrentLocalControlFocus() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      localControlEndpointFactory: { _, _, _, _, _ in nil }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      onSessionFocusTransition: { previouslyFocusedPaneID in
+        runtime.recordObservedSessionFocusMutation(
+          reason: "pane.focus",
+          previouslyFocusedPaneID: previouslyFocusedPaneID
+        )
+      }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
+    let initialGeneration = runtime.localControlRuntimeIdentity.contextGeneration
+
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-2"), .succeeded)
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 1)
+    XCTAssertEqual(
+      runtime.localControlRuntimeIdentity.focusObservation(for: "pane-1")?.paneID, "pane-1")
+    XCTAssertEqual(
+      runtime.localControlRuntimeIdentity.focusObservation(for: "pane-2")?.paneID, "pane-2")
   }
 
   func testDuplicateShortcutActionBindingsDoNotCrashRuntimeBootstrap() throws {
@@ -324,5 +394,18 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(runtimeTraceID, commandRoutingTraceID)
     XCTAssertEqual(runtimeSpanID, commandRoutingParentSpanID)
+  }
+}
+
+private final class StubRuntimeSetupLocalControlEndpoint: LocalControlEndpointLifecycle {
+  let socketPath: String
+  private(set) var didStop = false
+
+  init(socketPath: String) {
+    self.socketPath = socketPath
+  }
+
+  func stop() {
+    didStop = true
   }
 }
