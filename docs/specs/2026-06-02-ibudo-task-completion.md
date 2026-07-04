@@ -86,7 +86,7 @@ Status values:
 | `storage-restore.03` | Terminal And Pane Restore | Storage and Restore | Complete | `docs/specs/2026-06-22-ibudo-storage-restore-03-design.md`; `docs/plans/2026-06-22-ibudo-storage-restore-03.md`; `docs/specs/2026-06-22-ibudo-storage-restore-03-completion.md` |
 | `command-system.05` | Local App Control Endpoint | Command System | Complete | `docs/specs/2026-07-02-ibudo-command-system-05-design.md`; `docs/plans/2026-07-02-ibudo-command-system-05.md`; `docs/specs/2026-07-02-ibudo-command-system-05-completion.md` |
 | `terminal-context.02` | Resolved Terminal Context Snapshot | Terminal Context | Complete | `docs/specs/2026-07-03-ibudo-terminal-context-02-design.md`; `docs/plans/2026-07-03-ibudo-terminal-context-02.md`; `docs/specs/2026-07-03-ibudo-terminal-context-02-completion.md` |
-| `terminal-context.03` | tmux Context And Palette Actions | Terminal Context | Not started |  |
+| `terminal-context.03` | tmux Context And Palette Actions | Terminal Context | Complete | Design: `docs/specs/2026-07-03-ibudo-terminal-context-03-design.md`; Plan: `docs/plans/2026-07-03-ibudo-terminal-context-03.md`; Completion: `docs/specs/2026-07-03-ibudo-terminal-context-03-completion.md` |
 | `terminal-context.04` | nvim Trusted Context And File Routing | Terminal Context | Complete | `docs/specs/2026-07-03-ibudo-terminal-context-04-design.md`; `docs/plans/2026-07-03-ibudo-terminal-context-04.md`; `docs/specs/2026-07-03-ibudo-terminal-context-04-completion.md` |
 | `terminal-context.05` | Tool Pane Navigation And Helper Integration | Terminal Context | Not started |  |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |

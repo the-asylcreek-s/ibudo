@@ -91,7 +91,7 @@ public enum TerminalContextResolver {
   ) -> ResolvedTerminalContextSnapshot {
     let terminalContext = pane.terminalContext
     let nvim = normalizedNvim(providers.nvimProvider(for: pane.id), now: now)
-    let tmux = normalizedTmux(providers.tmuxProvider(for: pane.id))
+    let tmux = normalizedTmux(providers.tmuxProvider(for: pane.id), now: now)
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
     let candidates: [(String?, TerminalContextCWDSource, TerminalContextProviderStatus)] = [
@@ -101,7 +101,7 @@ public enum TerminalContextResolver {
       (requested.requestedCWD, .requested, requested.status),
     ]
     let selected = candidates.first { cwd, _, status in
-      status == .available && cwd?.isAbsoluteLocalPath == true
+      status == .available && TerminalContextProviderDetailLimits.acceptedLocalCWD(cwd) != nil
     }
     let localUnavailableReasons = localUnavailableReasons(
       selectedLocalCWD: selected?.0,
@@ -233,17 +233,32 @@ public enum TerminalContextResolver {
   }
 
   private static func normalizedTmux(
-    _ provider: TmuxTerminalContextProviderSnapshot
+    _ provider: TmuxTerminalContextProviderSnapshot,
+    now: Date
   ) -> TmuxTerminalContextProviderSnapshot {
     guard provider.status == .available else {
       return provider
+    }
+
+    guard provider.lastSeenAt != nil, let staleAfter = provider.staleAfter else {
+      var unavailable = provider
+      unavailable.status = .unavailable
+      unavailable.unavailableReasons = [.providerUnavailable]
+      return unavailable
+    }
+
+    guard now.timeIntervalSince1970 <= staleAfter else {
+      var stale = provider
+      stale.status = .stale
+      stale.unavailableReasons = [.staleContext]
+      return stale
     }
 
     guard let activePaneCWD = provider.activePaneCWD else {
       return provider
     }
 
-    guard activePaneCWD.isAbsoluteLocalPath else {
+    guard TerminalContextProviderDetailLimits.acceptedLocalCWD(activePaneCWD) != nil else {
       var invalid = provider
       invalid.status = .invalid
       invalid.unavailableReasons = [.invalidContext]

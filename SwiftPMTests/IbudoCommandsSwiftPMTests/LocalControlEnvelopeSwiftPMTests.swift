@@ -152,6 +152,154 @@ import Testing
   }
 }
 
+@Test func localControlDecodesTmuxLifecyclePayloads() throws {
+  let register = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_tmux_register",
+      "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
+      "intent": {
+        "kind": "tool_context.tmux.register",
+        "payload": {
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001"
+        }
+      }
+    }
+    """))
+
+  expectEqual(register.intent, .endpoint(.tmuxRegister))
+  guard case .registration(let payload) = register.tmuxEndpointPayload else {
+    Issue.record("Expected tmux registration payload")
+    return
+  }
+  expectEqual(payload.tmux, "/private/tmp/tmux-501/default,12345,0")
+  expectEqual(payload.tmuxPane, "%3")
+  expectEqual(payload.tty, "/dev/ttys001")
+
+  let update = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_tmux_update",
+      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+      "intent": {
+        "kind": "tool_context.tmux.update",
+        "payload": {
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%4",
+          "tty": "/dev/ttys002"
+        }
+      }
+    }
+    """))
+
+  expectEqual(update.intent, .endpoint(.tmuxUpdate))
+  guard case .update(let updatePayload) = update.tmuxEndpointPayload else {
+    Issue.record("Expected tmux update payload")
+    return
+  }
+  expectEqual(updatePayload.tmuxPane, "%4")
+
+  let heartbeat = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_tmux_heartbeat",
+      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+      "intent": { "kind": "tool_context.tmux.heartbeat", "payload": {} }
+    }
+    """))
+
+  expectEqual(heartbeat.intent, .endpoint(.tmuxHeartbeat))
+  guard case .heartbeat = heartbeat.tmuxEndpointPayload else {
+    Issue.record("Expected tmux heartbeat payload")
+    return
+  }
+
+  let unregister = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_tmux_unregister",
+      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+      "intent": { "kind": "tool_context.tmux.unregister", "payload": {} }
+    }
+    """))
+
+  expectEqual(unregister.intent, .endpoint(.tmuxUnregister))
+  guard case .unregister = unregister.tmuxEndpointPayload else {
+    Issue.record("Expected tmux unregister payload")
+    return
+  }
+}
+
+@Test func localControlRequiresTmuxSourceForTmuxLifecycle() throws {
+  let missingInstance = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_missing_tmux_instance",
+      "source": { "kind": "helper", "tool": "tmux" },
+      "intent": { "kind": "tool_context.tmux.register", "payload": { "tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": "/dev/ttys001" } }
+    }
+    """)
+  expectEqual(missingInstance.code, .unauthorizedSource)
+  expectEqual(missingInstance.diagnosticCode, "tmux_instance_missing")
+
+  let wrongTool = try localControlDecodeError("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_wrong_tmux_tool",
+      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+      "intent": { "kind": "tool_context.tmux.update", "payload": { "tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": "/dev/ttys001" } }
+    }
+    """)
+  expectEqual(wrongTool.code, .unsupportedSource)
+  expectEqual(wrongTool.diagnosticCode, "unsupported_source_tool")
+}
+
+@Test func localControlRejectsMalformedTmuxLifecyclePayloads() throws {
+  for malformedPayload in [
+    #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": "/dev/ttys001", "cwd": "/repo"}"#,
+    #"{"tmux": "", "tmux_pane": "%1", "tty": "/dev/ttys001"}"#,
+    #"{"tmux": "/tmp/default,1,0", "tmux_pane": "1", "tty": "/dev/ttys001"}"#,
+    #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%", "tty": "/dev/ttys001"}"#,
+    #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": ""}"#,
+    #"null"#,
+  ] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_tmux_payload",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.register",
+          "payload": \(malformedPayload)
+        }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+
+  for malformedPayload in [#"{"reason": "done"}"#, #"[]"#, #""done""#, #"true"#, #"null"#] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_tmux_empty_payload",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": { "kind": "tool_context.tmux.unregister", "payload": \(malformedPayload) }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
 @Test func localControlRequiresNvimSourceForNvimEndpointAndActions() throws {
   let missingInstance = try localControlDecodeError("""
     {

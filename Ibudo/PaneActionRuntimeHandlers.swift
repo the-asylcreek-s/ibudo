@@ -10,6 +10,8 @@ import IbudoTerminalRuntime
 
 private typealias PaneActionSurfaceLookup =
   @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+typealias PaneClosedHandler =
+  @MainActor @Sendable (PaneContentID) -> Void
 
 private struct PaneActionRuntimeContext: @unchecked Sendable {
   let storeProvider: @MainActor () -> WorkspaceTabStore
@@ -19,7 +21,8 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let activityEventStore: ActivityEventStore?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
-  let onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
+  let onPaneClosed: PaneClosedHandler?
+  let onTabClosed: WorkspaceTabClosedHandler?
 
   @MainActor
   func store() -> WorkspaceTabStore {
@@ -37,6 +40,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
   }
@@ -50,7 +54,8 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
+    onPaneClosed: PaneClosedHandler? = nil,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     storeBacked(
@@ -59,6 +64,7 @@ extension PaneActionHandlers {
       runtimeTraceRecorder: runtimeTraceRecorder,
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
+      onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed,
       surfaceForTab: surfaceForTab
     )
@@ -71,7 +77,8 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
+    onPaneClosed: PaneClosedHandler? = nil,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
@@ -82,6 +89,7 @@ extension PaneActionHandlers {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
 
@@ -252,6 +260,7 @@ extension PaneActionHandlers {
         activityEventStore: runtime.activityEventStore,
         lastPaneExitPolicy: runtime.lastPaneExitPolicy,
         confirmation: confirmation,
+        onPaneClosed: runtime.onPaneClosed,
         onTabClosed: runtime.onTabClosed,
         surfaceForTab: runtime.surfaceForTab
       )

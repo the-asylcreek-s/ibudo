@@ -55,6 +55,19 @@ struct LocalControlNvimProviderLifecycle {
 }
 
 @MainActor
+struct LocalControlTmuxIdentityLifecycle {
+  var register: @MainActor (TmuxTerminalIdentityHint, String) -> TmuxIdentityRecordResult = {
+    _, _ in .instanceMismatch
+  }
+  var update: @MainActor (TmuxTerminalIdentityHint, String) -> TmuxIdentityRecordResult = {
+    _, _ in .instanceMismatch
+  }
+  var heartbeat: @MainActor (String, Date, PaneContentID) -> Bool = { _, _, _ in false }
+  var unregister: @MainActor (String, PaneContentID) -> Bool = { _, _ in false }
+  var identityHint: @MainActor (PaneContentID) -> TmuxTerminalIdentityHint? = { _ in nil }
+}
+
+@MainActor
 struct LocalControlEndpoint {
   private static let nvimFreshnessWindow: TimeInterval = 15
 
@@ -65,7 +78,9 @@ struct LocalControlEndpoint {
   let bridge: LocalControlDispatchBridge
   let traceRecorder: LocalControlTraceRecorder
   var nvimTraceRecorder: NvimRuntimeTraceRecorder?
+  var tmuxTraceRecorder: TmuxRuntimeTraceRecorder?
   var nvimLifecycle = LocalControlNvimProviderLifecycle()
+  var tmuxLifecycle = LocalControlTmuxIdentityLifecycle()
   var sourcePolicy = LocalControlSourcePolicy()
 
   func handle(_ data: Data) -> Data {
@@ -205,7 +220,233 @@ struct LocalControlEndpoint {
       }
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nvimLifecycleResponse(request: request, intent: intent)
+    case .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
+      return tmuxLifecycleResponse(request: request, intent: intent)
     }
+  }
+
+  private func tmuxLifecycleResponse(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard request.source.kind == "helper", request.source.tool == "tmux" else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .unsupportedSource,
+            diagnosticCode: "unsupported_source_tool"
+          )
+        ),
+        [:]
+      )
+    }
+    guard let instanceID = request.source.instanceID, !instanceID.isEmpty else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .unauthorizedSource,
+            diagnosticCode: "tmux_instance_missing"
+          )
+        ),
+        [:]
+      )
+    }
+    let freshness: LocalControlFreshnessRequirement =
+      intent == .tmuxRegister || intent == .tmuxUpdate ? .paneTarget : .paneTargetCurrentAppBoot
+    let target: LocalControlResolvedTarget
+    switch bridge.resolver.resolve(address: request.address, freshness: freshness) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let resolved):
+      target = resolved
+    }
+    guard target.actionContext.focusedPane?.kind == .terminal else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .controlUnavailable,
+            diagnosticCode: "tmux_terminal_unavailable",
+            detail: "Tmux identity is available only for local terminal panes."
+          )
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+    guard let paneID = target.paneID else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+
+    switch (intent, request.tmuxEndpointPayload) {
+    case (.tmuxRegister, .registration(let payload)):
+      return recordTmuxIdentity(
+        payload: payload,
+        request: request,
+        target: target,
+        paneID: paneID,
+        instanceID: instanceID,
+        lifecycleName: "terminal.context.tmux.registered",
+        record: tmuxLifecycle.register
+      )
+    case (.tmuxUpdate, .update(let payload)):
+      return recordTmuxIdentity(
+        payload: payload,
+        request: request,
+        target: target,
+        paneID: paneID,
+        instanceID: instanceID,
+        lifecycleName: "terminal.context.tmux.updated",
+        record: tmuxLifecycle.update
+      )
+    case (.tmuxHeartbeat, .heartbeat):
+      guard let identityHint = tmuxLifecycle.identityHint(paneID),
+        tmuxLifecycle.heartbeat(instanceID, identity.now(), paneID)
+      else {
+        return tmuxInstanceMismatch(request: request, target: target)
+      }
+      tmuxTraceRecorder?.recordLifecycle(
+        "terminal.context.tmux.heartbeat",
+        workspaceID: target.workspaceID,
+        workspaceTabID: target.workspaceTabID,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: identityHint.tmuxPaneID,
+        revivedIdentity: false
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    case (.tmuxUnregister, .unregister):
+      let identityHint = tmuxLifecycle.identityHint(paneID)
+      guard tmuxLifecycle.unregister(instanceID, paneID) else {
+        return tmuxInstanceMismatch(request: request, target: target)
+      }
+      identity.recordContextMutation(from: workspaceStore)
+      tmuxTraceRecorder?.recordLifecycle(
+        "terminal.context.tmux.unregistered",
+        workspaceID: target.workspaceID,
+        workspaceTabID: target.workspaceTabID,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: identityHint?.tmuxPaneID
+      )
+      return nvimLifecycleSuccess(request: request, target: target)
+    default:
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .invalidRequest)
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+  }
+
+  private func recordTmuxIdentity(
+    payload: LocalControlTmuxIdentityPayload,
+    request: LocalControlRequest,
+    target: LocalControlResolvedTarget,
+    paneID: PaneContentID,
+    instanceID: String,
+    lifecycleName: String,
+    record: (TmuxTerminalIdentityHint, String) -> TmuxIdentityRecordResult
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard let identityHint = tmuxIdentityHint(from: payload, target: target, paneID: paneID) else {
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .invalidRequest,
+            diagnosticCode: "tmux_identity_malformed"
+          )
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+    let recordResult = record(identityHint, instanceID)
+    guard recordResult.isAccepted else {
+      return tmuxInstanceMismatch(request: request, target: target)
+    }
+    if recordResult.didMutate {
+      identity.recordContextMutation(from: workspaceStore)
+    }
+    tmuxTraceRecorder?.recordLifecycle(
+      lifecycleName,
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      paneID: paneID,
+      requestID: request.requestID,
+      instanceID: instanceID,
+      tmuxPaneID: identityHint.tmuxPaneID
+    )
+    return nvimLifecycleSuccess(request: request, target: target)
+  }
+
+  private func tmuxIdentityHint(
+    from payload: LocalControlTmuxIdentityPayload,
+    target: LocalControlResolvedTarget,
+    paneID: PaneContentID
+  ) -> TmuxTerminalIdentityHint? {
+    guard let tmux = parseTmuxEnvironment(payload.tmux) else {
+      return nil
+    }
+    return TmuxTerminalIdentityHint(
+      workspaceTabID: target.workspaceTabID,
+      paneContentID: paneID,
+      socketPath: tmux.socketPath,
+      socketName: tmux.socketName,
+      tmuxPaneID: payload.tmuxPane,
+      serverPID: tmux.serverPID,
+      focusedTerminalProofSource: "pane_tty",
+      focusedTerminalProofValue: payload.tty,
+      observedAt: identity.now()
+    )
+  }
+
+  private func parseTmuxEnvironment(_ value: String) -> (
+    socketPath: String, socketName: String?, serverPID: Int?
+  )? {
+    let fields = value.split(separator: ",", omittingEmptySubsequences: false)
+    guard (1...3).contains(fields.count), !fields[0].isEmpty else {
+      return nil
+    }
+    let socketPath = String(fields[0])
+    guard socketPath.hasPrefix("/") else {
+      return nil
+    }
+    let socketName = URL(fileURLWithPath: socketPath).lastPathComponent
+    let serverPID = fields.count > 1 ? Int(fields[1]) : nil
+    if fields.count > 1, serverPID == nil {
+      return nil
+    }
+    if fields.count > 2, fields[2].isEmpty || !fields[2].allSatisfy(\.isNumber) {
+      return nil
+    }
+    return (socketPath, socketName.isEmpty ? nil : socketName, serverPID)
+  }
+
+  private func tmuxInstanceMismatch(
+    request: LocalControlRequest,
+    target: LocalControlResolvedTarget
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    (
+      failure(
+        requestID: request.requestID,
+        error: LocalControlRequestError(
+          code: .staleRequest,
+          diagnosticCode: "tmux_instance_mismatch"
+        )
+      ),
+      target.canonicalTargetHandles
+    )
   }
 
   private func nvimLifecycleResponse(

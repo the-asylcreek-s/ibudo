@@ -6,6 +6,8 @@ import IbudoTerminalRuntime
 
 typealias WorkspaceTabStoreForActionContextProvider =
   @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
+typealias WorkspaceTabClosedHandler =
+  @MainActor @Sendable (WorkspaceTabID, [PaneContentID]) -> Void
 
 @MainActor
 extension WorkspaceTabActionHandlers {
@@ -13,7 +15,7 @@ extension WorkspaceTabActionHandlers {
     _ store: WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
       storeProvider: { store },
@@ -28,7 +30,7 @@ extension WorkspaceTabActionHandlers {
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: createHandler(
@@ -186,7 +188,7 @@ extension WorkspaceTabActionHandlers {
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
+    onTabClosed: WorkspaceTabClosedHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -250,7 +252,7 @@ extension WorkspaceTabActionHandlers {
     _ tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil
+    onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> ActionDispatchResult {
     let terminalPaneIDs = terminalPaneIDs(in: tabID, store: store)
     switch store.closeTab(tabID) {
@@ -258,7 +260,7 @@ extension WorkspaceTabActionHandlers {
       for paneID in terminalPaneIDs {
         terminalRuntimeRegistry?.destroy(paneID)
       }
-      onTabClosed?(tabID)
+      onTabClosed?(tabID, terminalPaneIDs)
       return succeeded("workspace_tab.close")
     case .lastTabRejected:
       return .unavailable(

@@ -53,7 +53,7 @@ struct TerminalContextResolverSwiftPMTests {
     let nvimCWD = "/nvim"
     var providers = TerminalContextProviderStore()
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
     providers.setNvimProvider(
@@ -99,6 +99,8 @@ struct TerminalContextResolverSwiftPMTests {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         activePaneCWD: "/tmux",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
         toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
         capabilities: [.reportActivePane]
       ),
@@ -133,7 +135,7 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
 
@@ -150,11 +152,159 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(snapshot.nvim.status, .unavailable)
   }
 
+  @Test func testStaleTmuxFallsBackToShellAndKeepsDiagnosticDetails() {
+    var providers = TerminalContextProviderStore()
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketName: "ibudo",
+        activeSessionID: "$1",
+        activeSessionName: "app",
+        activeWindowID: "@2",
+        activeWindowName: "editor",
+        activePaneID: "%3",
+        activePaneCWD: "/tmux",
+        activePaneCurrentCommand: "nvim",
+        activePanePID: 1234,
+        lastSeenAt: now.addingTimeInterval(-30),
+        staleAfter: now.addingTimeInterval(-1).timeIntervalSince1970,
+        toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
+        capabilities: [.reportActivePane, .reportRunningProgram]
+      ),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/reported")
+    expectEqual(snapshot.cwdSource, .shellReported)
+    expectEqual(snapshot.tmux.status, .stale)
+    expectEqual(snapshot.tmux.unavailableReasons, [.staleContext])
+    expectEqual(snapshot.tmux.activePaneCWD, "/tmux")
+    expectEqual(snapshot.tmux.activePaneCurrentCommand, "nvim")
+    expectEqual(snapshot.toolContexts.map(\.providerKind), [.tmux])
+    expectEqual(snapshot.capabilities, [
+      .reportActivePane,
+      .reportRunningProgram,
+      .reportLocalCWD,
+    ])
+  }
+
+  @Test func testFreshTmuxRequiresFreshnessFields() {
+    var providers = TerminalContextProviderStore()
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        activePaneCWD: "/tmux",
+        lastSeenAt: now
+      ),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/reported")
+    expectEqual(snapshot.cwdSource, .shellReported)
+    expectEqual(snapshot.tmux.status, .unavailable)
+    expectEqual(snapshot.tmux.unavailableReasons, [.providerUnavailable])
+  }
+
+  @Test func testExpiredTmuxWithoutCWDFallsBackAndResolvesAsStale() {
+    var providers = TerminalContextProviderStore()
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketName: "ibudo",
+        activePaneID: "%3",
+        activePaneCurrentCommand: "zsh",
+        lastSeenAt: now.addingTimeInterval(-30),
+        staleAfter: now.addingTimeInterval(-1).timeIntervalSince1970,
+        toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
+        capabilities: [.reportActivePane, .reportRunningProgram]
+      ),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/reported")
+    expectEqual(snapshot.cwdSource, .shellReported)
+    expectEqual(snapshot.tmux.status, .stale)
+    expectEqual(snapshot.tmux.unavailableReasons, [.staleContext])
+    #expect(snapshot.tmux.activePaneCWD == nil)
+    expectEqual(snapshot.tmux.activePaneCurrentCommand, "zsh")
+    expectEqual(snapshot.toolContexts.map(\.providerKind), [.tmux])
+    expectEqual(snapshot.capabilities, [
+      .reportActivePane,
+      .reportRunningProgram,
+      .reportLocalCWD,
+    ])
+  }
+
+  @Test func testInvalidFreshTmuxCWDFallsBackToShellAndKeepsDiagnosticDetails() {
+    var providers = TerminalContextProviderStore()
+    providers.setTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketName: "ibudo",
+        activePaneID: "%3",
+        activePaneCWD: "relative/path",
+        activePaneCurrentCommand: "zsh",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
+        toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
+        capabilities: [.reportActivePane, .reportRunningProgram]
+      ),
+      for: "pane-1"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: terminalPane(id: "pane-1", requestedCWD: "/requested", reportedCWD: "/reported"),
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: providers.snapshot(),
+      now: now
+    )
+
+    expectEqual(snapshot.localCWD, "/reported")
+    expectEqual(snapshot.cwdSource, .shellReported)
+    expectEqual(snapshot.tmux.status, .invalid)
+    expectEqual(snapshot.tmux.unavailableReasons, [.invalidContext])
+    expectEqual(snapshot.tmux.activePaneCWD, "relative/path")
+    expectEqual(snapshot.tmux.activePaneCurrentCommand, "zsh")
+    expectEqual(snapshot.toolContexts.map(\.providerKind), [.tmux])
+    expectEqual(snapshot.capabilities, [
+      .reportActivePane,
+      .reportRunningProgram,
+      .reportLocalCWD,
+    ])
+  }
+
   @Test func testAvailableTmuxWithoutCWDFallsBackToShellAndKeepsCapabilities() {
     var providers = TerminalContextProviderStore()
     providers.setTmuxProvider(
       TmuxTerminalContextProviderSnapshot(
         status: .available,
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970,
         toolContext: TerminalToolContextSnapshot(providerKind: .tmux, displayName: "tmux"),
         capabilities: [.reportActivePane]
       ),
@@ -176,6 +326,88 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(snapshot.unavailableReasons, [])
     expectEqual(snapshot.toolContexts.map(\.providerKind), [.tmux])
     expectEqual(snapshot.capabilities, [.reportActivePane, .reportLocalCWD])
+  }
+
+  @Test func testRecordingSameTmuxProviderDoesNotAdvanceGeneration() {
+    var providers = TerminalContextProviderStore()
+    let tmuxProvider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      activePaneCWD: "/tmux",
+      lastSeenAt: now,
+      staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+    )
+
+    providers.recordTmuxProvider(tmuxProvider, for: "pane-1")
+    let generation = providers.generation
+
+    providers.recordTmuxProvider(tmuxProvider, for: "pane-1")
+
+    expectEqual(providers.generation, generation)
+  }
+
+  @Test func testRecordingTmuxFreshnessRewriteAdvancesGeneration() {
+    var providers = TerminalContextProviderStore()
+    providers.recordTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketName: "ibudo",
+        activePaneID: "%3",
+        activePaneCWD: "/tmux",
+        activePaneCurrentCommand: "zsh",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    let generation = providers.generation
+
+    providers.recordTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketName: "ibudo",
+        activePaneID: "%3",
+        activePaneCWD: "/tmux",
+        activePaneCurrentCommand: "zsh",
+        lastSeenAt: now.addingTimeInterval(1),
+        staleAfter: now.addingTimeInterval(16).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+
+    #expect(providers.generation != generation)
+  }
+
+  @Test func testRemoveRecordedProvidersRemovesTmuxAndNvimForPane() {
+    var providers = TerminalContextProviderStore()
+    providers.recordTmuxProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        activePaneCWD: "/tmux",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    providers.recordNvimRegistration(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/nvim",
+        instanceID: "nvim-1",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(15).timeIntervalSince1970
+      ),
+      for: "pane-1"
+    )
+    let generation = providers.generation
+
+    providers.removeRecordedProviders(for: "pane-1")
+    let removalGeneration = providers.generation
+    providers.removeRecordedProviders(for: "pane-1")
+
+    expectEqual(providers.snapshot().tmuxProvider(for: "pane-1").status, .notRegistered)
+    expectEqual(providers.snapshot().nvimProvider(for: "pane-1").status, .notRegistered)
+    #expect(removalGeneration != generation)
+    expectEqual(providers.generation, removalGeneration)
   }
 
   @Test func testRequestedCWDIsFallbackOnly() {
@@ -382,7 +614,7 @@ struct TerminalContextResolverSwiftPMTests {
     )
 
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
     let secondGeneration = providers.generation
@@ -514,7 +746,7 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux", staleAfterInterval: 31),
       for: "pane-1"
     )
     let generation = providers.generation
@@ -567,7 +799,7 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
 
@@ -596,7 +828,7 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
 
@@ -649,7 +881,7 @@ struct TerminalContextResolverSwiftPMTests {
       for: "pane-1"
     )
     providers.setTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      freshTmuxProvider(activePaneCWD: "/tmux"),
       for: "pane-1"
     )
     providers.recordNvimHeartbeat(
@@ -739,6 +971,18 @@ struct TerminalContextResolverSwiftPMTests {
       kind: .terminal,
       terminalContext: TerminalPaneContext(requestedCWD: requestedCWD, reportedCWD: reportedCWD),
       fallbackTitle: "Terminal"
+    )
+  }
+
+  private func freshTmuxProvider(
+    activePaneCWD: String,
+    staleAfterInterval: TimeInterval = 15
+  ) -> TmuxTerminalContextProviderSnapshot {
+    TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      activePaneCWD: activePaneCWD,
+      lastSeenAt: now,
+      staleAfter: now.addingTimeInterval(staleAfterInterval).timeIntervalSince1970
     )
   }
 

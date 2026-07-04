@@ -1,0 +1,281 @@
+import Foundation
+import IbudoCore
+import IbudoDiagnostics
+
+struct TmuxRuntimeTraceRecorder {
+  private let runtimeTraceRecorder: RuntimeTraceRecorder
+
+  init(runtimeTraceRecorder: RuntimeTraceRecorder) {
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+  }
+
+  func recordLifecycle(
+    _ name: String,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    requestID: String,
+    instanceID: String,
+    tmuxPaneID: String?,
+    revivedIdentity: Bool? = nil
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace.id": .string(bound(workspaceID.rawValue)),
+      "workspace_tab.id": .string(bound(workspaceTabID.rawValue)),
+      "pane.id": .string(bound(paneID.rawValue)),
+      "provider.kind": .string(TerminalContextProviderKind.tmux.rawValue),
+      "source.tool": .string("tmux"),
+      "source.instance_id": .string(bound(instanceID)),
+      "request.id": .string(bound(requestID)),
+    ]
+    if let tmuxPaneID {
+      attributes["tmux.pane_id"] = .string(bound(tmuxPaneID))
+    }
+    if let revivedIdentity {
+      attributes["identity.revived"] = .bool(revivedIdentity)
+    }
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .diagnostics,
+      attributes: attributes
+    )
+    span.finish(status: .succeeded)
+  }
+
+  func recordSelectRequested(
+    actionID: ActionID,
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    targetID: String
+  ) {
+    recordSelect(
+      "terminal.context.tmux.select_requested",
+      actionID: actionID,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      targetID: targetID,
+      diagnosticCode: nil,
+      succeeded: true
+    )
+  }
+
+  func recordQueryDetected(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    tmuxPaneID: String?
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace.id": .string(bound(workspaceID.rawValue)),
+      "workspace_tab.id": .string(bound(workspaceTabID.rawValue)),
+      "pane.id": .string(bound(paneID.rawValue)),
+      "provider.kind": .string(TerminalContextProviderKind.tmux.rawValue),
+    ]
+    if let tmuxPaneID {
+      attributes["tmux.pane_id"] = .string(bound(tmuxPaneID))
+    }
+    record("terminal.context.tmux.detected", attributes: attributes, succeeded: true)
+  }
+
+  func recordQuerySucceeded(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot
+  ) {
+    recordQuery(
+      "terminal.context.tmux.query_succeeded",
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      diagnosticCode: nil,
+      succeeded: true
+    )
+  }
+
+  func recordQueryFailed(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    diagnosticCode: String
+  ) {
+    recordQuery(
+      "terminal.context.tmux.query_failed",
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      diagnosticCode: diagnosticCode,
+      succeeded: false
+    )
+  }
+
+  func recordQueryStale(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    diagnosticCode: String
+  ) {
+    recordQuery(
+      "terminal.context.tmux.stale",
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      diagnosticCode: diagnosticCode,
+      succeeded: false
+    )
+  }
+
+  private func recordQuery(
+    _ name: String,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    diagnosticCode: String?,
+    succeeded: Bool
+  ) {
+    var attributes = providerAttributes(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider
+    )
+    if let diagnosticCode {
+      attributes["diagnostic.code"] = .string(bound(diagnosticCode))
+    }
+    record(name, attributes: attributes, succeeded: succeeded)
+  }
+
+  func recordSelectSucceeded(
+    actionID: ActionID,
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    targetID: String,
+    diagnosticCode: String? = nil
+  ) {
+    recordSelect(
+      "terminal.context.tmux.select_succeeded",
+      actionID: actionID,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      targetID: targetID,
+      diagnosticCode: diagnosticCode,
+      succeeded: true
+    )
+  }
+
+  func recordSelectFailed(
+    actionID: ActionID,
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    targetID: String?,
+    diagnosticCode: String
+  ) {
+    recordSelect(
+      "terminal.context.tmux.select_failed",
+      actionID: actionID,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      targetID: targetID,
+      diagnosticCode: diagnosticCode,
+      succeeded: false
+    )
+  }
+
+  private func recordSelect(
+    _ name: String,
+    actionID: ActionID,
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    targetID: String?,
+    diagnosticCode: String?,
+    succeeded: Bool
+  ) {
+    var attributes = providerAttributes(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider
+    )
+    attributes["action.id"] = .string(bound(actionID.rawValue))
+    if let targetID {
+      attributes["tmux.target_id"] = .string(bound(targetID))
+    }
+    if let diagnosticCode {
+      attributes["diagnostic.code"] = .string(bound(diagnosticCode))
+    }
+    record(name, attributes: attributes, succeeded: succeeded)
+  }
+
+  private func providerAttributes(
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot
+  ) -> [String: RuntimeTraceAttributeValue] {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "pane.id": .string(bound(paneID.rawValue)),
+      "provider.kind": .string(TerminalContextProviderKind.tmux.rawValue),
+      "provider.status": .string(provider.status.rawValue),
+      "cwd.local.resolved": .bool(provider.activePaneCWD != nil),
+    ]
+    if let workspaceID {
+      attributes["workspace.id"] = .string(bound(workspaceID.rawValue))
+    }
+    if let workspaceTabID {
+      attributes["workspace_tab.id"] = .string(bound(workspaceTabID.rawValue))
+    }
+    if let activeSessionID = provider.activeSessionID {
+      attributes["tmux.session_id"] = .string(bound(activeSessionID))
+    }
+    if let activeWindowID = provider.activeWindowID {
+      attributes["tmux.window_id"] = .string(bound(activeWindowID))
+    }
+    if let activePaneID = provider.activePaneID {
+      attributes["tmux.pane_id"] = .string(bound(activePaneID))
+    }
+    if let activePaneCurrentCommand = provider.activePaneCurrentCommand {
+      attributes["tmux.current_command"] = .string(bound(activePaneCurrentCommand))
+    }
+    if let activePanePID = provider.activePanePID {
+      attributes["tmux.pane_pid"] = .number(Double(activePanePID))
+    }
+    return attributes
+  }
+
+  private func record(
+    _ name: String,
+    attributes: [String: RuntimeTraceAttributeValue],
+    succeeded: Bool
+  ) {
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .diagnostics,
+      attributes: attributes
+    )
+    span.finish(status: succeeded ? .succeeded : .failed)
+  }
+
+  private func bound(_ value: String) -> String {
+    TerminalContextProviderDetailLimits.bounded(value) ?? ""
+  }
+}

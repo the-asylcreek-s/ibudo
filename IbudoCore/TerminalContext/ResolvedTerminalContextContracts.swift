@@ -82,6 +82,33 @@ public enum TerminalContextProviderDetailLimits {
     Array(values.prefix(maxListCount))
   }
 
+  public static func acceptedLocalCWD(_ value: String?) -> String? {
+    guard let value, !value.isEmpty, value.hasPrefix("/") else {
+      return nil
+    }
+    guard !hasControlCharacters(value) else {
+      return nil
+    }
+    return value
+  }
+
+  static func diagnosticLocalCWD(_ value: String?) -> String? {
+    guard let value, !value.isEmpty else {
+      return nil
+    }
+    if let accepted = acceptedLocalCWD(value) {
+      return accepted
+    }
+    guard !hasControlCharacters(value) else {
+      return nil
+    }
+    return bounded(value)
+  }
+
+  private static func hasControlCharacters(_ value: String) -> Bool {
+    value.unicodeScalars.contains { $0.value < 32 || $0.value == 127 }
+  }
+
 }
 
 public struct TerminalToolContextSnapshot: Sendable, Codable, Equatable {
@@ -286,23 +313,70 @@ public struct SSHTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
 
 public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable {
   public var status: TerminalContextProviderStatus
+  public var socketPath: String?
+  public var socketName: String?
+  public var activeSessionID: String?
+  public var activeSessionName: String?
+  public var activeWindowID: String?
+  public var activeWindowName: String?
   public var activePaneID: String?
   public var activePaneCWD: String?
+  public var activePaneCurrentCommand: String?
+  public var activePanePID: Int?
+  public var selectableSessions: [TmuxSessionSnapshot]
+  public var selectableWindows: [TmuxWindowSnapshot]
+  public var selectablePanes: [TmuxPaneSnapshot]
+  public var clientIdentity: TmuxClientSnapshot?
+  public var lastSeenAt: Date?
+  public var staleAfter: TimeInterval?
+  public var tmuxCapabilities: [TmuxTerminalContextSwitchCapability]
   public var toolContext: TerminalToolContextSnapshot?
   public var capabilities: [TerminalContextCapability]
   public var unavailableReasons: [TerminalContextUnavailableReason]
 
   public init(
     status: TerminalContextProviderStatus = .notRegistered,
+    socketPath: String? = nil,
+    socketName: String? = nil,
+    activeSessionID: String? = nil,
+    activeSessionName: String? = nil,
+    activeWindowID: String? = nil,
+    activeWindowName: String? = nil,
     activePaneID: String? = nil,
     activePaneCWD: String? = nil,
+    activePaneCurrentCommand: String? = nil,
+    activePanePID: Int? = nil,
+    selectableSessions: [TmuxSessionSnapshot] = [],
+    selectableWindows: [TmuxWindowSnapshot] = [],
+    selectablePanes: [TmuxPaneSnapshot] = [],
+    clientIdentity: TmuxClientSnapshot? = nil,
+    lastSeenAt: Date? = nil,
+    staleAfter: TimeInterval? = nil,
+    tmuxCapabilities: [TmuxTerminalContextSwitchCapability] = [],
     toolContext: TerminalToolContextSnapshot? = nil,
     capabilities: [TerminalContextCapability] = [],
     unavailableReasons: [TerminalContextUnavailableReason] = []
   ) {
     self.status = status
+    self.socketPath = TerminalContextProviderDetailLimits.bounded(socketPath)
+    self.socketName = TerminalContextProviderDetailLimits.bounded(socketName)
+    self.activeSessionID = TerminalContextProviderDetailLimits.bounded(activeSessionID)
+    self.activeSessionName = TerminalContextProviderDetailLimits.bounded(activeSessionName)
+    self.activeWindowID = TerminalContextProviderDetailLimits.bounded(activeWindowID)
+    self.activeWindowName = TerminalContextProviderDetailLimits.bounded(activeWindowName)
     self.activePaneID = TerminalContextProviderDetailLimits.bounded(activePaneID)
-    self.activePaneCWD = activePaneCWD
+    self.activePaneCWD = TerminalContextProviderDetailLimits.diagnosticLocalCWD(activePaneCWD)
+    self.activePaneCurrentCommand = TerminalContextProviderDetailLimits.bounded(
+      activePaneCurrentCommand
+    )
+    self.activePanePID = activePanePID
+    self.selectableSessions = TerminalContextProviderDetailLimits.bounded(selectableSessions)
+    self.selectableWindows = TerminalContextProviderDetailLimits.bounded(selectableWindows)
+    self.selectablePanes = TerminalContextProviderDetailLimits.bounded(selectablePanes)
+    self.clientIdentity = clientIdentity
+    self.lastSeenAt = lastSeenAt
+    self.staleAfter = staleAfter
+    self.tmuxCapabilities = TerminalContextProviderDetailLimits.bounded(tmuxCapabilities)
     self.toolContext = toolContext
     self.capabilities = TerminalContextProviderDetailLimits.bounded(capabilities)
     self.unavailableReasons = TerminalContextProviderDetailLimits.bounded(unavailableReasons)
@@ -310,8 +384,23 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
 
   private enum CodingKeys: String, CodingKey {
     case status
+    case socketPath
+    case socketName
+    case activeSessionID
+    case activeSessionName
+    case activeWindowID
+    case activeWindowName
     case activePaneID
     case activePaneCWD
+    case activePaneCurrentCommand
+    case activePanePID
+    case selectableSessions
+    case selectableWindows
+    case selectablePanes
+    case clientIdentity
+    case lastSeenAt
+    case staleAfter
+    case tmuxCapabilities
     case toolContext
     case capabilities
     case unavailableReasons
@@ -322,8 +411,41 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     self.init(
       status: try container.decodeIfPresent(TerminalContextProviderStatus.self, forKey: .status)
         ?? .notRegistered,
+      socketPath: try container.decodeIfPresent(String.self, forKey: .socketPath),
+      socketName: try container.decodeIfPresent(String.self, forKey: .socketName),
+      activeSessionID: try container.decodeIfPresent(String.self, forKey: .activeSessionID),
+      activeSessionName: try container.decodeIfPresent(String.self, forKey: .activeSessionName),
+      activeWindowID: try container.decodeIfPresent(String.self, forKey: .activeWindowID),
+      activeWindowName: try container.decodeIfPresent(String.self, forKey: .activeWindowName),
       activePaneID: try container.decodeIfPresent(String.self, forKey: .activePaneID),
       activePaneCWD: try container.decodeIfPresent(String.self, forKey: .activePaneCWD),
+      activePaneCurrentCommand: try container.decodeIfPresent(
+        String.self,
+        forKey: .activePaneCurrentCommand
+      ),
+      activePanePID: try container.decodeIfPresent(Int.self, forKey: .activePanePID),
+      selectableSessions: try container.decodeIfPresent(
+        [TmuxSessionSnapshot].self,
+        forKey: .selectableSessions
+      ) ?? [],
+      selectableWindows: try container.decodeIfPresent(
+        [TmuxWindowSnapshot].self,
+        forKey: .selectableWindows
+      ) ?? [],
+      selectablePanes: try container.decodeIfPresent(
+        [TmuxPaneSnapshot].self,
+        forKey: .selectablePanes
+      ) ?? [],
+      clientIdentity: try container.decodeIfPresent(
+        TmuxClientSnapshot.self,
+        forKey: .clientIdentity
+      ),
+      lastSeenAt: try container.decodeIfPresent(Date.self, forKey: .lastSeenAt),
+      staleAfter: try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter),
+      tmuxCapabilities: try container.decodeIfPresent(
+        [TmuxTerminalContextSwitchCapability].self,
+        forKey: .tmuxCapabilities
+      ) ?? [],
       toolContext: try container.decodeIfPresent(
         TerminalToolContextSnapshot.self,
         forKey: .toolContext

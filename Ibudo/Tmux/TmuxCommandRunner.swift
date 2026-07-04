@@ -1,0 +1,79 @@
+import Foundation
+
+struct TmuxCommandRequest: Sendable, Equatable {
+  var executableURL: URL
+  var argv: [String]
+  var timeout: TimeInterval
+}
+
+enum TmuxCommandExecutionError: Error, Sendable, Equatable {
+  case missingExecutable
+  case serverMissing
+  case targetMissing
+  case timeout
+  case commandFailed(Int32)
+}
+
+enum TmuxCommandResult: Sendable, Equatable {
+  case success(String)
+  case failure(TmuxCommandExecutionError)
+}
+
+protocol TmuxCommandRunning: Sendable {
+  func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult
+}
+
+final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
+  func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
+    await Task.detached(priority: .utility) {
+      Self.runProcess(request)
+    }.value
+  }
+
+  private static func runProcess(_ request: TmuxCommandRequest) -> TmuxCommandResult {
+    guard FileManager.default.isExecutableFile(atPath: request.executableURL.path) else {
+      return .failure(.missingExecutable)
+    }
+
+    let process = Process()
+    process.executableURL = request.executableURL
+    process.arguments = request.argv
+    let stdoutPipe = Pipe()
+    let stderrPipe = Pipe()
+    process.standardOutput = stdoutPipe
+    process.standardError = stderrPipe
+
+    do {
+      try process.run()
+    } catch {
+      return .failure(.missingExecutable)
+    }
+
+    let deadline = Date().addingTimeInterval(request.timeout)
+    while process.isRunning && Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+
+    if process.isRunning {
+      process.terminate()
+      return .failure(.timeout)
+    }
+
+    let stdout =
+      String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let stderr =
+      String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+
+    guard process.terminationStatus == 0 else {
+      if stderr.contains("no server running") || stderr.contains("failed to connect") {
+        return .failure(.serverMissing)
+      }
+      if stderr.contains("can't find") || stderr.contains("no such") {
+        return .failure(.targetMissing)
+      }
+      return .failure(.commandFailed(process.terminationStatus))
+    }
+
+    return .success(stdout)
+  }
+}

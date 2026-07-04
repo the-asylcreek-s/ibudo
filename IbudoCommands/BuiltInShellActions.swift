@@ -91,9 +91,10 @@ public enum ShellActionContextFormatter {
       "workspace: \(formatWorkspace(context.workspace))",
       "workspace_tab: \(context.workspaceTab?.title ?? "none")",
       "focused_pane: \(context.focusedPane?.title ?? "none")",
+      "tmux: \(formatTmux(context))",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
       "selected_panel_item: \(context.selectedPanelItemID ?? "none")",
-      "repo: \(context.repo?.root ?? "none")",
+      "repo: \(formatRepo(context.repo))",
     ]
 
     let text = lines.joined(separator: "\n")
@@ -105,5 +106,54 @@ public enum ShellActionContextFormatter {
       return "none"
     }
     return "\(workspace.name) (\(workspace.id.rawValue), index \(workspace.index))"
+  }
+
+  private static func formatRepo(_ repo: RepoActionContext?) -> String {
+    guard let repo else {
+      return "none"
+    }
+    let name = URL(fileURLWithPath: repo.root).lastPathComponent
+    return [
+      "root_name=\(bounded(name.isEmpty ? nil : name))",
+      "branch=\(bounded(repo.branch))",
+      "staged=\(repo.hasStagedChanges)",
+      "unstaged=\(repo.hasUnstagedChanges)",
+    ].joined(separator: " ")
+  }
+
+  private static func formatTmux(_ context: ActionContextSnapshot) -> String {
+    guard let tmux = tmuxProvider(from: context) else {
+      return "none"
+    }
+    return [
+      "status=\(tmux.status.rawValue)",
+      "active_session=\(bounded(tmux.activeSessionID))",
+      "active_window=\(bounded(tmux.activeWindowID))",
+      "active_pane=\(bounded(tmux.activePaneID))",
+      "current_command=\(bounded(tmux.activePaneCurrentCommand))",
+      "current_path=\(bounded(tmux.activePaneCWD))",
+      "pane_pid=\(tmux.activePanePID.map(String.init) ?? "none")",
+      "diagnostics=\(formatDetails(tmux.toolContext?.displayDetails))",
+    ].joined(separator: " ")
+  }
+
+  private static func tmuxProvider(
+    from context: ActionContextSnapshot
+  ) -> TmuxTerminalContextProviderSnapshot? {
+    if let resolved = context.focusedPane?.resolvedTerminalContext {
+      return resolved.tmux
+    }
+    return context.lastTerminalLikePane?.resolvedTerminalContext?.tmux
+  }
+
+  private static func bounded(_ value: String?) -> String {
+    TerminalContextProviderDetailLimits.bounded(value) ?? "none"
+  }
+
+  private static func formatDetails(_ details: [String]?) -> String {
+    guard let details, !details.isEmpty else {
+      return "none"
+    }
+    return details.map { bounded($0) }.joined(separator: ",")
   }
 }

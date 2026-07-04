@@ -1,3 +1,4 @@
+import Foundation
 import IbudoCommands
 import IbudoCore
 import Testing
@@ -87,6 +88,72 @@ struct BuiltInShellActionsSwiftPMTests {
     expectTrue(text.contains("workspace-1"))
     expectTrue(text.contains("2"))
     expectTrue(text.contains("Feature"))
+  }
+
+  @Test
+  func actionContextFormattingIncludesBoundedTmuxDiagnostics() {
+    let longPath = "/repo/" + String(repeating: "x", count: 400)
+    let context = ActionContextSnapshot(
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal",
+        resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          paneContentID: "pane-1",
+          paneKind: .terminal,
+          resolvedAt: Date(timeIntervalSince1970: 1),
+          tmux: TmuxTerminalContextProviderSnapshot(
+            status: .available,
+            activeSessionID: "$1",
+            activeWindowID: "@2",
+            activePaneID: "%3",
+            activePaneCWD: longPath,
+            activePaneCurrentCommand: "zsh",
+            activePanePID: 4321,
+            toolContext: TerminalToolContextSnapshot(
+              providerKind: .tmux,
+              displayName: "tmux",
+              displayDetails: ["tmux_client_identity_unavailable"]
+            )
+          )
+        )
+      )
+    )
+
+    let text = ShellActionContextFormatter.format(context)
+
+    expectTrue(text.contains("tmux: status=available"))
+    expectTrue(text.contains("active_session=$1"))
+    expectTrue(text.contains("active_window=@2"))
+    expectTrue(text.contains("active_pane=%3"))
+    expectTrue(text.contains("current_command=zsh"))
+    expectTrue(text.contains("pane_pid=4321"))
+    expectTrue(text.contains("diagnostics=tmux_client_identity_unavailable"))
+    expectTrue(text.contains(String(longPath.prefix(TerminalContextProviderDetailLimits.maxStringLength))))
+    expectFalse(text.contains(longPath))
+  }
+
+  @Test
+  func actionContextFormattingDoesNotExposeFullRepoRoot() {
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(
+        root: "/Users/asyl/private/client/project-secret",
+        branch: "feature/tmux",
+        hasStagedChanges: true,
+        hasUnstagedChanges: false
+      )
+    )
+
+    let text = ShellActionContextFormatter.format(context)
+
+    expectTrue(text.contains("repo: root_name=project-secret"))
+    expectTrue(text.contains("branch=feature/tmux"))
+    expectTrue(text.contains("staged=true"))
+    expectFalse(text.contains("/Users/asyl/private/client/project-secret"))
+    expectFalse(text.contains("/Users/asyl/private/client"))
   }
 
   @Test

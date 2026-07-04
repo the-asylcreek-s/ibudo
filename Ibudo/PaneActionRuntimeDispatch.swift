@@ -80,7 +80,8 @@ extension PaneActionHandlers {
     activityEventStore: ActivityEventStore? = nil,
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     confirmation: ActionDispatchConfirmation,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)? = nil,
+    onPaneClosed: PaneClosedHandler? = nil,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -166,6 +167,7 @@ extension PaneActionHandlers {
       if shouldDestroyTerminalAfterClose {
         terminalRuntimeRegistry?.destroy(paneID)
       }
+      onPaneClosed?(paneID)
       focusCurrentRuntimeTerminalIfNeeded(
         tabID: tabID,
         store: store,
@@ -211,7 +213,7 @@ extension PaneActionHandlers {
     runtimeTraceRecorder: RuntimeTraceRecorder?,
     activityEventStore: ActivityEventStore?,
     confirmation: ActionDispatchConfirmation,
-    onTabClosed: (@MainActor @Sendable (WorkspaceTabID) -> Void)?
+    onTabClosed: WorkspaceTabClosedHandler?
   ) -> ActionDispatchResult {
     guard let closingPane = paneRecord(paneID, in: tabID, store: store) else {
       return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")

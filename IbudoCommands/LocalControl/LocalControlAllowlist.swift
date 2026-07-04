@@ -71,6 +71,10 @@ public enum LocalControlActionAllowlist {
     .nvimUpdate,
     .nvimHeartbeat,
     .nvimUnregister,
+    .tmuxRegister,
+    .tmuxUpdate,
+    .tmuxHeartbeat,
+    .tmuxUnregister,
   ]
 
   public static let endpointCapabilityStrings: [String] =

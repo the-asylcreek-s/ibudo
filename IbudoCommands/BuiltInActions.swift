@@ -12,6 +12,7 @@ extension ActionRegistry {
       sshActions: .unavailable,
       filePreviewActions: .unavailable,
       nvimActions: .unavailable,
+      tmuxActions: .unavailable,
       snippetActions: .unavailable
     )
   }
@@ -25,6 +26,7 @@ extension ActionRegistry {
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
+    tmuxActions: TmuxActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -38,6 +40,7 @@ extension ActionRegistry {
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
         nvimActions: nvimActions,
+        tmuxActions: tmuxActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))
@@ -115,6 +118,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       nvimActions: nvimActions
+    )
+  }
+
+  public static func builtIns(
+    tmuxActions: TmuxActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      tmuxActions: tmuxActions
     )
   }
 }
@@ -285,6 +298,8 @@ public enum BuiltInActions {
     terminalConfigActions: .unavailable,
     sshActions: .unavailable,
     filePreviewActions: .unavailable,
+    nvimActions: .unavailable,
+    tmuxActions: .unavailable,
     snippetActions: .unavailable
   )
 
@@ -297,6 +312,7 @@ public enum BuiltInActions {
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
+    tmuxActions: TmuxActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -309,6 +325,7 @@ public enum BuiltInActions {
       sshActions: sshActions,
       filePreviewActions: filePreviewActions,
       nvimActions: nvimActions,
+      tmuxActions: tmuxActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -334,6 +351,7 @@ public enum BuiltInActions {
     sshActions: SSHActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
     nvimActions: NvimActionHandlers,
+    tmuxActions: TmuxActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -348,6 +366,7 @@ public enum BuiltInActions {
       + sshDescriptors(actions: sshActions)
       + filePreviewDescriptors(actions: filePreviewActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)
+      + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
       + gitDescriptors()

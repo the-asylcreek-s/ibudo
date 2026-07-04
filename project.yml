@@ -349,6 +349,7 @@ targets:
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
+          - RuntimeLaunchBootstrapTmuxTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
           - RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -431,6 +432,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift

@@ -58,6 +58,10 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: TmuxTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
+    guard tmuxProvidersByPaneID[paneID] != provider else {
+      return
+    }
+
     tmuxProvidersByPaneID[paneID] = provider
     advanceGeneration()
   }
@@ -133,6 +137,17 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     }
 
     nvimProvidersByPaneID[paneID] = nil
+    advanceGeneration()
+  }
+
+  @_spi(TerminalContextProviderWriters) public mutating func removeTmuxProvider(
+    for paneID: PaneContentID
+  ) {
+    guard tmuxProvidersByPaneID[paneID] != nil else {
+      return
+    }
+
+    tmuxProvidersByPaneID[paneID] = nil
     advanceGeneration()
   }
 

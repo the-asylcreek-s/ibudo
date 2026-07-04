@@ -490,6 +490,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot =
       { TerminalContextProviderStore().snapshot() },
     nvimLifecycle: LocalControlNvimProviderLifecycle = LocalControlNvimProviderLifecycle(),
+    tmuxLifecycle: LocalControlTmuxIdentityLifecycle = LocalControlTmuxIdentityLifecycle(),
     runAction: LocalControlActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
       LocalControlSocketServer(
@@ -526,7 +527,9 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
         identity: identity
       ),
       nvimTraceRecorder: NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
-      nvimLifecycle: nvimLifecycle
+      tmuxTraceRecorder: TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
+      nvimLifecycle: nvimLifecycle,
+      tmuxLifecycle: tmuxLifecycle
     )
     let handler: LocalControlSocketServer.Handler = { data in
       try Task.checkCancellation()

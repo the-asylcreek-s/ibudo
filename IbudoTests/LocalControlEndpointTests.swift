@@ -566,7 +566,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _ in
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in
         throw LocalControlDiscoveryStore.StartupError.noUsableRuntimeDirectory
       }
     )
@@ -584,7 +584,7 @@ final class LocalControlEndpointTests: XCTestCase {
       database: database,
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -646,7 +646,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      localControlEndpointFactory: { _, _, _, _, _, _, _ in nil }
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let firstTab = try XCTUnwrap(workspace.tabStore.selectedTab)
@@ -1599,6 +1599,410 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertEqual(unregister.error?.diagnosticCode, "nvim_instance_mismatch")
     XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1").instanceID, "other-nvim")
     XCTAssertEqual(fixture.identity.contextGeneration, generation)
+  }
+
+  func testTmuxLifecycleRegisterUpdateHeartbeatAndUnregisterMutatesIdentityRegistryOnly() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-register"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    let registered = try XCTUnwrap(fixture.tmuxIdentityHint(for: paneID))
+    XCTAssertEqual(registered.workspaceTabID, "tab-one-a")
+    XCTAssertEqual(registered.paneContentID, paneID)
+    XCTAssertEqual(registered.socketPath, "/private/tmp/tmux-501/default")
+    XCTAssertEqual(registered.socketName, "default")
+    XCTAssertEqual(registered.serverPID, 12345)
+    XCTAssertEqual(registered.tmuxPaneID, "%3")
+    XCTAssertEqual(registered.focusedTerminalProofSource, "pane_tty")
+    XCTAssertEqual(registered.focusedTerminalProofValue, "/dev/ttys001")
+    XCTAssertEqual(registered.observedAt, fixture.now)
+    XCTAssertEqual(fixture.tmuxProvider(for: paneID).status, .notRegistered)
+
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.update",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%4",
+          "tty": "/dev/ttys002",
+        ],
+        requestID: "tmux-update"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    XCTAssertEqual(fixture.tmuxIdentityHint(for: paneID)?.tmuxPaneID, "%4")
+    XCTAssertEqual(fixture.tmuxIdentityHint(for: paneID)?.focusedTerminalProofValue, "/dev/ttys002")
+
+    let heartbeatGeneration = fixture.identity.contextGeneration
+    let heartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.heartbeat",
+        requestID: "tmux-heartbeat"
+      )
+    )
+
+    XCTAssertTrue(heartbeat.ok)
+    XCTAssertEqual(fixture.identity.contextGeneration, heartbeatGeneration)
+    XCTAssertEqual(fixture.tmuxIdentityHint(for: paneID)?.observedAt, fixture.now)
+
+    let unregister = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.unregister",
+        requestID: "tmux-unregister"
+      )
+    )
+
+    XCTAssertTrue(unregister.ok)
+    XCTAssertNil(fixture.tmuxIdentityHint(for: paneID))
+  }
+
+  func testTmuxLifecycleAcceptsRepeatedSameInstanceRegisterAndUpdate() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+    let payload: [String: Any] = [
+      "tmux": "/private/tmp/tmux-501/default,12345,0",
+      "tmux_pane": "%3",
+      "tty": "/dev/ttys001",
+    ]
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: payload,
+        requestID: "tmux-register"
+      )
+    )
+    let repeatedRegister = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: payload,
+        requestID: "tmux-register-repeat"
+      )
+    )
+    let repeatedUpdate = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.update",
+        payload: payload,
+        requestID: "tmux-update-repeat"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    XCTAssertTrue(repeatedRegister.ok)
+    XCTAssertTrue(repeatedUpdate.ok)
+    XCTAssertEqual(fixture.tmuxIdentityHint(for: paneID)?.tmuxPaneID, "%3")
+  }
+
+  func testTmuxLifecycleRejectsWrongInstanceRegisterWithoutMutatingIdentity() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+    let initialInstanceID = "tmux-1421909ec6a782a755e522265332fbf6c1c6fc56b27ae0d123dac4ff149de196"
+    let changedInstanceID = "tmux-3d6493578dd6db69cc528597b57e10da7dad792526b1eb8259ed92b796e09739"
+    let initialPayload: [String: Any] = [
+      "tmux": "/private/tmp/tmux-501/default,12345,0",
+      "tmux_pane": "%3",
+      "tty": "/dev/ttys001",
+    ]
+    let wrongInstancePayload: [String: Any] = [
+      "tmux": "/private/tmp/tmux-501/other,54321,0",
+      "tmux_pane": "%9",
+      "tty": "/dev/ttys009",
+    ]
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": initialInstanceID],
+        kind: "tool_context.tmux.register",
+        payload: initialPayload,
+        requestID: "tmux-register"
+      )
+    )
+    let wrongRegister = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": changedInstanceID],
+        kind: "tool_context.tmux.register",
+        payload: wrongInstancePayload,
+        requestID: "tmux-register-wrong-instance"
+      )
+    )
+
+    XCTAssertTrue(register.ok)
+    XCTAssertFalse(wrongRegister.ok)
+    XCTAssertEqual(wrongRegister.error?.diagnosticCode, "tmux_instance_mismatch")
+    let identity = try XCTUnwrap(fixture.tmuxIdentityHint(for: paneID))
+    XCTAssertEqual(identity.socketPath, "/private/tmp/tmux-501/default")
+    XCTAssertEqual(identity.tmuxPaneID, "%3")
+    XCTAssertEqual(identity.focusedTerminalProofValue, "/dev/ttys001")
+  }
+
+  func testTmuxUpdateReplacesPaneIdentityForChangedHelperInstance() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+    let initialInstanceID = "tmux-1421909ec6a782a755e522265332fbf6c1c6fc56b27ae0d123dac4ff149de196"
+    let changedInstanceID = "tmux-3d6493578dd6db69cc528597b57e10da7dad792526b1eb8259ed92b796e09739"
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": initialInstanceID],
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-register-before-changed-instance-update"
+      )
+    )
+    XCTAssertTrue(register.ok)
+
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": changedInstanceID],
+        kind: "tool_context.tmux.update",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/other,54321,0",
+          "tmux_pane": "%9",
+          "tty": "/dev/ttys009",
+        ],
+        requestID: "tmux-update-changed-instance"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    let updated = try XCTUnwrap(fixture.tmuxIdentityHint(for: paneID))
+    XCTAssertEqual(updated.socketPath, "/private/tmp/tmux-501/other")
+    XCTAssertEqual(updated.tmuxPaneID, "%9")
+    XCTAssertEqual(updated.focusedTerminalProofValue, "/dev/ttys009")
+
+    let staleHeartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": initialInstanceID],
+        kind: "tool_context.tmux.heartbeat",
+        requestID: "tmux-stale-heartbeat-after-changed-instance-update"
+      )
+    )
+    XCTAssertFalse(staleHeartbeat.ok)
+    XCTAssertEqual(staleHeartbeat.error?.diagnosticCode, "tmux_instance_mismatch")
+
+    let staleUnregister = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": initialInstanceID],
+        kind: "tool_context.tmux.unregister",
+        requestID: "tmux-stale-unregister-after-changed-instance-update"
+      )
+    )
+    XCTAssertFalse(staleUnregister.ok)
+    XCTAssertEqual(staleUnregister.error?.diagnosticCode, "tmux_instance_mismatch")
+    XCTAssertNotNil(fixture.tmuxIdentityHint(for: paneID))
+
+    let freshHeartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": changedInstanceID],
+        kind: "tool_context.tmux.heartbeat",
+        requestID: "tmux-fresh-heartbeat-after-changed-instance-update"
+      )
+    )
+    XCTAssertTrue(freshHeartbeat.ok)
+  }
+
+  func testTmuxUpdateReplacesPaneIdentityForSameHelperInstance() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-register-before-update"
+      )
+    )
+    XCTAssertTrue(register.ok)
+
+    let update = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.update",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/other,54321,0",
+          "tmux_pane": "%9",
+          "tty": "/dev/ttys009",
+        ],
+        requestID: "tmux-update-same-instance"
+      )
+    )
+
+    XCTAssertTrue(update.ok)
+    let updated = try XCTUnwrap(fixture.tmuxIdentityHint(for: paneID))
+    XCTAssertEqual(updated.socketPath, "/private/tmp/tmux-501/other")
+    XCTAssertEqual(updated.tmuxPaneID, "%9")
+    XCTAssertEqual(updated.focusedTerminalProofSource, "pane_tty")
+    XCTAssertEqual(updated.focusedTerminalProofValue, "/dev/ttys009")
+
+    let heartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.heartbeat",
+        requestID: "tmux-heartbeat-after-update"
+      )
+    )
+    XCTAssertTrue(heartbeat.ok)
+  }
+
+  func testTmuxLifecycleRejectsWrongInstanceAndNonLocalTerminalTargets() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let register = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-register-before-mismatch"
+      )
+    )
+    XCTAssertTrue(register.ok)
+
+    let mismatchedHeartbeat = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "other-tmux"],
+        kind: "tool_context.tmux.heartbeat",
+        requestID: "tmux-heartbeat-mismatch"
+      )
+    )
+    XCTAssertFalse(mismatchedHeartbeat.ok)
+    XCTAssertEqual(mismatchedHeartbeat.error?.diagnosticCode, "tmux_instance_mismatch")
+    XCTAssertNotNil(fixture.tmuxIdentityHint(for: paneID))
+
+    fixture.replacePane(
+      id: paneID,
+      in: "tab-one-a",
+      with: PaneContentRecord(
+        id: paneID,
+        displayIndex: 1,
+        kind: .sshTerminal,
+        sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+        fallbackTitle: "ssh prod"
+      )
+    )
+    let sshPane = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-ssh-pane"
+      )
+    )
+    XCTAssertFalse(sshPane.ok)
+    XCTAssertEqual(sshPane.error?.diagnosticCode, "tmux_terminal_unavailable")
+  }
+
+  func testTmuxLifecycleRejectsMalformedTmuxEnvironmentWithoutMutatingIdentity() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let malformed = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,0,extra",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-malformed-extra-field"
+      )
+    )
+
+    XCTAssertFalse(malformed.ok)
+    XCTAssertEqual(malformed.error?.diagnosticCode, "tmux_identity_malformed")
+    XCTAssertNil(fixture.tmuxIdentityHint(for: paneID))
+
+    let malformedSession = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: [
+          "tmux": "/private/tmp/tmux-501/default,12345,garbage",
+          "tmux_pane": "%3",
+          "tty": "/dev/ttys001",
+        ],
+        requestID: "tmux-malformed-session-field"
+      )
+    )
+
+    XCTAssertFalse(malformedSession.ok)
+    XCTAssertEqual(malformedSession.error?.diagnosticCode, "tmux_identity_malformed")
+    XCTAssertNil(fixture.tmuxIdentityHint(for: paneID))
   }
 
   func testNvimOpenFileInIbudoHelperEnvelopeDispatchesForTrustedMatchingInstance() throws {
@@ -2845,6 +3249,26 @@ extension LocalControlEndpointTests {
     )
   }
 
+  fileprivate static func tmuxRequest(
+    fixture: LocalControlEndpointFixture,
+    source: [String: Any] = ["kind": "helper", "tool": "tmux", "instance_id": "tmux-1"],
+    address: [String: Any]? = nil,
+    kind: String,
+    payload: [String: Any]? = nil,
+    requestID: String
+  ) -> [String: Any] {
+    var intent: [String: Any] = ["kind": kind]
+    if let payload {
+      intent["payload"] = payload
+    }
+    return request(
+      source: source,
+      address: address ?? fixture.validPaneAddress(),
+      intent: intent,
+      requestID: requestID
+    )
+  }
+
   fileprivate static func nvimActionRequest(
     fixture: LocalControlEndpointFixture,
     source: [String: Any] = ["kind": "helper", "tool": "nvim", "instance_id": "nvim-1"],
@@ -3101,6 +3525,7 @@ private final class LocalControlEndpointFixture {
   let identity: LocalControlRuntimeIdentity
   let traceLines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
   private var terminalContextProviders = TerminalContextProviderStore()
+  private let tmuxIdentityRegistry = TmuxIdentityRegistry()
 
   init(duplicateBaseTabDisplayIndex: Bool = false) {
     let secondBaseTabIndex = duplicateBaseTabDisplayIndex ? 1 : 2
@@ -3222,6 +3647,34 @@ private final class LocalControlEndpointFixture {
             ?? NvimTerminalContextProviderSnapshot()
         }
       ),
+      tmuxLifecycle: LocalControlTmuxIdentityLifecycle(
+        register: { [weak self] identity, instanceID in
+          guard let self else { return .instanceMismatch }
+          return tmuxIdentityRegistry.register(identity, instanceID: instanceID)
+        },
+        update: { [weak self] identity, instanceID in
+          guard let self else { return .instanceMismatch }
+          return tmuxIdentityRegistry.update(identity, instanceID: instanceID)
+        },
+        heartbeat: { [weak self] instanceID, observedAt, paneID in
+          guard let self else { return false }
+          guard tmuxIdentityRegistry.hasMatchingInstance(instanceID, for: paneID) else {
+            return false
+          }
+          tmuxIdentityRegistry.heartbeat(
+            instanceID: instanceID, observedAt: observedAt, for: paneID)
+          return true
+        },
+        unregister: { [weak self] instanceID, paneID in
+          guard let self else { return false }
+          let generation = tmuxIdentityRegistry.generation
+          tmuxIdentityRegistry.unregister(instanceID: instanceID, for: paneID)
+          return tmuxIdentityRegistry.generation != generation
+        },
+        identityHint: { [weak self] paneID in
+          self?.tmuxIdentityRegistry.identityHint(for: paneID)
+        }
+      ),
       sourcePolicy: sourcePolicy
     )
   }
@@ -3235,6 +3688,14 @@ private final class LocalControlEndpointFixture {
 
   func nvimProvider(for paneID: PaneContentID) -> NvimTerminalContextProviderSnapshot {
     terminalContextProviders.snapshot().nvimProvider(for: paneID)
+  }
+
+  func tmuxProvider(for paneID: PaneContentID) -> TmuxTerminalContextProviderSnapshot {
+    terminalContextProviders.snapshot().tmuxProvider(for: paneID)
+  }
+
+  func tmuxIdentityHint(for paneID: PaneContentID) -> TmuxTerminalIdentityHint? {
+    tmuxIdentityRegistry.identityHint(for: paneID)
   }
 
   func replacePane(id paneID: PaneContentID, in tabID: WorkspaceTabID, with pane: PaneContentRecord)

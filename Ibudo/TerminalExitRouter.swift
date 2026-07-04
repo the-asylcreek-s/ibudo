@@ -126,7 +126,8 @@ final class TerminalExitRouter {
           id: "workspace_tab.close",
           payload: ["workspace_tab_id": .string(exitContext.tabID.rawValue)]
         ),
-        result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+        result: .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")),
+        removedTerminalPaneIDs: terminalPaneIDs
       )
     }
     if isSelected(ownerStore) {
@@ -173,7 +174,8 @@ final class TerminalExitRouter {
                   "pane_id": .string(exitContext.paneContentID.rawValue),
                 ]
               ),
-              result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+              result: .succeeded(ActionDispatchReceipt(actionID: "pane.close")),
+              removedTerminalPaneIDs: [exitContext.paneContentID]
             )
           )
           return
@@ -214,7 +216,8 @@ final class TerminalExitRouter {
               "pane_id": .string(exitContext.paneContentID.rawValue),
             ]
           ),
-          result: .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+          result: .succeeded(ActionDispatchReceipt(actionID: "pane.close")),
+          removedTerminalPaneIDs: [exitContext.paneContentID]
         )
       )
       return
@@ -283,7 +286,8 @@ final class TerminalExitRouter {
           result: .succeeded(
             ActionDispatchReceipt(actionID: "terminal.process_exit.replace_exited_terminal")
           ),
-          persistsSession: true
+          persistsSession: true,
+          removedTerminalPaneIDs: [exitContext.paneContentID]
         )
       )
     case .paneNotFound, .notTerminal:

@@ -245,8 +245,13 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     runtime.recordTmuxTerminalContextProvider(
       TmuxTerminalContextProviderSnapshot(
         status: .available,
+        socketPath: "/private/tmp/tmux-501/default",
+        activeSessionID: "$1",
+        activeWindowID: "@2",
         activePaneID: "%99",
         activePaneCWD: "/private/other-secret",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
         capabilities: [.reportLocalCWD, .reportActivePane]
       ),
       for: paneID
@@ -370,6 +375,152 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
     XCTAssertFalse(lines.joined.contains("/Users/asyl/raw-nvim-cwd"))
     XCTAssertFalse(lines.joined.contains("nvim-raw-instance"))
+  }
+
+  func testTmuxRuntimeTraceRecordsSelectionEventsWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let recorder = TmuxRuntimeTraceRecorder(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+    let provider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      socketPath: "/private/tmp/raw-tmux-socket",
+      activeSessionID: "$1",
+      activeWindowID: "@2",
+      activePaneID: "%3",
+      activePaneCWD: "/Users/asyl/private-token-path",
+      activePaneCurrentCommand: "zsh",
+      activePanePID: 4321,
+      capabilities: [.reportActivePane]
+    )
+
+    recorder.recordSelectRequested(
+      actionID: "tool.tmux.select_window",
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      targetID: "@5"
+    )
+    recorder.recordSelectSucceeded(
+      actionID: "tool.tmux.select_window",
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      targetID: "@5"
+    )
+    recorder.recordSelectFailed(
+      actionID: "tool.tmux.select_window",
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      targetID: "@5",
+      diagnosticCode: "tmux_target_missing"
+    )
+
+    let requested = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.select_requested"
+    )
+    _ = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.select_succeeded"
+    )
+    let failed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.select_failed"
+    )
+    let requestedAttributes = try XCTUnwrap(requested["attributes"] as? [String: Any])
+    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
+
+    XCTAssertEqual(requestedAttributes["action.id"] as? String, "tool.tmux.select_window")
+    XCTAssertEqual(requestedAttributes["provider.kind"] as? String, "tmux")
+    XCTAssertEqual(requestedAttributes["tmux.session_id"] as? String, "$1")
+    XCTAssertEqual(requestedAttributes["tmux.window_id"] as? String, "@2")
+    XCTAssertEqual(requestedAttributes["tmux.pane_id"] as? String, "%3")
+    XCTAssertEqual(requestedAttributes["tmux.current_command"] as? String, "zsh")
+    XCTAssertEqual(requestedAttributes["tmux.pane_pid"] as? Double, 4321)
+    XCTAssertEqual(requestedAttributes["cwd.local.resolved"] as? Bool, true)
+    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "tmux_target_missing")
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/private-token-path"))
+    XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
+  }
+
+  func testTmuxRuntimeTraceRecordsQueryLifecycleEventsWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let recorder = TmuxRuntimeTraceRecorder(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+    let provider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      socketPath: "/private/tmp/raw-tmux-socket",
+      activeSessionID: "$1",
+      activeWindowID: "@2",
+      activePaneID: "%3",
+      activePaneCWD: "/Users/asyl/private-token-path",
+      activePaneCurrentCommand: "zsh",
+      activePanePID: 4321,
+      capabilities: [.reportActivePane]
+    )
+
+    recorder.recordQueryDetected(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      tmuxPaneID: "%3"
+    )
+    recorder.recordQuerySucceeded(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider
+    )
+    recorder.recordQueryFailed(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      diagnosticCode: "tmux_timeout"
+    )
+    recorder.recordQueryStale(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      diagnosticCode: "tmux_stale_context"
+    )
+
+    let detected = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.detected"
+    )
+    let succeeded = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.query_succeeded"
+    )
+    let failed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.query_failed"
+    )
+    let stale = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "terminal.context.tmux.stale"
+    )
+    let detectedAttributes = try XCTUnwrap(detected["attributes"] as? [String: Any])
+    let succeededAttributes = try XCTUnwrap(succeeded["attributes"] as? [String: Any])
+    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
+    let staleAttributes = try XCTUnwrap(stale["attributes"] as? [String: Any])
+
+    XCTAssertEqual(detectedAttributes["provider.kind"] as? String, "tmux")
+    XCTAssertEqual(detectedAttributes["tmux.pane_id"] as? String, "%3")
+    XCTAssertEqual(succeededAttributes["provider.status"] as? String, "available")
+    XCTAssertEqual(succeededAttributes["tmux.session_id"] as? String, "$1")
+    XCTAssertEqual(failedAttributes["diagnostic.code"] as? String, "tmux_timeout")
+    XCTAssertEqual(staleAttributes["diagnostic.code"] as? String, "tmux_stale_context")
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/private-token-path"))
+    XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
   }
 
   func testNvimRuntimeTraceRecordsLifecycleEventsWithBoundedAttributes() throws {

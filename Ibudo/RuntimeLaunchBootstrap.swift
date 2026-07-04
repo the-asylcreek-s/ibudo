@@ -17,7 +17,7 @@ typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
     ActionPostDispatchObserver?, @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
-    LocalControlNvimProviderLifecycle
+    LocalControlNvimProviderLifecycle, LocalControlTmuxIdentityLifecycle
   ) throws ->
   LocalControlEndpointLifecycle?
 
@@ -46,15 +46,18 @@ struct WorkspaceTabStoreMutationNotification {
   let workspaceTabAction: ActionRequest
   let result: ActionDispatchResult
   let persistsSession: Bool
+  let removedTerminalPaneIDs: [PaneContentID]
 
   init(
     workspaceTabAction: ActionRequest,
     result: ActionDispatchResult,
-    persistsSession: Bool = true
+    persistsSession: Bool = true,
+    removedTerminalPaneIDs: [PaneContentID] = []
   ) {
     self.workspaceTabAction = workspaceTabAction
     self.result = result
     self.persistsSession = persistsSession
+    self.removedTerminalPaneIDs = removedTerminalPaneIDs
   }
 }
 
@@ -131,6 +134,9 @@ final class IbudoRuntime {
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private var terminalContextProviderStore: TerminalContextProviderStore
+  private let tmuxIdentityRegistry: TmuxIdentityRegistry
+  private let tmuxContextProvider: TmuxContextProvider
+  private var scheduledTmuxRefreshPaneIDs = Set<PaneContentID>()
   private(set) var snippets: [Snippet]
   private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var workspaceDeletionConfirmedPrompts:
@@ -167,7 +173,9 @@ final class IbudoRuntime {
     postDispatchObserver: ActionPostDispatchObserver?,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
-    terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore()
+    terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore(),
+    tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
+    tmuxContextProvider: TmuxContextProvider = TmuxContextProvider()
   ) {
     self.configuration = configuration
     self.database = database
@@ -196,6 +204,8 @@ final class IbudoRuntime {
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
     self.terminalContextProviderStore = terminalContextProviderStore
+    self.tmuxIdentityRegistry = tmuxIdentityRegistry
+    self.tmuxContextProvider = tmuxContextProvider
   }
 
   var selectedWorkspaceTabStore: WorkspaceTabStore {
@@ -240,6 +250,7 @@ final class IbudoRuntime {
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
     recordTerminalContextTrace(in: context)
+    scheduleTmuxContextRefreshIfNeeded(in: context)
     return context
   }
 
@@ -321,9 +332,618 @@ final class IbudoRuntime {
     terminalContextProviderDidMutate()
   }
 
+  func recordTmuxIdentityHint(_ hint: TmuxTerminalIdentityHint, instanceID: String) -> Bool {
+    recordTmuxIdentityHintResult(hint, instanceID: instanceID).isAccepted
+  }
+
+  func recordTmuxIdentityHintResult(
+    _ hint: TmuxTerminalIdentityHint,
+    instanceID: String
+  ) -> TmuxIdentityRecordResult {
+    let generation = tmuxIdentityRegistry.generation
+    let result = tmuxIdentityRegistry.register(hint, instanceID: instanceID)
+    let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
+    if didMutate {
+      terminalContextProviderStore.removeTmuxProvider(for: hint.paneContentID)
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return result
+  }
+
+  func updateTmuxIdentityHint(_ hint: TmuxTerminalIdentityHint, instanceID: String) -> Bool {
+    updateTmuxIdentityHintResult(hint, instanceID: instanceID).isAccepted
+  }
+
+  func updateTmuxIdentityHintResult(
+    _ hint: TmuxTerminalIdentityHint,
+    instanceID: String
+  ) -> TmuxIdentityRecordResult {
+    let generation = tmuxIdentityRegistry.generation
+    let result = tmuxIdentityRegistry.update(hint, instanceID: instanceID)
+    let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
+    if didMutate {
+      terminalContextProviderStore.removeTmuxProvider(for: hint.paneContentID)
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return result
+  }
+
+  func refreshTmuxIdentityHint(
+    instanceID: String,
+    observedAt: Date,
+    for paneID: PaneContentID
+  ) -> Bool {
+    guard tmuxIdentityRegistry.hasMatchingInstance(instanceID, for: paneID) else {
+      return false
+    }
+    tmuxIdentityRegistry.heartbeat(instanceID: instanceID, observedAt: observedAt, for: paneID)
+    return true
+  }
+
+  func unregisterTmuxIdentityHint(instanceID: String, for paneID: PaneContentID) -> Bool {
+    let generation = tmuxIdentityRegistry.generation
+    tmuxIdentityRegistry.unregister(instanceID: instanceID, for: paneID)
+    let didMutate = tmuxIdentityRegistry.generation != generation
+    if didMutate {
+      terminalContextProviderStore.removeTmuxProvider(for: paneID)
+      terminalContextProviderDidMutate(recordingLocalControlMutation: false)
+    }
+    return didMutate
+  }
+
+  func tmuxIdentityHint(for paneID: PaneContentID) -> TmuxTerminalIdentityHint? {
+    tmuxIdentityRegistry.identityHint(for: paneID)
+  }
+
+  func refreshFocusedTmuxTerminalContext(now: Date = Date()) async {
+    let context = workspaceRuntimeAccess.selectedActionContext()
+    await refreshTmuxTerminalContext(in: context, now: now)
+  }
+
+  private func refreshTmuxTerminalContext(in context: ActionContextSnapshot, now: Date) async {
+    guard let target = tmuxRefreshTarget(in: context) else {
+      return
+    }
+    await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: now)
+  }
+
+  private func refreshTmuxTerminalContext(
+    for paneID: PaneContentID,
+    paneKind: PaneKind,
+    now: Date,
+    preferredClientTarget: String? = nil
+  ) async {
+    guard let owner = paneOwner(for: paneID), let workspaceTabID = owner.workspaceTabID else {
+      return
+    }
+    let hint = tmuxIdentityRegistry.identityHint(for: paneID)
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    traceRecorder.recordQueryDetected(
+      workspaceID: owner.workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      tmuxPaneID: hint?.tmuxPaneID
+    )
+    let provider = await tmuxContextProvider.refresh(
+      TmuxContextRefreshRequest(
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        paneKind: paneKind,
+        hint: hint,
+        preferredClientTarget: preferredClientTarget,
+        previousProvider: terminalContextProviderStore.snapshot().tmuxProvider(for: paneID),
+        now: now
+      )
+    )
+    recordTmuxTerminalContextProvider(provider, for: paneID)
+    switch provider.status {
+    case .available:
+      traceRecorder.recordQuerySucceeded(
+        workspaceID: owner.workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider
+      )
+    case .stale:
+      traceRecorder.recordQueryStale(
+        workspaceID: owner.workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        diagnosticCode: provider.toolContext?.displayDetails.first
+          ?? TmuxTerminalContextDiagnosticCode.staleContext.rawValue
+      )
+    default:
+      traceRecorder.recordQueryFailed(
+        workspaceID: owner.workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        diagnosticCode: provider.toolContext?.displayDetails.first
+          ?? TmuxTerminalContextDiagnosticCode.commandFailed.rawValue
+      )
+    }
+  }
+
+  private func scheduleTmuxContextRefreshIfNeeded(in context: ActionContextSnapshot) {
+    guard let target = tmuxRefreshTarget(in: context), target.kind == .terminal else {
+      return
+    }
+    guard usableTmuxIdentityHintExists(for: target.id) else {
+      return
+    }
+    let provider = currentTmuxProvider(for: target.id, now: Date())
+    guard
+      provider.status == .notRegistered || provider.status == .stale
+        || provider.status == .unavailable
+    else {
+      return
+    }
+    guard scheduledTmuxRefreshPaneIDs.insert(target.id).inserted else {
+      return
+    }
+    Task { @MainActor in
+      await refreshTmuxTerminalContext(in: context, now: Date())
+      scheduledTmuxRefreshPaneIDs.remove(target.id)
+    }
+  }
+
+  fileprivate func scheduleTmuxContextRefreshIfNeeded(for paneID: PaneContentID) {
+    guard currentPaneKind(for: paneID) == .terminal else {
+      return
+    }
+    guard usableTmuxIdentityHintExists(for: paneID) else {
+      return
+    }
+    let provider = currentTmuxProvider(for: paneID, now: Date())
+    guard
+      provider.status == .notRegistered || provider.status == .stale
+        || provider.status == .unavailable
+    else {
+      return
+    }
+    guard scheduledTmuxRefreshPaneIDs.insert(paneID).inserted else {
+      return
+    }
+    Task { @MainActor in
+      await refreshTmuxTerminalContext(for: paneID, paneKind: .terminal, now: Date())
+      scheduledTmuxRefreshPaneIDs.remove(paneID)
+    }
+  }
+
+  private func tmuxRefreshTarget(in context: ActionContextSnapshot) -> (
+    id: PaneContentID, kind: PaneKind
+  )? {
+    if let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike {
+      return (focusedPane.id, focusedPane.kind)
+    }
+    guard
+      let lastTerminalLikePane = context.lastTerminalLikePane,
+      let kind = paneKind(for: lastTerminalLikePane.id, in: context)
+    else {
+      return nil
+    }
+    return (lastTerminalLikePane.id, kind)
+  }
+
+  private func paneKind(for paneID: PaneContentID, in context: ActionContextSnapshot) -> PaneKind? {
+    guard let tabID = context.workspaceTab?.id else {
+      return nil
+    }
+    return tabStore(containing: tabID)?.tabs
+      .first { $0.id == tabID }?
+      .paneContents
+      .first { $0.id == paneID }?
+      .kind
+  }
+
+  private func currentPaneKind(for paneID: PaneContentID) -> PaneKind? {
+    guard let owner = paneOwner(for: paneID), let tabID = owner.workspaceTabID else {
+      return nil
+    }
+    return owner.tabStore.tabs
+      .first { $0.id == tabID }?
+      .paneContents
+      .first { $0.id == paneID }?
+      .kind
+  }
+
+  private func usableTmuxIdentityHintExists(for paneID: PaneContentID) -> Bool {
+    guard let hint = tmuxIdentityRegistry.identityHint(for: paneID) else {
+      return false
+    }
+    return hint.socketPath?.isEmpty == false || hint.socketName?.isEmpty == false
+  }
+
+  func selectTmuxSession(
+    _ request: TmuxSelectSessionRequest,
+    context: ActionContextSnapshot
+  ) -> ActionDispatchResult {
+    dispatchTmuxSelection(
+      actionID: "tool.tmux.select_session",
+      paneID: request.paneID,
+      targetID: request.tmuxSessionID,
+      context: context
+    ) { provider in
+      guard provider.activeSessionID != request.tmuxSessionID else {
+        return .noOp
+      }
+      guard provider.selectableSessions.contains(where: { $0.id == request.tmuxSessionID }) else {
+        return .failed(.targetMissing)
+      }
+      guard
+        let clientTarget = provider.clientIdentity?.clientTarget,
+        !clientTarget.isEmpty
+      else {
+        return .failed(.clientIdentityUnavailable)
+      }
+      return .command(["switch-client", "-c", clientTarget, "-t", request.tmuxSessionID])
+    }
+  }
+
+  func selectTmuxWindow(
+    _ request: TmuxSelectWindowRequest,
+    context: ActionContextSnapshot
+  ) -> ActionDispatchResult {
+    dispatchTmuxSelection(
+      actionID: "tool.tmux.select_window",
+      paneID: request.paneID,
+      targetID: request.tmuxWindowID,
+      context: context
+    ) { provider in
+      guard provider.activeWindowID != request.tmuxWindowID else {
+        return .noOp
+      }
+      guard
+        let activeSessionID = provider.activeSessionID,
+        provider.selectableWindows.contains(where: {
+          $0.sessionID == activeSessionID && $0.id == request.tmuxWindowID
+        })
+      else {
+        return .failed(.targetMissing)
+      }
+      return .command(["select-window", "-t", request.tmuxWindowID])
+    }
+  }
+
+  func selectTmuxPane(
+    _ request: TmuxSelectPaneRequest,
+    context: ActionContextSnapshot
+  ) -> ActionDispatchResult {
+    dispatchTmuxSelection(
+      actionID: "tool.tmux.select_pane",
+      paneID: request.paneID,
+      targetID: request.tmuxPaneID,
+      context: context
+    ) { provider in
+      guard provider.activePaneID != request.tmuxPaneID else {
+        return .noOp
+      }
+      guard
+        let activeSessionID = provider.activeSessionID,
+        let activeWindowID = provider.activeWindowID,
+        provider.selectablePanes.contains(where: {
+          $0.sessionID == activeSessionID && $0.windowID == activeWindowID
+            && $0.id == request.tmuxPaneID
+        })
+      else {
+        return .failed(.targetMissing)
+      }
+      return .command(["select-pane", "-t", request.tmuxPaneID])
+    }
+  }
+
+  private func dispatchTmuxSelection(
+    actionID: ActionID,
+    paneID: PaneContentID,
+    targetID: String,
+    context: ActionContextSnapshot,
+    command: (TmuxTerminalContextProviderSnapshot) -> TmuxSelectionCommandResolution
+  ) -> ActionDispatchResult {
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    let workspaceID = context.workspace?.id
+    let workspaceTabID = context.workspaceTab?.id
+    guard paneKind(for: paneID, in: context) == .terminal else {
+      let provider = terminalContextProviderStore.snapshot().tmuxProvider(for: paneID)
+      traceRecorder.recordSelectFailed(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: TmuxTerminalContextDiagnosticCode.unsupportedPaneKind.rawValue
+      )
+      return .failed(tmuxSelectionFailure(actionID, .unsupportedPaneKind))
+    }
+
+    let provider = currentTmuxProvider(for: paneID, now: Date())
+    guard provider.status == .available else {
+      let code: TmuxTerminalContextDiagnosticCode =
+        provider.status == .stale ? .staleContext : .invalidContext
+      traceRecorder.recordSelectFailed(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: code.rawValue
+      )
+      return .failed(tmuxSelectionFailure(actionID, code))
+    }
+    guard TmuxRuntimeServerSelector(provider: provider) != nil else {
+      traceRecorder.recordSelectFailed(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: TmuxTerminalContextDiagnosticCode.identityUnavailable.rawValue
+      )
+      return .failed(tmuxSelectionFailure(actionID, .identityUnavailable))
+    }
+
+    switch command(provider) {
+    case .noOp:
+      traceRecorder.recordSelectSucceeded(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: "tmux_target_already_active"
+      )
+      return .succeeded(ActionDispatchReceipt(actionID: actionID))
+    case .failed(let code):
+      traceRecorder.recordSelectFailed(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: code.rawValue
+      )
+      return .failed(tmuxSelectionFailure(actionID, code))
+    case .command(let argv):
+      guard let executableURL = tmuxContextProvider.executableResolver() else {
+        traceRecorder.recordSelectFailed(
+          actionID: actionID,
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID,
+          paneID: paneID,
+          provider: provider,
+          targetID: targetID,
+          diagnosticCode: TmuxTerminalContextDiagnosticCode.missing.rawValue
+        )
+        return .failed(tmuxSelectionFailure(actionID, .missing))
+      }
+      let currentProvider = currentTmuxProvider(for: paneID, now: Date())
+      guard
+        currentPaneKind(for: paneID) == .terminal,
+        usableTmuxIdentityHintExists(for: paneID),
+        currentProvider.status == .available
+      else {
+        let code: TmuxTerminalContextDiagnosticCode =
+          currentProvider.status == .stale ? .staleContext : .invalidContext
+        traceRecorder.recordSelectFailed(
+          actionID: actionID,
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID,
+          paneID: paneID,
+          provider: currentProvider,
+          targetID: targetID,
+          diagnosticCode: code.rawValue
+        )
+        return .failed(tmuxSelectionFailure(actionID, code))
+      }
+      guard let currentSelector = TmuxRuntimeServerSelector(provider: currentProvider) else {
+        traceRecorder.recordSelectFailed(
+          actionID: actionID,
+          workspaceID: workspaceID,
+          workspaceTabID: workspaceTabID,
+          paneID: paneID,
+          provider: currentProvider,
+          targetID: targetID,
+          diagnosticCode: TmuxTerminalContextDiagnosticCode.identityUnavailable.rawValue
+        )
+        return .failed(tmuxSelectionFailure(actionID, .identityUnavailable))
+      }
+      traceRecorder.recordSelectRequested(
+        actionID: actionID,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: currentProvider,
+        targetID: targetID
+      )
+      let runner = tmuxContextProvider.runner
+      let tmuxRequest = TmuxCommandRequest(
+        executableURL: executableURL,
+        argv: currentSelector.argv + argv,
+        timeout: tmuxContextProvider.timeout
+      )
+      Task.detached(priority: .utility) { [weak self] in
+        let result = await runner.run(tmuxRequest)
+        await self?.finishTmuxSelection(
+          result,
+          actionID: actionID,
+          paneID: paneID,
+          targetID: targetID,
+          context: context,
+          provider: currentProvider
+        )
+      }
+      return .succeeded(ActionDispatchReceipt(actionID: actionID))
+    }
+  }
+
+  private func currentTmuxProvider(
+    for paneID: PaneContentID,
+    now: Date
+  ) -> TmuxTerminalContextProviderSnapshot {
+    var provider = terminalContextProviderStore.snapshot().tmuxProvider(for: paneID)
+    guard provider.status == .available else {
+      return provider
+    }
+    guard provider.lastSeenAt != nil, let staleAfter = provider.staleAfter else {
+      provider.status = .unavailable
+      provider.unavailableReasons = [.providerUnavailable]
+      return provider
+    }
+    guard now.timeIntervalSince1970 <= staleAfter else {
+      provider.status = .stale
+      provider.unavailableReasons = [.staleContext]
+      return provider
+    }
+    return provider
+  }
+
+  private func finishTmuxSelection(
+    _ result: TmuxCommandResult,
+    actionID: ActionID,
+    paneID: PaneContentID,
+    targetID: String,
+    context: ActionContextSnapshot,
+    provider: TmuxTerminalContextProviderSnapshot
+  ) async {
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    switch result {
+    case .success:
+      guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
+      else {
+        return
+      }
+      traceRecorder.recordSelectSucceeded(
+        actionID: actionID,
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID
+      )
+      await refreshTmuxTerminalContext(
+        for: paneID,
+        paneKind: .terminal,
+        now: Date(),
+        preferredClientTarget: provider.clientIdentity?.clientTarget
+      )
+    case .failure(let error):
+      let now = Date()
+      traceRecorder.recordSelectFailed(
+        actionID: actionID,
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        targetID: targetID,
+        diagnosticCode: tmuxDiagnosticCode(from: error).rawValue
+      )
+      let currentContext = currentActionContext(focusedWindowID: context.focusedWindowID)
+      guard paneKind(for: paneID, in: currentContext) == .terminal,
+        isCurrentTmuxActionPane(paneID, in: currentContext),
+        usableTmuxIdentityHintExists(for: paneID),
+        currentTmuxProvider(for: paneID, now: now).status == .available
+      else {
+        return
+      }
+      commandPaletteController.open(context: currentContext)
+    }
+  }
+
+  private func isCurrentTmuxActionPane(
+    _ paneID: PaneContentID,
+    in context: ActionContextSnapshot
+  ) -> Bool {
+    context.focusedPane?.id == paneID || context.lastTerminalLikePane?.id == paneID
+  }
+
+  private func tmuxSelectionFailure(
+    _ actionID: ActionID,
+    _ code: TmuxTerminalContextDiagnosticCode
+  ) -> ActionDispatchFailure {
+    let message = tmuxSelectionFailureMessage(for: code)
+    return ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: code.rawValue
+      )
+    )
+  }
+
+  private func tmuxSelectionFailureMessage(
+    for code: TmuxTerminalContextDiagnosticCode
+  ) -> String {
+    switch code {
+    case .missing:
+      return "Tmux is not available."
+    case .identityUnavailable:
+      return "Tmux socket identity is unavailable."
+    case .clientIdentityUnavailable:
+      return "Tmux client identity is unavailable."
+    case .targetMissing:
+      return "Tmux target is unavailable."
+    case .unsupportedPaneKind:
+      return "Tmux actions require a local terminal pane."
+    case .staleContext:
+      return "Tmux action context is stale."
+    case .invalidContext:
+      return "Tmux action context is invalid."
+    case .serverMissing:
+      return "Tmux server is unavailable."
+    case .timeout:
+      return "Tmux command timed out."
+    case .parseFailed, .commandFailed:
+      return "Tmux command failed."
+    }
+  }
+
+  private func tmuxDiagnosticCode(
+    from error: TmuxCommandExecutionError
+  ) -> TmuxTerminalContextDiagnosticCode {
+    switch error {
+    case .missingExecutable:
+      return .missing
+    case .serverMissing:
+      return .serverMissing
+    case .targetMissing:
+      return .targetMissing
+    case .timeout:
+      return .timeout
+    case .commandFailed:
+      return .commandFailed
+    }
+  }
+
   func removeTerminalContextProviders(for paneID: PaneContentID) {
+    tmuxIdentityRegistry.removeIdentity(for: paneID)
     terminalContextProviderStore.removeRecordedProviders(for: paneID)
     terminalContextProviderDidMutate()
+  }
+
+  func removeTerminalContextProviders(for paneIDs: [PaneContentID]) {
+    for paneID in paneIDs {
+      removeTerminalContextProviders(for: paneID)
+    }
+  }
+
+  func removeTerminalContextProviders(in tabID: WorkspaceTabID) {
+    guard let store = tabStore(containing: tabID),
+      let tab = store.tabs.first(where: { $0.id == tabID })
+    else {
+      return
+    }
+    for pane in tab.paneContents where pane.kind == .terminal {
+      removeTerminalContextProviders(for: pane.id)
+    }
   }
 
   func applicationWillTerminate() {
@@ -551,6 +1171,7 @@ final class IbudoRuntime {
 
       for paneID in terminalPaneIDs {
         terminalRuntimeRegistry.destroy(paneID)
+        removeTerminalContextProviders(for: paneID)
       }
       workspaceStore.workspaces
         .first { $0.id == plan.workspaceID }?
@@ -717,10 +1338,12 @@ enum RuntimeLaunchBootstrap {
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
+    tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
+    let tmuxContextProvider = TmuxContextProvider(runner: tmuxCommandRunner)
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
 
     do {
@@ -763,6 +1386,7 @@ enum RuntimeLaunchBootstrap {
       )
       let localControlRuntimeIdentity = LocalControlRuntimeIdentity()
       let localControlEndpointEnvironmentReference = LocalControlEndpointEnvironmentReference()
+      let tmuxIdentityRegistry = TmuxIdentityRegistry()
       let terminalLaunchCWDResolver = TerminalLaunchCWDResolver(
         defaultTerminalCWD: defaultTerminalCWD,
         warningRecorder: { warning in
@@ -1157,7 +1781,8 @@ enum RuntimeLaunchBootstrap {
           storeProviderForContext: workspaceTabStoreForContext,
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
-          onTabClosed: { _ in
+          onTabClosed: { _, terminalPaneIDs in
+            runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
           }
         ),
@@ -1168,7 +1793,11 @@ enum RuntimeLaunchBootstrap {
           runtimeTraceRecorder: runtimeTraceRecorder,
           activityEventStore: activityEventStore,
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
-          onTabClosed: { _ in
+          onPaneClosed: { paneID in
+            runtimeBox.runtime?.removeTerminalContextProviders(for: paneID)
+          },
+          onTabClosed: { _, terminalPaneIDs in
+            runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
           },
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
@@ -1177,6 +1806,59 @@ enum RuntimeLaunchBootstrap {
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
         nvimActions: nvimActions,
+        tmuxActions: TmuxActionHandlers(
+          selectSession: { request, context in
+            guard Thread.isMainThread else {
+              return .failed(
+                RuntimeLaunchBootstrap.tmuxActionFailure(
+                  "tool.tmux.select_session",
+                  diagnosticCode: "tmux_off_main_thread"
+                )
+              )
+            }
+            return MainActor.assumeIsolated {
+              guard let runtime = runtimeBox.runtime else {
+                return .unavailable(
+                  RuntimeLaunchBootstrap.tmuxActionUnavailable("tmux_runtime_missing"))
+              }
+              return runtime.selectTmuxSession(request, context: context)
+            }
+          },
+          selectWindow: { request, context in
+            guard Thread.isMainThread else {
+              return .failed(
+                RuntimeLaunchBootstrap.tmuxActionFailure(
+                  "tool.tmux.select_window",
+                  diagnosticCode: "tmux_off_main_thread"
+                )
+              )
+            }
+            return MainActor.assumeIsolated {
+              guard let runtime = runtimeBox.runtime else {
+                return .unavailable(
+                  RuntimeLaunchBootstrap.tmuxActionUnavailable("tmux_runtime_missing"))
+              }
+              return runtime.selectTmuxWindow(request, context: context)
+            }
+          },
+          selectPane: { request, context in
+            guard Thread.isMainThread else {
+              return .failed(
+                RuntimeLaunchBootstrap.tmuxActionFailure(
+                  "tool.tmux.select_pane",
+                  diagnosticCode: "tmux_off_main_thread"
+                )
+              )
+            }
+            return MainActor.assumeIsolated {
+              guard let runtime = runtimeBox.runtime else {
+                return .unavailable(
+                  RuntimeLaunchBootstrap.tmuxActionUnavailable("tmux_runtime_missing"))
+              }
+              return runtime.selectTmuxPane(request, context: context)
+            }
+          }
+        ),
         sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
           resetSessionRestore: { request, context, confirmation in
             guard Thread.isMainThread else {
@@ -1303,6 +1985,10 @@ enum RuntimeLaunchBootstrap {
       let effectiveWorkspaceTabMutationObserver = composeWorkspaceTabStoreMutationObservers(
         workspaceTabMutationObserver,
         { notification in
+          if case .succeeded = notification.result {
+            runtimeBox.runtime?.removeTerminalContextProviders(
+              for: notification.removedTerminalPaneIDs)
+          }
           initializedSessionPersistenceCoordinator.recordWorkspaceTabStoreMutation(notification)
           recordLocalControlWorkspaceTabMutationIfNeeded(
             notification,
@@ -1405,6 +2091,42 @@ enum RuntimeLaunchBootstrap {
               ?? NvimTerminalContextProviderSnapshot()
           }
         ),
+        tmuxLifecycle: LocalControlTmuxIdentityLifecycle(
+          register: { hint, instanceID in
+            guard let runtime = runtimeBox.runtime else {
+              return .instanceMismatch
+            }
+            let result = runtime.recordTmuxIdentityHintResult(hint, instanceID: instanceID)
+            if result.isAccepted {
+              runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
+            }
+            return result
+          },
+          update: { hint, instanceID in
+            guard let runtime = runtimeBox.runtime else {
+              return .instanceMismatch
+            }
+            let result = runtime.updateTmuxIdentityHintResult(hint, instanceID: instanceID)
+            if result.isAccepted {
+              runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
+            }
+            return result
+          },
+          heartbeat: { instanceID, observedAt, paneID in
+            runtimeBox.runtime?.refreshTmuxIdentityHint(
+              instanceID: instanceID,
+              observedAt: observedAt,
+              for: paneID
+            ) ?? false
+          },
+          unregister: { instanceID, paneID in
+            runtimeBox.runtime?.unregisterTmuxIdentityHint(instanceID: instanceID, for: paneID)
+              ?? false
+          },
+          identityHint: { paneID in
+            runtimeBox.runtime?.tmuxIdentityHint(for: paneID)
+          }
+        ),
         factory: localControlEndpointFactory
       )
       localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
@@ -1477,7 +2199,9 @@ enum RuntimeLaunchBootstrap {
         postDispatchObserver: effectivePostDispatchObserver,
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver,
-        terminalContextProviderStore: TerminalContextProviderStore()
+        terminalContextProviderStore: TerminalContextProviderStore(),
+        tmuxIdentityRegistry: tmuxIdentityRegistry,
+        tmuxContextProvider: tmuxContextProvider
       )
       runtimeBox.runtime = runtime
       if workspaceLaunchState.didApplyRestoredState {
@@ -1501,6 +2225,7 @@ enum RuntimeLaunchBootstrap {
     postDispatchObserver: ActionPostDispatchObserver?,
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
     nvimLifecycle: LocalControlNvimProviderLifecycle,
+    tmuxLifecycle: LocalControlTmuxIdentityLifecycle,
     factory: LocalControlEndpointFactory
   ) -> LocalControlEndpointLifecycle? {
     let span = runtimeTraceRecorder.startSpan(
@@ -1515,7 +2240,8 @@ enum RuntimeLaunchBootstrap {
         runtimeTraceRecorder,
         postDispatchObserver,
         terminalContextProviders,
-        nvimLifecycle
+        nvimLifecycle,
+        tmuxLifecycle
       )
       span.finish(
         status: .succeeded,
@@ -2063,6 +2789,42 @@ enum RuntimeLaunchBootstrap {
     )
   }
 
+  nonisolated fileprivate static func tmuxActionUnavailable(_ diagnosticCode: String)
+    -> ActionUnavailable
+  {
+    ActionUnavailable(reason: tmuxDiagnosticMessage(diagnosticCode), diagnosticCode: diagnosticCode)
+  }
+
+  nonisolated fileprivate static func tmuxActionFailure(
+    _ actionID: ActionID,
+    diagnosticCode: String,
+    message: String? = nil
+  ) -> ActionDispatchFailure {
+    let message = message ?? tmuxDiagnosticMessage(diagnosticCode)
+    return ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+
+  nonisolated private static func tmuxDiagnosticMessage(_ diagnosticCode: String) -> String {
+    switch diagnosticCode {
+    case "tmux_runtime_missing":
+      return "Tmux runtime is not available."
+    case "tmux_off_main_thread":
+      return "Tmux action was invoked off the main thread."
+    default:
+      return "Tmux action failed."
+    }
+  }
+
   nonisolated private static func nvimDiagnosticMessage(_ diagnosticCode: String) -> String {
     switch diagnosticCode {
     case NvimTerminalContextDiagnosticCode.instanceStale.rawValue:
@@ -2145,7 +2907,8 @@ enum RuntimeLaunchBootstrap {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     postDispatchObserver: ActionPostDispatchObserver?,
     terminalContextProviders: @escaping @MainActor () -> TerminalContextProviderStoreSnapshot,
-    nvimLifecycle: LocalControlNvimProviderLifecycle
+    nvimLifecycle: LocalControlNvimProviderLifecycle,
+    tmuxLifecycle: LocalControlTmuxIdentityLifecycle
   ) throws -> LocalControlEndpointLifecycle? {
     let store = LocalControlDiscoveryStore()
     return try LocalControlEndpointRuntime.start(
@@ -2160,6 +2923,7 @@ enum RuntimeLaunchBootstrap {
       actions: LocalControlActionAllowlist.allowedActionIDs.map(\.rawValue),
       terminalContextProviders: terminalContextProviders,
       nvimLifecycle: nvimLifecycle,
+      tmuxLifecycle: tmuxLifecycle,
       runAction: { request, context, _ in
         CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
           request,
@@ -2724,6 +3488,7 @@ enum RuntimeLaunchBootstrap {
       ),
       availability: availability
     )
+    let tmuxSource = TmuxRootSearchSource()
     let engine = RootSearchEngine()
     return CommandPaletteController(
       searchRows: { query in
@@ -2744,6 +3509,7 @@ enum RuntimeLaunchBootstrap {
         let scores = usageScoreCache.scores
         let rows =
           source.rows(context: context)
+          + tmuxSource.rows(context: context)
           + SnippetRootSearchSource(snippets: snippetsProvider()).rows(context: context)
         let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
           .sections
@@ -3047,6 +3813,28 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
 @MainActor
 private final class CommandPaletteControllerBox {
   weak var controller: CommandPaletteController?
+}
+
+private enum TmuxSelectionCommandResolution {
+  case noOp
+  case command([String])
+  case failed(TmuxTerminalContextDiagnosticCode)
+}
+
+private struct TmuxRuntimeServerSelector {
+  let argv: [String]
+
+  init?(provider: TmuxTerminalContextProviderSnapshot) {
+    if let socketPath = provider.socketPath, !socketPath.isEmpty {
+      argv = ["-S", socketPath]
+      return
+    }
+    if let socketName = provider.socketName, !socketName.isEmpty {
+      argv = ["-L", socketName]
+      return
+    }
+    return nil
+  }
 }
 
 @MainActor

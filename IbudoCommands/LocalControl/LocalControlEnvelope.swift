@@ -209,6 +209,10 @@ public enum LocalControlEndpointIntent: String, Equatable, Sendable {
   case nvimUpdate = "tool_context.nvim.update"
   case nvimHeartbeat = "tool_context.nvim.heartbeat"
   case nvimUnregister = "tool_context.nvim.unregister"
+  case tmuxRegister = "tool_context.tmux.register"
+  case tmuxUpdate = "tool_context.tmux.update"
+  case tmuxHeartbeat = "tool_context.tmux.heartbeat"
+  case tmuxUnregister = "tool_context.tmux.unregister"
 }
 
 public struct LocalControlNvimRegistrationPayload: Equatable, Sendable {
@@ -233,6 +237,19 @@ public struct LocalControlNvimFreshnessPayload: Equatable, Sendable {
   public let staleAfter: TimeInterval?
 }
 
+public struct LocalControlTmuxIdentityPayload: Equatable, Sendable {
+  public let tmux: String
+  public let tmuxPane: String
+  public let tty: String
+}
+
+public enum LocalControlTmuxIntentPayload: Equatable, Sendable {
+  case registration(LocalControlTmuxIdentityPayload)
+  case update(LocalControlTmuxIdentityPayload)
+  case heartbeat
+  case unregister
+}
+
 public enum LocalControlIntent: Equatable, Sendable {
   public static let maxIntentKindLength = 64
   public static let maxActionIDLength = 128
@@ -251,6 +268,7 @@ public struct LocalControlRequest: Equatable, Sendable {
   public let address: LocalControlAddress?
   public let intent: LocalControlIntent
   public let nvimEndpointPayload: LocalControlNvimIntentPayload?
+  public let tmuxEndpointPayload: LocalControlTmuxIntentPayload?
 
   public static func decode(from data: Data) throws -> LocalControlRequest {
     do {
@@ -324,6 +342,10 @@ extension LocalControlRequest: Decodable {
       from: container.superDecoder(forKey: .intent),
       intent: intent
     )
+    tmuxEndpointPayload = try Self.decodeTmuxEndpointPayload(
+      from: container.superDecoder(forKey: .intent),
+      intent: intent
+    )
     try Self.validateSource(source, for: intent)
   }
 
@@ -332,6 +354,20 @@ extension LocalControlRequest: Decodable {
     for intent: LocalControlIntent
   ) throws {
     guard intent.requiresNvimSource else {
+      if intent.requiresTmuxSource {
+        guard source.tool == "tmux" else {
+          throw LocalControlRequestError(
+            code: .unsupportedSource,
+            diagnosticCode: "unsupported_source_tool"
+          )
+        }
+        guard let instanceID = source.instanceID, !instanceID.isEmpty else {
+          throw LocalControlRequestError(
+            code: .unauthorizedSource,
+            diagnosticCode: "tmux_instance_missing"
+          )
+        }
+      }
       return
     }
     guard source.tool == "nvim" else {
@@ -367,7 +403,35 @@ extension LocalControlRequest: Decodable {
       try container.rejectNullPayloadIfPresent()
       _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
       return .unregister
-    case .appPing, .appIdentify, .appCapabilities, .contextCurrent:
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent,
+      .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
+      return nil
+    }
+  }
+
+  private static func decodeTmuxEndpointPayload(
+    from decoder: Decoder,
+    intent: LocalControlIntent
+  ) throws -> LocalControlTmuxIntentPayload? {
+    guard case .endpoint(let endpoint) = intent else {
+      return nil
+    }
+    let container = try decoder.container(keyedBy: LocalControlIntent.CodingKeys.self)
+    switch endpoint {
+    case .tmuxRegister:
+      return .registration(try container.decodeTmuxIdentityPayload())
+    case .tmuxUpdate:
+      return .update(try container.decodeTmuxIdentityPayload())
+    case .tmuxHeartbeat:
+      try container.rejectNullPayloadIfPresent()
+      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
+      return .heartbeat
+    case .tmuxUnregister:
+      try container.rejectNullPayloadIfPresent()
+      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
+      return .unregister
+    case .appPing, .appIdentify, .appCapabilities, .contextCurrent,
+      .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
       return nil
     }
   }
@@ -430,6 +494,18 @@ extension LocalControlIntent {
     case .action(_, let request):
       return request.id == "tool.nvim.open_file" || request.id == "tool.nvim.open_file_in_ibudo"
     case .endpoint:
+      return false
+    }
+  }
+
+  fileprivate var requiresTmuxSource: Bool {
+    switch self {
+    case .endpoint(.tmuxRegister),
+      .endpoint(.tmuxUpdate),
+      .endpoint(.tmuxHeartbeat),
+      .endpoint(.tmuxUnregister):
+      return true
+    case .action, .endpoint:
       return false
     }
   }
@@ -529,6 +605,53 @@ private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
   }
 }
 
+private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
+  let tmux: String
+  let tmuxPane: String
+  let tty: String
+
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case tmux
+    case tmuxPane = "tmux_pane"
+    case tty
+  }
+
+  init(from decoder: Decoder) throws {
+    try Self.validateKeys(decoder, allowed: CodingKeys.allCases.map(\.stringValue))
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    tmux = try Self.identityValue(container.decode(String.self, forKey: .tmux))
+    tmuxPane = try Self.tmuxPaneValue(container.decode(String.self, forKey: .tmuxPane))
+    tty = try Self.identityValue(container.decode(String.self, forKey: .tty))
+  }
+
+  private static func identityValue(_ value: String) throws -> String {
+    try LocalControlStringBounds.validate(
+      value,
+      maxLength: LocalControlIntent.maxPayloadStringLength
+    )
+  }
+
+  private static func tmuxPaneValue(_ value: String) throws -> String {
+    let value = try identityValue(value)
+    let suffix = value.dropFirst()
+    guard value.first == "%",
+      !suffix.isEmpty,
+      suffix.allSatisfy(\.isNumber)
+    else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return value
+  }
+
+  private static func validateKeys(_ decoder: Decoder, allowed: [String]) throws {
+    let container = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    let allowed = Set(allowed)
+    guard container.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+  }
+}
+
 extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
   fileprivate func decodeNvimRegistrationPayload() throws -> LocalControlNvimRegistrationPayload {
     try rejectNullPayloadIfPresent()
@@ -554,6 +677,16 @@ extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
     return LocalControlNvimFreshnessPayload(
       lastSeenAt: decoded.lastSeenAt,
       staleAfter: decoded.staleAfter
+    )
+  }
+
+  fileprivate func decodeTmuxIdentityPayload() throws -> LocalControlTmuxIdentityPayload {
+    try rejectNullPayloadIfPresent()
+    let decoded = try decode(LocalControlTmuxIdentityPayloadDecoder.self, forKey: .payload)
+    return LocalControlTmuxIdentityPayload(
+      tmux: decoded.tmux,
+      tmuxPane: decoded.tmuxPane,
+      tty: decoded.tty
     )
   }
 

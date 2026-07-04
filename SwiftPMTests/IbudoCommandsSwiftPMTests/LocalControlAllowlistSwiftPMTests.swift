@@ -32,6 +32,10 @@ struct LocalControlAllowlistSwiftPMTests {
       .nvimUpdate,
       .nvimHeartbeat,
       .nvimUnregister,
+      .tmuxRegister,
+      .tmuxUpdate,
+      .tmuxHeartbeat,
+      .tmuxUnregister,
     ] {
       expectTrue(LocalControlActionAllowlist.allowsEndpointIntent(intent))
     }

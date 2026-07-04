@@ -52,6 +52,34 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
+  func tmuxSnapshotDecodesLegacyMinimalPayloadWithNewDefaults() throws {
+    let data = """
+      {
+        "status": "available",
+        "activePaneID": "%3",
+        "activePaneCWD": "/Users/asyl/project"
+      }
+      """.data(using: .utf8)!
+
+    let snapshot = try JSONDecoder().decode(TmuxTerminalContextProviderSnapshot.self, from: data)
+
+    #expect(snapshot.status == .available)
+    #expect(snapshot.activePaneID == "%3")
+    #expect(snapshot.activePaneCWD == "/Users/asyl/project")
+    #expect(snapshot.socketPath == nil)
+    #expect(snapshot.socketName == nil)
+    #expect(snapshot.activeSessionID == nil)
+    #expect(snapshot.activeWindowID == nil)
+    #expect(snapshot.selectableSessions.isEmpty)
+    #expect(snapshot.selectableWindows.isEmpty)
+    #expect(snapshot.selectablePanes.isEmpty)
+    #expect(snapshot.clientIdentity == nil)
+    #expect(snapshot.lastSeenAt == nil)
+    #expect(snapshot.staleAfter == nil)
+    #expect(snapshot.tmuxCapabilities.isEmpty)
+  }
+
+  @Test
   func nvimOpenFileModesUseStablePluginRawValues() {
     #expect(NvimOpenFileMode.currentWindow.rawValue == "current_window")
     #expect(NvimOpenFileMode.verticalSplit.rawValue == "vertical_split")
@@ -277,6 +305,17 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     let decoded = try JSONDecoder().decode(SSHTerminalContextProviderSnapshot.self, from: data)
 
     #expect(decoded.remoteCWD?.path == longValue)
+
+    let tmuxData = """
+      {
+        "status": "available",
+        "activePaneCWD": "\(longValue)"
+      }
+      """.data(using: .utf8)!
+
+    let decodedTmux = try JSONDecoder().decode(TmuxTerminalContextProviderSnapshot.self, from: tmuxData)
+
+    #expect(decodedTmux.activePaneCWD == longValue)
   }
 
   @Test
