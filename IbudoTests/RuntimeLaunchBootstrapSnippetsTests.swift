@@ -3,6 +3,7 @@ import GRDB
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoTerminalRuntime
 import XCTest
 
@@ -404,7 +405,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
-      runtimeTraceRecorder: RuntimeLaunchBootstrapTests.testTraceRecorder(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: copyToPasteboard,
       openSnippetEditor: openSnippetEditor,
       postDispatchObserver: postDispatchObserver,

@@ -1,0 +1,220 @@
+#!/usr/bin/env ruby
+
+require "json"
+require "socket"
+require "securerandom"
+require "digest"
+require "timeout"
+
+def present(value)
+  value && !value.empty?
+end
+
+def bounded(value, limit = 512)
+  return nil unless present(value)
+  return nil if value.bytesize > limit
+  return nil if value.match?(/[[:cntrl:]]/)
+
+  value
+end
+
+def lifecycle_kind(command)
+  case command
+  when "register"
+    "tool_context.tmux.register"
+  when "update"
+    "tool_context.tmux.update"
+  when "heartbeat"
+    "tool_context.tmux.heartbeat"
+  when "unregister"
+    "tool_context.tmux.unregister"
+  end
+end
+
+def controlling_tty
+  tty = ENV["TTY"]
+  return tty if present(tty)
+
+  output = IO.popen(["/usr/bin/tty"], err: File::NULL, &:read).strip
+  return output if present(output) && output != "not a tty"
+
+  nil
+rescue StandardError
+  nil
+end
+
+def legacy_tmux_identity
+  tmux = bounded(ENV["TMUX"])
+  tmux_pane = bounded(ENV["TMUX_PANE"], 64)
+  tty = bounded(controlling_tty)
+  return nil unless present(tmux) && present(tmux_pane) && present(tty)
+
+  {
+    "tmux" => tmux,
+    "tmux_pane" => tmux_pane,
+    "tty" => tty,
+  }
+end
+
+def explicit_tmux_identity
+  socket_path = bounded(ENV["IBUDO_TMUX_SOCKET_PATH"])
+  server_pid = bounded(ENV["IBUDO_TMUX_SERVER_PID"], 32)
+  tmux_pane = bounded(ENV["IBUDO_TMUX_PANE_ID"], 64)
+  client_name = bounded(ENV["IBUDO_TMUX_CLIENT_NAME"], 256)
+  client_tty = bounded(ENV["IBUDO_TMUX_CLIENT_TTY"])
+  pane_tty = bounded(ENV["IBUDO_TMUX_PANE_TTY"])
+  return nil unless present(socket_path) && socket_path.start_with?("/")
+  return nil unless present(server_pid) && server_pid.match?(/\A[0-9]+\z/)
+  return nil unless present(tmux_pane) && tmux_pane.match?(/\A%[0-9]+\z/)
+  return nil unless present(client_name)
+  return nil unless present(client_tty)
+  return nil unless present(pane_tty) && pane_tty.start_with?("/dev/")
+
+  {
+    "socket_path" => socket_path,
+    "server_pid" => server_pid.to_i,
+    "tmux_pane" => tmux_pane,
+    "client_name" => client_name,
+    "client_tty" => client_tty,
+    "pane_tty" => pane_tty,
+  }
+end
+
+def explicit_tmux_identity_env_present
+  %w[
+    IBUDO_TMUX_SOCKET_PATH
+    IBUDO_TMUX_SERVER_PID
+    IBUDO_TMUX_PANE_ID
+    IBUDO_TMUX_CLIENT_NAME
+    IBUDO_TMUX_CLIENT_TTY
+    IBUDO_TMUX_PANE_TTY
+  ].any? { |key| ENV.key?(key) && present(ENV[key]) }
+end
+
+def tmux_identity
+  return explicit_tmux_identity if explicit_tmux_identity_env_present
+
+  legacy_tmux_identity
+end
+
+def payload_for(command, identity)
+  return {} if command == "heartbeat" || command == "unregister"
+
+  identity
+end
+
+def requires_tmux_identity(command)
+  command == "register" || command == "update"
+end
+
+def instance_id(workspace_tab_id, pane_id, identity)
+  identity ||= {}
+  identity_parts = [
+    workspace_tab_id,
+    pane_id,
+    ENV["IBUDO_TMUX_CLIENT_PROOF"],
+    identity["tmux"] || identity["socket_path"],
+    identity["server_pid"],
+    identity["tmux_pane"],
+    identity["client_name"],
+    identity["client_tty"],
+    identity["pane_tty"] || identity["tty"],
+  ]
+  "tmux-#{Digest::SHA256.hexdigest(identity_parts.compact.join("\u001f"))}"
+end
+
+def roundtrip(socket_path, request)
+  socket = nil
+  response = nil
+  Timeout.timeout(2) do
+    socket = UNIXSocket.new(socket_path)
+    socket.write(JSON.generate(request))
+    socket.close_write
+    response = socket.read
+  end
+  socket&.close
+  JSON.parse(response)
+rescue StandardError
+  socket&.close
+  nil
+end
+
+def record_status(status)
+  status_path = ENV["IBUDO_TMUX_STATUS_FILE"]
+  File.write(status_path, status) if present(status_path)
+rescue StandardError
+  nil
+end
+
+command = ARGV[0] || "register"
+kind = lifecycle_kind(command)
+exit 0 unless kind
+
+socket_path = ENV["IBUDO_SOCKET_PATH"]
+app_boot_id = ENV["IBUDO_APP_BOOT_ID"]
+workspace_id = ENV["IBUDO_WORKSPACE_ID"]
+workspace_tab_id = ENV["IBUDO_WORKSPACE_TAB_ID"]
+pane_id = ENV["IBUDO_PANE_ID"]
+identity = tmux_identity
+payload = payload_for(command, identity)
+unless present(socket_path) && present(app_boot_id) && present(workspace_id) &&
+    present(workspace_tab_id) && present(pane_id) && payload &&
+    (!requires_tmux_identity(command) || identity)
+  record_status("missing-identity")
+  exit 0
+end
+
+address = {
+  "workspace" => "workspace:#{workspace_id}",
+  "workspace_tab" => "tab:#{workspace_tab_id}",
+  "pane" => "pane:#{pane_id}",
+  "origin_workspace" => "workspace:#{workspace_id}",
+  "origin_workspace_tab" => "tab:#{workspace_tab_id}",
+  "origin_pane" => "pane:#{pane_id}",
+  "app_boot_id" => app_boot_id,
+}
+
+source = {
+  "kind" => "helper",
+  "tool" => "tmux",
+  "instance_id" => instance_id(workspace_tab_id, pane_id, identity),
+}
+
+if command == "register" || command == "update"
+  context_response = roundtrip(
+    socket_path,
+    {
+      "protocol" => "ibudo-control",
+      "schema_version" => 1,
+      "request_id" => "ibudo-tmux-context-#{SecureRandom.hex(8)}",
+      "source" => source,
+      "address" => address,
+      "intent" => { "kind" => "context.current" },
+    }
+  )
+  context_generation = context_response && context_response["data"] &&
+    context_response["data"]["context_generation"]
+  unless context_response && context_response["ok"] == true && context_generation
+    record_status("endpoint-unavailable")
+    exit 0
+  end
+  address["context_generation"] = context_generation.to_i
+end
+
+response = roundtrip(
+  socket_path,
+  {
+    "protocol" => "ibudo-control",
+    "schema_version" => 1,
+    "request_id" => "ibudo-tmux-#{SecureRandom.hex(8)}",
+    "source" => source,
+    "address" => address,
+    "intent" => {
+      "kind" => kind,
+      "payload" => payload,
+    },
+  }
+)
+
+record_status(response && response["ok"] == true ? "ok" : "endpoint-unavailable")
+exit 0

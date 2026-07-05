@@ -156,9 +156,15 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/repo"
     )
+    let now = Date()
     var providers = TerminalContextProviderStore()
     providers.recordTmuxProvider(
-      TmuxTerminalContextProviderSnapshot(status: .available, activePaneCWD: "/tmux"),
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        activePaneCWD: "/tmux",
+        lastSeenAt: now,
+        staleAfter: now.addingTimeInterval(30).timeIntervalSince1970
+      ),
       for: "pane-1"
     )
 

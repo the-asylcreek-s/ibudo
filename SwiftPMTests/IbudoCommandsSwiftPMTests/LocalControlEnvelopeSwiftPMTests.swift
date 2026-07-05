@@ -236,6 +236,43 @@ import Testing
   }
 }
 
+@Test func localControlDecodesExplicitTmuxLifecyclePayloads() throws {
+  let register = try LocalControlRequest.decode(from: requestData("""
+    {
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "req_explicit_tmux_register",
+      "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
+      "intent": {
+        "kind": "tool_context.tmux.register",
+        "payload": {
+          "socket_path": "/private/tmp/tmux-501/default",
+          "server_pid": 12345,
+          "tmux_pane": "%3",
+          "client_name": "client-1",
+          "client_tty": "/dev/ttys001",
+          "pane_tty": "/dev/ttys009"
+        }
+      }
+    }
+    """))
+
+  expectEqual(register.intent, .endpoint(.tmuxRegister))
+  guard case .registration(let payload) = register.tmuxEndpointPayload else {
+    Issue.record("Expected tmux registration payload")
+    return
+  }
+  expectEqual(payload.socketPath, "/private/tmp/tmux-501/default")
+  expectEqual(payload.serverPID, 12345)
+  expectEqual(payload.tmuxPane, "%3")
+  expectEqual(payload.clientName, "client-1")
+  expectEqual(payload.clientTTY, "/dev/ttys001")
+  expectEqual(payload.proofSource, "pane_tty")
+  expectEqual(payload.proofValue, "/dev/ttys009")
+  expectNil(payload.tmux)
+  expectNil(payload.tty)
+}
+
 @Test func localControlRequiresTmuxSourceForTmuxLifecycle() throws {
   let missingInstance = try localControlDecodeError("""
     {
@@ -266,7 +303,9 @@ import Testing
   for malformedPayload in [
     #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": "/dev/ttys001", "cwd": "/repo"}"#,
     #"{"tmux": "", "tmux_pane": "%1", "tty": "/dev/ttys001"}"#,
+    #"{"tmux": "tmp/default,1,0", "tmux_pane": "%1", "tty": "/dev/ttys001"}"#,
     #"{"tmux": "/tmp/default,1,0", "tmux_pane": "1", "tty": "/dev/ttys001"}"#,
+    #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%٣", "tty": "/dev/ttys001"}"#,
     #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%", "tty": "/dev/ttys001"}"#,
     #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": ""}"#,
     #"null"#,
@@ -294,6 +333,33 @@ import Testing
         "request_id": "req_bad_tmux_empty_payload",
         "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
         "intent": { "kind": "tool_context.tmux.unregister", "payload": \(malformedPayload) }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
+@Test func localControlRejectsMalformedExplicitTmuxLifecyclePayloads() throws {
+  let longString = String(repeating: "x", count: LocalControlIntent.maxPayloadStringLength + 1)
+  for malformedPayload in [
+    #"{"socket_path": "relative/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "3", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "client\u0001", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "client-1", "client_tty": "/dev/ttys001"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009", "cwd": "/repo"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "\#(longString)", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+  ] {
+    let error = try localControlDecodeError("""
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_explicit_tmux_payload",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.register",
+          "payload": \(malformedPayload)
+        }
       }
       """)
     expectEqual(error.code, .invalidRequest)

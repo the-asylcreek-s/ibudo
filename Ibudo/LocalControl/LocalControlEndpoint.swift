@@ -65,7 +65,11 @@ struct LocalControlTmuxIdentityLifecycle {
   var heartbeat: @MainActor (String, Date, PaneContentID) -> Bool = { _, _, _ in false }
   var unregister: @MainActor (String, PaneContentID) -> Bool = { _, _ in false }
   var identityHint: @MainActor (PaneContentID) -> TmuxTerminalIdentityHint? = { _ in nil }
+  var contextPreflight: LocalControlContextReadPreflight?
 }
+
+typealias LocalControlContextReadPreflight =
+  @MainActor (ActionContextSnapshot) async -> ActionContextSnapshot
 
 @MainActor
 struct LocalControlEndpoint {
@@ -81,6 +85,7 @@ struct LocalControlEndpoint {
   var tmuxTraceRecorder: TmuxRuntimeTraceRecorder?
   var nvimLifecycle = LocalControlNvimProviderLifecycle()
   var tmuxLifecycle = LocalControlTmuxIdentityLifecycle()
+  var contextPreflight: LocalControlContextReadPreflight?
   var sourcePolicy = LocalControlSourcePolicy()
 
   func handle(_ data: Data) -> Data {
@@ -104,6 +109,47 @@ struct LocalControlEndpoint {
     var targetHandles: [String: String] = [:]
     if let sourceError = sourcePolicy.validate(request.source) {
       response = failure(requestID: request.requestID, error: sourceError)
+    } else {
+      switch request.intent {
+      case .endpoint(let intent):
+        let result = endpointResponse(request: request, intent: intent)
+        response = result.response
+        targetHandles = result.targetHandles
+      case .action(let kind, let actionRequest):
+        let result = actionResponse(request: request, kind: kind, actionRequest: actionRequest)
+        response = result.response
+        targetHandles = result.targetHandles
+      }
+    }
+    traceRecorder.recordRequest(request: request, response: response, targetHandles: targetHandles)
+    return response.encoded()
+  }
+
+  func handleAsync(_ data: Data) async -> Data {
+    let request: LocalControlRequest
+    do {
+      request = try LocalControlRequest.decode(from: data)
+    } catch let error as LocalControlRequestError {
+      let response = failure(requestID: LocalControlRequest.safeRequestID(from: data), error: error)
+      traceRecorder.recordRequest(request: nil, response: response)
+      return response.encoded()
+    } catch {
+      let response = LocalControlResponse.failure(
+        requestID: LocalControlRequest.safeRequestID(from: data),
+        code: .invalidRequest
+      )
+      traceRecorder.recordRequest(request: nil, response: response)
+      return response.encoded()
+    }
+
+    let response: LocalControlResponse
+    var targetHandles: [String: String] = [:]
+    if let sourceError = sourcePolicy.validate(request.source) {
+      response = failure(requestID: request.requestID, error: sourceError)
+    } else if case .endpoint(.contextCurrent) = request.intent {
+      let result = await contextCurrentResponse(request: request)
+      response = result.response
+      targetHandles = result.targetHandles
     } else {
       switch request.intent {
       case .endpoint(let intent):
@@ -225,6 +271,40 @@ struct LocalControlEndpoint {
     }
   }
 
+  private func contextCurrentResponse(
+    request: LocalControlRequest
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    guard LocalControlActionAllowlist.allowsEndpointIntent(.contextCurrent) else {
+      return (
+        LocalControlResponse.failure(
+          requestID: request.requestID,
+          code: .controlUnavailable,
+          diagnosticCode: "endpoint_intent_unavailable"
+        ),
+        [:]
+      )
+    }
+    switch bridge.resolver.resolve(address: request.address, freshness: .none) {
+    case .failure(let error):
+      return (failure(requestID: request.requestID, error: error), [:])
+    case .success(let target):
+      let context =
+        if let contextPreflight {
+          await contextPreflight(target.actionContext)
+        } else {
+          target.actionContext
+        }
+      return (
+        .success(
+          requestID: request.requestID,
+          data: contextBody(context: context),
+          target: target.canonicalTargetHandles
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+  }
+
   private func tmuxLifecycleResponse(
     request: LocalControlRequest,
     intent: LocalControlEndpointIntent
@@ -310,7 +390,14 @@ struct LocalControlEndpoint {
       guard let identityHint = tmuxLifecycle.identityHint(paneID),
         tmuxLifecycle.heartbeat(instanceID, identity.now(), paneID)
       else {
-        return tmuxInstanceMismatch(request: request, target: target)
+        return tmuxInstanceMismatch(
+          request: request,
+          target: target,
+          paneID: paneID,
+          instanceID: instanceID,
+          tmuxPaneID: tmuxLifecycle.identityHint(paneID)?.tmuxPaneID,
+          lifecycleName: "terminal.context.tmux.heartbeat"
+        )
       }
       tmuxTraceRecorder?.recordLifecycle(
         "terminal.context.tmux.heartbeat",
@@ -326,7 +413,14 @@ struct LocalControlEndpoint {
     case (.tmuxUnregister, .unregister):
       let identityHint = tmuxLifecycle.identityHint(paneID)
       guard tmuxLifecycle.unregister(instanceID, paneID) else {
-        return tmuxInstanceMismatch(request: request, target: target)
+        return tmuxInstanceMismatch(
+          request: request,
+          target: target,
+          paneID: paneID,
+          instanceID: instanceID,
+          tmuxPaneID: identityHint?.tmuxPaneID,
+          lifecycleName: "terminal.context.tmux.unregistered"
+        )
       }
       identity.recordContextMutation(from: workspaceStore)
       tmuxTraceRecorder?.recordLifecycle(
@@ -360,6 +454,16 @@ struct LocalControlEndpoint {
     record: (TmuxTerminalIdentityHint, String) -> TmuxIdentityRecordResult
   ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
     guard let identityHint = tmuxIdentityHint(from: payload, target: target, paneID: paneID) else {
+      tmuxTraceRecorder?.recordLifecycleRejected(
+        lifecycleName,
+        workspaceID: target.workspaceID,
+        workspaceTabID: target.workspaceTabID,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: payload.tmuxPane,
+        diagnosticCode: "tmux_identity_malformed"
+      )
       return (
         failure(
           requestID: request.requestID,
@@ -373,7 +477,14 @@ struct LocalControlEndpoint {
     }
     let recordResult = record(identityHint, instanceID)
     guard recordResult.isAccepted else {
-      return tmuxInstanceMismatch(request: request, target: target)
+      return tmuxInstanceMismatch(
+        request: request,
+        target: target,
+        paneID: paneID,
+        instanceID: instanceID,
+        tmuxPaneID: payload.tmuxPane,
+        lifecycleName: lifecycleName
+      )
     }
     if recordResult.didMutate {
       identity.recordContextMutation(from: workspaceStore)
@@ -395,18 +506,32 @@ struct LocalControlEndpoint {
     target: LocalControlResolvedTarget,
     paneID: PaneContentID
   ) -> TmuxTerminalIdentityHint? {
-    guard let tmux = parseTmuxEnvironment(payload.tmux) else {
+    let socketPath: String
+    let socketName: String?
+    let serverPID: Int?
+    if let tmuxValue = payload.tmux {
+      guard let tmux = parseTmuxEnvironment(tmuxValue) else {
+        return nil
+      }
+      socketPath = tmux.socketPath
+      socketName = tmux.socketName
+      serverPID = tmux.serverPID
+    } else if let explicitSocketPath = payload.socketPath {
+      socketPath = explicitSocketPath
+      socketName = URL(fileURLWithPath: explicitSocketPath).lastPathComponent
+      serverPID = payload.serverPID
+    } else {
       return nil
     }
     return TmuxTerminalIdentityHint(
       workspaceTabID: target.workspaceTabID,
       paneContentID: paneID,
-      socketPath: tmux.socketPath,
-      socketName: tmux.socketName,
+      socketPath: socketPath,
+      socketName: socketName?.isEmpty == false ? socketName : nil,
       tmuxPaneID: payload.tmuxPane,
-      serverPID: tmux.serverPID,
-      focusedTerminalProofSource: "pane_tty",
-      focusedTerminalProofValue: payload.tty,
+      serverPID: serverPID,
+      focusedTerminalProofSource: payload.proofSource,
+      focusedTerminalProofValue: payload.proofValue,
       observedAt: identity.now()
     )
   }
@@ -435,9 +560,23 @@ struct LocalControlEndpoint {
 
   private func tmuxInstanceMismatch(
     request: LocalControlRequest,
-    target: LocalControlResolvedTarget
+    target: LocalControlResolvedTarget,
+    paneID: PaneContentID,
+    instanceID: String,
+    tmuxPaneID: String?,
+    lifecycleName: String
   ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
-    (
+    tmuxTraceRecorder?.recordLifecycleRejected(
+      lifecycleName,
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      paneID: paneID,
+      requestID: request.requestID,
+      instanceID: instanceID,
+      tmuxPaneID: tmuxPaneID,
+      diagnosticCode: "tmux_instance_mismatch"
+    )
+    return (
       failure(
         requestID: request.requestID,
         error: LocalControlRequestError(

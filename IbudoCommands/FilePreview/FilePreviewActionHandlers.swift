@@ -38,7 +38,7 @@ public struct FilePreviewActionHandlers: Sendable {
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
-    openChooser: @escaping @MainActor @Sendable () -> FilePreviewActionResult,
+    openChooser: @escaping @MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult,
     createOrFocusPreview:
       @escaping @MainActor @Sendable (LocalFileLocation, ActionContextSnapshot) ->
       FilePreviewActionResult,
@@ -62,11 +62,11 @@ public struct FilePreviewActionHandlers: Sendable {
       FilePreviewActionResult
   ) {
     self.chooseLocalFileAvailability = availability
-    self.chooseLocalFile = { request, _ in
+    self.chooseLocalFile = { request, context in
       guard Thread.isMainThread else {
         return .failed(Self.offMainThreadFailure(request.id))
       }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { openChooser() })
+      return Self.dispatch(request.id, MainActor.assumeIsolated { openChooser(context) })
     }
 
     self.openAvailability = availability
@@ -128,7 +128,7 @@ public struct FilePreviewActionHandlers: Sendable {
 
   public static let unavailable = FilePreviewActionHandlers(
     availability: { _, _ in .unavailable(unavailableRuntime()) },
-    openChooser: { .unavailable(unavailableRuntime()) },
+    openChooser: { _ in .unavailable(unavailableRuntime()) },
     createOrFocusPreview: { _, _ in .unavailable(unavailableRuntime()) },
     refresh: { _ in .unavailable(unavailableRuntime()) },
     copyPath: { _ in .unavailable(unavailableRuntime()) },

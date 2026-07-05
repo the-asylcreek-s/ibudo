@@ -1,11 +1,12 @@
 import Bonsplit
 import Foundation
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
@@ -140,6 +141,420 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     _ = runtime.currentActionContext()
 
     try await runner.waitForCommand(named: "list-clients")
+    try await Self.waitForProvider(runtime, paneID: paneID) { $0.status == .available }
+  }
+
+  func testCwdSensitiveContextRefreshesStaleTmuxCWDBeforeReturning() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/fresh",
+        listedPaneCWD: "/fresh"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.activePaneCWD = "/old"
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runner.resetCommands()
+
+    let context = await runtime.contextForCwdSensitiveAction()
+
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/fresh")
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD,
+      "/fresh"
+    )
+  }
+
+  func testCwdSensitiveContextUsesLastTerminalTmuxPaneWhenFilePreviewIsFocused()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("preview.txt")
+    try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/terminal",
+        listedPaneCWD: "/terminal"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let terminalPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    let openResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
+      context: runtime.currentActionContext()
+    )
+    XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "file_preview.open")))
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: terminalPaneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.activePaneCWD = "/old"
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: terminalPaneID)
+    let focusedPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    let focusedKind = runtime.workspaceTabStore.selectedTab?.paneContents.first {
+      $0.id == focusedPaneID
+    }?.kind
+    XCTAssertEqual(focusedKind, .filePreview)
+    await runner.resetCommands()
+
+    let context = await runtime.contextForCwdSensitiveAction()
+
+    XCTAssertEqual(context.focusedPane?.kind, .filePreview)
+    XCTAssertEqual(context.lastTerminalLikePane?.id, terminalPaneID)
+    XCTAssertEqual(context.lastTerminalLikePane?.resolvedTerminalContext?.localCWD, "/terminal")
+    XCTAssertEqual(
+      context.lastTerminalLikePane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
+  }
+
+  func testCwdSensitiveContextRefreshesChangedFocusTargetBeforeReturning()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/focused-fresh",
+        listedPaneCWD: "/focused-fresh"
+      )
+    )
+    await runner.setCommandDelay(nanoseconds: 300_000_000)
+    let (runtime, surface) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
+      tmuxCommandRunner: runner
+    )
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let initialPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    let focusedPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != initialPaneID }?.id
+    )
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: initialPaneID, observedAt: Date()),
+        instanceID: "tmux-initial"
+      )
+    )
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: focusedPaneID, observedAt: Date()),
+        instanceID: "tmux-focused"
+      )
+    )
+    var initialProvider = Self.availableProvider()
+    initialProvider.activePaneCWD = "/initial-old"
+    initialProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    initialProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(initialProvider, for: initialPaneID)
+    var focusedProvider = Self.availableProvider()
+    focusedProvider.activePaneCWD = "/focused-old"
+    focusedProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    focusedProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(focusedProvider, for: focusedPaneID)
+    await runner.resetCommands()
+
+    let task = Task { @MainActor in
+      await runtime.contextForCwdSensitiveAction()
+    }
+    try await runner.waitForCommand(named: "list-clients")
+    surface.controller.focusPane(try XCTUnwrap(surface.paneID(for: focusedPaneID)))
+    await runner.setCommandDelay(nanoseconds: 0)
+
+    let context = await task.value
+
+    XCTAssertEqual(context.focusedPane?.id, focusedPaneID)
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/focused-fresh")
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(
+      commands.map(\.commandName),
+      Self.tmuxRefreshCommandNames + Self.tmuxRefreshCommandNames
+    )
+  }
+
+  func testCwdSensitiveContextRefreshesAddressedNonFocusedPaneBeforeReturning()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/addressed-fresh",
+        listedPaneCWD: "/addressed-fresh"
+      )
+    )
+    let (runtime, _) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
+      tmuxCommandRunner: runner
+    )
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let selectedPaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    let addressedPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != selectedPaneID }
+    )
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: addressedPane.id, observedAt: Date()),
+        instanceID: "tmux-addressed"
+      )
+    )
+    var staleProvider = Self.availableProvider()
+    staleProvider.activePaneCWD = "/addressed-old"
+    staleProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    staleProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(staleProvider, for: addressedPane.id)
+    let baseContext = runtime.currentActionContext()
+    let workspaceID = try XCTUnwrap(baseContext.workspace?.id)
+    let staleResolved = TerminalContextResolver.resolve(
+      pane: addressedPane,
+      workspaceID: workspaceID,
+      workspaceTabID: tabID,
+      providers: runtime.terminalContextProviderSnapshot(),
+      now: Date(timeIntervalSince1970: 3)
+    )
+    var addressedContext = baseContext
+    addressedContext.focusedPane = PaneActionContext(
+      id: addressedPane.id,
+      index: addressedPane.displayIndex,
+      kind: addressedPane.kind,
+      title: addressedPane.effectiveTitle,
+      localCWD: staleResolved.localCWD,
+      remoteCWD: staleResolved.remoteCWD?.path,
+      resolvedTerminalContext: staleResolved
+    )
+    addressedContext.lastTerminalLikePane = TerminalLikeActionContext(
+      id: addressedPane.id,
+      localCWD: staleResolved.localCWD,
+      remoteCWD: staleResolved.remoteCWD?.path,
+      resolvedTerminalContext: staleResolved
+    )
+    await runner.resetCommands()
+
+    let context = await runtime.contextForCwdSensitiveAction(from: addressedContext)
+
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      selectedPaneID
+    )
+    XCTAssertEqual(context.focusedPane?.id, addressedPane.id)
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/addressed-fresh")
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    XCTAssertEqual(context.lastTerminalLikePane?.id, addressedPane.id)
+    XCTAssertEqual(
+      context.lastTerminalLikePane?.resolvedTerminalContext?.localCWD,
+      "/addressed-fresh"
+    )
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
+  }
+
+  func testCwdSensitiveContextDoesNotRunTmuxWithoutIdentity() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+
+    _ = await runtime.contextForCwdSensitiveAction()
+
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands, [])
+  }
+
+  func testCwdSensitiveContextDoesNotRunTmuxForSSHPane() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
+      fallbackTitle: "ssh prod"
+    )
+    _ = runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tabID)
+
+    let context = await runtime.contextForCwdSensitiveAction()
+
+    XCTAssertEqual(context.focusedPane?.kind, .sshTerminal)
+    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.tmux.status, .notApplicable)
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands, [])
+  }
+
+  func testCwdSensitiveContextFallsBackAndRecordsDegradedProviderWhenRefreshFails()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.setError(.timeout)
+
+    let context = await runtime.contextForCwdSensitiveAction()
+
+    let resolved = try XCTUnwrap(context.focusedPane?.resolvedTerminalContext)
+    XCTAssertNotEqual(resolved.cwdSource, .tmuxActivePane)
+    XCTAssertEqual(
+      resolved.localCWD,
+      resolved.shell.reportedCWD ?? resolved.requestedCWD.requestedCWD
+    )
+    let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    XCTAssertEqual(provider.status, .stale)
+    XCTAssertEqual(provider.activePaneCWD, nil)
+    XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_timeout"])
+  }
+
+  func testCommandPaletteOpenActionRefreshesTmuxContextBeforeComposingRows()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.activePaneCWD = "/old"
+    stale.selectableWindows = [
+      TmuxWindowSnapshot(sessionID: "$1", id: "@2", index: 0, name: "editor", isActive: true)
+    ]
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runner.resetCommands()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    try await Self.waitForPalette(runtime) { $0.isOpen }
+    runtime.commandPaletteController.updateQuery("logs")
+    XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD,
+      "/repo"
+    )
+    let commands = await runner.commandSnapshot()
+    XCTAssertTrue(Self.containsTmuxRefreshCommandSequence(commands.map(\.commandName)))
+  }
+
+  func testCopyActionContextRefreshesTmuxContextBeforeFormatting() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/fresh-copy",
+        listedPaneCWD: "/fresh-copy"
+      )
+    )
+    let copiedText = CopiedTextRecorder()
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(
+      copyToPasteboard: { copiedText.record($0) },
+      tmuxCommandRunner: runner
+    )
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.activePaneCWD = "/old-copy"
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runner.resetCommands()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "diagnostics.copy_action_context"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(
+      result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context")))
+    try await Self.waitForCopiedText { copiedText.value }
+    XCTAssertTrue(copiedText.value?.contains("current_path=/fresh-copy") == true)
+    XCTAssertFalse(copiedText.value?.contains("current_path=/old-copy") == true)
+    let commands = await runner.commandSnapshot()
+    XCTAssertTrue(Self.containsTmuxRefreshCommandSequence(commands.map(\.commandName)))
+  }
+
+  func testCurrentActionContextReturnsImmediatelyWithoutAwaitingDelayedTmuxRunner()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+    await runner.setCommandDelay(nanoseconds: 500_000_000)
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+
+    let startedAt = ContinuousClock.now
+    _ = runtime.currentActionContext()
+    let elapsed = startedAt.duration(to: ContinuousClock.now)
+
+    XCTAssertLessThan(elapsed, .milliseconds(200))
+    try await runner.waitForCommand(named: "list-clients")
+    await runner.setCommandDelay(nanoseconds: 0)
     try await Self.waitForProvider(runtime, paneID: paneID) { $0.status == .available }
   }
 
@@ -1754,6 +2169,27 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     runtime.commandPaletteController.results.sections.flatMap(\.rows).map(\.id)
   }
 
+  private static let tmuxRefreshCommandNames: [String?] = [
+    "list-clients",
+    "display-message",
+    "list-sessions",
+    "list-windows",
+    "list-panes",
+  ]
+
+  private static func containsTmuxRefreshCommandSequence(_ commandNames: [String?]) -> Bool {
+    guard commandNames.count >= tmuxRefreshCommandNames.count else {
+      return false
+    }
+    return commandNames.indices.contains { start in
+      let end = start + tmuxRefreshCommandNames.count
+      guard end <= commandNames.endIndex else {
+        return false
+      }
+      return Array(commandNames[start..<end]) == tmuxRefreshCommandNames
+    }
+  }
+
   private static func availableProvider(
     socketPath: String? = "/private/tmp/tmux-501/default"
   ) -> TmuxTerminalContextProviderSnapshot {
@@ -1817,6 +2253,16 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       try await Task.sleep(nanoseconds: 20_000_000)
     }
     XCTFail("Timed out waiting for command palette update")
+  }
+
+  private static func waitForCopiedText(_ text: @MainActor () -> String?) async throws {
+    for _ in 0..<50 {
+      if text() != nil {
+        return
+      }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    XCTFail("Timed out waiting for copied action context")
   }
 
   private static func recordAvailableTmuxState(
@@ -1891,6 +2337,19 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+  fileprivate static func runtime(
+    copyToPasteboard: @escaping @Sendable (String) -> Void,
+    tmuxCommandRunner: any TmuxCommandRunning
+  ) throws -> IbudoRuntime {
+    try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: migratedDatabase(),
+      runtimeTraceRecorder: testTraceRecorder(),
+      copyToPasteboard: copyToPasteboard,
+      tmuxCommandRunner: tmuxCommandRunner
+    )
+  }
+
   fileprivate static func runtimeWithSplitSurface(
     tmuxCommandRunner: any TmuxCommandRunning
   ) throws -> (runtime: IbudoRuntime, surface: BonsplitWorkspaceTabSurface) {
@@ -1917,7 +2376,24 @@ extension RuntimeLaunchBootstrapTests {
   }
 }
 
-private actor RecordingTmuxCommandRunner: TmuxCommandRunning {
+private final class CopiedTextRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private var recordedValue: String?
+
+  var value: String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return recordedValue
+  }
+
+  func record(_ text: String) {
+    lock.lock()
+    recordedValue = text
+    lock.unlock()
+  }
+}
+
+actor RecordingTmuxCommandRunner: TmuxCommandRunning {
   var outputs = RecordingTmuxOutputs.available(socketPath: "/private/tmp/tmux-501/default")
   var error: TmuxCommandExecutionError?
   var commandDelayNanoseconds: UInt64 = 0
@@ -1978,11 +2454,11 @@ private actor RecordingTmuxCommandRunner: TmuxCommandRunning {
   }
 }
 
-private enum RecordingTmuxCommandWaitError: Error, Equatable {
+enum RecordingTmuxCommandWaitError: Error, Equatable {
   case timedOut(String)
 }
 
-private struct RecordingTmuxCommand: Equatable {
+struct RecordingTmuxCommand: Equatable {
   var argv: [String]
   var selector: RecordingTmuxSelector?
   var commandName: String?
@@ -2009,12 +2485,12 @@ private struct RecordingTmuxCommand: Equatable {
   }
 }
 
-private enum RecordingTmuxSelector: Equatable {
+enum RecordingTmuxSelector: Equatable {
   case socketPath(String)
   case socketName(String)
 }
 
-private struct RecordingTmuxOutputs {
+struct RecordingTmuxOutputs {
   var socketPath: String
   var clients: [String]
   var clientRows: [String]?

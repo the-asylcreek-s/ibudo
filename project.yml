@@ -434,7 +434,6 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
-      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneOperations.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneTracing.swift
@@ -500,6 +499,7 @@ targets:
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/NativeShortcutBridgeTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
@@ -523,12 +523,19 @@ targets:
       - sdk: XCTest.framework
       - target: IbudoDebug
       - target: IbudoCore
+        link: false
       - target: IbudoAppShell
+        link: false
       - target: IbudoStorage
+        link: false
       - target: IbudoCommands
+        link: false
       - target: IbudoDiagnostics
+        link: false
       - target: IbudoPaneRuntime
+        link: false
       - target: IbudoTerminalRuntime
+        link: false
       - package: GRDB
         product: GRDB
       - package: GRDB

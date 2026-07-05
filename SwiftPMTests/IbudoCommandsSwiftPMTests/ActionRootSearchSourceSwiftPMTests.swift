@@ -524,7 +524,7 @@ private func filePreviewHandlers(
     ActionAvailability = { _ in .available }
 ) -> FilePreviewActionHandlers {
   FilePreviewActionHandlers(
-    openChooser: { .succeeded },
+    openChooser: { _ in .succeeded },
     createOrFocusPreview: { _, _ in .succeeded },
     refresh: { _ in .succeeded },
     copyPath: { _ in .succeeded },

@@ -42,6 +42,39 @@ struct TmuxRuntimeTraceRecorder {
     span.finish(status: .succeeded)
   }
 
+  func recordLifecycleRejected(
+    _ name: String,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    requestID: String,
+    instanceID: String?,
+    tmuxPaneID: String?,
+    diagnosticCode: String
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace.id": .string(bound(workspaceID.rawValue)),
+      "workspace_tab.id": .string(bound(workspaceTabID.rawValue)),
+      "pane.id": .string(bound(paneID.rawValue)),
+      "provider.kind": .string(TerminalContextProviderKind.tmux.rawValue),
+      "source.tool": .string("tmux"),
+      "request.id": .string(bound(requestID)),
+      "diagnostic.code": .string(bound(diagnosticCode)),
+    ]
+    if let instanceID {
+      attributes["source.instance_id"] = .string(bound(instanceID))
+    }
+    if let tmuxPaneID {
+      attributes["tmux.pane_id"] = .string(bound(tmuxPaneID))
+    }
+    let span = runtimeTraceRecorder.startSpan(
+      name: name,
+      category: .diagnostics,
+      attributes: attributes
+    )
+    span.finish(status: .failed)
+  }
+
   func recordSelectRequested(
     actionID: ActionID,
     workspaceID: WorkspaceID?,

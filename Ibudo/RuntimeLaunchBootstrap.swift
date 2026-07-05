@@ -12,7 +12,7 @@ import SwiftUI
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
-typealias LocalFilePreviewChooser = @MainActor (URL?) -> LocalFilePreviewChooserResult
+typealias LocalFilePreviewChooser = @MainActor @Sendable (URL?) -> LocalFilePreviewChooserResult
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
@@ -96,6 +96,24 @@ struct WorkspaceRuntimeAccess {
   func selectedActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
     let workspace = workspaceStore.selectedWorkspaceActionContext()
     return selectedTabStore.actionContext(
+      focusedWindowID: focusedWindowID,
+      workspace: workspace,
+      terminalContextProviders: terminalContextProviders()
+    )
+  }
+
+  func actionContext(
+    tabID: WorkspaceTabID,
+    focusedWindowID: String? = nil
+  ) -> ActionContextSnapshot? {
+    guard
+      let workspace = workspaceStore.workspaceActionContext(containingTabID: tabID),
+      let tabStore = tabStore(containing: tabID)
+    else {
+      return nil
+    }
+    return tabStore.actionContext(
+      tabID: tabID,
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       terminalContextProviders: terminalContextProviders()
@@ -252,6 +270,146 @@ final class IbudoRuntime {
     recordTerminalContextTrace(in: context)
     scheduleTmuxContextRefreshIfNeeded(in: context)
     return context
+  }
+
+  func contextForCwdSensitiveAction(
+    focusedWindowID: String? = nil
+  ) async -> ActionContextSnapshot {
+    let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    let target = tmuxRefreshTarget(in: context)
+    if let target, canRefreshTmuxContext(for: target) {
+      await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
+    }
+    var refreshedContext = workspaceRuntimeAccess.selectedActionContext(
+      focusedWindowID: focusedWindowID)
+    if let target,
+      let refreshedTarget = tmuxRefreshTarget(in: refreshedContext),
+      !tmuxRefreshTargetsMatch(target, refreshedTarget),
+      canRefreshTmuxContext(for: refreshedTarget)
+    {
+      await refreshTmuxTerminalContext(
+        for: refreshedTarget.id,
+        paneKind: refreshedTarget.kind,
+        now: Date()
+      )
+      refreshedContext = workspaceRuntimeAccess.selectedActionContext(
+        focusedWindowID: focusedWindowID)
+    }
+    recordTerminalContextTrace(in: refreshedContext)
+    return refreshedContext
+  }
+
+  func contextForCwdSensitiveAction(
+    from context: ActionContextSnapshot
+  ) async -> ActionContextSnapshot {
+    let target = tmuxRefreshTarget(in: context)
+    if let target, canRefreshTmuxContext(for: target) {
+      await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
+    }
+    let refreshedContext = refreshedActionContext(preserving: context)
+    recordTerminalContextTrace(in: refreshedContext)
+    return refreshedContext
+  }
+
+  func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
+    guard let target = tmuxRefreshTarget(in: context) else {
+      return false
+    }
+    return canRefreshTmuxContext(for: target)
+  }
+
+  private func refreshedActionContext(
+    preserving context: ActionContextSnapshot
+  ) -> ActionContextSnapshot {
+    guard let tabID = context.workspaceTab?.id else {
+      return context
+    }
+    let refreshed =
+      workspaceRuntimeAccess.actionContext(
+        tabID: tabID,
+        focusedWindowID: context.focusedWindowID
+      ) ?? context
+    let focusedPane =
+      context.focusedPane.flatMap { pane in
+        refreshedPaneContext(paneID: pane.id, tabID: tabID)
+      } ?? context.focusedPane
+    let lastTerminalLikePane =
+      context.lastTerminalLikePane.flatMap { pane in
+        refreshedTerminalLikeContext(paneID: pane.id, tabID: tabID)
+      } ?? context.lastTerminalLikePane
+    return ActionContextSnapshot(
+      focusedWindowID: context.focusedWindowID,
+      modalState: refreshed.modalState,
+      configState: refreshed.configState,
+      keymapState: refreshed.keymapState,
+      workspace: refreshed.workspace ?? context.workspace,
+      workspaceTab: refreshed.workspaceTab ?? context.workspaceTab,
+      focusedPane: focusedPane,
+      lastTerminalLikePane: lastTerminalLikePane,
+      activePanelMode: refreshed.activePanelMode,
+      selectedPanelItemID: refreshed.selectedPanelItemID,
+      repo: refreshed.repo
+    )
+  }
+
+  private func refreshedPaneContext(
+    paneID: PaneContentID,
+    tabID: WorkspaceTabID
+  ) -> PaneActionContext? {
+    guard
+      let owner = paneOwner(for: paneID),
+      owner.workspaceTabID == tabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID })
+    else {
+      return nil
+    }
+    let terminalContext =
+      pane.kind.isTerminalLike
+      ? TerminalContextResolver.resolve(
+        pane: pane,
+        workspaceID: owner.workspaceID,
+        workspaceTabID: tabID,
+        providers: terminalContextProviderStore.snapshot(),
+        now: Date()
+      )
+      : nil
+    return PaneActionContext(
+      id: pane.id,
+      index: pane.displayIndex,
+      kind: pane.kind,
+      title: pane.effectiveTitle,
+      localCWD: terminalContext?.localCWD,
+      remoteCWD: terminalContext?.remoteCWD?.path,
+      resolvedTerminalContext: terminalContext
+    )
+  }
+
+  private func refreshedTerminalLikeContext(
+    paneID: PaneContentID,
+    tabID: WorkspaceTabID
+  ) -> TerminalLikeActionContext? {
+    guard
+      let owner = paneOwner(for: paneID),
+      owner.workspaceTabID == tabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind.isTerminalLike })
+    else {
+      return nil
+    }
+    let terminalContext = TerminalContextResolver.resolve(
+      pane: pane,
+      workspaceID: owner.workspaceID,
+      workspaceTabID: tabID,
+      providers: terminalContextProviderStore.snapshot(),
+      now: Date()
+    )
+    return TerminalLikeActionContext(
+      id: pane.id,
+      localCWD: terminalContext.localCWD,
+      remoteCWD: terminalContext.remoteCWD?.path,
+      resolvedTerminalContext: terminalContext
+    )
   }
 
   func terminalContextProviderSnapshot() -> TerminalContextProviderStoreSnapshot {
@@ -435,6 +593,9 @@ final class IbudoRuntime {
         now: now
       )
     )
+    guard paneOwner(for: paneID)?.workspaceTabID == workspaceTabID else {
+      return
+    }
     recordTmuxTerminalContextProvider(provider, for: paneID)
     switch provider.status {
     case .available:
@@ -524,6 +685,17 @@ final class IbudoRuntime {
       return nil
     }
     return (lastTerminalLikePane.id, kind)
+  }
+
+  private func canRefreshTmuxContext(for target: (id: PaneContentID, kind: PaneKind)) -> Bool {
+    target.kind == .terminal && usableTmuxIdentityHintExists(for: target.id)
+  }
+
+  private func tmuxRefreshTargetsMatch(
+    _ lhs: (id: PaneContentID, kind: PaneKind),
+    _ rhs: (id: PaneContentID, kind: PaneKind)
+  ) -> Bool {
+    lhs.id == rhs.id && lhs.kind == rhs.kind
   }
 
   private func paneKind(for paneID: PaneContentID, in context: ActionContextSnapshot) -> PaneKind? {
@@ -1364,7 +1536,16 @@ enum RuntimeLaunchBootstrap {
         ?? defaultShellActions(
           controllerBox: controllerBox,
           runtimeTraceRecorder: runtimeTraceRecorder,
-          copyToPasteboard: copyToPasteboard
+          copyToPasteboard: copyToPasteboard,
+          needsCwdSensitiveContextPreflight: { context in
+            runtimeBox.runtime?.needsCwdSensitiveActionPreflight(for: context) ?? false
+          },
+          cwdSensitiveContext: { context in
+            guard let runtime = runtimeBox.runtime else {
+              return context
+            }
+            return await runtime.contextForCwdSensitiveAction(from: context)
+          }
         )
 
       let workspaceTabLifecycleRecorder = WorkspaceTabTraceRecorder(
@@ -1595,7 +1776,7 @@ enum RuntimeLaunchBootstrap {
         }
       )
       let filePreviewActions = FilePreviewActionHandlers(
-        openChooser: {
+        openChooser: { dispatchContext in
           guard let runtime = runtimeBox.runtime else {
             return .unavailable(
               ActionUnavailable(
@@ -1603,27 +1784,40 @@ enum RuntimeLaunchBootstrap {
                 diagnosticCode: "missing_file_preview_runtime"
               ))
           }
-          let context = runtime.currentActionContext()
-          let initialDirectory =
-            context.lastTerminalLikePane?.localCWD.map {
-              URL(fileURLWithPath: $0, isDirectory: true)
-            } ?? URL(fileURLWithPath: defaultTerminalCWD, isDirectory: true)
-          switch localFilePreviewChooser(initialDirectory) {
-          case .cancelled:
-            return .succeeded
-          case .selected(let location):
-            let request = ActionRequest(
-              id: "file_preview.open",
-              payload: ["path": .string(location.path)]
-            )
-            let result = runtime.actionDispatcher.dispatch(request, context: context)
-            runtime.postDispatchObserver?(request, result)
-            return filePreviewActionResult(from: result)
-          case .unavailable(let unavailable):
-            return .unavailable(unavailable)
-          case .failed(let failure):
-            return .failed(failure)
+          Task { @MainActor in
+            let context = await runtime.contextForCwdSensitiveAction(from: dispatchContext)
+            let initialDirectory =
+              context.lastTerminalLikePane?.localCWD.map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+              } ?? URL(fileURLWithPath: defaultTerminalCWD, isDirectory: true)
+            let chooseRequest = ActionRequest(id: "file_preview.choose_local_file")
+            switch localFilePreviewChooser(initialDirectory) {
+            case .cancelled:
+              return
+            case .selected(let location):
+              let request = ActionRequest(
+                id: "file_preview.open",
+                payload: ["path": .string(location.path)]
+              )
+              let result = runtime.actionDispatcher.dispatch(request, context: context)
+              runtime.postDispatchObserver?(request, result)
+            case .unavailable(let unavailable):
+              recordLocalFilePreviewChooserCompletion(
+                .unavailable(unavailable),
+                request: chooseRequest,
+                context: context,
+                runtime: runtime
+              )
+            case .failed(let failure):
+              recordLocalFilePreviewChooserCompletion(
+                .failed(failure),
+                request: chooseRequest,
+                context: context,
+                runtime: runtime
+              )
+            }
           }
+          return .succeeded
         },
         createOrFocusPreview: { location, context in
           guard !localFilePreviewPathIsDirectory(location.path) else {
@@ -2056,6 +2250,48 @@ enum RuntimeLaunchBootstrap {
         CommandRoutingLaunchBootstrap.recordShortcutDiagnostics(runtime, recorder: recorder)
         return runtime
       }
+      var localControlTmuxLifecycle = LocalControlTmuxIdentityLifecycle(
+        register: { hint, instanceID in
+          guard let runtime = runtimeBox.runtime else {
+            return .instanceMismatch
+          }
+          let result = runtime.recordTmuxIdentityHintResult(hint, instanceID: instanceID)
+          if result.isAccepted {
+            runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
+          }
+          return result
+        },
+        update: { hint, instanceID in
+          guard let runtime = runtimeBox.runtime else {
+            return .instanceMismatch
+          }
+          let result = runtime.updateTmuxIdentityHintResult(hint, instanceID: instanceID)
+          if result.isAccepted {
+            runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
+          }
+          return result
+        },
+        heartbeat: { instanceID, observedAt, paneID in
+          runtimeBox.runtime?.refreshTmuxIdentityHint(
+            instanceID: instanceID,
+            observedAt: observedAt,
+            for: paneID
+          ) ?? false
+        },
+        unregister: { instanceID, paneID in
+          runtimeBox.runtime?.unregisterTmuxIdentityHint(instanceID: instanceID, for: paneID)
+            ?? false
+        },
+        identityHint: { paneID in
+          runtimeBox.runtime?.tmuxIdentityHint(for: paneID)
+        }
+      )
+      localControlTmuxLifecycle.contextPreflight = { context in
+        guard let runtime = runtimeBox.runtime else {
+          return context
+        }
+        return await runtime.contextForCwdSensitiveAction(from: context)
+      }
       let localControlEndpoint = startLocalControlEndpoint(
         identity: localControlRuntimeIdentity,
         workspaceStore: activeWorkspaceStore,
@@ -2091,42 +2327,7 @@ enum RuntimeLaunchBootstrap {
               ?? NvimTerminalContextProviderSnapshot()
           }
         ),
-        tmuxLifecycle: LocalControlTmuxIdentityLifecycle(
-          register: { hint, instanceID in
-            guard let runtime = runtimeBox.runtime else {
-              return .instanceMismatch
-            }
-            let result = runtime.recordTmuxIdentityHintResult(hint, instanceID: instanceID)
-            if result.isAccepted {
-              runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
-            }
-            return result
-          },
-          update: { hint, instanceID in
-            guard let runtime = runtimeBox.runtime else {
-              return .instanceMismatch
-            }
-            let result = runtime.updateTmuxIdentityHintResult(hint, instanceID: instanceID)
-            if result.isAccepted {
-              runtime.scheduleTmuxContextRefreshIfNeeded(for: hint.paneContentID)
-            }
-            return result
-          },
-          heartbeat: { instanceID, observedAt, paneID in
-            runtimeBox.runtime?.refreshTmuxIdentityHint(
-              instanceID: instanceID,
-              observedAt: observedAt,
-              for: paneID
-            ) ?? false
-          },
-          unregister: { instanceID, paneID in
-            runtimeBox.runtime?.unregisterTmuxIdentityHint(instanceID: instanceID, for: paneID)
-              ?? false
-          },
-          identityHint: { paneID in
-            runtimeBox.runtime?.tmuxIdentityHint(for: paneID)
-          }
-        ),
+        tmuxLifecycle: localControlTmuxLifecycle,
         factory: localControlEndpointFactory
       )
       localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
@@ -2924,6 +3125,7 @@ enum RuntimeLaunchBootstrap {
       terminalContextProviders: terminalContextProviders,
       nvimLifecycle: nvimLifecycle,
       tmuxLifecycle: tmuxLifecycle,
+      contextPreflight: tmuxLifecycle.contextPreflight,
       runAction: { request, context, _ in
         CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
           request,
@@ -3446,25 +3648,74 @@ enum RuntimeLaunchBootstrap {
   private static func defaultShellActions(
     controllerBox: CommandPaletteControllerBox,
     runtimeTraceRecorder: RuntimeTraceRecorder,
-    copyToPasteboard: @escaping @Sendable (String) -> Void
+    copyToPasteboard: @escaping @Sendable (String) -> Void,
+    needsCwdSensitiveContextPreflight:
+      @escaping @MainActor @Sendable (
+        ActionContextSnapshot
+      ) -> Bool = { _ in false },
+    cwdSensitiveContext:
+      @escaping @MainActor @Sendable (ActionContextSnapshot) async ->
+      ActionContextSnapshot = { context in context }
   ) -> ShellActionHandlers {
     ShellActionHandlers(
       openCommandPalette: { context in
-        let span = runtimeTraceRecorder.startSpan(
-          name: "palette.open",
-          category: .action,
-          attributes: contextAttributes(for: context)
-        )
-        runOnMainActor { controllerBox.controller?.open(context: context) }
-        span.finish(status: .succeeded)
+        if Self.shouldPreflightCwdSensitiveContext(
+          context,
+          needsCwdSensitiveContextPreflight: needsCwdSensitiveContextPreflight
+        ) {
+          Task { @MainActor in
+            let context = await cwdSensitiveContext(context)
+            let span = runtimeTraceRecorder.startSpan(
+              name: "palette.open",
+              category: .action,
+              attributes: contextAttributes(for: context)
+            )
+            controllerBox.controller?.open(context: context)
+            span.finish(status: .succeeded)
+          }
+        } else {
+          let span = runtimeTraceRecorder.startSpan(
+            name: "palette.open",
+            category: .action,
+            attributes: contextAttributes(for: context)
+          )
+          runOnMainActor { controllerBox.controller?.open(context: context) }
+          span.finish(status: .succeeded)
+        }
         return .succeeded(ActionDispatchReceipt(actionID: "command_palette.open"))
       },
       copyActionContext: { context in
-        let text = ShellActionContextFormatter.format(context)
-        runOnMainActor { copyToPasteboard(text) }
+        if Self.shouldPreflightCwdSensitiveContext(
+          context,
+          needsCwdSensitiveContextPreflight: needsCwdSensitiveContextPreflight
+        ) {
+          Task { @MainActor in
+            let context = await cwdSensitiveContext(context)
+            copyToPasteboard(ShellActionContextFormatter.format(context))
+          }
+        } else {
+          let text = ShellActionContextFormatter.format(context)
+          runOnMainActor { copyToPasteboard(text) }
+        }
         return .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context"))
       }
     )
+  }
+
+  private nonisolated static func shouldPreflightCwdSensitiveContext(
+    _ context: ActionContextSnapshot,
+    needsCwdSensitiveContextPreflight:
+      @escaping @MainActor @Sendable (
+        ActionContextSnapshot
+      ) -> Bool
+  ) -> Bool {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated {
+        needsCwdSensitiveContextPreflight(context)
+      }
+    } else {
+      true
+    }
   }
 
   private static func commandPaletteController(
@@ -3587,6 +3838,35 @@ enum RuntimeLaunchBootstrap {
     alert.addButton(withTitle: "Confirm")
     alert.addButton(withTitle: "Cancel")
     return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  private static func recordLocalFilePreviewChooserCompletion(
+    _ result: ActionDispatchResult,
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: IbudoRuntime
+  ) {
+    let span = runtime.runtimeTraceRecorder.startSpan(
+      name: "file_preview.choose_local_file.completion",
+      category: .action,
+      attributes: dispatchSpanAttributes(
+        request: request,
+        source: "file_preview_chooser",
+        context: context
+      )
+    )
+    _ = ActivityLaunchRecorder.record(
+      result,
+      request: request,
+      context: context,
+      store: runtime.activityEventStore,
+      traceContext: span.context,
+      runtimeTraceRecorder: runtime.runtimeTraceRecorder
+    )
+    span.finish(
+      status: traceStatus(for: result),
+      attributes: traceAttributes(for: result)
+    )
   }
 
   @discardableResult

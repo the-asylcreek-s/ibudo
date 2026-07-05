@@ -238,9 +238,15 @@ public struct LocalControlNvimFreshnessPayload: Equatable, Sendable {
 }
 
 public struct LocalControlTmuxIdentityPayload: Equatable, Sendable {
-  public let tmux: String
+  public let tmux: String?
+  public let socketPath: String?
+  public let serverPID: Int?
   public let tmuxPane: String
-  public let tty: String
+  public let tty: String?
+  public let clientName: String?
+  public let clientTTY: String?
+  public let proofSource: String
+  public let proofValue: String
 }
 
 public enum LocalControlTmuxIntentPayload: Equatable, Sendable {
@@ -606,29 +612,95 @@ private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
 }
 
 private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
-  let tmux: String
+  let tmux: String?
+  let socketPath: String?
+  let serverPID: Int?
   let tmuxPane: String
-  let tty: String
+  let tty: String?
+  let clientName: String?
+  let clientTTY: String?
+  let proofSource: String
+  let proofValue: String
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case tmux
+    case socketPath = "socket_path"
+    case serverPID = "server_pid"
     case tmuxPane = "tmux_pane"
     case tty
+    case clientName = "client_name"
+    case clientTTY = "client_tty"
+    case paneTTY = "pane_tty"
   }
 
   init(from decoder: Decoder) throws {
     try Self.validateKeys(decoder, allowed: CodingKeys.allCases.map(\.stringValue))
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    tmux = try Self.identityValue(container.decode(String.self, forKey: .tmux))
+    let hasLegacyFields = container.contains(.tmux) || container.contains(.tty)
+    let hasExplicitFields =
+      container.contains(.socketPath) || container.contains(.serverPID)
+      || container.contains(.clientName) || container.contains(.clientTTY)
+      || container.contains(.paneTTY)
+    guard hasLegacyFields != hasExplicitFields else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
     tmuxPane = try Self.tmuxPaneValue(container.decode(String.self, forKey: .tmuxPane))
-    tty = try Self.identityValue(container.decode(String.self, forKey: .tty))
+    if hasLegacyFields {
+      let tmuxValue = try Self.tmuxEnvironmentValue(container.decode(String.self, forKey: .tmux))
+      let ttyValue = try Self.identityValue(container.decode(String.self, forKey: .tty))
+      tmux = tmuxValue
+      tty = ttyValue
+      socketPath = nil
+      serverPID = nil
+      clientName = nil
+      clientTTY = nil
+      proofSource = "tty"
+      proofValue = ttyValue
+    } else {
+      tmux = nil
+      tty = nil
+      socketPath = try Self.socketPathValue(container.decode(String.self, forKey: .socketPath))
+      serverPID = try Self.serverPIDValue(container.decode(Int.self, forKey: .serverPID))
+      clientName = try Self.identityValue(container.decode(String.self, forKey: .clientName))
+      clientTTY = try Self.identityValue(container.decode(String.self, forKey: .clientTTY))
+      proofSource = "pane_tty"
+      proofValue = try Self.identityValue(container.decode(String.self, forKey: .paneTTY))
+    }
   }
 
   private static func identityValue(_ value: String) throws -> String {
-    try LocalControlStringBounds.validate(
+    let value = try LocalControlStringBounds.validate(
       value,
       maxLength: LocalControlIntent.maxPayloadStringLength
     )
+    guard !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return value
+  }
+
+  private static func tmuxEnvironmentValue(_ value: String) throws -> String {
+    let value = try identityValue(value)
+    let socketPath = value.split(separator: ",", omittingEmptySubsequences: false).first
+    guard socketPath?.hasPrefix("/") == true else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return value
+  }
+
+  private static func socketPathValue(_ value: String) throws -> String {
+    let value = try identityValue(value)
+    guard value.hasPrefix("/") else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return value
+  }
+
+  private static func serverPIDValue(_ value: Int) throws -> Int {
+    guard value > 0 else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return value
   }
 
   private static func tmuxPaneValue(_ value: String) throws -> String {
@@ -636,7 +708,7 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
     let suffix = value.dropFirst()
     guard value.first == "%",
       !suffix.isEmpty,
-      suffix.allSatisfy(\.isNumber)
+      suffix.allSatisfy({ $0.isASCII && $0.isNumber })
     else {
       throw LocalControlRequestError(code: .invalidRequest)
     }
@@ -685,8 +757,14 @@ extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
     let decoded = try decode(LocalControlTmuxIdentityPayloadDecoder.self, forKey: .payload)
     return LocalControlTmuxIdentityPayload(
       tmux: decoded.tmux,
+      socketPath: decoded.socketPath,
+      serverPID: decoded.serverPID,
       tmuxPane: decoded.tmuxPane,
-      tty: decoded.tty
+      tty: decoded.tty,
+      clientName: decoded.clientName,
+      clientTTY: decoded.clientTTY,
+      proofSource: decoded.proofSource,
+      proofValue: decoded.proofValue
     )
   }
 

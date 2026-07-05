@@ -58,7 +58,7 @@ struct FilePreviewActionSwiftPMTests {
       reason: "Directories cannot be selected for direct preview.",
       diagnosticCode: "file_preview_directory_unavailable"
     )
-    let handlers = Self.handlers(openChooser: { .unavailable(unavailable) })
+    let handlers = Self.handlers(openChooser: { _ in .unavailable(unavailable) })
 
     let result = handlers.chooseLocalFile(
       ActionRequest(id: "file_preview.choose_local_file"),
@@ -319,7 +319,7 @@ struct FilePreviewActionSwiftPMTests {
 
   private static func handlers(
     recorder: Recorder = Recorder(),
-    openChooser: (@MainActor @Sendable () -> FilePreviewActionResult)? = nil,
+    openChooser: (@MainActor @Sendable (ActionContextSnapshot) -> FilePreviewActionResult)? = nil,
     createOrFocus: (
       @MainActor @Sendable (LocalFileLocation, ActionContextSnapshot) -> FilePreviewActionResult
     )? = nil,
@@ -363,7 +363,7 @@ private final class Recorder: @unchecked Sendable {
   private(set) var createdLocations: [LocalFileLocation] = []
   private(set) var targetedActions: [TargetedAction] = []
 
-  func openChooser() -> FilePreviewActionResult {
+  func openChooser(context _: ActionContextSnapshot) -> FilePreviewActionResult {
     didChooseLocalFile = true
     return .succeeded
   }

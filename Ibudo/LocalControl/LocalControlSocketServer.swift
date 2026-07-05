@@ -491,6 +491,7 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       { TerminalContextProviderStore().snapshot() },
     nvimLifecycle: LocalControlNvimProviderLifecycle = LocalControlNvimProviderLifecycle(),
     tmuxLifecycle: LocalControlTmuxIdentityLifecycle = LocalControlTmuxIdentityLifecycle(),
+    contextPreflight: LocalControlContextReadPreflight? = nil,
     runAction: LocalControlActionRunner? = nil,
     makeServer: ServerFactory = { publication, handler, rejectionRecorder in
       LocalControlSocketServer(
@@ -529,16 +530,23 @@ final class LocalControlEndpointRuntime: LocalControlEndpointLifecycle {
       nvimTraceRecorder: NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
       tmuxTraceRecorder: TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder),
       nvimLifecycle: nvimLifecycle,
-      tmuxLifecycle: tmuxLifecycle
+      tmuxLifecycle: tmuxLifecycle,
+      contextPreflight: contextPreflight
     )
     let handler: LocalControlSocketServer.Handler = { data in
       try Task.checkCancellation()
-      return await MainActor.run {
-        guard !Task.isCancelled else {
-          return LocalControlResponse.failure(requestID: nil, code: .timeout).encoded()
-        }
-        return endpoint.handle(data)
+      guard !Task.isCancelled else {
+        return LocalControlResponse.failure(requestID: nil, code: .timeout).encoded()
       }
+      if let cancelledResponse = await MainActor.run(body: { () -> Data? in
+        guard Task.isCancelled else {
+          return nil
+        }
+        return LocalControlResponse.failure(requestID: nil, code: .timeout).encoded()
+      }) {
+        return cancelledResponse
+      }
+      return await endpoint.handleAsync(data)
     }
     let rejectionRecorder = LocalControlTraceRecorder(
       runtimeTraceRecorder: runtimeTraceRecorder,
