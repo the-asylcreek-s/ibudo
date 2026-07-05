@@ -1849,6 +1849,177 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-pane:%3:\(paneID.rawValue)"))
   }
 
+  func testCommandPaletteTmuxSelectionsRefreshStaleOpenedContextBeforeDispatch()
+    async throws
+  {
+    let cases = [
+      TmuxPaletteDispatchCase(
+        query: "$2",
+        rowID: { paneID in "tmux-session:$2:\(paneID.rawValue)" },
+        commandName: "switch-client",
+        target: "$2"
+      ),
+      TmuxPaletteDispatchCase(
+        query: "logs",
+        rowID: { paneID in "tmux-window:@5:\(paneID.rawValue)" },
+        commandName: "select-window",
+        target: "@5"
+      ),
+      TmuxPaletteDispatchCase(
+        query: "%8",
+        rowID: { paneID in "tmux-pane:%8:\(paneID.rawValue)" },
+        commandName: "select-pane",
+        target: "%8",
+        extraActiveWindowPaneID: "%8"
+      ),
+    ]
+
+    for testCase in cases {
+      let runner = RecordingTmuxCommandRunner()
+      await runner.setOutputs(
+        .available(
+          socketPath: "/private/tmp/tmux-501/default",
+          extraActiveWindowPaneID: testCase.extraActiveWindowPaneID
+        )
+      )
+      let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+      let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+      let paneID = try XCTUnwrap(
+        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      XCTAssertTrue(
+        runtime.recordTmuxIdentityHint(
+          Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+          instanceID: "tmux-1"
+        ),
+        testCase.commandName
+      )
+      var provider = Self.availableProvider()
+      provider.lastSeenAt = Date()
+      provider.staleAfter = Date().addingTimeInterval(0.05).timeIntervalSince1970
+      if let extraPaneID = testCase.extraActiveWindowPaneID {
+        provider.selectablePanes.append(
+          TmuxPaneSnapshot(
+            sessionID: "$1",
+            windowID: "@2",
+            id: extraPaneID,
+            index: 1,
+            isActive: false
+          )
+        )
+      }
+      runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
+      runtime.commandPaletteController.open(context: runtime.currentActionContext())
+      runtime.commandPaletteController.updateQuery(testCase.query)
+      XCTAssertEqual(Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
+      try await Task.sleep(nanoseconds: 80_000_000)
+      XCTAssertTrue(
+        runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID),
+        testCase.commandName
+      )
+      await runner.resetCommands()
+
+      runtime.commandPaletteController.runSelected()
+
+      try await runner.waitForCommand(named: testCase.commandName)
+      let commands = await runner.commandSnapshot()
+      XCTAssertTrue(
+        Self.containsTmuxRefreshCommandSequence(commands.map(\.commandName)),
+        testCase.commandName
+      )
+      let selectionCommand = try XCTUnwrap(
+        commands.first { $0.commandName == testCase.commandName },
+        testCase.commandName
+      )
+      XCTAssertEqual(selectionCommand.target, testCase.target, testCase.commandName)
+      XCTAssertNil(runtime.commandPaletteController.feedback, testCase.commandName)
+    }
+  }
+
+  func testCommandPaletteTmuxSelectionDoesNotRefreshMismatchedIdentity()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("logs")
+    XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
+
+    XCTAssertTrue(
+      runtime.updateTmuxIdentityHint(
+        Self.identityHint(
+          tabID: tabID,
+          paneID: paneID,
+          socketPath: "/private/tmp/tmux-501/other",
+          tmuxPaneID: "%9",
+          focusedTerminalProofValue: "/dev/ttys009",
+          observedAt: Date()
+        ),
+        instanceID: "tmux-other"
+      )
+    )
+    await runner.resetCommands()
+    XCTAssertFalse(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
+
+    runtime.commandPaletteController.runSelected()
+
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands, [])
+  }
+
+  func testCommandPaletteTmuxSelectionFailsWhenRefreshedTargetIsMissing()
+    async throws
+  {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        clientSessionID: "$2",
+        clientWindowID: "@9",
+        clientPaneID: "%9"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var provider = Self.availableProvider()
+    provider.lastSeenAt = Date()
+    provider.staleAfter = Date().addingTimeInterval(0.05).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("logs")
+    XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
+    try await Task.sleep(nanoseconds: 80_000_000)
+    XCTAssertTrue(
+      runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID)
+    )
+    await runner.resetCommands()
+
+    runtime.commandPaletteController.runSelected()
+
+    try await runner.waitForCommand(named: "list-panes")
+    try await Self.waitForPalette(runtime) { $0.feedback == "Tmux target is unavailable." }
+    let commands = await runner.commandSnapshot()
+    XCTAssertFalse(commands.contains { $0.commandName == "select-window" })
+  }
+
   func testSSHPanesAreSkipped() async throws {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -2169,6 +2340,15 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     runtime.commandPaletteController.results.sections.flatMap(\.rows).map(\.id)
   }
 
+  private static func selectedPaletteRowID(_ runtime: IbudoRuntime) -> String? {
+    let rows = runtime.commandPaletteController.results.sections.flatMap(\.rows)
+    let index = runtime.commandPaletteController.selectedIndex
+    guard rows.indices.contains(index) else {
+      return nil
+    }
+    return rows[index].id
+  }
+
   private static let tmuxRefreshCommandNames: [String?] = [
     "list-clients",
     "display-message",
@@ -2298,6 +2478,28 @@ extension ActionDispatchResult {
       return nil
     }
     return failure.diagnostic.diagnosticCode
+  }
+}
+
+private struct TmuxPaletteDispatchCase {
+  var query: String
+  var rowID: (PaneContentID) -> String
+  var commandName: String
+  var target: String
+  var extraActiveWindowPaneID: String?
+
+  init(
+    query: String,
+    rowID: @escaping (PaneContentID) -> String,
+    commandName: String,
+    target: String,
+    extraActiveWindowPaneID: String? = nil
+  ) {
+    self.query = query
+    self.rowID = rowID
+    self.commandName = commandName
+    self.target = target
+    self.extraActiveWindowPaneID = extraActiveWindowPaneID
   }
 }
 

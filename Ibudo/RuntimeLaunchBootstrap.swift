@@ -155,6 +155,11 @@ final class IbudoRuntime {
   private let tmuxIdentityRegistry: TmuxIdentityRegistry
   private let tmuxContextProvider: TmuxContextProvider
   private var scheduledTmuxRefreshPaneIDs = Set<PaneContentID>()
+  private static let tmuxPaletteDispatchActionIDs: Set<ActionID> = [
+    "tool.tmux.select_session",
+    "tool.tmux.select_window",
+    "tool.tmux.select_pane",
+  ]
   private(set) var snippets: [Snippet]
   private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var workspaceDeletionConfirmedPrompts:
@@ -316,6 +321,36 @@ final class IbudoRuntime {
       return false
     }
     return canRefreshTmuxContext(for: target)
+  }
+
+  func needsTmuxPaletteDispatchContextPreflight(
+    for request: ActionRequest,
+    context: ActionContextSnapshot
+  ) -> Bool {
+    guard Self.tmuxPaletteDispatchActionIDs.contains(request.id),
+      let target = tmuxPaletteDispatchRefreshTarget(for: request, context: context),
+      canRefreshTmuxContext(for: target)
+    else {
+      return false
+    }
+    return currentTmuxProvider(for: target.id, now: Date()).status == .stale
+  }
+
+  private func tmuxPaletteDispatchRefreshTarget(
+    for request: ActionRequest,
+    context: ActionContextSnapshot
+  ) -> (id: PaneContentID, kind: PaneKind)? {
+    if let payload = request.payload["pane_id"] {
+      guard case .string(let value) = payload, !value.isEmpty else {
+        return nil
+      }
+      let paneID = PaneContentID(value)
+      guard let kind = paneKind(for: paneID, in: context) else {
+        return nil
+      }
+      return (paneID, kind)
+    }
+    return tmuxRefreshTarget(in: context)
   }
 
   private func refreshedActionContext(
@@ -2356,6 +2391,7 @@ enum RuntimeLaunchBootstrap {
       let controller = commandPaletteController(
         registry: registry,
         controllerBox: controllerBox,
+        runtimeBox: runtimeBox,
         snippetsProvider: { runtimeBox.runtime?.snippets ?? initialSnippetState.snippets },
         usageScoreCache: usageScoreCache,
         recorder: recorder,
@@ -3721,6 +3757,7 @@ enum RuntimeLaunchBootstrap {
   private static func commandPaletteController(
     registry: ActionRegistry,
     controllerBox: CommandPaletteControllerBox,
+    runtimeBox: IbudoRuntimeBox,
     snippetsProvider: @escaping @MainActor () -> [Snippet],
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
@@ -3819,6 +3856,18 @@ enum RuntimeLaunchBootstrap {
           attributes: traceAttributes(for: result)
         )
         return result
+      },
+      needsDispatchContextPreflight: { request, context in
+        runtimeBox.runtime?.needsTmuxPaletteDispatchContextPreflight(
+          for: request,
+          context: context
+        ) ?? false
+      },
+      dispatchContextPreflight: { _, context in
+        guard let runtime = runtimeBox.runtime else {
+          return context
+        }
+        return await runtime.contextForCwdSensitiveAction(from: context)
       },
       confirmAction: { prompt, _, _ in
         confirmAction(prompt)

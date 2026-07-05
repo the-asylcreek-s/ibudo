@@ -29,6 +29,10 @@ Plan: `docs/plans/2026-07-05-ibudo-tmux-auto-bootstrap.md`
   unsupported tmux surfaces still exit successfully without disrupting tmux.
 - README normal setup now shows only plugin enablement and plugin load; manual
   bootstrap is documented as diagnostic recovery.
+- Command palette tmux session, window, and pane dispatch now refresh stale
+  provider snapshots before dispatch when the tmux identity is still valid.
+- Stale/invalid protection remains in place for mismatched identities and
+  targets that disappear after refresh.
 
 ## Verification
 
@@ -70,6 +74,19 @@ git diff --check
 
 Result: passed with no output.
 
+Command palette tmux staleness regression:
+
+```sh
+just focused-test IbudoComponentTests IbudoComponentTests/RuntimeLaunchBootstrapTmuxTests
+just focused-test IbudoUnitTests IbudoUnitTests/CommandPaletteControllerTests
+swift test --filter IbudoCommandsSwiftPMTests
+```
+
+Result: passed. The focused tmux suite ran 56 tests, the command palette
+controller selector ran 30 tests, and the SwiftPM command suite ran 305 tests.
+The stale-open-palette regression test failed before the fix with
+`tmux_stale_context` and passed after the dispatch-context preflight was added.
+
 Scope checks:
 
 ```sh
@@ -91,6 +108,11 @@ database, file preview, project config, or package changes.
   `Ibudo/tool-integrations/ibudo-tmux/scripts/sync.sh`.
 - Disposable tmux regression coverage: `scripts/ibudo-tmux-smoke.sh`.
 - User setup documentation: `Ibudo/tool-integrations/ibudo-tmux/README.md`.
+- Command palette stale-context dispatch fix:
+  `IbudoAppShell/CommandPalette/CommandPaletteController.swift` and
+  `Ibudo/RuntimeLaunchBootstrap.swift`.
+- Command palette tmux stale-context regression coverage:
+  `IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift`.
 
 ## Deferred Scope
 

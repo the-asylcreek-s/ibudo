@@ -37,6 +37,10 @@ public final class CommandPaletteController {
   @ObservationIgnored private let dispatch:
     @MainActor (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
       ActionDispatchResult
+  @ObservationIgnored private let needsDispatchContextPreflight:
+    @MainActor (ActionRequest, ActionContextSnapshot) -> Bool
+  @ObservationIgnored private let dispatchContextPreflight:
+    @MainActor (ActionRequest, ActionContextSnapshot) async -> ActionContextSnapshot
   @ObservationIgnored private let confirmAction:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
@@ -46,6 +50,12 @@ public final class CommandPaletteController {
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
     dispatch: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult,
+    needsDispatchContextPreflight:
+      @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> Bool = { _, _ in false },
+    dispatchContextPreflight:
+      @escaping @MainActor (ActionRequest, ActionContextSnapshot) async -> ActionContextSnapshot = {
+        _, context in context
+      },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
@@ -53,6 +63,8 @@ public final class CommandPaletteController {
     self.dispatch = { request, context, _ in
       dispatch(request, context)
     }
+    self.needsDispatchContextPreflight = needsDispatchContextPreflight
+    self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = { _, _, _ in false }
     self.restoreFocus = restoreFocus
     self.recordUsage = recordUsage
@@ -64,6 +76,12 @@ public final class CommandPaletteController {
       @escaping @MainActor (
         ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation
       ) -> ActionDispatchResult,
+    needsDispatchContextPreflight:
+      @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> Bool = { _, _ in false },
+    dispatchContextPreflight:
+      @escaping @MainActor (ActionRequest, ActionContextSnapshot) async -> ActionContextSnapshot = {
+        _, context in context
+      },
     confirmAction:
       @escaping @MainActor (
         ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
@@ -73,6 +91,8 @@ public final class CommandPaletteController {
   ) {
     self.searchRows = searchRows
     self.dispatch = dispatchWithConfirmation
+    self.needsDispatchContextPreflight = needsDispatchContextPreflight
+    self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = confirmAction
     self.restoreFocus = restoreFocus
     self.recordUsage = recordUsage
@@ -190,6 +210,39 @@ public final class CommandPaletteController {
     )
     close(restoringFocus: false)
 
+    guard needsDispatchContextPreflight(request, context) else {
+      dispatchAction(
+        request,
+        context: context,
+        preservedQuery: preservedQuery,
+        preservedSelectedIndex: preservedSelectedIndex,
+        preservedResults: preservedResults
+      )
+      return
+    }
+
+    Task { @MainActor [weak self] in
+      guard let self else {
+        return
+      }
+      let context = await dispatchContextPreflight(request, context)
+      dispatchAction(
+        request,
+        context: context,
+        preservedQuery: preservedQuery,
+        preservedSelectedIndex: preservedSelectedIndex,
+        preservedResults: preservedResults
+      )
+    }
+  }
+
+  private func dispatchAction(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    preservedQuery: String,
+    preservedSelectedIndex: Int,
+    preservedResults: RootSearchResult
+  ) {
     switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
       recordUsage(receipt.actionID)
