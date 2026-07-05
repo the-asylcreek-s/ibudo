@@ -141,7 +141,6 @@ resolve_client_proof() {
   case "$hook_scope" in
     client)
       mapped_hook_client_proof && return 0
-      mapped_target_pane_proof && return 0
       ;;
     pane)
       mapped_hook_client_proof && return 0
@@ -169,6 +168,43 @@ resolve_client_proof() {
       ;;
   esac
   return 1
+}
+
+try_auto_bootstrap_seed() {
+  case "$action" in
+    register|update) ;;
+    *) return 1 ;;
+  esac
+  client_count="$(tmux list-clients -F '#{client_name}' 2>/dev/null | awk 'NF { count += 1 } END { print count + 0 }')"
+  identity_fallback=process
+  [ "$client_count" -eq 1 ] && identity_fallback=global
+  seed_client_target=""
+  if [ "$hook_scope" = "client" ]; then
+    seed_client_target="$(first_bounded "$client_name" "$hook_client" || true)"
+  fi
+  (
+    unset IBUDO_TMUX_CLIENT_PROOF
+    IBUDO_TMUX_HOOK_SCOPE="$hook_scope"
+    IBUDO_TMUX_HOOK_CLIENT="$hook_client"
+    IBUDO_TMUX_HOOK_SESSION="$hook_session_id"
+    IBUDO_TMUX_HOOK_WINDOW="$hook_window_id"
+    IBUDO_TMUX_HOOK_PANE="$hook_pane_id"
+    IBUDO_TMUX_SOCKET_PATH="$socket_path"
+    IBUDO_TMUX_SERVER_PID="$server_pid"
+    IBUDO_TMUX_CLIENT_NAME="$client_name"
+    IBUDO_TMUX_CLIENT_TTY="$client_tty"
+    IBUDO_TMUX_CLIENT_PID="${IBUDO_TMUX_CLIENT_PID:-}"
+    IBUDO_TMUX_SESSION_ID="$session_id"
+    IBUDO_TMUX_WINDOW_ID="$window_id"
+    IBUDO_TMUX_PANE_ID="$pane_id"
+    IBUDO_TMUX_PANE_TTY="$pane_tty"
+    export IBUDO_TMUX_HOOK_SCOPE IBUDO_TMUX_HOOK_CLIENT IBUDO_TMUX_HOOK_SESSION
+    export IBUDO_TMUX_HOOK_WINDOW IBUDO_TMUX_HOOK_PANE IBUDO_TMUX_SOCKET_PATH
+    export IBUDO_TMUX_SERVER_PID IBUDO_TMUX_CLIENT_NAME IBUDO_TMUX_CLIENT_TTY
+    export IBUDO_TMUX_CLIENT_PID IBUDO_TMUX_SESSION_ID IBUDO_TMUX_WINDOW_ID
+    export IBUDO_TMUX_PANE_ID IBUDO_TMUX_PANE_TTY
+    "$plugin_root/ibudo.tmux" __seed "$seed_client_target" "$identity_fallback" >/dev/null 2>&1
+  )
 }
 
 store_mapping_for_proof() {
@@ -253,7 +289,10 @@ pane_id="$(first_bounded "$hook_pane_id" "${IBUDO_TMUX_PANE_ID:-}" || true)"
 [ -n "$pane_id" ] || pane_id="$(tmux_get '#{pane_id}')"
 pane_tty="$(first_bounded "${IBUDO_TMUX_PANE_TTY:-}" || true)"
 [ -n "$pane_tty" ] || pane_tty="$(tmux_get '#{pane_tty}')"
-client_proof="$(resolve_client_proof)" || exit 0
+client_proof="$(resolve_client_proof)" || {
+  try_auto_bootstrap_seed || exit 0
+  client_proof="$(resolve_client_proof)" || exit 0
+}
 
 ibudo_socket="$(option_get "@ibudo-tmux-client-$client_proof-socket")"
 app_boot_id="$(option_get "@ibudo-tmux-client-$client_proof-app-boot")"

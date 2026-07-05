@@ -8,6 +8,14 @@ tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
 }
 
+tmux_server() {
+  if [ -n "${socket_path:-}" ]; then
+    env -u TMUX -u TMUX_PANE tmux -S "$socket_path" "$@"
+  else
+    tmux "$@"
+  fi
+}
+
 option_get() {
   tmux show-options -gqv "$1" 2>/dev/null || true
 }
@@ -22,6 +30,67 @@ option_unset() {
 
 option_default() {
   [ -n "$(option_get "$1")" ] || option_set "$1" "$2"
+}
+
+environment_get() {
+  name="$1"
+  target="${2:-}"
+  if [ -n "$target" ]; then
+    tmux_server show-environment -t "$target" "$name" 2>/dev/null
+  else
+    tmux show-environment -g "$name" 2>/dev/null
+  fi |
+    awk -v name="$name" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }'
+}
+
+process_environment_get() {
+  pid="$1"
+  name="$2"
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  ps eww -p "$pid" 2>/dev/null |
+    tr ' ' '\n' |
+    awk -v name="$name" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }'
+}
+
+update_environment_include() {
+  name="$1"
+  current="$(option_get update-environment)"
+  next="$(
+    printf '%s\n%s\n' "$current" "$name" |
+      awk '
+        {
+          for (i = 1; i <= NF; i++) {
+            entry = $i
+            gsub(/^["'\'']|["'\'']$/, "", entry)
+            if (entry == "") {
+              continue
+            }
+            if (!seen[entry]++) {
+              values[++count] = entry
+            }
+          }
+        }
+        END {
+          for (i = 1; i <= count; i++) {
+            printf "%s%s", separator, values[i]
+            separator = " "
+          }
+        }
+      '
+  )"
+  case " $next " in
+    *" $name "*) option_set update-environment "$next" ;;
+  esac
+}
+
+include_ibudo_update_environment() {
+  update_environment_include IBUDO_SOCKET_PATH
+  update_environment_include IBUDO_APP_BOOT_ID
+  update_environment_include IBUDO_WORKSPACE_ID
+  update_environment_include IBUDO_WORKSPACE_TAB_ID
+  update_environment_include IBUDO_PANE_ID
 }
 
 hash_value() {
@@ -62,7 +131,11 @@ client_formats_probeable() {
 
 hook_env() {
   scope="$1"
-  printf '%s' "IBUDO_TMUX_HOOK_SCOPE=$scope IBUDO_TMUX_HOOK_CLIENT=#{q:hook_client} IBUDO_TMUX_HOOK_SESSION=#{q:hook_session} IBUDO_TMUX_HOOK_WINDOW=#{q:hook_window} IBUDO_TMUX_HOOK_PANE=#{q:hook_pane} IBUDO_TMUX_SOCKET_PATH=#{q:socket_path} IBUDO_TMUX_SERVER_PID=#{q:pid} IBUDO_TMUX_CLIENT_NAME=#{q:client_name} IBUDO_TMUX_CLIENT_TTY=#{q:client_tty} IBUDO_TMUX_SESSION_ID=#{q:session_id} IBUDO_TMUX_WINDOW_ID=#{q:window_id} IBUDO_TMUX_PANE_ID=#{q:pane_id} IBUDO_TMUX_PANE_TTY=#{q:pane_tty}"
+  env="IBUDO_TMUX_HOOK_SCOPE=$scope IBUDO_TMUX_HOOK_CLIENT=#{q:hook_client} IBUDO_TMUX_HOOK_SESSION=#{q:hook_session} IBUDO_TMUX_HOOK_WINDOW=#{q:hook_window} IBUDO_TMUX_HOOK_PANE=#{q:hook_pane} IBUDO_TMUX_SOCKET_PATH=#{q:socket_path} IBUDO_TMUX_SERVER_PID=#{q:pid} IBUDO_TMUX_CLIENT_NAME=#{q:client_name} IBUDO_TMUX_CLIENT_TTY=#{q:client_tty} IBUDO_TMUX_SESSION_ID=#{q:session_id} IBUDO_TMUX_WINDOW_ID=#{q:window_id} IBUDO_TMUX_PANE_ID=#{q:pane_id} IBUDO_TMUX_PANE_TTY=#{q:pane_tty}"
+  if client_format_available client_pid; then
+    env="$env IBUDO_TMUX_CLIENT_PID=#{q:client_pid}"
+  fi
+  printf '%s' "$env"
 }
 
 hook_command() {
@@ -82,6 +155,86 @@ bounded_env() {
   [ "${#value}" -le 512 ] || return 1
   IBUDO_TMUX_BOUND_VALUE="$value" ruby -e 'value = ENV.fetch("IBUDO_TMUX_BOUND_VALUE"); exit(value.match?(/[[:cntrl:]]/) ? 1 : 0)' || return 1
   printf '%s' "$value"
+}
+
+first_bounded() {
+  for value in "$@"; do
+    bounded_env "$value" && return 0
+  done
+  return 1
+}
+
+identity_commit() {
+  ibudo_socket="$identity_socket"
+  app_boot_id="$identity_app_boot"
+  workspace_id="$identity_workspace"
+  workspace_tab_id="$identity_workspace_tab"
+  ibudo_pane_id="$identity_pane"
+}
+
+identity_from_process() {
+  pid="$1"
+  [ -n "$pid" ] || return 1
+  identity_socket="$(bounded_env "$(process_environment_get "$pid" IBUDO_SOCKET_PATH)")" || return 1
+  identity_app_boot="$(bounded_env "$(process_environment_get "$pid" IBUDO_APP_BOOT_ID)")" || return 1
+  identity_workspace="$(bounded_env "$(process_environment_get "$pid" IBUDO_WORKSPACE_ID)")" || return 1
+  identity_workspace_tab="$(bounded_env "$(process_environment_get "$pid" IBUDO_WORKSPACE_TAB_ID)")" || return 1
+  identity_pane="$(bounded_env "$(process_environment_get "$pid" IBUDO_PANE_ID)")" || return 1
+  identity_commit
+}
+
+identity_from_session() {
+  target="$1"
+  [ -n "$target" ] || return 1
+  identity_socket="$(bounded_env "$(environment_get IBUDO_SOCKET_PATH "$target")")" || return 1
+  identity_app_boot="$(bounded_env "$(environment_get IBUDO_APP_BOOT_ID "$target")")" || return 1
+  identity_workspace="$(bounded_env "$(environment_get IBUDO_WORKSPACE_ID "$target")")" || return 1
+  identity_workspace_tab="$(bounded_env "$(environment_get IBUDO_WORKSPACE_TAB_ID "$target")")" || return 1
+  identity_pane="$(bounded_env "$(environment_get IBUDO_PANE_ID "$target")")" || return 1
+  identity_commit
+}
+
+identity_from_caller() {
+  [ -n "${IBUDO_SOCKET_PATH+x}" ] || return 1
+  [ -n "${IBUDO_APP_BOOT_ID+x}" ] || return 1
+  [ -n "${IBUDO_WORKSPACE_ID+x}" ] || return 1
+  [ -n "${IBUDO_WORKSPACE_TAB_ID+x}" ] || return 1
+  [ -n "${IBUDO_PANE_ID+x}" ] || return 1
+  identity_socket="$(bounded_env "${IBUDO_SOCKET_PATH:-}")" || return 1
+  identity_app_boot="$(bounded_env "${IBUDO_APP_BOOT_ID:-}")" || return 1
+  identity_workspace="$(bounded_env "${IBUDO_WORKSPACE_ID:-}")" || return 1
+  identity_workspace_tab="$(bounded_env "${IBUDO_WORKSPACE_TAB_ID:-}")" || return 1
+  identity_pane="$(bounded_env "${IBUDO_PANE_ID:-}")" || return 1
+  identity_commit
+}
+
+identity_from_global() {
+  identity_socket="$(bounded_env "$(environment_get IBUDO_SOCKET_PATH)")" || return 1
+  identity_app_boot="$(bounded_env "$(environment_get IBUDO_APP_BOOT_ID)")" || return 1
+  identity_workspace="$(bounded_env "$(environment_get IBUDO_WORKSPACE_ID)")" || return 1
+  identity_workspace_tab="$(bounded_env "$(environment_get IBUDO_WORKSPACE_TAB_ID)")" || return 1
+  identity_pane="$(bounded_env "$(environment_get IBUDO_PANE_ID)")" || return 1
+  identity_commit
+}
+
+resolve_identity_bundle() {
+  pid="$1"
+  fallback="${2:-global}"
+  target_session="$3"
+  identity_from_process "$pid" && return 0
+  [ "$fallback" = "global" ] || return 1
+  identity_from_caller && return 0
+  identity_from_session "$target_session" && return 0
+  identity_from_global && return 0
+  return 1
+}
+
+identity_inputs_valid() {
+  [ -z "${IBUDO_SOCKET_PATH+x}" ] || bounded_env "${IBUDO_SOCKET_PATH:-}" >/dev/null || return 1
+  [ -z "${IBUDO_APP_BOOT_ID+x}" ] || bounded_env "${IBUDO_APP_BOOT_ID:-}" >/dev/null || return 1
+  [ -z "${IBUDO_WORKSPACE_ID+x}" ] || bounded_env "${IBUDO_WORKSPACE_ID:-}" >/dev/null || return 1
+  [ -z "${IBUDO_WORKSPACE_TAB_ID+x}" ] || bounded_env "${IBUDO_WORKSPACE_TAB_ID:-}" >/dev/null || return 1
+  [ -z "${IBUDO_PANE_ID+x}" ] || bounded_env "${IBUDO_PANE_ID:-}" >/dev/null || return 1
 }
 
 load_marker() {
@@ -278,44 +431,103 @@ store_client_mapping() {
   option_set "@ibudo-tmux-client-$proof-primary" "$primary"
 }
 
-bootstrap() {
-  enabled="$(option_get "@ibudo-tmux-enabled")"
-  [ -n "$enabled" ] || enabled="on"
-  [ "$enabled" = "on" ] || exit 0
-  base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
-  if ! hook_range_available_at_base "$base"; then
-    option_set "@ibudo-tmux-diagnostic" "hook-index-conflict"
-    exit 0
-  fi
-  if ! probe_surface; then
-    option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
-    exit 0
-  fi
-  ibudo_socket="$(bounded_env "${IBUDO_SOCKET_PATH:-}")" || exit 0
-  app_boot_id="$(bounded_env "${IBUDO_APP_BOOT_ID:-}")" || exit 0
-  workspace_id="$(bounded_env "${IBUDO_WORKSPACE_ID:-}")" || exit 0
-  workspace_tab_id="$(bounded_env "${IBUDO_WORKSPACE_TAB_ID:-}")" || exit 0
-  ibudo_pane_id="$(bounded_env "${IBUDO_PANE_ID:-}")" || exit 0
+client_record() {
+  target="$1"
+  [ -n "$target" ] || return 1
+  tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+    awk -F'|' -v target="$target" '$1 == target { print; exit }'
+}
 
-  socket_path="$(tmux_get '#{socket_path}')"
-  server_pid="$(tmux_get '#{pid}')"
-  client_name="$(tmux_get '#{client_name}')"
-  [ -n "$client_name" ] || client_name="$(tmux_get '#{hook_client}')"
-  client_tty="$(tmux_get '#{client_tty}')"
-  [ -n "$client_tty" ] || client_tty="${TTY:-}"
-  [ -n "$client_tty" ] || client_tty="$(tty 2>/dev/null || true)"
-  session_id="$(tmux_get '#{session_id}')"
-  window_id="$(tmux_get '#{window_id}')"
-  pane_id="$(tmux_get '#{pane_id}')"
-  pane_tty="$(tmux_get '#{pane_tty}')"
+seed_client_mapping() {
+  IBUDO_TMUX_SEEDED_CLIENT_PROOF=""
+  client_target="${1:-}"
+  identity_fallback="${2:-global}"
+  socket_path="$(first_bounded "${IBUDO_TMUX_SOCKET_PATH:-}" || true)"
+  [ -n "$socket_path" ] || socket_path="$(tmux_get '#{socket_path}')"
+  server_pid="$(first_bounded "${IBUDO_TMUX_SERVER_PID:-}" || true)"
+  [ -n "$server_pid" ] || server_pid="$(tmux_get '#{pid}')"
+  if [ -n "$client_target" ]; then
+    case "$client_target" in
+      record:*)
+        record="${client_target#record:}"
+        client_name="$(printf '%s\n' "$record" | awk -F'|' '{ print $1 }')"
+        client_tty="$(printf '%s\n' "$record" | awk -F'|' '{ print $2 }')"
+        client_session_name="$(printf '%s\n' "$record" | awk -F'|' '{ print $3 }')"
+        client_pid="$(printf '%s\n' "$record" | awk -F'|' '{ print $4 }')"
+        if [ -n "$client_session_name" ]; then
+          session_id="$(tmux_server display-message -p -t "$client_session_name:" '#{session_id}' 2>/dev/null || true)"
+          window_id="$(tmux_server display-message -p -t "$client_session_name:" '#{window_id}' 2>/dev/null || true)"
+          pane_id="$(tmux_server display-message -p -t "$client_session_name:" '#{pane_id}' 2>/dev/null || true)"
+          pane_tty="$(tmux_server display-message -p -t "$client_session_name:" '#{pane_tty}' 2>/dev/null || true)"
+        else
+          session_id=""
+          window_id=""
+          pane_id=""
+          pane_tty=""
+        fi
+        ;;
+      *)
+        record="$(client_record "$client_target" || true)"
+        if [ -n "$record" ]; then
+          client_name="$(printf '%s\n' "$record" | awk -F'|' '{ print $1 }')"
+          client_tty="$(printf '%s\n' "$record" | awk -F'|' '{ print $2 }')"
+          client_session_name="$(printf '%s\n' "$record" | awk -F'|' '{ print $3 }')"
+          client_pid="$(printf '%s\n' "$record" | awk -F'|' '{ print $4 }')"
+          if [ -n "$client_session_name" ]; then
+            session_id="$(tmux_server display-message -p -t "$client_session_name:" '#{session_id}' 2>/dev/null || true)"
+            window_id="$(tmux_server display-message -p -t "$client_session_name:" '#{window_id}' 2>/dev/null || true)"
+            pane_id="$(tmux_server display-message -p -t "$client_session_name:" '#{pane_id}' 2>/dev/null || true)"
+            pane_tty="$(tmux_server display-message -p -t "$client_session_name:" '#{pane_tty}' 2>/dev/null || true)"
+          else
+            session_id=""
+            window_id=""
+            pane_id=""
+            pane_tty=""
+          fi
+        else
+          client_name="$(tmux display-message -p -c "$client_target" '#{client_name}' 2>/dev/null || true)"
+          client_tty="$(tmux display-message -p -c "$client_target" '#{client_tty}' 2>/dev/null || true)"
+          session_id="$(tmux display-message -p -c "$client_target" '#{session_id}' 2>/dev/null || true)"
+          window_id="$(tmux display-message -p -c "$client_target" '#{window_id}' 2>/dev/null || true)"
+          pane_id="$(tmux display-message -p -c "$client_target" '#{pane_id}' 2>/dev/null || true)"
+          pane_tty="$(tmux display-message -p -c "$client_target" '#{pane_tty}' 2>/dev/null || true)"
+          client_pid="$(tmux display-message -p -c "$client_target" '#{client_pid}' 2>/dev/null || true)"
+        fi
+        ;;
+    esac
+  else
+    client_name="$(first_bounded "${IBUDO_TMUX_CLIENT_NAME:-}" "${IBUDO_TMUX_HOOK_CLIENT:-}" || true)"
+    [ -n "$client_name" ] || client_name="$(tmux_get '#{client_name}')"
+    [ -n "$client_name" ] || client_name="$(tmux_get '#{hook_client}')"
+    client_tty="$(first_bounded "${IBUDO_TMUX_CLIENT_TTY:-}" || true)"
+    [ -n "$client_tty" ] || client_tty="$(tmux_get '#{client_tty}')"
+    [ -n "$client_tty" ] || client_tty="${TTY:-}"
+    [ -n "$client_tty" ] || client_tty="$(tty 2>/dev/null || true)"
+    session_id="$(first_bounded "${IBUDO_TMUX_SESSION_ID:-}" "${IBUDO_TMUX_HOOK_SESSION:-}" || true)"
+    [ -n "$session_id" ] || session_id="$(tmux_get '#{session_id}')"
+    window_id="$(first_bounded "${IBUDO_TMUX_WINDOW_ID:-}" "${IBUDO_TMUX_HOOK_WINDOW:-}" || true)"
+    [ -n "$window_id" ] || window_id="$(tmux_get '#{window_id}')"
+    pane_id="$(first_bounded "${IBUDO_TMUX_PANE_ID:-}" "${IBUDO_TMUX_HOOK_PANE:-}" || true)"
+    [ -n "$pane_id" ] || pane_id="$(tmux_get '#{pane_id}')"
+    pane_tty="$(first_bounded "${IBUDO_TMUX_PANE_TTY:-}" || true)"
+    [ -n "$pane_tty" ] || pane_tty="$(tmux_get '#{pane_tty}')"
+    client_pid="$(first_bounded "${IBUDO_TMUX_CLIENT_PID:-}" || true)"
+  fi
+  resolve_identity_bundle "$client_pid" "$identity_fallback" "$session_id" || return 0
+  [ -n "$ibudo_socket" ] || return 0
+  [ -n "$app_boot_id" ] || return 0
+  [ -n "$workspace_id" ] || return 0
+  [ -n "$workspace_tab_id" ] || return 0
+  [ -n "$ibudo_pane_id" ] || return 0
+
   [ -n "$client_name" ] || client_name="$client_tty"
-  [ -n "$client_name" ] || exit 0
-  [ -n "$socket_path" ] || exit 0
-  [ -n "$server_pid" ] || exit 0
-  [ -n "$session_id" ] || exit 0
-  [ -n "$window_id" ] || exit 0
-  [ -n "$pane_id" ] || exit 0
-  [ -n "$pane_tty" ] || exit 0
+  [ -n "$client_name" ] || return 0
+  [ -n "$socket_path" ] || return 0
+  [ -n "$server_pid" ] || return 0
+  [ -n "$session_id" ] || return 0
+  [ -n "$window_id" ] || return 0
+  [ -n "$pane_id" ] || return 0
+  [ -n "$pane_tty" ] || return 0
 
   client_proof="$(hash_value "$socket_path|$server_pid|client:$client_name")"
   tty_proof=""
@@ -327,20 +539,111 @@ bootstrap() {
   store_client_mapping "$pane_proof" "$client_proof"
   option_set "@ibudo-tmux-pane-$pane_proof-client" "$client_proof"
   append_client "$client_proof"
-
-  IBUDO_TMUX_CLIENT_PROOF="$client_proof" "$plugin_root/scripts/sync.sh" register >/dev/null 2>&1 || true
+  IBUDO_TMUX_SEEDED_CLIENT_PROOF="$client_proof"
 }
 
-option_default "@ibudo-tmux-enabled" "on"
-option_default "@ibudo-tmux-heartbeat-seconds" "10"
-option_default "@ibudo-tmux-hook-index-base" "7700"
-option_default "@ibudo-tmux-helper" "$plugin_root/bin/ibudo-tmux"
+register_seeded_client() {
+  [ -n "${IBUDO_TMUX_SEEDED_CLIENT_PROOF:-}" ] || return 0
+  seeded_proof="$IBUDO_TMUX_SEEDED_CLIENT_PROOF"
+  seeded_socket_path="$(option_get "@ibudo-tmux-client-$seeded_proof-tmux-socket")"
+  seeded_server_pid="$(option_get "@ibudo-tmux-client-$seeded_proof-tmux-pid")"
+  seeded_client_name="$(option_get "@ibudo-tmux-client-$seeded_proof-name")"
+  seeded_client_tty="$(option_get "@ibudo-tmux-client-$seeded_proof-tty")"
+  seeded_session_id="$(option_get "@ibudo-tmux-client-$seeded_proof-session")"
+  seeded_window_id="$(option_get "@ibudo-tmux-client-$seeded_proof-window")"
+  seeded_pane_id="$(option_get "@ibudo-tmux-client-$seeded_proof-tmux-pane")"
+  seeded_pane_tty="$(option_get "@ibudo-tmux-client-$seeded_proof-pane-tty")"
+  [ -n "$seeded_socket_path" ] || return 0
+  [ -n "$seeded_server_pid" ] || return 0
+  [ -n "$seeded_client_name" ] || return 0
+  [ -n "$seeded_client_tty" ] || return 0
+  [ -n "$seeded_session_id" ] || return 0
+  [ -n "$seeded_window_id" ] || return 0
+  [ -n "$seeded_pane_id" ] || return 0
+  [ -n "$seeded_pane_tty" ] || return 0
+  IBUDO_TMUX_CLIENT_PROOF="$seeded_proof" \
+  IBUDO_TMUX_HOOK_SCOPE=client \
+  IBUDO_TMUX_HOOK_CLIENT="$seeded_client_name" \
+  IBUDO_TMUX_HOOK_SESSION="$seeded_session_id" \
+  IBUDO_TMUX_HOOK_WINDOW="$seeded_window_id" \
+  IBUDO_TMUX_HOOK_PANE="$seeded_pane_id" \
+  IBUDO_TMUX_SOCKET_PATH="$seeded_socket_path" \
+  IBUDO_TMUX_SERVER_PID="$seeded_server_pid" \
+  IBUDO_TMUX_CLIENT_NAME="$seeded_client_name" \
+  IBUDO_TMUX_CLIENT_TTY="$seeded_client_tty" \
+  IBUDO_TMUX_SESSION_ID="$seeded_session_id" \
+  IBUDO_TMUX_WINDOW_ID="$seeded_window_id" \
+  IBUDO_TMUX_PANE_ID="$seeded_pane_id" \
+  IBUDO_TMUX_PANE_TTY="$seeded_pane_tty" \
+  "$plugin_root/scripts/sync.sh" register >/dev/null 2>&1 || true
+}
+
+attached_client_targets() {
+  tmux_server list-clients -F 'record:#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+    awk -F'|' 'NF && !seen[$1]++ { print }'
+}
+
+auto_bootstrap_attached_clients() {
+  socket_path="$(tmux_get '#{socket_path}')"
+  client_targets="$(attached_client_targets)"
+  client_count="$(printf '%s\n' "$client_targets" | awk 'NF { count += 1 } END { print count + 0 }')"
+  seeded_count=0
+  old_ifs="$IFS"
+  IFS='
+'
+  for client_target in $client_targets; do
+    [ -n "$client_target" ] || continue
+    seed_client_mapping "$client_target" process
+    if [ -n "${IBUDO_TMUX_SEEDED_CLIENT_PROOF:-}" ]; then
+      seeded_count=$((seeded_count + 1))
+      register_seeded_client
+    fi
+  done
+  if [ "$seeded_count" -eq 0 ] && [ "$client_count" -eq 1 ]; then
+    for client_target in $client_targets; do
+      [ -n "$client_target" ] || continue
+      seed_client_mapping "$client_target" global
+      register_seeded_client
+    done
+  fi
+  IFS="$old_ifs"
+}
+
+bootstrap() {
+  enabled="$(option_get "@ibudo-tmux-enabled")"
+  [ -n "$enabled" ] || enabled="on"
+  [ "$enabled" = "on" ] || exit 0
+  identity_inputs_valid || exit 0
+  base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
+  if ! hook_range_available_at_base "$base"; then
+    option_set "@ibudo-tmux-diagnostic" "hook-index-conflict"
+    exit 0
+  fi
+  if ! probe_surface; then
+    option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
+    exit 0
+  fi
+  seed_client_mapping
+  register_seeded_client
+}
 
 case "${1:-load}" in
   bootstrap)
+    option_default "@ibudo-tmux-enabled" "on"
+    option_default "@ibudo-tmux-heartbeat-seconds" "10"
+    option_default "@ibudo-tmux-hook-index-base" "7700"
+    option_default "@ibudo-tmux-helper" "$plugin_root/bin/ibudo-tmux"
+    include_ibudo_update_environment
     bootstrap
     ;;
+  __seed)
+    seed_client_mapping "${2:-}" "${3:-global}"
+    ;;
   load|*)
+    option_default "@ibudo-tmux-enabled" "on"
+    option_default "@ibudo-tmux-heartbeat-seconds" "10"
+    option_default "@ibudo-tmux-hook-index-base" "7700"
+    option_default "@ibudo-tmux-helper" "$plugin_root/bin/ibudo-tmux"
     enabled="$(option_get "@ibudo-tmux-enabled")"
     [ -n "$enabled" ] || enabled="on"
     if [ "$enabled" != "on" ]; then
@@ -350,6 +653,7 @@ case "${1:-load}" in
       option_set "@ibudo-tmux-load-complete" "$(load_marker disabled)"
       exit 0
     fi
+    include_ibudo_update_environment
     base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
     if ! hook_range_available_at_base "$base"; then
       option_set "@ibudo-tmux-diagnostic" "hook-index-conflict"
@@ -358,6 +662,7 @@ case "${1:-load}" in
     fi
     if probe_surface; then
       if install_hooks; then
+        auto_bootstrap_attached_clients
         option_set "@ibudo-tmux-diagnostic" "supported"
         option_set "@ibudo-tmux-load-complete" "$(load_marker complete)"
       else

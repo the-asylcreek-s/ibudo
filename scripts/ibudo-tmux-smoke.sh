@@ -45,6 +45,18 @@ cleanup() {
     kill "$tmux_client_pid_two" 2>/dev/null || true
     wait "$tmux_client_pid_two" 2>/dev/null || true
   fi
+  if [ "${tmux_client_pid_three:-}" ]; then
+    kill "$tmux_client_pid_three" 2>/dev/null || true
+    wait "$tmux_client_pid_three" 2>/dev/null || true
+  fi
+  if [ "${tmux_client_pid_auto_pair:-}" ]; then
+    kill "$tmux_client_pid_auto_pair" 2>/dev/null || true
+    wait "$tmux_client_pid_auto_pair" 2>/dev/null || true
+  fi
+  if [ "${tmux_client_pid_headless_ibudo:-}" ]; then
+    kill "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
+    wait "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
+  fi
   smoke_tmux kill-server 2>/dev/null || true
   if [ "${server_pid:-}" ]; then
     kill "$server_pid" 2>/dev/null || true
@@ -396,6 +408,98 @@ wait_for_option_absent() {
   exit 1
 }
 
+assert_client_mapping() {
+  proof="$1"
+  ibudo_pane="$2"
+  tmux_pane_id="$3"
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$proof-pane")" = "$ibudo_pane" ] || {
+    printf 'expected client mapping %s to point at Ibudo pane %s\n' "$proof" "$ibudo_pane" >&2
+    exit 1
+  }
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$proof-tmux-pane")" = "$tmux_pane_id" ] || {
+    printf 'expected client mapping %s to point at tmux pane %s\n' "$proof" "$tmux_pane_id" >&2
+    exit 1
+  }
+}
+
+assert_client_mapping_facts() {
+  proof="$1"
+  ibudo_pane="$2"
+  client_name="$3"
+  session_id="$4"
+  window_id="$5"
+  tmux_pane_id="$6"
+  assert_client_mapping "$proof" "$ibudo_pane" "$tmux_pane_id"
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$proof-name")" = "$client_name" ] || {
+    printf 'expected client mapping %s to keep client %s\n' "$proof" "$client_name" >&2
+    exit 1
+  }
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$proof-session")" = "$session_id" ] || {
+    printf 'expected client mapping %s to keep session %s\n' "$proof" "$session_id" >&2
+    exit 1
+  }
+  [ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$proof-window")" = "$window_id" ] || {
+    printf 'expected client mapping %s to keep window %s\n' "$proof" "$window_id" >&2
+    exit 1
+  }
+}
+
+assert_lifecycle_payload_after() {
+  assert_before="$1"
+  assert_kind="$2"
+  assert_ibudo_pane="$3"
+  assert_expected_tmux_pane="$4"
+  ruby -rjson -e '
+    before = ARGV.fetch(1).to_i
+    kind = ARGV.fetch(2)
+    pane = "pane:#{ARGV.fetch(3)}"
+    tmux_pane = ARGV.fetch(4)
+    requests = File.readlines(ARGV.fetch(0), chomp: true).map { |line| JSON.parse(line) }.drop(before)
+    request = requests.find { |candidate| candidate.dig("intent", "kind") == kind && candidate.dig("address", "pane") == pane }
+    abort("missing lifecycle #{kind} for #{pane} after #{before}") unless request
+    abort("expected tmux pane #{tmux_pane}, got #{request.dig("intent", "payload", "tmux_pane")}") unless request.dig("intent", "payload", "tmux_pane") == tmux_pane
+  ' "$capture_path" "$assert_before" "$assert_kind" "$assert_ibudo_pane" "$assert_expected_tmux_pane"
+}
+
+assert_client_mapping_absent() {
+  proof="$1"
+  leaked_options="$(smoke_tmux show-options -gq 2>/dev/null | awk -v prefix="@ibudo-tmux-client-$proof-" 'index($1, prefix) == 1 { print }')"
+  [ -z "$leaked_options" ] || {
+    printf 'expected no client mapping state for %s, got:\n%s\n' "$proof" "$leaked_options" >&2
+    exit 1
+  }
+}
+
+assert_heartbeat_delta_after_interval() {
+  before="$1"
+  minimum="$2"
+  maximum="$3"
+  seconds="$4"
+  sleep "$seconds"
+  after="$(lifecycle_count tool_context.tmux.heartbeat)"
+  delta=$((after - before))
+  [ "$delta" -ge "$minimum" ] && [ "$delta" -le "$maximum" ] && return 0
+  printf 'expected %s..%s heartbeat requests after %ss, got %s\n' "$minimum" "$maximum" "$seconds" "$delta" >&2
+  exit 1
+}
+
+assert_client_list_count() {
+  proof="$1"
+  expected="$2"
+  actual="$(smoke_tmux show-options -gqv @ibudo-tmux-clients | tr ',' '\n' | awk -v proof="$proof" '$0 == proof { count += 1 } END { print count + 0 }')"
+  [ "$actual" = "$expected" ] || {
+    printf 'expected client proof %s to appear %s times, got %s\n' "$proof" "$expected" "$actual" >&2
+    exit 1
+  }
+}
+
+clear_client_mapping() {
+  proof="$1"
+  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary; do
+    smoke_tmux set-option -gu "@ibudo-tmux-client-$proof-$suffix" 2>/dev/null || true
+  done
+}
+
 seed_client_mapping() {
   proof="$1"
   ibudo_pane="$2"
@@ -506,6 +610,30 @@ run_plugin_load() {
   exit 1
 }
 
+run_plugin_load_with_ambient_client() {
+  marker="ambient-$$-$SECONDS"
+  ambient_client_name="$1"
+  ambient_client_tty="$2"
+  ambient_session="$3"
+  ambient_window="$4"
+  ambient_pane="$5"
+  ambient_pane_tty="$6"
+  smoke_tmux set-option -gq @ibudo-tmux-diagnostic "$marker"
+  smoke_tmux set-option -gq @ibudo-tmux-load-complete "pending-$marker"
+  smoke_tmux run-shell -b "IBUDO_TMUX_LOAD_MARKER='$marker' IBUDO_TMUX_HOOK_SCOPE=client IBUDO_TMUX_HOOK_CLIENT='$ambient_client_name' IBUDO_TMUX_HOOK_SESSION='$ambient_session' IBUDO_TMUX_HOOK_WINDOW='$ambient_window' IBUDO_TMUX_HOOK_PANE='$ambient_pane' IBUDO_TMUX_SOCKET_PATH='$tmux_socket_path' IBUDO_TMUX_SERVER_PID='$tmux_pid' IBUDO_TMUX_CLIENT_NAME='$ambient_client_name' IBUDO_TMUX_CLIENT_TTY='$ambient_client_tty' IBUDO_TMUX_SESSION_ID='$ambient_session' IBUDO_TMUX_WINDOW_ID='$ambient_window' IBUDO_TMUX_PANE_ID='$ambient_pane' IBUDO_TMUX_PANE_TTY='$ambient_pane_tty' '$plugin'"
+  deadline=$((SECONDS + 5))
+  while [ "$SECONDS" -le "$deadline" ]; do
+    [ "$(smoke_tmux show-options -gqv @ibudo-tmux-load-complete)" = "$marker" ] && {
+      diagnostic="$(smoke_tmux show-options -gqv @ibudo-tmux-diagnostic)"
+      [ "$diagnostic" = "supported" ] && return 0
+      [ "$diagnostic" = "unsupported-tmux-surface" ] && return 0
+    }
+    sleep 0.1
+  done
+  printf 'ambient plugin load did not complete; diagnostic=%s complete=%s\n' "$(smoke_tmux show-options -gqv @ibudo-tmux-diagnostic)" "$(smoke_tmux show-options -gqv @ibudo-tmux-load-complete)" >&2
+  exit 1
+}
+
 run_conflicting_plugin_load() {
   marker="conflict-$$-$SECONDS"
   smoke_tmux set-option -gq @ibudo-tmux-diagnostic "pending-conflict-$marker"
@@ -593,7 +721,7 @@ for hook in window-pane-changed pane-exited pane-died; do
 done
 (
   ruby -rpty -e '
-    PTY.spawn({ "TERM" => "xterm-256color" }, "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke") do |reader, _writer, pid|
+    PTY.spawn("env", "-i", "TERM=xterm-256color", "PATH=#{ENV.fetch("PATH")}", "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke") do |reader, _writer, pid|
       Thread.new do
         begin
           reader.read
@@ -614,6 +742,101 @@ done
   printf 'expected attached tmux client for format probe smoke\n' >&2
   exit 1
 }
+tmux_socket_path="$(smoke_tmux display-message -p '#{socket_path}')"
+tmux_pid="$(smoke_tmux display-message -p '#{pid}')"
+tmux_client_name="$(smoke_tmux list-clients -F '#{client_name}' | sed -n '1p')"
+tmux_client_tty="$(smoke_tmux list-clients -F '#{client_name} #{client_tty}' | awk -v client="$tmux_client_name" '$1 == client { print $2; exit }')"
+tmux_pane_facts="$(smoke_tmux list-panes -t smoke -F '#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' | sed -n '1p')"
+tmux_session="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $1}')"
+tmux_window="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $2}')"
+tmux_pane="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $3}')"
+tmux_pane_tty="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $4}')"
+client_name_material="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$tmux_client_name")"
+client_name_proof="$(printf '%s' "$client_name_material" | shasum -a 256 | awk '{print $1}')"
+client_tty_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|tty:$tmux_client_tty" | shasum -a 256 | awk '{print $1}')"
+client_pane_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|pane:$tmux_pane" | shasum -a 256 | awk '{print $1}')"
+
+smoke_tmux set-environment -g IBUDO_SOCKET_PATH "$socket_path"
+smoke_tmux set-environment -g IBUDO_APP_BOOT_ID "boot-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_ID "workspace-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_TAB_ID "tab-headless-global"
+smoke_tmux set-environment -g IBUDO_PANE_ID "pane-headless-global"
+headless_previous_clients="$tmp_dir/headless-previous-clients.txt"
+smoke_tmux list-clients -F '#{client_name}' >"$headless_previous_clients"
+headless_hook_expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 1 ))
+headless_hook_before="$(request_count)"
+(
+  ruby -rpty -e '
+    env = {
+      "TERM" => "xterm-256color",
+      "IBUDO_SOCKET_PATH" => ARGV.fetch(1),
+      "IBUDO_APP_BOOT_ID" => "boot-plugin",
+      "IBUDO_WORKSPACE_ID" => "workspace-plugin",
+      "IBUDO_WORKSPACE_TAB_ID" => "tab-headless-process",
+      "IBUDO_PANE_ID" => "pane-headless-process"
+    }
+    PTY.spawn(env, "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke") do |reader, _writer, pid|
+      Thread.new do
+        begin
+          reader.read
+        rescue Errno::EIO
+        end
+      end
+      sleep 300
+      Process.kill("TERM", pid) rescue nil
+    end
+  ' "$tmux_socket" "$socket_path"
+) >/dev/null 2>&1 &
+tmux_client_pid_headless_ibudo=$!
+deadline=$((SECONDS + 5))
+headless_ibudo_client_name=""
+while [ "$SECONDS" -le "$deadline" ]; do
+  headless_ibudo_client_name="$(smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fxv -f "$headless_previous_clients" | sed -n '1p' || true)"
+  [ -n "$headless_ibudo_client_name" ] && break
+  sleep 0.1
+done
+[ -n "$headless_ibudo_client_name" ] || {
+  printf 'expected Ibudo-env client after headless hook install\n' >&2
+  exit 1
+}
+headless_ibudo_client_tty="$(smoke_tmux list-clients -F '#{client_name} #{client_tty}' | awk -v client="$headless_ibudo_client_name" '$1 == client { print $2; exit }')"
+headless_ibudo_client_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$headless_ibudo_client_name" | shasum -a 256 | awk '{print $1}')"
+headless_ibudo_tty_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|tty:$headless_ibudo_client_tty" | shasum -a 256 | awk '{print $1}')"
+headless_ibudo_pane_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|pane:$tmux_pane" | shasum -a 256 | awk '{print $1}')"
+wait_for_lifecycle_count tool_context.tmux.register "$headless_hook_expected_registers"
+assert_lifecycle_after "$headless_hook_before" tool_context.tmux.register pane-headless-process "$tmux_pane"
+assert_client_mapping "$headless_ibudo_client_proof" "pane-headless-process" "$tmux_pane"
+assert_client_mapping_absent "$client_name_proof"
+clear_client_mapping "$headless_ibudo_client_proof"
+clear_client_mapping "$headless_ibudo_tty_proof"
+clear_client_mapping "$headless_ibudo_pane_proof"
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$headless_ibudo_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-option -gq "@ibudo-tmux-heartbeat-active-$headless_ibudo_client_proof" "off"
+smoke_tmux set-option -gu "@ibudo-tmux-heartbeat-lease-$headless_ibudo_client_proof" 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_SOCKET_PATH 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_APP_BOOT_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_TAB_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_PANE_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_SOCKET_PATH 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_APP_BOOT_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_WORKSPACE_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_WORKSPACE_TAB_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_PANE_ID 2>/dev/null || true
+smoke_tmux detach-client -t "$headless_ibudo_client_name" 2>/dev/null || true
+kill "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
+wait "$tmux_client_pid_headless_ibudo" 2>/dev/null || true
+tmux_client_pid_headless_ibudo=""
+deadline=$((SECONDS + 5))
+while [ "$SECONDS" -le "$deadline" ] && smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$headless_ibudo_client_name" >/dev/null; do
+  sleep 0.1
+done
+smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$headless_ibudo_client_name" >/dev/null && {
+  printf 'headless Ibudo client stayed attached after regression smoke\n' >&2
+  exit 1
+}
+
 before_load_count="$(request_count)"
 run_plugin_load
 assert_overlong_load_marker_bounded
@@ -622,9 +845,12 @@ assert_overlong_load_marker_bounded
   exit 1
 }
 [ "$(request_count)" = "$before_load_count" ] || {
-  printf 'plugin load synced identity before bootstrap\n' >&2
+  printf 'plugin load synced without Ibudo identity\n' >&2
   exit 1
 }
+assert_client_mapping_absent "$client_name_proof"
+assert_client_mapping_absent "$client_tty_proof"
+assert_client_mapping_absent "$client_pane_proof"
 
 for hook in client-attached client-active client-session-changed client-detached session-window-changed session-closed window-unlinked; do
   assert_hook_once global "$hook"
@@ -632,6 +858,162 @@ done
 for hook in window-pane-changed pane-exited pane-died; do
   assert_hook_once window "$hook"
 done
+
+smoke_tmux set-option -gq @ibudo-tmux-heartbeat-seconds 2
+smoke_tmux set-environment -g IBUDO_SOCKET_PATH "$socket_path"
+smoke_tmux set-environment -g IBUDO_APP_BOOT_ID "boot-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_ID "workspace-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_TAB_ID "tab-plugin"
+smoke_tmux set-environment -g IBUDO_PANE_ID "pane-auto-load"
+smoke_tmux set-option -gq update-environment "IBUDO_SOCKET_PATH IBUDO_APP_BOOT_ID IBUDO_WORKSPACE_ID IBUDO_WORKSPACE_TAB_ID IBUDO_PANE_ID"
+auto_load_before="$(request_count)"
+auto_load_expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 1 ))
+run_plugin_load
+assert_client_mapping "$client_name_proof" "pane-auto-load" "$tmux_pane"
+assert_client_mapping "$client_tty_proof" "pane-auto-load" "$tmux_pane"
+assert_client_mapping "$client_pane_proof" "pane-auto-load" "$tmux_pane"
+assert_client_list_count "$client_name_proof" 1
+wait_for_lifecycle_count tool_context.tmux.register "$auto_load_expected_registers"
+assert_lifecycle_after "$auto_load_before" tool_context.tmux.register pane-auto-load "$tmux_pane"
+heartbeat_active_before_reload="$(smoke_tmux show-options -gqv "@ibudo-tmux-heartbeat-active-$client_name_proof")"
+heartbeat_lease_before_reload="$(smoke_tmux show-options -gqv "@ibudo-tmux-heartbeat-lease-$client_name_proof")"
+[ "$heartbeat_active_before_reload" = "on" ] || {
+  printf 'auto-bootstrap did not leave one heartbeat schedule active\n' >&2
+  exit 1
+}
+[ -n "$heartbeat_lease_before_reload" ] || {
+  printf 'auto-bootstrap did not store heartbeat lease\n' >&2
+  exit 1
+}
+run_plugin_load
+run_plugin_load
+assert_client_mapping "$client_name_proof" "pane-auto-load" "$tmux_pane"
+assert_client_list_count "$client_name_proof" 1
+heartbeat_window_before="$(lifecycle_count tool_context.tmux.heartbeat)"
+[ "$(smoke_tmux show-options -gqv "@ibudo-tmux-heartbeat-active-$client_name_proof")" = "on" ] || {
+  printf 'repeated plugin load did not keep heartbeat schedule active\n' >&2
+  exit 1
+}
+[ -n "$(smoke_tmux show-options -gqv "@ibudo-tmux-heartbeat-lease-$client_name_proof")" ] || {
+  printf 'repeated plugin load lost heartbeat lease\n' >&2
+  exit 1
+}
+assert_heartbeat_delta_after_interval "$heartbeat_window_before" 1 3 5
+smoke_tmux set-option -gq @ibudo-tmux-heartbeat-seconds 1
+
+for proof in "$client_name_proof" "$client_tty_proof" "$client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-option -gq "@ibudo-tmux-heartbeat-active-$client_name_proof" "off"
+smoke_tmux set-option -gu "@ibudo-tmux-heartbeat-lease-$client_name_proof" 2>/dev/null || true
+smoke_tmux set-environment -g IBUDO_PANE_ID "pane-auto-hook"
+auto_hook_before="$(request_count)"
+auto_hook_expected_updates=$(( $(lifecycle_count tool_context.tmux.update) + 1 ))
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+IBUDO_SOCKET_PATH="$socket_path" \
+IBUDO_APP_BOOT_ID="boot-plugin" \
+IBUDO_WORKSPACE_ID="workspace-plugin" \
+IBUDO_WORKSPACE_TAB_ID="tab-plugin" \
+IBUDO_PANE_ID="pane-auto-hook" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$tmux_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$tmux_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$tmux_client_tty" \
+IBUDO_TMUX_SESSION_ID="$tmux_session" \
+IBUDO_TMUX_WINDOW_ID="$tmux_window" \
+IBUDO_TMUX_PANE_ID="$tmux_pane" \
+IBUDO_TMUX_PANE_TTY="$tmux_pane_tty" \
+"$sync_script" update
+assert_client_mapping "$client_name_proof" "pane-auto-hook" "$tmux_pane"
+assert_client_mapping "$client_tty_proof" "pane-auto-hook" "$tmux_pane"
+assert_client_mapping "$client_pane_proof" "pane-auto-hook" "$tmux_pane"
+[ "$(smoke_tmux show-options -gqv "@ibudo-tmux-pane-$client_pane_proof-client")" = "$client_name_proof" ] || {
+  printf 'auto hook did not store pane reverse mapping\n' >&2
+  exit 1
+}
+assert_client_list_count "$client_name_proof" 1
+wait_for_lifecycle_count tool_context.tmux.update "$auto_hook_expected_updates"
+assert_lifecycle_after "$auto_hook_before" tool_context.tmux.update pane-auto-hook "$tmux_pane"
+
+for proof in "$client_name_proof" "$client_tty_proof" "$client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-environment -g IBUDO_SOCKET_PATH "$socket_path"
+smoke_tmux set-environment -g IBUDO_APP_BOOT_ID "boot-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_ID "workspace-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_TAB_ID "tab-plugin"
+smoke_tmux set-environment -g IBUDO_PANE_ID "pane-auto-global"
+auto_global_before="$(request_count)"
+auto_global_expected_updates=$(( $(lifecycle_count tool_context.tmux.update) + 1 ))
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$tmux_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$tmux_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$tmux_client_tty" \
+IBUDO_TMUX_SESSION_ID="$tmux_session" \
+IBUDO_TMUX_WINDOW_ID="$tmux_window" \
+IBUDO_TMUX_PANE_ID="$tmux_pane" \
+IBUDO_TMUX_PANE_TTY="$tmux_pane_tty" \
+env -u IBUDO_SOCKET_PATH -u IBUDO_APP_BOOT_ID -u IBUDO_WORKSPACE_ID -u IBUDO_WORKSPACE_TAB_ID -u IBUDO_PANE_ID \
+"$sync_script" update
+assert_client_mapping "$client_name_proof" "pane-auto-global" "$tmux_pane"
+assert_client_mapping "$client_tty_proof" "pane-auto-global" "$tmux_pane"
+assert_client_mapping "$client_pane_proof" "pane-auto-global" "$tmux_pane"
+assert_client_list_count "$client_name_proof" 1
+wait_for_lifecycle_count tool_context.tmux.update "$auto_global_expected_updates"
+assert_lifecycle_after "$auto_global_before" tool_context.tmux.update pane-auto-global "$tmux_pane"
+
+for proof in "$client_name_proof" "$client_tty_proof" "$client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_SOCKET_PATH 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_APP_BOOT_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_TAB_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_PANE_ID 2>/dev/null || true
+smoke_tmux set-environment -t smoke IBUDO_SOCKET_PATH "$socket_path"
+smoke_tmux set-environment -t smoke IBUDO_APP_BOOT_ID "boot-plugin"
+smoke_tmux set-environment -t smoke IBUDO_WORKSPACE_ID "workspace-plugin"
+smoke_tmux set-environment -t smoke IBUDO_WORKSPACE_TAB_ID "tab-session-env"
+smoke_tmux set-environment -t smoke IBUDO_PANE_ID "pane-session-env"
+session_env_before="$(request_count)"
+session_env_expected_updates=$(( $(lifecycle_count tool_context.tmux.update) + 1 ))
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$tmux_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$tmux_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$tmux_client_tty" \
+IBUDO_TMUX_SESSION_ID="$tmux_session" \
+IBUDO_TMUX_WINDOW_ID="$tmux_window" \
+IBUDO_TMUX_PANE_ID="$tmux_pane" \
+IBUDO_TMUX_PANE_TTY="$tmux_pane_tty" \
+env -u IBUDO_SOCKET_PATH -u IBUDO_APP_BOOT_ID -u IBUDO_WORKSPACE_ID -u IBUDO_WORKSPACE_TAB_ID -u IBUDO_PANE_ID -u IBUDO_TMUX_CLIENT_PID \
+"$sync_script" update
+assert_client_mapping "$client_name_proof" "pane-session-env" "$tmux_pane"
+assert_client_mapping "$client_tty_proof" "pane-session-env" "$tmux_pane"
+assert_client_mapping "$client_pane_proof" "pane-session-env" "$tmux_pane"
+wait_for_lifecycle_count tool_context.tmux.update "$session_env_expected_updates"
+assert_lifecycle_after "$session_env_before" tool_context.tmux.update pane-session-env "$tmux_pane"
+smoke_tmux set-environment -u -t smoke IBUDO_SOCKET_PATH 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_APP_BOOT_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_WORKSPACE_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_WORKSPACE_TAB_ID 2>/dev/null || true
+smoke_tmux set-environment -u -t smoke IBUDO_PANE_ID 2>/dev/null || true
 
 smoke_tmux set-option -gq @ibudo-tmux-enabled off
 run_disabled_plugin_reload
@@ -692,38 +1074,34 @@ for hook in window-pane-changed pane-exited pane-died; do
   assert_hook_once window "$hook"
 done
 
-smoke_tmux set-environment -g IBUDO_SOCKET_PATH "$socket_path"
-smoke_tmux set-environment -g IBUDO_APP_BOOT_ID "boot-global"
-smoke_tmux set-environment -g IBUDO_WORKSPACE_ID "workspace-global"
-smoke_tmux set-environment -g IBUDO_WORKSPACE_TAB_ID "tab-global"
-smoke_tmux set-environment -g IBUDO_PANE_ID "pane-global"
-smoke_tmux set-option -gq update-environment "IBUDO_SOCKET_PATH IBUDO_APP_BOOT_ID IBUDO_WORKSPACE_ID IBUDO_WORKSPACE_TAB_ID IBUDO_PANE_ID"
-before_global_count="$(request_count)"
-global_tmux_env="$(smoke_tmux display-message -p '#{socket_path},#{pid},0')"
-global_tmux_pane="$(smoke_tmux display-message -p '#{pane_id}')"
-TMUX="$global_tmux_env" \
-TMUX_PANE="$global_tmux_pane" \
+for proof in "$client_name_proof" "$client_tty_proof" "$client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-option -gq "@ibudo-tmux-heartbeat-active-$client_name_proof" "off"
+smoke_tmux set-option -gu "@ibudo-tmux-heartbeat-lease-$client_name_proof" 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_SOCKET_PATH 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_APP_BOOT_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_WORKSPACE_TAB_ID 2>/dev/null || true
+smoke_tmux set-environment -gu IBUDO_PANE_ID 2>/dev/null || true
+before_no_mapping_count="$(request_count)"
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+env -u IBUDO_SOCKET_PATH -u IBUDO_APP_BOOT_ID -u IBUDO_WORKSPACE_ID -u IBUDO_WORKSPACE_TAB_ID -u IBUDO_PANE_ID \
 "$sync_script" update
-TMUX="$global_tmux_env" \
-TMUX_PANE="$global_tmux_pane" \
-"$heartbeat_script" tick "missing-client-proof"
-TMUX="$global_tmux_env" \
-TMUX_PANE="$global_tmux_pane" \
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+"$heartbeat_script" tick "missing-client-proof" "missing-lease"
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
 "$unregister_script"
-[ "$(request_count)" = "$before_global_count" ] || {
-  printf 'global tmux environment synced without bootstrap mapping\n' >&2
+[ "$(request_count)" = "$before_no_mapping_count" ] || {
+  printf 'no-mapping tmux lifecycle scripts sent lifecycle requests\n' >&2
   exit 1
 }
 
-tmux_socket_path="$(smoke_tmux display-message -p '#{socket_path}')"
-tmux_pid="$(smoke_tmux display-message -p '#{pid}')"
-tmux_client_name="$(smoke_tmux list-clients -F '#{client_name}' | sed -n '1p')"
-tmux_client_tty="$(smoke_tmux list-clients -F '#{client_name} #{client_tty}' | awk -v client="$tmux_client_name" '$1 == client { print $2; exit }')"
-tmux_pane_facts="$(smoke_tmux list-panes -t smoke -F '#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' | sed -n '1p')"
-tmux_session="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $1}')"
-tmux_window="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $2}')"
-tmux_pane="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $3}')"
-tmux_pane_tty="$(printf '%s\n' "$tmux_pane_facts" | awk -F'|' '{print $4}')"
 expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 1 ))
 TMUX="$tmux_socket_path,$tmux_pid,0" \
 TMUX_PANE="$tmux_pane" \
@@ -851,7 +1229,15 @@ done
 smoke_tmux new-session -d -s smoke_two '/bin/sh'
 (
   ruby -rpty -e '
-    PTY.spawn({ "TERM" => "xterm-256color" }, "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke_two") do |reader, _writer, pid|
+    env = {
+      "TERM" => "xterm-256color",
+      "IBUDO_SOCKET_PATH" => ARGV.fetch(1),
+      "IBUDO_APP_BOOT_ID" => "boot-plugin",
+      "IBUDO_WORKSPACE_ID" => "workspace-plugin",
+      "IBUDO_WORKSPACE_TAB_ID" => "tab-process",
+      "IBUDO_PANE_ID" => "pane-process"
+    }
+    PTY.spawn(env, "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke_two") do |reader, _writer, pid|
       Thread.new do
         begin
           reader.read
@@ -861,7 +1247,7 @@ smoke_tmux new-session -d -s smoke_two '/bin/sh'
       sleep 300
       Process.kill("TERM", pid) rescue nil
     end
-  ' "$tmux_socket"
+  ' "$tmux_socket" "$socket_path"
 ) >/dev/null 2>&1 &
 tmux_client_pid_two=$!
 deadline=$((SECONDS + 5))
@@ -883,7 +1269,254 @@ second_window="$(printf '%s\n' "$second_pane_facts" | awk -F'|' '{print $2}')"
 second_pane="$(printf '%s\n' "$second_pane_facts" | awk -F'|' '{print $3}')"
 second_pane_tty="$(printf '%s\n' "$second_pane_facts" | awk -F'|' '{print $4}')"
 second_client_tty="$(smoke_tmux list-clients -F '#{client_name} #{client_tty}' | awk -v client="$second_client_name" '$1 == client { print $2; exit }')"
+second_client_pid="$(smoke_tmux list-clients -F '#{client_name} #{client_pid}' | awk -v client="$second_client_name" '$1 == client { print $2; exit }')"
 second_client_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$second_client_name" | shasum -a 256 | awk '{print $1}')"
+second_client_tty_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|tty:$second_client_tty" | shasum -a 256 | awk '{print $1}')"
+second_client_pane_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|pane:$second_pane" | shasum -a 256 | awk '{print $1}')"
+smoke_tmux new-session -d -s smoke_auto_pair '/bin/sh'
+(
+  ruby -rpty -e '
+    env = {
+      "TERM" => "xterm-256color",
+      "IBUDO_SOCKET_PATH" => ARGV.fetch(1),
+      "IBUDO_APP_BOOT_ID" => "boot-plugin",
+      "IBUDO_WORKSPACE_ID" => "workspace-plugin",
+      "IBUDO_WORKSPACE_TAB_ID" => "tab-auto-pair",
+      "IBUDO_PANE_ID" => "pane-auto-pair"
+    }
+    PTY.spawn(env, "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke_auto_pair") do |reader, _writer, pid|
+      Thread.new do
+        begin
+          reader.read
+        rescue Errno::EIO
+        end
+      end
+      sleep 300
+      Process.kill("TERM", pid) rescue nil
+    end
+  ' "$tmux_socket" "$socket_path"
+) >/dev/null 2>&1 &
+tmux_client_pid_auto_pair=$!
+deadline=$((SECONDS + 5))
+auto_pair_client_name=""
+while [ "$SECONDS" -le "$deadline" ]; do
+  auto_pair_client_name="$(smoke_tmux list-clients -F '#{client_name} #{session_name}' 2>/dev/null | awk '$2 == "smoke_auto_pair" { print $1; exit }')"
+  [ -n "$auto_pair_client_name" ] && break
+  sleep 0.1
+done
+[ -n "$auto_pair_client_name" ] || {
+  printf 'expected auto-pair attached tmux client\n' >&2
+  exit 1
+}
+smoke_tmux switch-client -c "$auto_pair_client_name" -t smoke_auto_pair 2>/dev/null || true
+auto_pair_pane_facts="$(smoke_tmux list-panes -t smoke_auto_pair -F '#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' | sed -n '1p')"
+auto_pair_session="$(printf '%s\n' "$auto_pair_pane_facts" | awk -F'|' '{print $1}')"
+auto_pair_window="$(printf '%s\n' "$auto_pair_pane_facts" | awk -F'|' '{print $2}')"
+auto_pair_pane="$(printf '%s\n' "$auto_pair_pane_facts" | awk -F'|' '{print $3}')"
+auto_pair_pane_tty="$(printf '%s\n' "$auto_pair_pane_facts" | awk -F'|' '{print $4}')"
+auto_pair_client_tty="$(smoke_tmux list-clients -F '#{client_name} #{client_tty}' | awk -v client="$auto_pair_client_name" '$1 == client { print $2; exit }')"
+auto_pair_client_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$auto_pair_client_name" | shasum -a 256 | awk '{print $1}')"
+auto_pair_client_tty_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|tty:$auto_pair_client_tty" | shasum -a 256 | awk '{print $1}')"
+auto_pair_client_pane_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|pane:$auto_pair_pane" | shasum -a 256 | awk '{print $1}')"
+for proof in "$second_client_proof" "$second_client_tty_proof" "$second_client_pane_proof" "$auto_pair_client_proof" "$auto_pair_client_tty_proof" "$auto_pair_client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$second_client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$auto_pair_client_pane_proof-client" 2>/dev/null || true
+auto_pair_load_before="$(request_count)"
+auto_pair_expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 2 ))
+run_plugin_load_with_ambient_client "$second_client_name" "$second_client_tty" "$second_session" "$second_window" "$second_pane" "$second_pane_tty"
+wait_for_lifecycle_count tool_context.tmux.register "$auto_pair_expected_registers"
+assert_client_mapping_facts "$second_client_proof" "pane-process" "$second_client_name" "$second_session" "$second_window" "$second_pane"
+assert_client_mapping_facts "$auto_pair_client_proof" "pane-auto-pair" "$auto_pair_client_name" "$auto_pair_session" "$auto_pair_window" "$auto_pair_pane"
+assert_lifecycle_payload_after "$auto_pair_load_before" tool_context.tmux.register pane-process "$second_pane"
+assert_lifecycle_payload_after "$auto_pair_load_before" tool_context.tmux.register pane-auto-pair "$auto_pair_pane"
+for proof in "$second_client_proof" "$second_client_tty_proof" "$second_client_pane_proof" "$auto_pair_client_proof" "$auto_pair_client_tty_proof" "$auto_pair_client_pane_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gq "@ibudo-tmux-heartbeat-active-$second_client_proof" "off"
+smoke_tmux set-option -gq "@ibudo-tmux-heartbeat-active-$auto_pair_client_proof" "off"
+smoke_tmux set-option -gu "@ibudo-tmux-heartbeat-lease-$second_client_proof" 2>/dev/null || true
+smoke_tmux set-option -gu "@ibudo-tmux-heartbeat-lease-$auto_pair_client_proof" 2>/dev/null || true
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$second_client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$auto_pair_client_pane_proof-client" 2>/dev/null || true
+smoke_tmux detach-client -t "$auto_pair_client_name" 2>/dev/null || true
+kill "$tmux_client_pid_auto_pair" 2>/dev/null || true
+wait "$tmux_client_pid_auto_pair" 2>/dev/null || true
+tmux_client_pid_auto_pair=""
+deadline=$((SECONDS + 5))
+while [ "$SECONDS" -le "$deadline" ] && smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$auto_pair_client_name" >/dev/null; do
+  sleep 0.1
+done
+smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fx "$auto_pair_client_name" >/dev/null && {
+  printf 'auto-pair client stayed attached after regression smoke\n' >&2
+  exit 1
+}
+smoke_tmux set-option -gq @ibudo-tmux-enabled off
+run_disabled_plugin_reload
+smoke_tmux set-option -gq @ibudo-tmux-enabled on
+normal_update_environment="$(smoke_tmux show-options -gqv update-environment)"
+smoke_tmux set-option -gq update-environment ""
+previous_clients="$tmp_dir/previous-clients.txt"
+smoke_tmux list-clients -F '#{client_name}' >"$previous_clients"
+(
+  ruby -rpty -e '
+    PTY.spawn("env", "-i", "TERM=xterm-256color", "PATH=#{ENV.fetch("PATH")}", "tmux", "-f", "/dev/null", "-L", ARGV.fetch(0), "attach-session", "-t", "smoke") do |reader, _writer, pid|
+      Thread.new do
+        begin
+          reader.read
+        rescue Errno::EIO
+        end
+      end
+      sleep 300
+      Process.kill("TERM", pid) rescue nil
+    end
+  ' "$tmux_socket"
+) >/dev/null 2>&1 &
+tmux_client_pid_three=$!
+deadline=$((SECONDS + 5))
+normal_client_name=""
+while [ "$SECONDS" -le "$deadline" ]; do
+  normal_client_name="$(smoke_tmux list-clients -F '#{client_name}' 2>/dev/null | grep -Fxv -f "$previous_clients" | sed -n '1p' || true)"
+  [ -n "$normal_client_name" ] && break
+  sleep 0.1
+done
+[ -n "$normal_client_name" ] || {
+  printf 'expected normal attached tmux client for multi-client smoke\n' >&2
+  exit 1
+}
+smoke_tmux set-option -gq update-environment "$normal_update_environment"
+normal_client_proof="$(printf '%s' "$tmux_socket_path|$tmux_pid|client:$normal_client_name" | shasum -a 256 | awk '{print $1}')"
+
+for proof in "$client_proof" "$client_name_proof" "$client_tty_proof" "$client_pane_proof" "$second_client_proof" "$second_client_tty_proof" "$second_client_pane_proof" "$normal_client_proof"; do
+  clear_client_mapping "$proof"
+done
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$client_pane_proof-client" 2>/dev/null || true
+smoke_tmux set-environment -g IBUDO_SOCKET_PATH "$socket_path"
+smoke_tmux set-environment -g IBUDO_APP_BOOT_ID "boot-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_ID "workspace-plugin"
+smoke_tmux set-environment -g IBUDO_WORKSPACE_TAB_ID "tab-global-leak"
+smoke_tmux set-environment -g IBUDO_PANE_ID "pane-global-leak"
+smoke_tmux switch-client -c "$second_client_name" -t smoke_two 2>/dev/null || true
+multi_client_before="$(request_count)"
+multi_client_expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 1 ))
+run_plugin_load
+wait_for_lifecycle_count tool_context.tmux.register "$multi_client_expected_registers"
+assert_client_mapping_absent "$client_proof"
+assert_client_mapping_absent "$client_name_proof"
+assert_client_mapping_absent "$client_tty_proof"
+assert_client_mapping_absent "$client_pane_proof"
+assert_client_mapping_absent "$normal_client_proof"
+assert_client_mapping "$second_client_proof" "pane-process" "$second_pane"
+assert_client_list_count "$second_client_proof" 1
+mapped_after_multi_client_load="$(smoke_tmux show-options -gqv @ibudo-tmux-clients)"
+[ "$mapped_after_multi_client_load" = "$second_client_proof" ] || {
+  printf 'multi-client plugin load registered unexpected clients: %s\n' "$mapped_after_multi_client_load" >&2
+  exit 1
+}
+assert_lifecycle_after "$multi_client_before" tool_context.tmux.register pane-process "$second_pane"
+clear_client_mapping "$second_client_proof"
+clear_client_mapping "$second_client_tty_proof"
+clear_client_mapping "$second_client_pane_proof"
+smoke_tmux set-option -gq @ibudo-tmux-clients ""
+hook_leak_before="$(request_count)"
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$tmux_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$normal_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$normal_client_name" \
+IBUDO_TMUX_SESSION_ID="$tmux_session" \
+IBUDO_TMUX_WINDOW_ID="$tmux_window" \
+IBUDO_TMUX_PANE_ID="$tmux_pane" \
+IBUDO_TMUX_PANE_TTY="$tmux_pane_tty" \
+env -u IBUDO_SOCKET_PATH -u IBUDO_APP_BOOT_ID -u IBUDO_WORKSPACE_ID -u IBUDO_WORKSPACE_TAB_ID -u IBUDO_PANE_ID -u IBUDO_TMUX_CLIENT_TTY -u IBUDO_TMUX_CLIENT_PID \
+"$sync_script" update
+assert_client_mapping_absent "$normal_client_proof"
+[ "$(request_count)" = "$hook_leak_before" ] || {
+  printf 'hook fallback leaked global identity for normal client\n' >&2
+  exit 1
+}
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$second_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$second_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$second_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$second_client_tty" \
+IBUDO_TMUX_CLIENT_PID="$second_client_pid" \
+IBUDO_TMUX_SESSION_ID="$second_session" \
+IBUDO_TMUX_WINDOW_ID="$second_window" \
+IBUDO_TMUX_PANE_ID="$second_pane" \
+IBUDO_TMUX_PANE_TTY="$second_pane_tty" \
+"$plugin" __seed "" process
+assert_client_mapping "$second_client_proof" "pane-process" "$second_pane"
+clear_client_mapping "$second_client_proof"
+clear_client_mapping "$second_client_tty_proof"
+clear_client_mapping "$second_client_pane_proof"
+hook_process_expected_updates=$(( $(lifecycle_count tool_context.tmux.update) + 1 ))
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$second_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$second_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$second_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$second_client_tty" \
+IBUDO_TMUX_CLIENT_PID="$second_client_pid" \
+IBUDO_TMUX_SESSION_ID="$second_session" \
+IBUDO_TMUX_WINDOW_ID="$second_window" \
+IBUDO_TMUX_PANE_ID="$second_pane" \
+IBUDO_TMUX_PANE_TTY="$second_pane_tty" \
+"$sync_script" update
+actual_hook_process_pane="$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$second_client_proof-pane")"
+[ "$actual_hook_process_pane" = "pane-process" ] || {
+  printf 'hook process fallback stored pane %s for process client\n' "$actual_hook_process_pane" >&2
+  exit 1
+}
+assert_client_mapping "$second_client_proof" "pane-process" "$second_pane"
+wait_for_lifecycle_count tool_context.tmux.update "$hook_process_expected_updates"
+assert_client_mapping "$second_client_proof" "pane-process" "$second_pane"
+clear_client_mapping "$second_client_proof"
+clear_client_mapping "$second_client_tty_proof"
+clear_client_mapping "$second_client_pane_proof"
+seed_client_mapping "$client_proof" "pane-stale-shared" "$tmux_client_name" "$tmux_client_tty" "$tmux_session" "$tmux_window" "$second_pane" "$second_pane_tty"
+smoke_tmux set-option -gq @ibudo-tmux-clients "$client_proof"
+stale_pane_alias_before="$(request_count)"
+stale_pane_alias_expected_updates=$(( $(lifecycle_count tool_context.tmux.update) + 1 ))
+TMUX="$tmux_socket_path,$tmux_pid,0" \
+TMUX_PANE="$second_pane" \
+IBUDO_TMUX_HOOK_SCOPE=client \
+IBUDO_TMUX_HOOK_CLIENT="$second_client_name" \
+IBUDO_TMUX_SOCKET_PATH="$tmux_socket_path" \
+IBUDO_TMUX_SERVER_PID="$tmux_pid" \
+IBUDO_TMUX_CLIENT_NAME="$second_client_name" \
+IBUDO_TMUX_CLIENT_TTY="$second_client_tty" \
+IBUDO_TMUX_CLIENT_PID="$second_client_pid" \
+IBUDO_TMUX_SESSION_ID="$second_session" \
+IBUDO_TMUX_WINDOW_ID="$second_window" \
+IBUDO_TMUX_PANE_ID="$second_pane" \
+IBUDO_TMUX_PANE_TTY="$second_pane_tty" \
+"$sync_script" update
+wait_for_lifecycle_count tool_context.tmux.update "$stale_pane_alias_expected_updates"
+assert_lifecycle_after "$stale_pane_alias_before" tool_context.tmux.update pane-process "$second_pane"
+assert_client_mapping "$second_client_proof" "pane-process" "$second_pane"
+[ "$(smoke_tmux show-options -gqv "@ibudo-tmux-client-$client_proof-name")" = "$tmux_client_name" ] || {
+  printf 'client hook reused stale pane alias for wrong client\n' >&2
+  exit 1
+}
+clear_client_mapping "$second_client_proof"
+clear_client_mapping "$second_client_tty_proof"
+clear_client_mapping "$second_client_pane_proof"
+smoke_tmux set-option -gu "@ibudo-tmux-pane-$second_client_pane_proof-client" 2>/dev/null || true
+seed_client_mapping "$client_proof" "pane-plugin" "$tmux_client_name" "$tmux_client_tty" "$tmux_session" "$tmux_window" "$tmux_pane" "$tmux_pane_tty"
+smoke_tmux set-option -gq @ibudo-tmux-clients "$client_proof"
+
 second_bootstrap_before="$(request_count)"
 second_expected_registers=$(( $(lifecycle_count tool_context.tmux.register) + 1 ))
 smoke_tmux send-keys -t "$second_pane" \
