@@ -9,17 +9,29 @@ public struct FilePreviewTextLine: Equatable {
 
 public struct FilePreviewTextContent {
   public let text: String
-  public let lines: [FilePreviewTextLine]
   public let availability: FilePreviewTextAvailability
+  private let lineIndex: FilePreviewTextLineIndex
 
   public init(text: String, availability: FilePreviewTextAvailability = .complete) {
     self.text = text
-    self.lines = Self.numberedLines(from: Self.splitLines(text))
     self.availability = availability
+    self.lineIndex = FilePreviewTextLineIndex(text: text)
+  }
+
+  public var lines: [FilePreviewTextLine] {
+    lineIndex.lines(in: text)
+  }
+
+  public var lineCount: Int {
+    lineIndex.lineCount
+  }
+
+  public var longestLineUTF16Length: Int {
+    lineIndex.longestLineUTF16Length
   }
 
   public var lineNumbers: String {
-    lines.map { String($0.number) }.joined(separator: "\n")
+    (1...lineCount).map { String($0) }.joined(separator: "\n")
   }
 
   public var truncationMessage: String? {
@@ -31,16 +43,108 @@ public struct FilePreviewTextContent {
     }
   }
 
-  private static func splitLines(_ text: String) -> [String] {
-    let lines = text.components(separatedBy: .newlines)
-    return lines.isEmpty ? [""] : lines
+  public func lineText(number: Int) -> String? {
+    lineIndex.lineText(number: number, in: text)
   }
 
-  private static func numberedLines(from lines: [String]) -> [FilePreviewTextLine] {
-    let normalizedLines = lines.isEmpty ? [""] : lines
-    return normalizedLines.enumerated().map { index, line in
-      FilePreviewTextLine(number: index + 1, text: line)
+  fileprivate var lineStartOffsets: [Int] {
+    lineIndex.lineStartOffsets
+  }
+
+  fileprivate var longestLineText: String {
+    lineIndex.longestLineText(in: text)
+  }
+}
+
+private struct FilePreviewTextLineIndex: Equatable {
+  let lineStartOffsets: [Int]
+  private let lineContentEndOffsets: [Int]
+  private let longestLineNumber: Int
+  let longestLineUTF16Length: Int
+
+  init(text: String) {
+    let nsText = text as NSString
+    guard nsText.length > 0 else {
+      self.lineStartOffsets = [0]
+      self.lineContentEndOffsets = [0]
+      self.longestLineNumber = 1
+      self.longestLineUTF16Length = 0
+      return
     }
+
+    var starts: [Int] = []
+    var ends: [Int] = []
+    var longestNumber = 1
+    var longestLength = 0
+    var location = 0
+
+    while location < nsText.length {
+      var lineStart = 0
+      var lineEnd = 0
+      var contentsEnd = 0
+      nsText.getLineStart(
+        &lineStart,
+        end: &lineEnd,
+        contentsEnd: &contentsEnd,
+        for: NSRange(location: location, length: 0)
+      )
+
+      starts.append(lineStart)
+      ends.append(contentsEnd)
+
+      let lineLength = max(0, contentsEnd - lineStart)
+      if lineLength > longestLength {
+        longestLength = lineLength
+        longestNumber = starts.count
+      }
+
+      guard lineEnd > location else {
+        break
+      }
+      location = lineEnd
+    }
+
+    if Self.endsWithNewline(nsText) {
+      starts.append(nsText.length)
+      ends.append(nsText.length)
+    }
+
+    self.lineStartOffsets = starts.isEmpty ? [0] : starts
+    self.lineContentEndOffsets = ends.isEmpty ? [0] : ends
+    self.longestLineNumber = longestNumber
+    self.longestLineUTF16Length = longestLength
+  }
+
+  var lineCount: Int {
+    lineStartOffsets.count
+  }
+
+  func lines(in text: String) -> [FilePreviewTextLine] {
+    (1...lineCount).map { number in
+      FilePreviewTextLine(number: number, text: lineText(number: number, in: text) ?? "")
+    }
+  }
+
+  func lineText(number: Int, in text: String) -> String? {
+    guard number >= 1, number <= lineCount else {
+      return nil
+    }
+
+    let index = number - 1
+    let start = lineStartOffsets[index]
+    let end = lineContentEndOffsets[index]
+    let length = max(0, end - start)
+    return (text as NSString).substring(with: NSRange(location: start, length: length))
+  }
+
+  func longestLineText(in text: String) -> String {
+    lineText(number: longestLineNumber, in: text) ?? ""
+  }
+
+  private static func endsWithNewline(_ text: NSString) -> Bool {
+    let lastCharacterRange = NSRange(location: text.length - 1, length: 1)
+    return text.rangeOfCharacter(from: .newlines, options: [], range: lastCharacterRange).location
+      != NSNotFound
   }
 }
 
@@ -197,18 +301,16 @@ public struct FilePreviewTextHost: NSViewRepresentable {
       return
     }
 
-    let longestLine =
-      content.lines.max { lhs, rhs in
-        lhs.text.count < rhs.text.count
-      }?.text ?? ""
-    let longestWidth = (longestLine as NSString).size(withAttributes: [.font: font]).width
+    let longestWidth = (content.longestLineText as NSString)
+      .size(withAttributes: [.font: font])
+      .width
     let lineHeight =
       textView.layoutManager?.defaultLineHeight(for: font) ?? font.boundingRectForFont.height
     let inset = textView.textContainerInset
     let viewport = scrollView.contentSize
     let width = max(viewport.width, ceil(longestWidth + inset.width * 2))
     let height = max(
-      viewport.height, ceil(CGFloat(content.lines.count) * lineHeight + inset.height * 2))
+      viewport.height, ceil(CGFloat(content.lineCount) * lineHeight + inset.height * 2))
 
     textView.textContainer?.containerSize = NSSize(
       width: width,
@@ -366,8 +468,8 @@ public final class FilePreviewLineNumberGutterView: NSView {
   }
 
   public func update(content: FilePreviewTextContent) {
-    lineCount = max(1, content.lines.count)
-    lineStartOffsets = Self.lineStartOffsets(for: content)
+    lineCount = max(1, content.lineCount)
+    lineStartOffsets = content.lineStartOffsets
     gutterWidth = width(for: lineCount)
     superview?.needsLayout = true
     needsDisplay = true
@@ -536,38 +638,6 @@ public final class FilePreviewLineNumberGutterView: NSView {
   private func configureClipping() {
     wantsLayer = true
     layer?.masksToBounds = true
-  }
-
-  private static func lineStartOffsets(for content: FilePreviewTextContent) -> [Int] {
-    let text = content.text as NSString
-    var offsets = [0]
-    var location = 0
-
-    while offsets.count < max(1, content.lines.count) {
-      var lineStart = 0
-      var lineEnd = 0
-      var contentsEnd = 0
-      text.getLineStart(
-        &lineStart,
-        end: &lineEnd,
-        contentsEnd: &contentsEnd,
-        for: NSRange(location: min(location, text.length), length: 0)
-      )
-
-      if lineEnd <= location {
-        offsets.append(text.length)
-        break
-      }
-
-      offsets.append(lineEnd)
-      location = lineEnd
-    }
-
-    while offsets.count < max(1, content.lines.count) {
-      offsets.append(text.length)
-    }
-
-    return offsets
   }
 
   @objc private func scrollBoundsChanged() {

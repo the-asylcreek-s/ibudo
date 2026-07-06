@@ -360,6 +360,17 @@ final class FilePreviewPaneViewTests: XCTestCase {
     XCTAssertEqual(scrollView.contentView.bounds.origin.y, 0, accuracy: 0.5)
   }
 
+  func testTextPreviewContentIndexesLineMetadata() {
+    let longLine = String(repeating: "wide ", count: 120)
+    let content = FilePreviewTextContent(text: "alpha\n\(longLine)\nlast\n")
+
+    XCTAssertEqual(content.lineCount, 4)
+    XCTAssertEqual(content.longestLineUTF16Length, (longLine as NSString).length)
+    XCTAssertEqual(content.lineText(number: 1), "alpha")
+    XCTAssertEqual(content.lineText(number: 2), longLine)
+    XCTAssertEqual(content.lineText(number: 4), "")
+  }
+
   func testTextPreviewWrappedModeTracksViewportWidth() {
     let longLine = String(repeating: "wide ", count: 200)
     let content = FilePreviewTextContent(text: longLine)

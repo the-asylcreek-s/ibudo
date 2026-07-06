@@ -337,7 +337,7 @@ public struct FilePreviewPaneView: View {
 
 extension FilePreviewTextContent: Equatable {
   public static func == (lhs: FilePreviewTextContent, rhs: FilePreviewTextContent) -> Bool {
-    lhs.text == rhs.text && lhs.lines == rhs.lines && lhs.availability == rhs.availability
+    lhs.text == rhs.text && lhs.availability == rhs.availability
   }
 }
 
