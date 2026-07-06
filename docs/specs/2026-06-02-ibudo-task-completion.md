@@ -70,7 +70,7 @@ Status values:
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Complete | Design: `docs/specs/2026-07-01-ibudo-file-preview-02-design.md`; Plan: `docs/plans/2026-07-01-ibudo-file-preview-02.md`; Completion: `docs/specs/2026-07-01-ibudo-file-preview-02-completion.md` |
-| `composer.01` | Composer Ownership Model | Composer | Not started |  |
+| `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |
 | `composer.02` | Basic Composer UI And Send Targets | Composer | Not started |  |
 | `browser.01` | Browser Pane Policy | Browser | Not started |  |
 | `browser.02` | Basic Browser Pane | Browser | Not started |  |

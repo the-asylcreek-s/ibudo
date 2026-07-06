@@ -89,7 +89,32 @@ final class SessionSnapshotProjectionTests: XCTestCase {
       now: Date(timeIntervalSince1970: 1)
     )
 
-    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("draft"))
+    let payloadData = Data(try XCTUnwrap(snapshot.workspaceTabs.first?.payload).utf8)
+    let payloadObject = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: payloadData) as? [String: Any]
+    )
+
+    XCTAssertEqual(
+      Set(payloadObject.keys),
+      [
+        "version",
+        "workspaceID",
+        "workspaceTabID",
+        "generatedTitle",
+        "lastProgramTitle",
+        "focusedPaneContentID",
+        "lastFocusedTerminalLikePaneContentID",
+        "focusHistory",
+        "sidebarState",
+        "createdAt",
+        "updatedAt",
+      ]
+    )
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("draft should not persist"))
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("composerDraft"))
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("composerState"))
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("presentation"))
+    XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("drawerState"))
     XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("maximizedPaneContentID"))
   }
 

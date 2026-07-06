@@ -19,6 +19,26 @@ public final class WorkspaceTabStore {
     tabs.first { $0.id == selectedTabID }
   }
 
+  public var selectedTabComposerState: ComposerTabState? {
+    selectedTab?.composerState
+  }
+
+  public var selectedTabComposerProjection: WorkspaceTabComposerProjection? {
+    guard let composerState = selectedTabComposerState else {
+      return nil
+    }
+
+    return WorkspaceTabComposerProjection(
+      composerDraft: composerState.composerDraft,
+      presentation: composerState.presentation,
+      targetAvailability: selectedTabComposerTargetAvailability
+    )
+  }
+
+  public var selectedTabComposerTargetAvailability: ComposerTargetAvailability {
+    ComposerTargetResolver.resolve(tabs: tabs, selectedTabID: selectedTabID)
+  }
+
   public init(
     idGenerator: WorkspaceTabIDGenerator = .uuid(),
     paneContentIDGenerator: PaneContentIDGenerator = .deterministic(prefix: "pane"),
@@ -247,14 +267,55 @@ public final class WorkspaceTabStore {
     draft: String,
     isExpanded: Bool,
     for id: WorkspaceTabID,
-    now: Date = Date()
+    now _: Date = Date()
   ) {
     guard let index = tabs.firstIndex(where: { $0.id == id }) else {
       return
     }
 
     tabs[index].composerState = ComposerTabState(draft: draft, isExpanded: isExpanded)
-    tabs[index].updatedAt = now
+  }
+
+  public func composerTargetAvailability(
+    for tabID: WorkspaceTabID
+  ) -> ComposerTargetAvailability {
+    ComposerTargetResolver.resolve(tabs: tabs, selectedTabID: selectedTabID, tabID: tabID)
+  }
+
+  @discardableResult
+  public func updateComposerDraftBody(
+    _ bodyText: String,
+    for id: WorkspaceTabID,
+    now _: Date = Date()
+  ) -> WorkspaceTabComposerMutationResult {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return .tabNotFound(id)
+    }
+
+    tabs[index].composerState.composerDraft.bodyText = bodyText
+    return .updated(id)
+  }
+
+  @discardableResult
+  public func clearComposerDraftBody(
+    for id: WorkspaceTabID,
+    now: Date = Date()
+  ) -> WorkspaceTabComposerMutationResult {
+    updateComposerDraftBody("", for: id, now: now)
+  }
+
+  @discardableResult
+  public func updateComposerPresentation(
+    _ presentation: ComposerPresentationState,
+    for id: WorkspaceTabID,
+    now _: Date = Date()
+  ) -> WorkspaceTabComposerMutationResult {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return .tabNotFound(id)
+    }
+
+    tabs[index].composerState.presentation = presentation
+    return .updated(id)
   }
 
   @discardableResult

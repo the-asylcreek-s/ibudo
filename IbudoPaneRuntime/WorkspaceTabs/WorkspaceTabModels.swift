@@ -117,13 +117,60 @@ public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {
 }
 
 public struct ComposerTabState: Equatable, Sendable {
-  public var draft: String
-  public var isExpanded: Bool
+  public var composerDraft: ComposerDraft
+  public var presentation: ComposerPresentationState
 
-  public init(draft: String = "", isExpanded: Bool = false) {
-    self.draft = draft
-    self.isExpanded = isExpanded
+  public init(
+    composerDraft: ComposerDraft = ComposerDraft(),
+    presentation: ComposerPresentationState = ComposerPresentationState()
+  ) {
+    self.composerDraft = composerDraft
+    self.presentation = presentation
   }
+
+  public init(draft: String, isExpanded: Bool) {
+    self.composerDraft = ComposerDraft(bodyText: draft)
+    self.presentation = ComposerPresentationState(drawerState: isExpanded ? .expanded : .compact)
+  }
+
+  public var draft: String {
+    get {
+      composerDraft.bodyText
+    }
+    set {
+      composerDraft.bodyText = newValue
+    }
+  }
+
+  public var isExpanded: Bool {
+    get {
+      presentation.drawerState == .expanded
+    }
+    set {
+      presentation.drawerState = newValue ? .expanded : .compact
+    }
+  }
+}
+
+public struct WorkspaceTabComposerProjection: Equatable, Sendable {
+  public let composerDraft: ComposerDraft
+  public let presentation: ComposerPresentationState
+  public let targetAvailability: ComposerTargetAvailability
+
+  public init(
+    composerDraft: ComposerDraft,
+    presentation: ComposerPresentationState,
+    targetAvailability: ComposerTargetAvailability
+  ) {
+    self.composerDraft = composerDraft
+    self.presentation = presentation
+    self.targetAvailability = targetAvailability
+  }
+}
+
+public enum WorkspaceTabComposerMutationResult: Equatable, Sendable {
+  case updated(WorkspaceTabID)
+  case tabNotFound(WorkspaceTabID)
 }
 
 public struct RightSidebarTabState: Equatable, Sendable {

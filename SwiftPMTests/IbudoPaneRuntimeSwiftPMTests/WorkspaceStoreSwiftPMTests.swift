@@ -400,29 +400,53 @@ struct WorkspaceStoreSwiftPMTests {
       paneContentIDGenerator: .deterministic(prefix: "pane")
     )
     let baseTabID = store.selectedTabStore.selectedTabID
-    store.selectedTabStore.updateComposerState(
-      draft: "base draft",
-      isExpanded: true,
-      for: baseTabID
+    expectEqual(
+      store.selectedTabStore.updateComposerDraftBody("base draft", for: baseTabID),
+      .updated(baseTabID)
+    )
+    expectEqual(
+      store.selectedTabStore.updateComposerPresentation(
+        ComposerPresentationState(drawerState: .expanded),
+        for: baseTabID
+      ),
+      .updated(baseTabID)
     )
     store.selectedTabStore.updateSidebarMode(.git, for: baseTabID)
     _ = store.createWorkspace(name: "Feature")
     let featureTabID = store.selectedTabStore.selectedTabID
-    store.selectedTabStore.updateComposerState(
-      draft: "feature draft",
-      isExpanded: false,
-      for: featureTabID
+    expectEqual(
+      store.selectedTabStore.updateComposerDraftBody("feature draft", for: featureTabID),
+      .updated(featureTabID)
+    )
+    expectEqual(
+      store.selectedTabStore.updateComposerPresentation(
+        ComposerPresentationState(drawerState: .compact),
+        for: featureTabID
+      ),
+      .updated(featureTabID)
     )
     store.selectedTabStore.updateSidebarMode(.ports, for: featureTabID)
 
     _ = store.selectWorkspace(WorkspaceStore.defaultWorkspaceID)
-    expectEqual(store.selectedTabStore.selectedTab?.composerState.draft, "base draft")
-    expectEqual(store.selectedTabStore.selectedTab?.composerState.isExpanded, true)
+    expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.composerDraft.bodyText,
+      "base draft"
+    )
+    expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.presentation.drawerState,
+      .expanded
+    )
     expectEqual(store.selectedTabStore.selectedTab?.sidebarState.activeMode, .git)
 
     _ = store.selectWorkspace("workspace-1")
-    expectEqual(store.selectedTabStore.selectedTab?.composerState.draft, "feature draft")
-    expectEqual(store.selectedTabStore.selectedTab?.composerState.isExpanded, false)
+    expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.composerDraft.bodyText,
+      "feature draft"
+    )
+    expectEqual(
+      store.selectedTabStore.selectedTabComposerState?.presentation.drawerState,
+      .compact
+    )
     expectEqual(store.selectedTabStore.selectedTab?.sidebarState.activeMode, .ports)
   }
 
