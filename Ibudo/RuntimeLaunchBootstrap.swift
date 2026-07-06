@@ -147,6 +147,7 @@ final class IbudoRuntime {
   let localControlEndpoint: LocalControlEndpointLifecycle?
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
+  let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   let nvimRPCClient: any NvimRPCClient
   let postDispatchObserver: ActionPostDispatchObserver?
@@ -193,6 +194,7 @@ final class IbudoRuntime {
     localControlEndpoint: LocalControlEndpointLifecycle?,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
+    focusTransitionCoordinator: FocusTransitionCoordinator,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     nvimRPCClient: any NvimRPCClient,
     postDispatchObserver: ActionPostDispatchObserver?,
@@ -224,6 +226,7 @@ final class IbudoRuntime {
     self.localControlEndpoint = localControlEndpoint
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
+    self.focusTransitionCoordinator = focusTransitionCoordinator
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.nvimRPCClient = nvimRPCClient
     self.postDispatchObserver = postDispatchObserver
@@ -3094,6 +3097,30 @@ enum RuntimeLaunchBootstrap {
       CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { attributes, status in
         focusTraceRecorder.recordFirstResponderRequest(attributes: attributes, status: status)
       }
+      let focusTransitionCoordinator = FocusTransitionCoordinator(
+        dispatchPaneFocus: { paneID, context in
+          let tabID = context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          let request = ActionRequest(
+            id: "pane.focus",
+            payload: [
+              "workspace_tab_id": .string(tabID.rawValue),
+              "pane_id": .string(paneID.rawValue),
+            ]
+          )
+          let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+            request
+          ) {
+            actionDispatcher.dispatch(request, context: context)
+          }
+          effectivePostDispatchObserver(request, result)
+          return result
+        },
+        terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
+        isCommandPaletteOpen: { controllerBox.controller?.isOpen == true },
+        isComposerFocused: { AppShellRouteContextProvider.isComposerFocused() },
+        traceRecorder: focusTraceRecorder
+      )
+      AppShellRouteContextProvider.focusTransitionCoordinator = focusTransitionCoordinator
       let controller = commandPaletteController(
         registry: registry,
         controllerBox: controllerBox,
@@ -3101,8 +3128,7 @@ enum RuntimeLaunchBootstrap {
         snippetsProvider: { runtimeBox.runtime?.snippets ?? initialSnippetState.snippets },
         usageScoreCache: usageScoreCache,
         recorder: recorder,
-        restoreFocus: terminalRuntimeRegistry.restoreCommandPaletteFocus,
-        terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
+        focusTransitionCoordinator: focusTransitionCoordinator,
         focusTraceRecorder: focusTraceRecorder,
         traceDependencies: CommandPaletteTraceDependencies(
           commandRoutingRuntime: commandRoutingRuntime,
@@ -3140,6 +3166,7 @@ enum RuntimeLaunchBootstrap {
         localControlEndpoint: localControlEndpoint,
         commandUsageStore: usageStore,
         commandPaletteController: controller,
+        focusTransitionCoordinator: focusTransitionCoordinator,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
         nvimRPCClient: nvimRPCClient,
         postDispatchObserver: effectivePostDispatchObserver,
@@ -4549,8 +4576,7 @@ enum RuntimeLaunchBootstrap {
     snippetsProvider: @escaping @MainActor () -> [Snippet],
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
-    restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void,
-    terminalRuntimeFocusedPaneID: @escaping @MainActor () -> PaneContentID?,
+    focusTransitionCoordinator: FocusTransitionCoordinator,
     focusTraceRecorder: FocusTransitionTraceRecorder,
     traceDependencies: CommandPaletteTraceDependencies
   ) -> CommandPaletteController {
@@ -4662,74 +4688,13 @@ enum RuntimeLaunchBootstrap {
       confirmAction: { prompt, _, _ in
         confirmAction(prompt)
       },
-      restoreFocus: { context in
-        focusTraceRecorder.recordDivergenceDetected(
-          diagnosticCode: "focus_palette_restore_direct_terminal",
-          attributes: focusDiagnosticAttributes(
-            reason: "command_palette_restore_direct_terminal",
-            context: context,
-            currentOwner: .string("command_palette"),
-            capturedOwner: focusOwnerAttribute(for: context),
-            restoredOwner: focusOwnerAttribute(for: context),
-            terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID()
-          )
-        )
-        restoreFocus(context)
-      },
+      focusCoordinator: focusTransitionCoordinator,
+      currentFocusWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
       focusTraceRecorder: focusTraceRecorder,
       recordUsage: { actionID in
         usageScoreCache.record(actionID)
       }
     )
-  }
-
-  private static func focusDiagnosticAttributes(
-    reason: String,
-    context: ActionContextSnapshot,
-    currentOwner: RuntimeTraceAttributeValue,
-    capturedOwner: RuntimeTraceAttributeValue,
-    restoredOwner: RuntimeTraceAttributeValue,
-    terminalRuntimeFocusedPaneID: PaneContentID? = nil
-  ) -> [String: RuntimeTraceAttributeValue] {
-    [
-      "focus.reason": .string(reason),
-      "focus.owner.current": currentOwner,
-      "focus.owner.captured": capturedOwner,
-      "focus.owner.restored": restoredOwner,
-      "window.id": stringOrNull(context.focusedWindowID),
-      "appkit.first_responder.class": .null,
-      "appkit.first_responder.is_text_input": .null,
-      "appkit.first_responder.has_marked_text": .null,
-      "pane.focused.id": stringOrNull(context.focusedPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(context.focusedPane?.kind.rawValue),
-      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
-      "terminal_runtime.focused_pane.id": stringOrNull(terminalRuntimeFocusedPaneID?.rawValue),
-      "route.command_palette_open": .null,
-      "route.composer_focused": .null,
-      "route.native_text_input_focused": .null,
-      "route.terminal_focused": .null,
-      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
-      "diagnostic.code": .null,
-    ]
-  }
-
-  private static func focusOwnerAttribute(for context: ActionContextSnapshot)
-    -> RuntimeTraceAttributeValue
-  {
-    if context.focusedPane?.kind.isTerminalLike == true {
-      return .string("terminal")
-    }
-    if context.focusedPane != nil {
-      return .string("pane")
-    }
-    if context.modalState != nil {
-      return .string("modal")
-    }
-    return .null
-  }
-
-  private static func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
-    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   static func confirmAction(_ prompt: ActionConfirmationPrompt) -> Bool {
@@ -4924,19 +4889,6 @@ enum RuntimeLaunchBootstrap {
         "diagnostic.code": .string("requires_confirmation"),
       ]
     }
-  }
-}
-
-extension TerminalRuntimeRegistry {
-  fileprivate func restoreCommandPaletteFocus(_ context: ActionContextSnapshot) {
-    guard
-      let focusedPane = context.focusedPane,
-      focusedPane.kind.isTerminalLike
-    else {
-      return
-    }
-
-    focus(focusedPane.id)
   }
 }
 

@@ -16,7 +16,7 @@ struct AppShellView: View {
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  private let focusTraceRecorder: FocusTransitionTraceRecorder?
+  private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
@@ -66,7 +66,7 @@ struct AppShellView: View {
         )
       )
     }
-    self.focusTraceRecorder = nil
+    self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
     self.refreshSnippets = {}
@@ -116,7 +116,7 @@ struct AppShellView: View {
         )
       )
     },
-    focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
+    focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
@@ -136,7 +136,7 @@ struct AppShellView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
-    self.focusTraceRecorder = focusTraceRecorder
+    self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
@@ -393,12 +393,11 @@ struct AppShellView: View {
       let openedContext = rightSidebarOpenedContext
       let currentContext = currentActionContext()
       rightSidebarOpenedContext = nil
-      if let openedContext,
-        let openedTabID = openedContext.workspaceTab?.id,
-        let currentTabID = currentContext.workspaceTab?.id,
-        openedTabID == currentTabID
-      {
-        restorePaneFocusAfterSidebarClose(openedContext)
+      if let openedContext {
+        rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
+          openedContext: openedContext,
+          currentContext: currentContext
+        )
       }
     }
 
@@ -406,79 +405,11 @@ struct AppShellView: View {
     onSidebarPresentationChanged()
   }
 
-  private func restorePaneFocusAfterSidebarClose(_ openedContext: ActionContextSnapshot) {
-    guard
-      let openedTabID = openedContext.workspaceTab?.id,
-      let openedFocusedPane = openedContext.focusedPane,
-      openedFocusedPane.kind.isTerminalLike
-    else {
-      return
-    }
-
-    focusTraceRecorder?.recordRestoreRequested(
-      attributes: focusDiagnosticAttributes(
-        reason: "right_sidebar_closed",
-        context: openedContext,
-        currentOwner: .string("right_sidebar"),
-        capturedOwner: focusOwnerAttribute(for: openedContext),
-        restoredOwner: focusOwnerAttribute(for: openedContext)
-      )
+  private var rightSidebarFocusRestorer: AppShellRightSidebarFocusRestorer {
+    AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: focusTransitionCoordinator,
+      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
     )
-    _ = dispatchWorkspaceTabAction(
-      ActionRequest(
-        id: "pane.focus",
-        payload: [
-          "workspace_tab_id": .string(openedTabID.rawValue),
-          "pane_id": .string(openedFocusedPane.id.rawValue),
-        ]
-      )
-    )
-  }
-
-  private func focusDiagnosticAttributes(
-    reason: String,
-    context: ActionContextSnapshot,
-    currentOwner: RuntimeTraceAttributeValue,
-    capturedOwner: RuntimeTraceAttributeValue,
-    restoredOwner: RuntimeTraceAttributeValue
-  ) -> [String: RuntimeTraceAttributeValue] {
-    [
-      "focus.reason": .string(reason),
-      "focus.owner.current": currentOwner,
-      "focus.owner.captured": capturedOwner,
-      "focus.owner.restored": restoredOwner,
-      "window.id": stringOrNull(context.focusedWindowID),
-      "appkit.first_responder.class": .null,
-      "appkit.first_responder.is_text_input": .null,
-      "appkit.first_responder.has_marked_text": .null,
-      "pane.focused.id": stringOrNull(context.focusedPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(context.focusedPane?.kind.rawValue),
-      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
-      "terminal_runtime.focused_pane.id": .null,
-      "route.command_palette_open": .null,
-      "route.composer_focused": .null,
-      "route.native_text_input_focused": .null,
-      "route.terminal_focused": .null,
-      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
-      "diagnostic.code": .null,
-    ]
-  }
-
-  private func focusOwnerAttribute(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
-    if context.focusedPane?.kind.isTerminalLike == true {
-      return .string("terminal")
-    }
-    if context.focusedPane != nil {
-      return .string("pane")
-    }
-    if context.modalState != nil {
-      return .string("modal")
-    }
-    return .null
-  }
-
-  private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
-    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   private func shellActionContext() -> ActionContextSnapshot {

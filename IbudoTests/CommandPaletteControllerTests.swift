@@ -27,10 +27,16 @@ final class CommandPaletteControllerTests: XCTestCase {
     let recorder = FocusTransitionTraceRecorder(
       traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
     )
+    let focusCoordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder
+    )
     let controller = CommandPaletteController(
       searchRows: { _ in [] },
       dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
-      focusTraceRecorder: recorder,
+      focusCoordinator: focusCoordinator,
       recordUsage: { _ in }
     )
     let context = ActionContextSnapshot(
@@ -53,6 +59,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(entries.map { $0["name"] as? String }, [
       "focus.transition.capture",
       "focus.transition.restore_requested",
+      "focus.transition.restore_applied",
     ])
 
     let captureAttributes = try XCTUnwrap(entries[0]["attributes"] as? [String: Any])
@@ -65,6 +72,10 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
     XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
     XCTAssertEqual(restoreAttributes["focus.owner.restored"] as? String, "terminal")
+
+    let appliedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
   }
 
   func testSearchUpdatesResultsAndSelection() {

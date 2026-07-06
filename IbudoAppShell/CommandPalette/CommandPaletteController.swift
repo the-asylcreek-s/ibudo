@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
@@ -45,9 +46,12 @@ public final class CommandPaletteController {
   @ObservationIgnored private let confirmAction:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
+  @ObservationIgnored private let focusCoordinator: FocusTransitionCoordinator?
+  @ObservationIgnored private let currentFocusWindow: @MainActor () -> NSWindow?
   @ObservationIgnored private let focusTraceRecorder: FocusTransitionTraceRecorder?
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
+  @ObservationIgnored private var openedFocusSnapshot: FocusSnapshot?
 
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
@@ -59,6 +63,8 @@ public final class CommandPaletteController {
         _, context in context
       },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
+    focusCoordinator: FocusTransitionCoordinator? = nil,
+    currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
     focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
@@ -70,6 +76,8 @@ public final class CommandPaletteController {
     self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = { _, _, _ in false }
     self.restoreFocus = restoreFocus
+    self.focusCoordinator = focusCoordinator
+    self.currentFocusWindow = currentFocusWindow
     self.focusTraceRecorder = focusTraceRecorder
     self.recordUsage = recordUsage
   }
@@ -91,6 +99,8 @@ public final class CommandPaletteController {
         ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
       ) -> Bool = { _, _, _ in false },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
+    focusCoordinator: FocusTransitionCoordinator? = nil,
+    currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
     focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
@@ -100,6 +110,8 @@ public final class CommandPaletteController {
     self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = confirmAction
     self.restoreFocus = restoreFocus
+    self.focusCoordinator = focusCoordinator
+    self.currentFocusWindow = currentFocusWindow
     self.focusTraceRecorder = focusTraceRecorder
     self.recordUsage = recordUsage
   }
@@ -110,7 +122,14 @@ public final class CommandPaletteController {
     }
     closeActionList()
     openedContext = context
-    recordFocusCapture(context)
+    openedFocusSnapshot = focusCoordinator?.captureCurrentFocus(
+      window: currentFocusWindow(),
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+    if openedFocusSnapshot == nil {
+      recordFocusCapture(context)
+    }
     isOpen = true
     query = ""
     selectedIndex = 0
@@ -124,16 +143,21 @@ public final class CommandPaletteController {
 
   private func close(restoringFocus: Bool) {
     let context = openedContext
+    let focusSnapshot = openedFocusSnapshot
     closeActionList()
     isOpen = false
     query = ""
     selectedIndex = 0
     openedContext = nil
+    openedFocusSnapshot = nil
     results = RootSearchResult(sections: [])
     feedback = nil
     if restoringFocus, let context {
-      recordFocusRestoreRequested(context, reason: "command_palette_closed")
-      restoreFocus(context)
+      restoreCapturedFocus(
+        context: context,
+        snapshot: focusSnapshot,
+        reason: .commandPaletteClosed
+      )
     }
   }
 
@@ -212,6 +236,7 @@ public final class CommandPaletteController {
     let preservedQuery = query
     let preservedSelectedIndex = selectedIndex
     let preservedResults = results
+    let preservedFocusSnapshot = openedFocusSnapshot
     let request = ActionRequest(
       id: actionID,
       payload: action.payload ?? [:]
@@ -222,6 +247,7 @@ public final class CommandPaletteController {
       dispatchAction(
         request,
         context: context,
+        focusSnapshot: preservedFocusSnapshot,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
         preservedResults: preservedResults
@@ -237,6 +263,7 @@ public final class CommandPaletteController {
       dispatchAction(
         request,
         context: context,
+        focusSnapshot: preservedFocusSnapshot,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
         preservedResults: preservedResults
@@ -247,6 +274,7 @@ public final class CommandPaletteController {
   private func dispatchAction(
     _ request: ActionRequest,
     context: ActionContextSnapshot,
+    focusSnapshot: FocusSnapshot?,
     preservedQuery: String,
     preservedSelectedIndex: Int,
     preservedResults: RootSearchResult
@@ -254,8 +282,11 @@ public final class CommandPaletteController {
     switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
       recordUsage(receipt.actionID)
-      recordFocusRestoreRequested(context, reason: "command_palette_action_completed")
-      restoreFocus(context)
+      restoreCapturedFocus(
+        context: context,
+        snapshot: focusSnapshot,
+        reason: .commandPaletteActionCompleted
+      )
     case .unavailable(let unavailable):
       restoreOpenState(
         context: context,
@@ -265,18 +296,27 @@ public final class CommandPaletteController {
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
       guard confirmAction(prompt, request, context) else {
-        recordFocusRestoreRequested(context, reason: "command_palette_action_completed")
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
         return
       }
       switch dispatch(request, context, .confirmed(prompt.id)) {
       case .succeeded(let receipt):
         recordUsage(receipt.actionID)
-        recordFocusRestoreRequested(context, reason: "command_palette_action_completed")
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
       case .failed, .unavailable, .requiresConfirmation:
-        recordFocusRestoreRequested(context, reason: "command_palette_action_completed")
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
       }
     case .failed(let failure):
       restoreOpenState(
@@ -345,6 +385,20 @@ public final class CommandPaletteController {
         restoredOwner: focusOwner(for: context)
       )
     )
+  }
+
+  private func restoreCapturedFocus(
+    context: ActionContextSnapshot,
+    snapshot: FocusSnapshot?,
+    reason: FocusTransitionReason
+  ) {
+    if let snapshot, let focusCoordinator {
+      focusCoordinator.restore(snapshot, reason: reason)
+      return
+    }
+
+    recordFocusRestoreRequested(context, reason: reason.rawValue)
+    restoreFocus(context)
   }
 
   private func focusTransitionAttributes(

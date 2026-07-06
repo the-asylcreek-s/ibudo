@@ -1,0 +1,66 @@
+import AppKit
+import IbudoCommands
+import IbudoCore
+
+public enum FocusTransitionOwner: String, Sendable {
+  case commandPalette = "command_palette"
+  case composer
+  case nativeTextInput = "native_text_input"
+  case terminal
+  case pane
+  case modal
+  case none
+}
+
+public enum FocusTransitionReason: String, Sendable {
+  case commandPaletteOpened = "command_palette_opened"
+  case commandPaletteClosed = "command_palette_closed"
+  case commandPaletteActionCompleted = "command_palette_action_completed"
+  case rightSidebarClosed = "right_sidebar_closed"
+  case routeContext = "route_context"
+}
+
+@MainActor
+public final class FocusSnapshot {
+  public let windowID: String?
+  public private(set) weak var window: NSWindow?
+  public let capturedOwner: FocusTransitionOwner
+  public let actionContext: ActionContextSnapshot
+  public let focusedPane: PaneActionContext?
+  public let lastTerminalLikePaneID: PaneContentID?
+  public let terminalRuntimeFocusedPaneID: PaneContentID?
+  public private(set) weak var firstResponder: NSResponder?
+  public let firstResponderClassName: String?
+  public let firstResponderIsTextInput: Bool
+  public let firstResponderIsNativeTextInput: Bool
+  public let firstResponderHasMarkedText: Bool
+  public let modalActive: Bool
+
+  init(
+    window: NSWindow?,
+    windowID: String?,
+    capturedOwner: FocusTransitionOwner,
+    actionContext: ActionContextSnapshot,
+    terminalRuntimeFocusedPaneID: PaneContentID?,
+    firstResponder: NSResponder?,
+    nativeTextInputRestoreTarget: NSResponder? = nil,
+    firstResponderIsNativeTextInput: Bool,
+    firstResponderHasMarkedText: Bool,
+    modalActive: Bool
+  ) {
+    self.window = window
+    self.windowID = windowID
+    self.capturedOwner = capturedOwner
+    self.actionContext = actionContext
+    self.focusedPane = actionContext.focusedPane
+    self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
+    self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
+    self.firstResponder =
+      firstResponderIsNativeTextInput ? nativeTextInputRestoreTarget ?? firstResponder : nil
+    self.firstResponderClassName = firstResponder.map { String(describing: type(of: $0)) }
+    self.firstResponderIsTextInput = firstResponder is NSTextInputClient
+    self.firstResponderIsNativeTextInput = firstResponderIsNativeTextInput
+    self.firstResponderHasMarkedText = firstResponderHasMarkedText
+    self.modalActive = modalActive
+  }
+}

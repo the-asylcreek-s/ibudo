@@ -108,9 +108,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       },
       workspaceTabStripModel: workspaceTabStripModel,
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
-      focusTraceRecorder: FocusTransitionTraceRecorder(
-        traceRecorder: request.runtime.runtimeTraceRecorder
-      ),
+      focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)
         request.windowAppearanceController.apply(

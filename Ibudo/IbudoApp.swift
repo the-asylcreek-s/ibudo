@@ -475,7 +475,7 @@ struct IbudoApp: App {
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
-        focusTraceRecorder: runtime.map { FocusTransitionTraceRecorder(traceRecorder: $0.runtimeTraceRecorder) },
+        focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
         refreshSnippets: { runtime?.refreshSnippets() },

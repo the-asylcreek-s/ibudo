@@ -235,6 +235,11 @@ When a terminal-like pane gains focus while composer is open, composer target
 may retarget according to the existing architecture decision. Focusing
 non-terminal panes or native controls must not retarget composer delivery.
 
+Phase 2.1 defers production composer restore because the current app-shell
+composer drawer does not expose a focusable input or focus requester. The
+coordinator keeps the injected composer focus hook and unit coverage so this can
+be wired when the composer owns a real input surface.
+
 ### Native Text Input
 
 Native text input is initially classified from `NSWindow.firstResponder` and

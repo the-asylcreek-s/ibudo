@@ -99,6 +99,13 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
@@ -122,6 +129,13 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
@@ -143,16 +157,14 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
     XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
 
-    let divergence = try Self.parseTraceObject(
+    let applied = try Self.parseTraceObject(
       from: lines.lines,
-      named: "focus.transition.divergence_detected"
+      named: "focus.transition.restore_applied"
     )
-    let divergenceAttributes = try XCTUnwrap(divergence["attributes"] as? [String: Any])
-    XCTAssertEqual(
-      divergenceAttributes["diagnostic.code"] as? String,
-      "focus_palette_restore_direct_terminal"
-    )
-    XCTAssertNil(divergenceAttributes["terminal_runtime.focused_pane.id"] as? String)
+    let appliedAttributes = try XCTUnwrap(applied["attributes"] as? [String: Any])
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertFalse(lines.lines.contains { $0.contains("focus_palette_restore_direct_terminal") })
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 

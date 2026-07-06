@@ -14,6 +14,7 @@ public enum AppShellRouteContextProvider {
   @MainActor public static var actionContextForWindow: (NSWindow) -> ActionContextSnapshot? = { _ in
     nil
   }
+  @MainActor public static var focusTransitionCoordinator: FocusTransitionCoordinator?
 
   @MainActor
   public static func routeContext(for event: NSEvent) -> ShortcutRouteContext {
@@ -51,24 +52,22 @@ public enum AppShellRouteContextProvider {
   ) -> ShortcutRouteContext {
     var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
-    let activeContexts = activeContexts(for: actionContext)
-    let terminalFocused = actionContext.focusedPane?.kind.isTerminalLike == true
     let firstResponderIsNativeTextInput = isNativeTextInput(firstResponder)
-    let nativeTextInputFocused = !terminalFocused && firstResponderIsNativeTextInput
     let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
-    let modalState: ShortcutModalState =
-      actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
-
-    let context = ShortcutRouteContext(
-      activeContexts: activeContexts,
-      modalState: modalState,
-      commandPaletteOpen: isCommandPaletteOpen(),
-      composerFocused: isComposerFocused(),
-      nativeTextInputFocused: nativeTextInputFocused,
-      firstResponderHasMarkedText: firstResponderHasMarkedText,
-      terminalFocused: terminalFocused,
-      actionContext: actionContext
-    )
+    let context =
+      focusTransitionCoordinator?.routeContext(
+        for: event,
+        currentActionContext: currentActionContext,
+        firstResponder: firstResponder,
+        focusedWindowID: focusedWindowID,
+        windowHasModalSurface: windowHasModalSurface
+      )
+      ?? fallbackRouteContext(
+        actionContext: actionContext,
+        firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+        firstResponderHasMarkedText: firstResponderHasMarkedText,
+        windowHasModalSurface: windowHasModalSurface
+      )
     recordRouteContextDiagnostics(
       diagnosticAttributes(
         context: context,
@@ -78,6 +77,26 @@ public enum AppShellRouteContextProvider {
       )
     )
     return context
+  }
+
+  @MainActor
+  private static func fallbackRouteContext(
+    actionContext: ActionContextSnapshot,
+    firstResponderIsNativeTextInput: Bool,
+    firstResponderHasMarkedText: Bool,
+    windowHasModalSurface: Bool
+  ) -> ShortcutRouteContext {
+    let terminalFocused = actionContext.focusedPane?.kind.isTerminalLike == true
+    return ShortcutRouteContext(
+      activeContexts: activeContexts(for: actionContext),
+      modalState: actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active,
+      commandPaletteOpen: isCommandPaletteOpen(),
+      composerFocused: isComposerFocused(),
+      nativeTextInputFocused: !terminalFocused && firstResponderIsNativeTextInput,
+      firstResponderHasMarkedText: firstResponderHasMarkedText,
+      terminalFocused: terminalFocused,
+      actionContext: actionContext
+    )
   }
 
   public static let installedShellContexts: [KeymapContext] = [
@@ -93,6 +112,12 @@ public enum AppShellRouteContextProvider {
       contexts.append(context)
     }
     return contexts
+  }
+
+  static func activeContextsForCoordinator(_ actionContext: ActionContextSnapshot)
+    -> [KeymapContext]
+  {
+    activeContexts(for: actionContext)
   }
 
   private static func diagnosticAttributes(
@@ -125,7 +150,7 @@ public enum AppShellRouteContextProvider {
       "route.modal_active": .bool(context.modalState == .active),
       "diagnostic.code": .null,
     ]
-    if context.terminalFocused && firstResponderIsNativeTextInput {
+    if context.terminalFocused && firstResponderIsNativeTextInput && !context.commandPaletteOpen {
       attributes["diagnostic.code"] = .string("focus_route_platform_disagreement")
     }
     return attributes

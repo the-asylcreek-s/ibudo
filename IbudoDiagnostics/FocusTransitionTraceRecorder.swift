@@ -21,6 +21,14 @@ public struct FocusTransitionTraceRecorder: Sendable {
     record("focus.transition.restore_requested", attributes: attributes, parent: parent)
   }
 
+  public func recordRestoreApplied(
+    attributes: [String: RuntimeTraceAttributeValue],
+    status: RuntimeTraceStatus = .succeeded,
+    parent: RuntimeTraceContext? = nil
+  ) {
+    record("focus.transition.restore_applied", attributes: attributes, status: status, parent: parent)
+  }
+
   public func recordFirstResponderRequest(
     attributes: [String: RuntimeTraceAttributeValue],
     status: RuntimeTraceStatus = .succeeded,

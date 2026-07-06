@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import XCTest
 
 @testable import IbudoAppShell
@@ -152,6 +153,88 @@ final class AppShortcutMonitorTests: XCTestCase {
 
     XCTAssertTrue(context.terminalFocused)
     XCTAssertFalse(context.nativeTextInputFocused)
+  }
+
+  func testRouteContextDiagnosticsDoNotFlagPaletteTextInputAsPlatformDisagreement() throws {
+    let firstResponder = TerminalTextInputResponder()
+    let event = try keyDown(characters: "x", keyCode: 7)
+    let actionContext = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.isCommandPaletteOpen = { true }
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertTrue(context.commandPaletteOpen)
+    XCTAssertTrue(context.terminalFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["focus.owner.current"], .string("command_palette"))
+    XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
+    XCTAssertEqual(attributes["diagnostic.code"], .null)
+  }
+
+  func testRouteContextDiagnosticsFlagTerminalNativeInputOutsidePalette() throws {
+    let firstResponder = TerminalTextInputResponder()
+    let event = try keyDown(characters: "x", keyCode: 7)
+    let actionContext = ActionContextSnapshot(
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      )
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertFalse(context.commandPaletteOpen)
+    XCTAssertTrue(context.terminalFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["route.command_palette_open"], .bool(false))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
+    XCTAssertEqual(
+      attributes["diagnostic.code"],
+      .string("focus_route_platform_disagreement")
+    )
   }
 
   func testTerminalTextInputFirstResponderStartsAndAdvancesLeaderRouting() throws {

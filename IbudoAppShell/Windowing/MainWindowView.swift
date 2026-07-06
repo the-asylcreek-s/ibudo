@@ -1,7 +1,6 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
-import IbudoDiagnostics
 import SwiftUI
 
 private final class MainWindowReference {
@@ -24,7 +23,7 @@ public struct MainWindowView: View {
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
-  private let focusTraceRecorder: FocusTransitionTraceRecorder?
+  private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
@@ -73,7 +72,7 @@ public struct MainWindowView: View {
         )
       )
     },
-    focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
+    focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
@@ -90,7 +89,7 @@ public struct MainWindowView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
-    self.focusTraceRecorder = focusTraceRecorder
+    self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
@@ -114,7 +113,7 @@ public struct MainWindowView: View {
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
-          focusTraceRecorder: focusTraceRecorder,
+          focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
           sshPickerIntentState: sshPickerIntentState,
           refreshSnippets: refreshSnippets,
