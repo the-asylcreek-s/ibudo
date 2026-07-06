@@ -50,11 +50,15 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         .socketPath("/private/tmp/tmux-501/default"), .socketPath("/private/tmp/tmux-501/default"),
         .socketPath("/private/tmp/tmux-501/default"), .socketPath("/private/tmp/tmux-501/default"),
         .socketPath("/private/tmp/tmux-501/default"),
+        .socketPath("/private/tmp/tmux-501/default"),
       ]
     )
     XCTAssertEqual(
       commands.map(\.commandName),
-      ["list-clients", "display-message", "list-sessions", "list-windows", "list-panes"]
+      [
+        "list-clients", "display-message", "list-sessions", "list-windows", "list-panes",
+        "list-panes",
+      ]
     )
     XCTAssertTrue(
       commands.first { $0.commandName == "list-clients" }?.argv.contains {
@@ -113,8 +117,291 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         "list-sessions",
         "list-windows",
         "list-panes",
+        "list-panes",
       ])
     XCTAssertEqual(commands.first { $0.commandName == "display-message" }?.target, "%5")
+  }
+
+  func testFocusedLocalTerminalRefreshPublishesActiveWindowPaneGeometry() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        extraActiveWindowPaneID: "%7"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+
+    await runtime.refreshFocusedTmuxTerminalContext()
+
+    let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    XCTAssertEqual(provider.activeWindowPanes.map(\.id), ["%3", "%7"])
+    XCTAssertEqual(provider.activeWindowPanes.first?.windowID, "@2")
+    XCTAssertEqual(provider.activeWindowPanes.first?.left, 0)
+    XCTAssertEqual(provider.activeWindowPanes.first?.top, 0)
+    XCTAssertEqual(provider.activeWindowPanes.first?.width, 80)
+    XCTAssertEqual(provider.activeWindowPanes.first?.height, 24)
+    XCTAssertEqual(provider.activeWindowPanes.first?.isActive, true)
+    XCTAssertEqual(provider.activeWindowPanes.first?.isZoomed, false)
+  }
+
+  func testTmuxPaneMovementSelectsExactAdjacentPaneID() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        extraActiveWindowPaneID: "%7"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .handledMovement)
+    let commands = await runner.commandSnapshot()
+    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
+    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
+  }
+
+  func testZoomedTmuxPaneMovementReportsEdgeWithoutSelectingPane() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        extraActiveWindowPaneID: "%7",
+        isZoomed: true
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .toolEdge)
+    let commands = await runner.commandSnapshot()
+    XCTAssertFalse(commands.contains { $0.commandName == "select-pane" })
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
+  }
+
+  func testNoProvenClientTmuxPaneMovementUsesActiveWindowGeometry() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        clients: [],
+        extraActiveWindowPaneID: "%7",
+        staleDisplayPaneAfterMove: true
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .handledMovement)
+    let commands = await runner.commandSnapshot()
+    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
+    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    XCTAssertNil(provider.clientIdentity)
+    XCTAssertEqual(provider.activeWindowPanes.filter(\.isActive).map(\.id), ["%7"])
+    XCTAssertEqual(provider.activePaneID, "%7")
+  }
+
+  func testTmuxPaneMovementReturnsEdgeWithoutSelectingWhenNoAdjacentPaneExists() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .left,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .toolEdge)
+    let commands = await runner.commandSnapshot()
+    XCTAssertFalse(commands.contains { $0.commandName == "select-pane" })
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
+  }
+
+  func testTmuxPaneMovementReturnsFailedWhenExactSelectionFails() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        extraActiveWindowPaneID: "%7"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    await runtime.refreshFocusedTmuxTerminalContext()
+    await runner.resetCommands()
+    await runner.setSelectPaneError(.commandFailed(1))
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .failedToolAction)
+    let commands = await runner.commandSnapshot()
+    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
+    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
+  }
+
+  func testTmuxPaneMovementPreflightsBeforeSelectingAdjacentPane() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        clientPaneID: "%7",
+        helperPaneID: "%3",
+        extraActiveWindowPaneID: "%7"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .toolEdge)
+    let commands = await runner.commandSnapshot()
+    XCTAssertFalse(commands.contains { $0.commandName == "select-pane" })
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
+  }
+
+  func testStaleTmuxPaneMovementRefreshesUsableIdentityBeforeNavigation() async throws {
+    let runner = RecordingTmuxCommandRunner()
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        extraActiveWindowPaneID: "%7"
+      )
+    )
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+    XCTAssertTrue(
+      runtime.recordTmuxIdentityHint(
+        Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
+        instanceID: "tmux-1"
+      )
+    )
+    var stale = Self.availableProvider()
+    stale.lastSeenAt = Date(timeIntervalSince1970: 1)
+    stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runner.resetCommands()
+
+    let result = await runtime.moveTmuxPane(
+      paneID: paneID,
+      direction: .right,
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .handledMovement)
+    let commands = await runner.commandSnapshot()
+    XCTAssertEqual(commands.first?.commandName, "list-clients")
+    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
+    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
   }
 
   func testCurrentActionContextSchedulesExpiredAvailableTmuxProviderRefreshWithUsableIdentity()
@@ -943,7 +1230,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(
       commands.map(\.commandName),
-      ["list-clients", "display-message", "list-windows", "list-panes"])
+      ["list-clients", "display-message", "list-windows", "list-panes", "list-panes"])
   }
 
   func testAmbiguousClientProofStillRecordsPaneBoundProviderWithoutSessionRows() async throws {
@@ -1910,7 +2197,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
       runtime.commandPaletteController.open(context: runtime.currentActionContext())
       runtime.commandPaletteController.updateQuery(testCase.query)
-      XCTAssertEqual(Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
+      XCTAssertEqual(
+        Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
       try await Task.sleep(nanoseconds: 80_000_000)
       XCTAssertTrue(
         runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID),
@@ -2355,6 +2643,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     "list-sessions",
     "list-windows",
     "list-panes",
+    "list-panes",
   ]
 
   private static func containsTmuxRefreshCommandSequence(_ commandNames: [String?]) -> Bool {
@@ -2598,6 +2887,7 @@ private final class CopiedTextRecorder: @unchecked Sendable {
 actor RecordingTmuxCommandRunner: TmuxCommandRunning {
   var outputs = RecordingTmuxOutputs.available(socketPath: "/private/tmp/tmux-501/default")
   var error: TmuxCommandExecutionError?
+  var selectPaneError: TmuxCommandExecutionError?
   var commandDelayNanoseconds: UInt64 = 0
   private(set) var commands: [RecordingTmuxCommand] = []
 
@@ -2607,6 +2897,10 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
 
   func setError(_ error: TmuxCommandExecutionError?) {
     self.error = error
+  }
+
+  func setSelectPaneError(_ error: TmuxCommandExecutionError?) {
+    selectPaneError = error
   }
 
   func setCommandDelay(nanoseconds: UInt64) {
@@ -2633,17 +2927,25 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
 
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
     commands.append(RecordingTmuxCommand(request: request))
-    if request.argv.contains("select-window"), let target = target(in: request.argv) {
-      outputs.clientWindowID = target
-    }
-    if request.argv.contains("select-pane"), let target = target(in: request.argv) {
-      outputs.clientPaneID = target
-    }
     if commandDelayNanoseconds > 0 {
       try? await Task.sleep(nanoseconds: commandDelayNanoseconds)
     }
     if let error {
       return .failure(error)
+    }
+    if request.argv.contains("select-pane"), let selectPaneError {
+      return .failure(selectPaneError)
+    }
+    if request.argv.contains("select-window"), let target = target(in: request.argv) {
+      outputs.clientWindowID = target
+    }
+    if request.argv.contains("select-pane") {
+      let directionFlag = directionFlag(in: request.argv)
+      if let directionFlag {
+        outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
+      } else if let target = target(in: request.argv) {
+        outputs.clientPaneID = target
+      }
     }
     return .success(outputs.output(for: request.argv))
   }
@@ -2653,6 +2955,13 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
       return nil
     }
     return argv[index + 1]
+  }
+
+  private func directionFlag(in argv: [String]) -> String? {
+    guard let index = argv.firstIndex(of: "select-pane") else {
+      return nil
+    }
+    return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
   }
 }
 
@@ -2705,6 +3014,8 @@ struct RecordingTmuxOutputs {
   var proofValuesByPaneID: [String: String]?
   var activePaneCWD = "/repo"
   var listedPaneCWD = "/repo"
+  var staleDisplayPaneAfterMove = false
+  var isZoomed = false
   var parseFailure = false
 
   static func available(
@@ -2719,7 +3030,9 @@ struct RecordingTmuxOutputs {
     extraActiveWindowPaneID: String? = nil,
     proofValuesByPaneID: [String: String]? = nil,
     activePaneCWD: String = "/repo",
-    listedPaneCWD: String = "/repo"
+    listedPaneCWD: String = "/repo",
+    staleDisplayPaneAfterMove: Bool = false,
+    isZoomed: Bool = false
   ) -> RecordingTmuxOutputs {
     RecordingTmuxOutputs(
       socketPath: socketPath,
@@ -2733,8 +3046,14 @@ struct RecordingTmuxOutputs {
       extraActiveWindowPaneID: extraActiveWindowPaneID,
       proofValuesByPaneID: proofValuesByPaneID,
       activePaneCWD: activePaneCWD,
-      listedPaneCWD: listedPaneCWD
+      listedPaneCWD: listedPaneCWD,
+      staleDisplayPaneAfterMove: staleDisplayPaneAfterMove,
+      isZoomed: isZoomed
     )
+  }
+
+  private var displayPaneID: String {
+    staleDisplayPaneAfterMove ? "%3" : clientPaneID
   }
 
   static func parseFailure(socketPath: String) -> RecordingTmuxOutputs {
@@ -2747,14 +3066,14 @@ struct RecordingTmuxOutputs {
     }
     if argv.contains("display-message") {
       let target = target(in: argv)
-      if target == helperPaneID, helperPaneID != clientPaneID {
+      if !staleDisplayPaneAfterMove, target == helperPaneID, helperPaneID != clientPaneID {
         return paneRow(
           sessionID: "$9", windowID: "@9", paneID: helperPaneID, cwd: "/helper", isActive: true)
       }
       return paneRow(
         sessionID: clientSessionID,
         windowID: clientWindowID,
-        paneID: clientPaneID,
+        paneID: displayPaneID,
         cwd: activePaneCWD,
         isActive: true
       )
@@ -2767,6 +3086,35 @@ struct RecordingTmuxOutputs {
         "$1\u{1F}@2\u{1F}0\u{1F}editor\u{1F}1\n$1\u{1F}@5\u{1F}1\u{1F}logs\u{1F}0\n$2\u{1F}@9\u{1F}0\u{1F}other\u{1F}1\n"
     }
     if argv.contains("list-panes") {
+      if argv.contains(where: { $0.contains("#{pane_left}") }) {
+        var rows = [
+          activeWindowPaneRow(
+            windowID: clientWindowID,
+            paneID: "%3",
+            left: 0,
+            top: 0,
+            width: 80,
+            height: 24,
+            isActive: clientPaneID == "%3",
+            isZoomed: isZoomed
+          )
+        ]
+        if let extraActiveWindowPaneID, extraActiveWindowPaneID != "%3" {
+          rows.append(
+            activeWindowPaneRow(
+              windowID: clientWindowID,
+              paneID: extraActiveWindowPaneID,
+              left: 80,
+              top: 0,
+              width: 80,
+              height: 24,
+              isActive: clientPaneID == extraActiveWindowPaneID,
+              isZoomed: isZoomed
+            )
+          )
+        }
+        return rows.joined(separator: "\n") + "\n"
+      }
       var rows = [
         paneRow(
           sessionID: "$1",
@@ -2813,6 +3161,25 @@ struct RecordingTmuxOutputs {
     return ""
   }
 
+  mutating func movePane(from target: String?, directionFlag: String) {
+    guard let extraActiveWindowPaneID else {
+      return
+    }
+    let sourcePaneID = target ?? clientPaneID
+    switch directionFlag {
+    case "-R" where sourcePaneID == helperPaneID:
+      clientPaneID = extraActiveWindowPaneID
+    case "-D" where sourcePaneID == helperPaneID:
+      clientPaneID = extraActiveWindowPaneID
+    case "-L" where sourcePaneID == extraActiveWindowPaneID:
+      clientPaneID = helperPaneID
+    case "-U" where sourcePaneID == extraActiveWindowPaneID:
+      clientPaneID = helperPaneID
+    default:
+      break
+    }
+  }
+
   private func target(in argv: [String]) -> String? {
     guard let index = argv.firstIndex(of: "-t"), argv.indices.contains(index + 1) else {
       return nil
@@ -2828,5 +3195,18 @@ struct RecordingTmuxOutputs {
     isActive: Bool
   ) -> String {
     "\(sessionID)\u{1F}\(windowID)\u{1F}\(paneID)\u{1F}0\u{1F}\(isActive ? "1" : "0")\u{1F}\(cwd)\u{1F}zsh\u{1F}4321\u{1F}editor"
+  }
+
+  private func activeWindowPaneRow(
+    windowID: String,
+    paneID: String,
+    left: Int,
+    top: Int,
+    width: Int,
+    height: Int,
+    isActive: Bool,
+    isZoomed: Bool
+  ) -> String {
+    "\(windowID)\u{1F}\(paneID)\u{1F}\(left)\u{1F}\(top)\u{1F}\(width)\u{1F}\(height)\u{1F}\(isActive ? "1" : "0")\u{1F}\(isZoomed ? "1" : "0")"
   }
 }

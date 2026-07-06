@@ -650,7 +650,11 @@ struct LocalControlEndpoint {
 
     switch (intent, request.nvimEndpointPayload) {
     case (.nvimRegister, .registration(let payload)):
-      let provider = nvimProvider(from: payload, instanceID: instanceID)
+      let provider = nvimProvider(
+        from: payload,
+        instanceID: instanceID,
+        tmuxPaneID: tmuxLifecycle.identityHint(paneID)?.tmuxPaneID
+      )
       guard nvimLifecycle.register(provider, paneID) else {
         return (
           failure(
@@ -673,7 +677,11 @@ struct LocalControlEndpoint {
       )
       return nvimLifecycleSuccess(request: request, target: target)
     case (.nvimUpdate, .update(let payload)):
-      let provider = nvimProvider(from: payload, instanceID: instanceID)
+      let provider = nvimProvider(
+        from: payload,
+        instanceID: instanceID,
+        tmuxPaneID: tmuxLifecycle.identityHint(paneID)?.tmuxPaneID
+      )
       guard nvimLifecycle.update(provider, paneID) else {
         return nvimInstanceMismatch(request: request, target: target)
       }
@@ -781,7 +789,8 @@ struct LocalControlEndpoint {
 
   private func nvimProvider(
     from payload: LocalControlNvimRegistrationPayload,
-    instanceID: String
+    instanceID: String,
+    tmuxPaneID: String?
   ) -> NvimTerminalContextProviderSnapshot {
     let cwd = NvimTrustedFilePolicy(registeredCWD: payload.cwd).registeredCWD
     let currentFile = NvimTrustedFilePolicy(
@@ -798,6 +807,7 @@ struct LocalControlEndpoint {
       currentFilePath: currentFile,
       bufferFilePaths: buffers,
       rpcAddress: payload.rpcAddress,
+      tmuxPaneID: tmuxPaneID,
       nvimCapabilities: payload.capabilities,
       lastSeenAt: observedAt,
       staleAfter: nvimStaleDeadline(after: observedAt),

@@ -221,6 +221,67 @@ struct NvimRuntimeTraceRecorder {
     )
   }
 
+  func recordNavigationHandled(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    requestID: String,
+    direction: ToolPaneNavigationDirection
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.handledNvimSplit.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      instanceID: instanceID,
+      requestID: requestID,
+      direction: direction,
+      result: .handledMovement
+    )
+  }
+
+  func recordNavigationEdge(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    requestID: String,
+    direction: ToolPaneNavigationDirection
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.unhandledSurfaceEdge.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      instanceID: instanceID,
+      requestID: requestID,
+      direction: direction,
+      result: .toolEdge
+    )
+  }
+
+  func recordNavigationFailed(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    requestID: String,
+    direction: ToolPaneNavigationDirection
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.failedNvimRPC.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      instanceID: instanceID,
+      requestID: requestID,
+      direction: direction,
+      result: .failedToolAction,
+      diagnosticCode: ToolPaneNavigationDiagnosticCase.failedNvimRPC.rawValue
+    )
+  }
+
   private func record(
     _ name: String,
     workspaceID: WorkspaceID,
@@ -293,6 +354,32 @@ struct NvimRuntimeTraceRecorder {
     if let controlErrorCode {
       attributes["control.error_code"] = .string(bound(controlErrorCode))
     }
+  }
+
+  private func recordNavigation(
+    _ name: String,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    requestID: String,
+    direction: ToolPaneNavigationDirection,
+    result: ToolPaneNavigationResult,
+    diagnosticCode: String? = nil
+  ) {
+    recordRouting(
+      name,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      requestID: requestID,
+      instanceID: instanceID,
+      attributes: [
+        "navigation.direction": .string(direction.rawValue),
+        "navigation.result": .string(result.rawValue),
+      ],
+      diagnosticCodes: combinedDiagnostics(diagnosticCode, [])
+    )
   }
 
   private func bound(_ value: String) -> String {

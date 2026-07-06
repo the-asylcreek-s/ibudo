@@ -49,6 +49,15 @@ struct LocalControlAllowlistSwiftPMTests {
         Self.descriptor(id: "tool.nvim.open_file_in_ibudo"),
         Self.descriptor(id: "file_preview.open"),
         Self.descriptor(id: "tool.tmux.open_file"),
+        Self.descriptor(id: "navigation.move"),
+        Self.descriptor(id: "tool.tmux.move_left"),
+        Self.descriptor(id: "tool.tmux.move_right"),
+        Self.descriptor(id: "tool.tmux.move_up"),
+        Self.descriptor(id: "tool.tmux.move_down"),
+        Self.descriptor(id: "tool.nvim.move_left"),
+        Self.descriptor(id: "tool.nvim.move_right"),
+        Self.descriptor(id: "tool.nvim.move_up"),
+        Self.descriptor(id: "tool.nvim.move_down"),
       ]
     )
 
@@ -68,6 +77,22 @@ struct LocalControlAllowlistSwiftPMTests {
       LocalControlActionAllowlist.decision(for: "tool.tmux.open_file", registry: registry),
       .rejected(.notAllowlisted(canonicalID: "tool.tmux.open_file"))
     )
+    for actionID in [
+      "navigation.move",
+      "tool.tmux.move_left",
+      "tool.tmux.move_right",
+      "tool.tmux.move_up",
+      "tool.tmux.move_down",
+      "tool.nvim.move_left",
+      "tool.nvim.move_right",
+      "tool.nvim.move_up",
+      "tool.nvim.move_down",
+    ] {
+      expectEqual(
+        LocalControlActionAllowlist.decision(for: ActionID(actionID), registry: registry),
+        .rejected(.notAllowlisted(canonicalID: ActionID(actionID)))
+      )
+    }
   }
 
   @Test

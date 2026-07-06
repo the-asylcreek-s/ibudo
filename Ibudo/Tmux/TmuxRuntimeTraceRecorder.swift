@@ -232,6 +232,92 @@ struct TmuxRuntimeTraceRecorder {
     )
   }
 
+  func recordNavigationHandled(
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    direction: ToolPaneNavigationDirection
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.handledTmuxPane.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      direction: direction,
+      result: .handledMovement,
+      diagnosticCode: nil,
+      succeeded: true
+    )
+  }
+
+  func recordNavigationEdge(
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    direction: ToolPaneNavigationDirection
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.unhandledSurfaceEdge.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      direction: direction,
+      result: .toolEdge,
+      diagnosticCode: nil,
+      succeeded: true
+    )
+  }
+
+  func recordNavigationFailed(
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    direction: ToolPaneNavigationDirection,
+    diagnosticCode: String
+  ) {
+    recordNavigation(
+      ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider,
+      direction: direction,
+      result: .failedToolAction,
+      diagnosticCode: diagnosticCode,
+      succeeded: false
+    )
+  }
+
+  private func recordNavigation(
+    _ name: String,
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot,
+    direction: ToolPaneNavigationDirection,
+    result: ToolPaneNavigationResult,
+    diagnosticCode: String?,
+    succeeded: Bool
+  ) {
+    var attributes = providerAttributes(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: provider
+    )
+    attributes["navigation.direction"] = .string(direction.rawValue)
+    attributes["navigation.result"] = .string(result.rawValue)
+    if let diagnosticCode {
+      attributes["diagnostic.code"] = .string(bound(diagnosticCode))
+    }
+    record(name, attributes: attributes, succeeded: succeeded)
+  }
+
   private func recordSelect(
     _ name: String,
     actionID: ActionID,

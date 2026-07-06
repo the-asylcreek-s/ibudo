@@ -256,7 +256,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-2"])
   }
 
-  func testPaneFocusLeftReturnsUnavailableAtBoundaryAndKeepsFocus() throws {
+  func testPaneFocusLeftReturnsUnhandledAtBoundaryAndKeepsFocus() throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     let firstPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     surface.controller.focusPane(firstPaneID)
@@ -266,14 +266,7 @@ extension RuntimeLaunchBootstrapTests {
       ActionRequest(id: "pane.focus_left"),
       context: context
     )
-    XCTAssertEqual(
-      availability,
-      .unavailable(
-        ActionUnavailable(
-          reason: "No adjacent pane is available.",
-          diagnosticCode: "pane_adjacent_target_missing"
-        ))
-    )
+    XCTAssertEqual(availability, .available)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.focus_left"),
@@ -284,8 +277,8 @@ extension RuntimeLaunchBootstrapTests {
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "No adjacent pane is available.",
-          diagnosticCode: "pane_adjacent_target_missing"
+          reason: "Pane focus reached the outer edge.",
+          diagnosticCode: ToolPaneNavigationDiagnosticCase.unhandledOuterEdge.rawValue
         ))
     )
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")

@@ -440,8 +440,10 @@ extension PaneActionHandlers {
   static func dispatchFocusAdjacent(
     direction: NavigationDirection,
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    navigationBroker: ToolPaneNavigationBroker?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -455,6 +457,17 @@ extension PaneActionHandlers {
     guard let surface = surfaceForTab(tabID) else {
       return paneUnavailable(
         reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    if let navigationBroker {
+      return navigationBroker.focusAdjacent(
+        direction: direction,
+        tabID: tabID,
+        paneID: paneID,
+        context: context,
+        store: store,
+        surface: surface
+      )
     }
 
     switch surface.performFocusAdjacent(direction: direction, from: paneID) {

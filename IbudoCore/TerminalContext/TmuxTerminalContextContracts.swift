@@ -158,6 +158,62 @@ public struct TmuxPaneSnapshot: Sendable, Codable, Equatable {
   }
 }
 
+public struct TmuxActiveWindowPaneSnapshot: Sendable, Codable, Equatable {
+  public var windowID: String
+  public var id: String
+  public var left: Int
+  public var top: Int
+  public var width: Int
+  public var height: Int
+  public var isActive: Bool
+  public var isZoomed: Bool
+
+  public init(
+    windowID: String,
+    id: String,
+    left: Int,
+    top: Int,
+    width: Int,
+    height: Int,
+    isActive: Bool,
+    isZoomed: Bool
+  ) {
+    self.windowID = TerminalContextProviderDetailLimits.bounded(windowID) ?? ""
+    self.id = TerminalContextProviderDetailLimits.bounded(id) ?? ""
+    self.left = max(0, left)
+    self.top = max(0, top)
+    self.width = max(0, width)
+    self.height = max(0, height)
+    self.isActive = isActive
+    self.isZoomed = isZoomed
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case windowID
+    case id
+    case left
+    case top
+    case width
+    case height
+    case isActive
+    case isZoomed
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      windowID: try container.decode(String.self, forKey: .windowID),
+      id: try container.decode(String.self, forKey: .id),
+      left: try container.decode(Int.self, forKey: .left),
+      top: try container.decode(Int.self, forKey: .top),
+      width: try container.decode(Int.self, forKey: .width),
+      height: try container.decode(Int.self, forKey: .height),
+      isActive: try container.decode(Bool.self, forKey: .isActive),
+      isZoomed: try container.decode(Bool.self, forKey: .isZoomed)
+    )
+  }
+}
+
 public struct TmuxClientSnapshot: Sendable, Codable, Equatable {
   public var socketPath: String?
   public var socketName: String?
@@ -373,6 +429,28 @@ public enum TmuxFormatParser {
     }
   }
 
+  public static func parseActiveWindowPanes(
+    _ output: String
+  ) throws -> [TmuxActiveWindowPaneSnapshot] {
+    try rows(from: output).map { fields in
+      guard fields.count == 8 else {
+        throw ParseError.malformedRow
+      }
+      try validateWindowID(fields[0])
+      try validatePaneID(fields[1])
+      return TmuxActiveWindowPaneSnapshot(
+        windowID: fields[0],
+        id: fields[1],
+        left: try parseNonnegativeInt(fields[2]),
+        top: try parseNonnegativeInt(fields[3]),
+        width: try parseNonnegativeInt(fields[4]),
+        height: try parseNonnegativeInt(fields[5]),
+        isActive: try parseBool(fields[6]),
+        isZoomed: try parseBool(fields[7])
+      )
+    }
+  }
+
   public static func parseClients(_ output: String) throws -> [TmuxClientSnapshot] {
     try rows(from: output).map { fields in
       guard fields.count == 8 else {
@@ -496,6 +574,14 @@ public enum TmuxFormatParser {
       throw ParseError.malformedRow
     }
     return index
+  }
+
+  private static func parseNonnegativeInt(_ value: String) throws -> Int {
+    try validateDisplayField(value)
+    guard let result = Int(value), result >= 0 else {
+      throw ParseError.malformedRow
+    }
+    return result
   }
 
   private static func parsePID(_ value: String) throws -> Int {

@@ -20,7 +20,11 @@ local capabilities = {
   "open_file_current_window",
   "open_file_vertical_split",
   "open_file_horizontal_split",
+  "tool.nvim.try_move",
+  "tool.nvim.focus_edge",
 }
+
+local handled_move_update_timeout_ms = 250
 
 local function encode(value)
   if vim.json and vim.json.encode then
@@ -236,22 +240,32 @@ local function lifecycle_payload()
   }
 end
 
-local function send_lifecycle(kind, payload, retried)
+local function send_lifecycle(kind, payload, retried, callback)
+  if type(callback) ~= "function" then
+    callback = nil
+  end
   if not state.context_generation and kind ~= "tool_context.nvim.unregister" then
     context_current(function(ok)
       if ok then
-        send_lifecycle(kind, payload, retried)
+        send_lifecycle(kind, payload, retried, callback)
+      elseif callback then
+        callback(false)
       end
     end)
     return
   end
   socket_roundtrip(request(kind, payload, kind ~= "tool_context.nvim.unregister"), function(ok, response)
     if ok or retried or not is_generation_mismatch(response) then
+      if callback then
+        callback(ok)
+      end
       return
     end
     context_current(function(refreshed)
       if refreshed then
-        send_lifecycle(kind, payload, true)
+        send_lifecycle(kind, payload, true, callback)
+      elseif callback then
+        callback(false)
       end
     end)
   end)
@@ -261,8 +275,8 @@ local function register()
   send_lifecycle("tool_context.nvim.register", lifecycle_payload())
 end
 
-local function update()
-  send_lifecycle("tool_context.nvim.update", lifecycle_payload())
+local function update(callback)
+  send_lifecycle("tool_context.nvim.update", lifecycle_payload(), false, callback)
 end
 
 local function heartbeat()
@@ -300,6 +314,99 @@ local function open_buffer(path, mode)
   end
 end
 
+local function movement_command(direction)
+  if direction == "left" then
+    return "h"
+  elseif direction == "right" then
+    return "l"
+  elseif direction == "up" then
+    return "k"
+  elseif direction == "down" then
+    return "j"
+  end
+  return nil
+end
+
+local function try_move_split(direction)
+  local command = movement_command(direction)
+  if not command then
+    return nil
+  end
+  local before = vim.api.nvim_get_current_win()
+  local ok_move = pcall(vim.cmd.wincmd, command)
+  if not ok_move then
+    return "unavailable"
+  end
+  if vim.api.nvim_get_current_win() == before then
+    return "edge"
+  end
+  return "handled"
+end
+
+local function window_geometry(window)
+  local position = vim.api.nvim_win_get_position(window)
+  local height = vim.api.nvim_win_get_height(window)
+  local width = vim.api.nvim_win_get_width(window)
+  return {
+    row = position[1],
+    col = position[2],
+    bottom = position[1] + height,
+    right = position[2] + width,
+    center_row = position[1] + height / 2,
+    center_col = position[2] + width / 2,
+  }
+end
+
+local function window_edge_score(window, direction, current_geometry)
+  local geometry = window_geometry(window)
+  if direction == "left" then
+    return geometry.col, math.abs(geometry.center_row - current_geometry.center_row), window
+  elseif direction == "right" then
+    return -geometry.right, math.abs(geometry.center_row - current_geometry.center_row), window
+  elseif direction == "up" then
+    return geometry.row, math.abs(geometry.center_col - current_geometry.center_col), window
+  elseif direction == "down" then
+    return -geometry.bottom, math.abs(geometry.center_col - current_geometry.center_col), window
+  end
+  return nil, nil, window
+end
+
+local function focus_edge_split(direction)
+  if not movement_command(direction) then
+    return nil
+  end
+  local windows = vim.api.nvim_tabpage_list_wins(0)
+  local current = vim.api.nvim_get_current_win()
+  local current_geometry = window_geometry(current)
+  local target
+  local target_score
+  local target_distance
+  for _, window in ipairs(windows) do
+    local config = vim.api.nvim_win_get_config(window)
+    if config.relative == "" then
+      local score, distance, tie_breaker = window_edge_score(window, direction, current_geometry)
+      if
+        score
+        and (
+          not target
+          or score < target_score
+          or (score == target_score and distance < target_distance)
+          or (score == target_score and distance == target_distance and tie_breaker < target)
+        )
+      then
+        target = window
+        target_score = score
+        target_distance = distance
+      end
+    end
+  end
+  if not target or target == current then
+    return "edge"
+  end
+  vim.api.nvim_set_current_win(target)
+  return "handled"
+end
+
 local function rpc_response(client, value)
   if client and not client:is_closing() then
     client:write(encode(value))
@@ -317,14 +424,71 @@ local function schedule_rpc_response(client, value)
   end)
 end
 
+local function respond_after_handled_move_update(client, result)
+  local responded = false
+  local timer = uv.new_timer()
+
+  local function respond(updated)
+    if responded then
+      return
+    end
+    responded = true
+    if timer and not timer:is_closing() then
+      timer:stop()
+      timer:close()
+    end
+    rpc_response(client, { ok = true, result = result, updated = updated })
+  end
+
+  update(function(updated)
+    respond(updated)
+  end)
+
+  timer:start(handled_move_update_timeout_ms, 0, function()
+    vim.schedule(function()
+      respond(false)
+    end)
+  end)
+end
+
 local function handle_rpc_request(client, raw)
   local ok_decode, decoded = pcall(decode, raw)
-  if not ok_decode or decoded.kind ~= "tool.nvim.open_file" then
-    rpc_response(client, { ok = false, code = "nvim_rpc_rejected", message = "Invalid nvim open-file request." })
+  if not ok_decode or type(decoded) ~= "table" then
+    rpc_response(client, { ok = false, code = "nvim_rpc_rejected", message = "Invalid nvim RPC request." })
     return
   end
   if decoded.instance_id ~= state.instance_id or handle("pane", state.pane_id) ~= handle("pane", decoded.pane_id) then
     rpc_response(client, { ok = false, code = "nvim_rpc_rejected", message = "Nvim request identity mismatch." })
+    return
+  end
+  if decoded.kind == "tool.nvim.try_move" then
+    local result = try_move_split(decoded.direction)
+    if result then
+      if result == "handled" then
+        respond_after_handled_move_update(client, result)
+      else
+        rpc_response(client, { ok = true, result = result })
+      end
+    else
+      rpc_response(client, { ok = false, code = "invalid_nvim_direction", message = "Nvim movement direction is invalid." })
+    end
+    return
+  end
+  if decoded.kind == "tool.nvim.focus_edge" then
+    local result = focus_edge_split(decoded.direction)
+    if result then
+      if result == "handled" then
+        respond_after_handled_move_update(client, result)
+      else
+        rpc_response(client, { ok = true, result = result })
+      end
+    else
+      rpc_response(client, { ok = false, code = "invalid_nvim_direction", message = "Nvim edge direction is invalid." })
+    end
+    return
+  end
+  if decoded.kind ~= "tool.nvim.open_file" then
+    rpc_response(client, { ok = false, code = "nvim_rpc_rejected", message = "Invalid nvim RPC request." })
     return
   end
   local path = normalized_path(decoded.path)

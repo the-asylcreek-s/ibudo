@@ -349,6 +349,7 @@ targets:
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
+          - RuntimeLaunchBootstrapNavigationTests.swift
           - RuntimeLaunchBootstrapTmuxTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
@@ -417,6 +418,8 @@ targets:
           - Info.plist
           - IbudoApp.swift
           - shell-integration
+          - tool-integrations/ibudo-tmux/README.md
+          - tool-integrations/ibudo.nvim/README.md
       - IbudoTests/CommandRoutingLaunchBootstrapRouteTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests.swift
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Activity.swift
@@ -432,6 +435,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapNavigationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift

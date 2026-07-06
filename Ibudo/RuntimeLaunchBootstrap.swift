@@ -148,6 +148,7 @@ final class IbudoRuntime {
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
+  let nvimRPCClient: any NvimRPCClient
   let postDispatchObserver: ActionPostDispatchObserver?
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
@@ -193,6 +194,7 @@ final class IbudoRuntime {
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
+    nvimRPCClient: any NvimRPCClient,
     postDispatchObserver: ActionPostDispatchObserver?,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
@@ -223,6 +225,7 @@ final class IbudoRuntime {
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
+    self.nvimRPCClient = nvimRPCClient
     self.postDispatchObserver = postDispatchObserver
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
@@ -455,7 +458,10 @@ final class IbudoRuntime {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    terminalContextProviderStore.recordNvimProvider(provider, for: paneID)
+    terminalContextProviderStore.recordNvimProvider(
+      nvimProvider(provider, mergingTmuxIdentityFor: paneID),
+      for: paneID
+    )
     terminalContextProviderDidMutate()
   }
 
@@ -464,7 +470,10 @@ final class IbudoRuntime {
     for paneID: PaneContentID
   ) -> Bool {
     let generation = terminalContextProviderStore.generation
-    terminalContextProviderStore.recordNvimRegistration(provider, for: paneID)
+    terminalContextProviderStore.recordNvimRegistration(
+      nvimProvider(provider, mergingTmuxIdentityFor: paneID),
+      for: paneID
+    )
     let didMutate = terminalContextProviderStore.generation != generation
     if didMutate {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
@@ -477,7 +486,10 @@ final class IbudoRuntime {
     for paneID: PaneContentID
   ) -> Bool {
     let generation = terminalContextProviderStore.generation
-    terminalContextProviderStore.recordNvimUpdate(provider, for: paneID)
+    terminalContextProviderStore.recordNvimUpdate(
+      nvimProvider(provider, mergingTmuxIdentityFor: paneID),
+      for: paneID
+    )
     let didMutate = terminalContextProviderStore.generation != generation
     if didMutate {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
@@ -501,10 +513,36 @@ final class IbudoRuntime {
       for: paneID
     )
     let didMutate = terminalContextProviderStore.generation != generation
-    if didMutate {
+    let didMergeNvimProvider =
+      tmuxIdentityHint(for: paneID).map(mergeNvimTmuxPaneID(from:)) ?? false
+    if didMutate || didMergeNvimProvider {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
-    return didMutate
+    return didMutate || didMergeNvimProvider
+  }
+
+  private func nvimProvider(
+    _ provider: NvimTerminalContextProviderSnapshot,
+    mergingTmuxIdentityFor paneID: PaneContentID
+  ) -> NvimTerminalContextProviderSnapshot {
+    guard let tmuxPaneID = tmuxIdentityHint(for: paneID)?.tmuxPaneID,
+      provider.tmuxPaneID?.isEmpty ?? true
+    else {
+      return provider
+    }
+    var mergedProvider = provider
+    mergedProvider.tmuxPaneID = tmuxPaneID
+    return mergedProvider
+  }
+
+  private func mergeNvimTmuxPaneID(from hint: TmuxTerminalIdentityHint) -> Bool {
+    var provider = terminalContextProviderStore.snapshot().nvimProvider(for: hint.paneContentID)
+    guard provider.instanceID?.isEmpty == false, provider.tmuxPaneID?.isEmpty ?? true else {
+      return false
+    }
+    provider.tmuxPaneID = hint.tmuxPaneID
+    terminalContextProviderStore.recordNvimProvider(provider, for: hint.paneContentID)
+    return true
   }
 
   func unregisterNvimProvider(instanceID: String, for paneID: PaneContentID) -> Bool {
@@ -536,8 +574,11 @@ final class IbudoRuntime {
     let generation = tmuxIdentityRegistry.generation
     let result = tmuxIdentityRegistry.register(hint, instanceID: instanceID)
     let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
+    let didMergeNvimProvider = mergeNvimTmuxPaneID(from: hint)
     if didMutate {
       terminalContextProviderStore.removeTmuxProvider(for: hint.paneContentID)
+    }
+    if didMutate || didMergeNvimProvider {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return result
@@ -554,8 +595,11 @@ final class IbudoRuntime {
     let generation = tmuxIdentityRegistry.generation
     let result = tmuxIdentityRegistry.update(hint, instanceID: instanceID)
     let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
+    let didMergeNvimProvider = mergeNvimTmuxPaneID(from: hint)
     if didMutate {
       terminalContextProviderStore.removeTmuxProvider(for: hint.paneContentID)
+    }
+    if didMutate || didMergeNvimProvider {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return result
@@ -604,7 +648,8 @@ final class IbudoRuntime {
     for paneID: PaneContentID,
     paneKind: PaneKind,
     now: Date,
-    preferredClientTarget: String? = nil
+    preferredClientTarget: String? = nil,
+    normalizeActivePaneFromGeometry: Bool = false
   ) async {
     guard let owner = paneOwner(for: paneID), let workspaceTabID = owner.workspaceTabID else {
       return
@@ -617,7 +662,7 @@ final class IbudoRuntime {
       paneID: paneID,
       tmuxPaneID: hint?.tmuxPaneID
     )
-    let provider = await tmuxContextProvider.refresh(
+    let refreshedProvider = await tmuxContextProvider.refresh(
       TmuxContextRefreshRequest(
         workspaceTabID: workspaceTabID,
         paneID: paneID,
@@ -631,6 +676,9 @@ final class IbudoRuntime {
     guard paneOwner(for: paneID)?.workspaceTabID == workspaceTabID else {
       return
     }
+    let provider =
+      normalizeActivePaneFromGeometry
+      ? refreshedProvider.normalizedNavigationProvider() : refreshedProvider
     recordTmuxTerminalContextProvider(provider, for: paneID)
     switch provider.status {
     case .available:
@@ -840,6 +888,616 @@ final class IbudoRuntime {
     }
   }
 
+  func toolPaneNavigationBroker() -> ToolPaneNavigationBroker {
+    ToolPaneNavigationBroker(
+      moveNvimSplit: { [weak self] paneID, direction, context in
+        self?.navigateNvimSplit(
+          kind: .tryMove, paneID: paneID, direction: direction, context: context)
+          ?? .unavailableEndpoint
+      },
+      moveTmuxPane: { [weak self] paneID, direction, context in
+        self?.moveTmuxPaneForBroker(paneID: paneID, direction: direction, context: context)
+          ?? .unavailableEndpoint
+      },
+      focusNvimEdge: { [weak self] paneID, direction, context in
+        self?.navigateNvimSplit(
+          kind: .focusEdge, paneID: paneID, direction: direction, context: context)
+          ?? .unavailableEndpoint
+      },
+      selectTmuxEdgePane: { [weak self] paneID, incomingEdge in
+        self?.selectTmuxEdgePaneForBroker(paneID: paneID, incomingEdge: incomingEdge)
+          ?? .unavailableEndpoint
+      },
+      focusRuntimeTerminal: { [weak self] _, paneID in
+        self?.terminalRuntimeRegistry.focus(paneID)
+      },
+      targetEntryContext: { [weak self] tabID, focusedWindowID in
+        self?.workspaceRuntimeAccess.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+      },
+      traceRecorder: ToolPaneNavigationTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    )
+  }
+
+  private func moveTmuxPaneForBroker(
+    paneID: PaneContentID,
+    direction: ToolPaneNavigationDirection,
+    context: ActionContextSnapshot
+  ) -> ToolPaneNavigationResult {
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    guard paneKind(for: paneID, in: context) == .terminal else {
+      return .unavailableEndpoint
+    }
+    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    guard usableTmuxIdentityHintExists(for: paneID) else {
+      return .unavailableEndpoint
+    }
+    guard cachedProvider.status == .available || cachedProvider.status == .stale else {
+      return .unavailableEndpoint
+    }
+    guard
+      let provider = refreshTmuxProviderForNavigation(
+        paneID: paneID,
+        paneKind: .terminal,
+        previousProvider: cachedProvider,
+        preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+        now: Date()
+      )
+    else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: cachedProvider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return .failedToolAction
+    }
+    guard provider.status == .available else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return provider.status == .stale ? .failedToolAction : .unavailableEndpoint
+    }
+    guard let activePaneID = provider.navigationEffectiveActivePaneID else {
+      return .unavailableEndpoint
+    }
+    guard !provider.isNavigationWindowZoomed else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    guard let targetPaneID = provider.adjacentPaneID(to: activePaneID, direction: direction) else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    guard
+      let executableURL = tmuxContextProvider.executableResolver(),
+      let selector = TmuxRuntimeServerSelector(provider: provider)
+    else {
+      return .unavailableHelper
+    }
+
+    let commandResult = runTmuxCommandForNavigation(
+      executableURL: executableURL,
+      argv: selector.argv + ["select-pane", "-t", targetPaneID]
+    )
+    guard case .success = commandResult else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return .failedToolAction
+    }
+
+    guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
+    else {
+      return .unavailableEndpoint
+    }
+    guard
+      let refreshedProvider = refreshTmuxProviderForNavigation(
+        paneID: paneID,
+        paneKind: .terminal,
+        previousProvider: provider,
+        preferredClientTarget: provider.clientIdentity?.clientTarget,
+        now: Date()
+      )
+    else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: provider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return .failedToolAction
+    }
+    guard refreshedProvider.status == .available else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: refreshedProvider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return .failedToolAction
+    }
+    guard refreshedProvider.navigationEffectiveActivePaneID == targetPaneID else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: context.workspace?.id,
+        workspaceTabID: context.workspaceTab?.id,
+        paneID: paneID,
+        provider: refreshedProvider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    traceRecorder.recordNavigationHandled(
+      workspaceID: context.workspace?.id,
+      workspaceTabID: context.workspaceTab?.id,
+      paneID: paneID,
+      provider: refreshedProvider,
+      direction: direction
+    )
+    return .handledMovement
+  }
+
+  private func selectTmuxEdgePaneForBroker(
+    paneID: PaneContentID,
+    incomingEdge: ToolPaneNavigationDirection
+  ) -> ToolPaneNavigationResult {
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    let owner = paneOwner(for: paneID)
+    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
+    else {
+      return .unavailableEndpoint
+    }
+    guard cachedProvider.status == .available || cachedProvider.status == .stale else {
+      return .unavailableEndpoint
+    }
+    guard
+      let provider = refreshTmuxProviderForNavigation(
+        paneID: paneID,
+        paneKind: .terminal,
+        previousProvider: cachedProvider,
+        preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+        now: Date()
+      )
+    else {
+      return .failedToolAction
+    }
+    guard provider.status == .available else {
+      return provider.status == .stale ? .failedToolAction : .unavailableEndpoint
+    }
+    guard !provider.isNavigationWindowZoomed else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: owner?.workspaceID,
+        workspaceTabID: owner?.workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        direction: incomingEdge
+      )
+      return .toolEdge
+    }
+    guard let targetPaneID = provider.edgePaneID(for: incomingEdge) else {
+      return .unavailableHelper
+    }
+    guard
+      let executableURL = tmuxContextProvider.executableResolver(),
+      let selector = TmuxRuntimeServerSelector(provider: provider)
+    else {
+      return .unavailableHelper
+    }
+    let commandResult = runTmuxCommandForNavigation(
+      executableURL: executableURL,
+      argv: selector.argv + ["select-pane", "-t", targetPaneID]
+    )
+    guard case .success = commandResult else {
+      return .failedToolAction
+    }
+    guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
+    else {
+      return .unavailableEndpoint
+    }
+    guard
+      let refreshedProvider = refreshTmuxProviderForNavigation(
+        paneID: paneID,
+        paneKind: .terminal,
+        previousProvider: provider,
+        preferredClientTarget: provider.clientIdentity?.clientTarget,
+        now: Date()
+      )
+    else {
+      return .failedToolAction
+    }
+    guard refreshedProvider.status == .available else {
+      return refreshedProvider.status == .stale ? .failedToolAction : .unavailableEndpoint
+    }
+    guard refreshedProvider.navigationEffectiveActivePaneID == targetPaneID else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: owner?.workspaceID,
+        workspaceTabID: owner?.workspaceTabID,
+        paneID: paneID,
+        provider: refreshedProvider,
+        direction: incomingEdge
+      )
+      return .toolEdge
+    }
+    return .handledMovement
+  }
+
+  private func refreshTmuxProviderForNavigation(
+    paneID: PaneContentID,
+    paneKind: PaneKind,
+    previousProvider: TmuxTerminalContextProviderSnapshot,
+    preferredClientTarget: String?,
+    now: Date
+  ) -> TmuxTerminalContextProviderSnapshot? {
+    guard let owner = paneOwner(for: paneID), let workspaceTabID = owner.workspaceTabID else {
+      return nil
+    }
+    let request = TmuxContextRefreshRequest(
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      paneKind: paneKind,
+      hint: tmuxIdentityRegistry.identityHint(for: paneID),
+      preferredClientTarget: preferredClientTarget,
+      previousProvider: previousProvider,
+      now: now
+    )
+    let resultBox = TmuxNavigationRefreshResultBox()
+    let semaphore = DispatchSemaphore(value: 0)
+    let provider = tmuxContextProvider
+    Task.detached(priority: .userInitiated) {
+      let refreshedProvider = await provider.refresh(request)
+      resultBox.set(refreshedProvider)
+      semaphore.signal()
+    }
+    let refreshTimeout = tmuxContextProvider.timeout
+    guard semaphore.wait(timeout: .now() + refreshTimeout) == .success else {
+      return nil
+    }
+    guard let refreshedProvider = resultBox.value else {
+      return nil
+    }
+    guard paneOwner(for: paneID)?.workspaceTabID == workspaceTabID else {
+      return nil
+    }
+    let navigationProvider = refreshedProvider.normalizedNavigationProvider()
+    recordTmuxTerminalContextProvider(navigationProvider, for: paneID)
+    return navigationProvider
+  }
+
+  private func runTmuxCommandForNavigation(
+    executableURL: URL,
+    argv: [String]
+  ) -> TmuxCommandResult {
+    let resultBox = TmuxNavigationCommandResultBox()
+    let semaphore = DispatchSemaphore(value: 0)
+    let runner = tmuxContextProvider.runner
+    let request = TmuxCommandRequest(
+      executableURL: executableURL,
+      argv: argv,
+      timeout: tmuxContextProvider.timeout
+    )
+    Task.detached(priority: .userInitiated) {
+      let result = await runner.run(request)
+      resultBox.set(result)
+      semaphore.signal()
+    }
+    guard semaphore.wait(timeout: .now() + tmuxContextProvider.timeout) == .success else {
+      return .failure(.timeout)
+    }
+    return resultBox.value ?? .failure(.commandFailed(1))
+  }
+
+  func moveTmuxPane(
+    paneID: PaneContentID,
+    direction: ToolPaneNavigationDirection,
+    context: ActionContextSnapshot
+  ) async -> ToolPaneNavigationResult {
+    let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    let workspaceID = context.workspace?.id
+    let workspaceTabID = context.workspaceTab?.id
+    guard paneKind(for: paneID, in: context) == .terminal else {
+      return .unavailableEndpoint
+    }
+
+    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    guard usableTmuxIdentityHintExists(for: paneID) else {
+      return .unavailableEndpoint
+    }
+    guard cachedProvider.status == .available || cachedProvider.status == .stale else {
+      return .unavailableEndpoint
+    }
+
+    await refreshTmuxTerminalContext(
+      for: paneID,
+      paneKind: .terminal,
+      now: Date(),
+      preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+      normalizeActivePaneFromGeometry: true
+    )
+    let provider = currentTmuxProvider(for: paneID, now: Date())
+    guard provider.status == .available else {
+      return provider.status == .stale ? .staleRequest : .unavailableEndpoint
+    }
+    guard let activePaneID = provider.navigationEffectiveActivePaneID else {
+      return .unavailableEndpoint
+    }
+    guard !provider.isNavigationWindowZoomed else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    guard let targetPaneID = provider.adjacentPaneID(to: activePaneID, direction: direction) else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    guard let executableURL = tmuxContextProvider.executableResolver() else {
+      return .unavailableHelper
+    }
+    guard let selector = TmuxRuntimeServerSelector(provider: provider) else {
+      return .unavailableEndpoint
+    }
+
+    let request = TmuxCommandRequest(
+      executableURL: executableURL,
+      argv: selector.argv + ["select-pane", "-t", targetPaneID],
+      timeout: tmuxContextProvider.timeout
+    )
+    let result = await tmuxContextProvider.runner.run(request)
+    guard case .success = result else {
+      traceRecorder.recordNavigationFailed(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: provider,
+        direction: direction,
+        diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+      )
+      return .failedToolAction
+    }
+
+    guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
+    else {
+      return .unavailableEndpoint
+    }
+    await refreshTmuxTerminalContext(
+      for: paneID,
+      paneKind: .terminal,
+      now: Date(),
+      preferredClientTarget: provider.clientIdentity?.clientTarget,
+      normalizeActivePaneFromGeometry: true
+    )
+    let refreshedProvider = currentTmuxProvider(for: paneID, now: Date())
+    guard refreshedProvider.status == .available else {
+      return refreshedProvider.status == .stale ? .staleRequest : .unavailableEndpoint
+    }
+    guard refreshedProvider.navigationEffectiveActivePaneID == targetPaneID else {
+      traceRecorder.recordNavigationEdge(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        provider: refreshedProvider,
+        direction: direction
+      )
+      return .toolEdge
+    }
+    traceRecorder.recordNavigationHandled(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      provider: refreshedProvider,
+      direction: direction
+    )
+    return .handledMovement
+  }
+
+  func moveNvimSplit(
+    paneID: PaneContentID,
+    direction: ToolPaneNavigationDirection,
+    context: ActionContextSnapshot
+  ) async -> ToolPaneNavigationResult {
+    navigateNvimSplit(kind: .tryMove, paneID: paneID, direction: direction, context: context)
+  }
+
+  func focusNvimEdge(
+    paneID: PaneContentID,
+    incomingEdge: ToolPaneNavigationDirection,
+    context: ActionContextSnapshot
+  ) async -> ToolPaneNavigationResult {
+    navigateNvimSplit(kind: .focusEdge, paneID: paneID, direction: incomingEdge, context: context)
+  }
+
+  private func navigateNvimSplit(
+    kind: NvimRPCNavigationKind,
+    paneID: PaneContentID,
+    direction: ToolPaneNavigationDirection,
+    context: ActionContextSnapshot
+  ) -> ToolPaneNavigationResult {
+    guard paneKind(for: paneID, in: context) == .terminal else {
+      return .unavailableEndpoint
+    }
+    let nvimProvider = terminalContextProviderStore.snapshot().nvimProvider(for: paneID)
+    guard
+      nvimNavigationMatchesVisibleTmuxPane(
+        paneID: paneID,
+        context: context,
+        nvimProvider: nvimProvider
+      )
+    else {
+      return .unavailableEndpoint
+    }
+    if let resolvedInstanceID = RuntimeLaunchBootstrap.nvimResolvedInstanceID(
+      for: paneID,
+      context: context
+    ) {
+      if let instanceID = nvimProvider.instanceID, !instanceID.isEmpty,
+        resolvedInstanceID != instanceID
+      {
+        return .sourceMismatch
+      }
+    }
+    let target: RuntimeLaunchBootstrap.NvimOpenFileTarget
+    switch RuntimeLaunchBootstrap.nvimOpenFileTarget(
+      paneID: paneID.rawValue,
+      context: context,
+      runtime: self
+    ) {
+    case .success(let resolvedTarget):
+      target = resolvedTarget
+    case .failure(let unavailable):
+      return nvimNavigationUnavailableResult(unavailable.diagnosticCode)
+    }
+    guard target.provider.nvimCapabilities.contains(kind.requiredCapability) else {
+      return .unavailableHelper
+    }
+    guard let rpcAddress = target.provider.rpcAddress, !rpcAddress.isEmpty else {
+      return .unavailableEndpoint
+    }
+    guard let instanceID = target.provider.instanceID, !instanceID.isEmpty else {
+      return .unavailableEndpoint
+    }
+    let request = NvimRPCNavigationRequest(
+      kind: kind,
+      rpcAddress: rpcAddress,
+      paneID: target.paneID,
+      instanceID: instanceID,
+      direction: direction
+    )
+    let traceTarget = RuntimeLaunchBootstrap.nvimTraceTarget(runtime: self, target: target)
+    switch nvimRPCClient.navigate(request) {
+    case .success(.handled):
+      traceTarget?.recordNavigationHandled(kind: kind, direction: direction)
+      return .handledMovement
+    case .success(.edge):
+      traceTarget?.recordNavigationEdge(kind: kind, direction: direction)
+      return .toolEdge
+    case .success(.unavailable):
+      return .unavailableEndpoint
+    case .failure(.unavailable):
+      return .unavailableEndpoint
+    case .failure(.timeout):
+      traceTarget?.recordNavigationFailed(kind: kind, direction: direction)
+      return .failedToolAction
+    case .failure(.rejected(let detail)):
+      traceTarget?.recordNavigationFailed(kind: kind, direction: direction)
+      return detail.localizedCaseInsensitiveContains("mismatch")
+        ? .sourceMismatch : .failedToolAction
+    }
+  }
+
+  private func nvimNavigationUnavailableResult(_ diagnosticCode: String?)
+    -> ToolPaneNavigationResult
+  {
+    switch diagnosticCode {
+    case NvimTerminalContextDiagnosticCode.instanceStale.rawValue:
+      .staleRequest
+    case ToolPaneNavigationDiagnosticCase.rejectedSourceMismatch.rawValue:
+      .sourceMismatch
+    case NvimTerminalContextDiagnosticCode.instanceMissing.rawValue:
+      .unavailableEndpoint
+    default:
+      .unavailableEndpoint
+    }
+  }
+
+  private func nvimNavigationMatchesVisibleTmuxPane(
+    paneID: PaneContentID,
+    context: ActionContextSnapshot,
+    nvimProvider: NvimTerminalContextProviderSnapshot
+  ) -> Bool {
+    let contextTmux = RuntimeLaunchBootstrap.resolvedTmuxContext(for: paneID, context: context)
+    let hasTmuxIdentity = usableTmuxIdentityHintExists(for: paneID)
+    let hasTmuxContext = contextTmux.map(RuntimeLaunchBootstrap.isRegisteredTmuxContext) ?? false
+    guard hasTmuxContext || hasTmuxIdentity else {
+      return true
+    }
+    if hasTmuxIdentity {
+      let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+      if cachedProvider.status == .available,
+        tmuxProviderCanDecideNvimVisibility(cachedProvider)
+      {
+        return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: cachedProvider)
+      }
+      guard
+        let refreshedProvider = refreshTmuxProviderForNavigation(
+          paneID: paneID,
+          paneKind: .terminal,
+          previousProvider: cachedProvider,
+          preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+          now: Date()
+        )
+      else {
+        return false
+      }
+      return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: refreshedProvider)
+    }
+    guard let contextTmux else {
+      return true
+    }
+    return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: contextTmux)
+  }
+
+  private func tmuxProviderCanDecideNvimVisibility(
+    _ tmuxProvider: TmuxTerminalContextProviderSnapshot
+  ) -> Bool {
+    tmuxProvider.navigationEffectiveActivePaneID != nil
+      && tmuxProvider.activePaneCurrentCommand?.isEmpty == false
+  }
+
+  private func nvimProviderMatchesVisibleTmux(
+    _ nvimProvider: NvimTerminalContextProviderSnapshot,
+    tmuxProvider: TmuxTerminalContextProviderSnapshot
+  ) -> Bool {
+    guard tmuxProvider.status == .available,
+      let activeTmuxPaneID = tmuxProvider.navigationEffectiveActivePaneID,
+      let nvimTmuxPaneID = nvimProvider.tmuxPaneID,
+      !nvimTmuxPaneID.isEmpty,
+      activeTmuxPaneID == nvimTmuxPaneID,
+      let activeCommand = tmuxProvider.activePaneCurrentCommand,
+      RuntimeLaunchBootstrap.isNvimCommand(activeCommand)
+    else {
+      return false
+    }
+    return true
+  }
+
   private func dispatchTmuxSelection(
     actionID: ActionID,
     paneID: PaneContentID,
@@ -1036,7 +1694,8 @@ final class IbudoRuntime {
         for: paneID,
         paneKind: .terminal,
         now: Date(),
-        preferredClientTarget: provider.clientIdentity?.clientTarget
+        preferredClientTarget: provider.clientIdentity?.clientTarget,
+        normalizeActivePaneFromGeometry: true
       )
     case .failure(let error):
       let now = Date()
@@ -2029,6 +2688,9 @@ enum RuntimeLaunchBootstrap {
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
           },
+          navigationBroker: {
+            runtimeBox.runtime?.toolPaneNavigationBroker()
+          },
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
         terminalConfigActions: terminalConfigActions,
@@ -2433,6 +3095,7 @@ enum RuntimeLaunchBootstrap {
         commandUsageStore: usageStore,
         commandPaletteController: controller,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
+        nvimRPCClient: nvimRPCClient,
         postDispatchObserver: effectivePostDispatchObserver,
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver,
@@ -2497,14 +3160,14 @@ enum RuntimeLaunchBootstrap {
     }
   }
 
-  private struct NvimOpenFileTarget {
+  fileprivate struct NvimOpenFileTarget {
     let workspaceID: WorkspaceID
     let workspaceTabID: WorkspaceTabID
     let paneID: PaneContentID
     let provider: NvimTerminalContextProviderSnapshot
   }
 
-  private struct NvimTraceTarget {
+  fileprivate struct NvimTraceTarget {
     let recorder: NvimRuntimeTraceRecorder
     let workspaceID: WorkspaceID
     let workspaceTabID: WorkspaceTabID
@@ -2585,9 +3248,45 @@ enum RuntimeLaunchBootstrap {
         diagnosticCode: diagnosticCode
       )
     }
+
+    func recordNavigationHandled(
+      kind: NvimRPCNavigationKind, direction: ToolPaneNavigationDirection
+    ) {
+      recorder.recordNavigationHandled(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        instanceID: instanceID,
+        requestID: kind.rawValue,
+        direction: direction
+      )
+    }
+
+    func recordNavigationEdge(kind: NvimRPCNavigationKind, direction: ToolPaneNavigationDirection) {
+      recorder.recordNavigationEdge(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        instanceID: instanceID,
+        requestID: kind.rawValue,
+        direction: direction
+      )
+    }
+
+    func recordNavigationFailed(kind: NvimRPCNavigationKind, direction: ToolPaneNavigationDirection)
+    {
+      recorder.recordNavigationFailed(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        instanceID: instanceID,
+        requestID: kind.rawValue,
+        direction: direction
+      )
+    }
   }
 
-  private enum NvimOpenFileTargetResolution {
+  fileprivate enum NvimOpenFileTargetResolution {
     case success(NvimOpenFileTarget)
     case failure(ActionUnavailable)
   }
@@ -2814,7 +3513,7 @@ enum RuntimeLaunchBootstrap {
     }
   }
 
-  private static func nvimOpenFileTarget(
+  fileprivate static func nvimOpenFileTarget(
     paneID requestedPaneID: String?,
     context: ActionContextSnapshot,
     runtime: IbudoRuntime
@@ -2946,6 +3645,8 @@ enum RuntimeLaunchBootstrap {
       return .verticalSplit
     case .openFileInHorizontalSplit:
       return .horizontalSplit
+    case .tryMove, .focusEdge:
+      return nil
     }
   }
 
@@ -2972,7 +3673,7 @@ enum RuntimeLaunchBootstrap {
     return context.lastTerminalLikePane?.id
   }
 
-  private static func nvimTraceTarget(
+  fileprivate static func nvimTraceTarget(
     runtime: IbudoRuntime,
     target: NvimOpenFileTarget
   ) -> NvimTraceTarget? {
@@ -2988,7 +3689,7 @@ enum RuntimeLaunchBootstrap {
     )
   }
 
-  private static func nvimResolvedInstanceID(
+  fileprivate static func nvimResolvedInstanceID(
     for paneID: PaneContentID,
     context: ActionContextSnapshot
   ) -> String? {
@@ -2999,6 +3700,30 @@ enum RuntimeLaunchBootstrap {
       return context.lastTerminalLikePane?.resolvedTerminalContext?.nvim.instanceID
     }
     return nil
+  }
+
+  fileprivate static func resolvedTmuxContext(
+    for paneID: PaneContentID,
+    context: ActionContextSnapshot
+  ) -> TmuxTerminalContextProviderSnapshot? {
+    if context.focusedPane?.id == paneID {
+      return context.focusedPane?.resolvedTerminalContext?.tmux
+    }
+    if context.lastTerminalLikePane?.id == paneID {
+      return context.lastTerminalLikePane?.resolvedTerminalContext?.tmux
+    }
+    return nil
+  }
+
+  fileprivate static func isRegisteredTmuxContext(
+    _ provider: TmuxTerminalContextProviderSnapshot
+  ) -> Bool {
+    provider.status != .notRegistered && provider.status != .notApplicable
+  }
+
+  fileprivate static func isNvimCommand(_ command: String) -> Bool {
+    let executable = URL(fileURLWithPath: command).lastPathComponent.lowercased()
+    return executable == "nvim" || executable.hasPrefix("nvim-")
   }
 
   nonisolated private static func nvimActionUnavailable(_ diagnosticCode: String)
@@ -4148,6 +4873,209 @@ private enum TmuxSelectionCommandResolution {
   case noOp
   case command([String])
   case failed(TmuxTerminalContextDiagnosticCode)
+}
+
+private final class TmuxNavigationCommandResultBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedValue: TmuxCommandResult?
+
+  var value: TmuxCommandResult? {
+    lock.lock()
+    defer { lock.unlock() }
+    return storedValue
+  }
+
+  func set(_ value: TmuxCommandResult) {
+    lock.lock()
+    storedValue = value
+    lock.unlock()
+  }
+}
+
+private final class TmuxNavigationRefreshResultBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedValue: TmuxTerminalContextProviderSnapshot?
+
+  var value: TmuxTerminalContextProviderSnapshot? {
+    lock.lock()
+    defer { lock.unlock() }
+    return storedValue
+  }
+
+  func set(_ value: TmuxTerminalContextProviderSnapshot) {
+    lock.lock()
+    storedValue = value
+    lock.unlock()
+  }
+}
+
+extension TmuxTerminalContextProviderSnapshot {
+  fileprivate var soleActiveWindowPaneID: String? {
+    let activePaneIDs = activeWindowPanes.filter(\.isActive).map(\.id).filter { !$0.isEmpty }
+    return activePaneIDs.count == 1 ? activePaneIDs[0] : nil
+  }
+
+  fileprivate var navigationEffectiveActivePaneID: String? {
+    if clientIdentity == nil, let soleActiveWindowPaneID {
+      return soleActiveWindowPaneID
+    }
+    guard let activePaneID, !activePaneID.isEmpty else {
+      return nil
+    }
+    return activePaneID
+  }
+
+  fileprivate var isNavigationWindowZoomed: Bool {
+    activeWindowPanes.contains { $0.isZoomed }
+  }
+
+  fileprivate func normalizedNavigationProvider() -> TmuxTerminalContextProviderSnapshot {
+    guard clientIdentity == nil, let soleActiveWindowPaneID, activePaneID != soleActiveWindowPaneID
+    else {
+      return self
+    }
+    var provider = self
+    provider.activePaneID = soleActiveWindowPaneID
+    return provider
+  }
+
+  fileprivate func hasPaneAdjacent(
+    to paneID: String,
+    direction: ToolPaneNavigationDirection
+  ) -> Bool {
+    adjacentPaneID(to: paneID, direction: direction) != nil
+  }
+
+  fileprivate func adjacentPaneID(
+    to paneID: String,
+    direction: ToolPaneNavigationDirection
+  ) -> String? {
+    guard let source = activeWindowPanes.first(where: { $0.id == paneID }) else {
+      return nil
+    }
+    return
+      activeWindowPanes
+      .filter { $0.id != paneID && source.isAdjacent(to: $0, direction: direction) }
+      .sorted {
+        source.adjacencySortKey(for: $0, direction: direction)
+          < source.adjacencySortKey(for: $1, direction: direction)
+      }
+      .first?.id
+  }
+
+  fileprivate func edgePaneID(for edge: ToolPaneNavigationDirection) -> String? {
+    guard !activeWindowPanes.isEmpty else {
+      return nil
+    }
+    let candidates: [TmuxActiveWindowPaneSnapshot]
+    switch edge {
+    case .left:
+      guard let edgeCoordinate = activeWindowPanes.map(\.left).min() else {
+        return nil
+      }
+      candidates = activeWindowPanes.filter { $0.left == edgeCoordinate }
+    case .right:
+      guard let edgeCoordinate = activeWindowPanes.map(\.right).max() else {
+        return nil
+      }
+      candidates = activeWindowPanes.filter { $0.right == edgeCoordinate }
+    case .up:
+      guard let edgeCoordinate = activeWindowPanes.map(\.top).min() else {
+        return nil
+      }
+      candidates = activeWindowPanes.filter { $0.top == edgeCoordinate }
+    case .down:
+      guard let edgeCoordinate = activeWindowPanes.map(\.bottom).max() else {
+        return nil
+      }
+      candidates = activeWindowPanes.filter { $0.bottom == edgeCoordinate }
+    }
+    return candidates.count == 1 ? candidates[0].id : nil
+  }
+}
+
+extension TmuxActiveWindowPaneSnapshot {
+  fileprivate var right: Int {
+    left + width
+  }
+
+  fileprivate var bottom: Int {
+    top + height
+  }
+
+  fileprivate func isAdjacent(
+    to candidate: TmuxActiveWindowPaneSnapshot,
+    direction: ToolPaneNavigationDirection
+  ) -> Bool {
+    switch direction {
+    case .left:
+      candidate.right <= left && verticalRangeOverlaps(candidate)
+    case .right:
+      candidate.left >= right && verticalRangeOverlaps(candidate)
+    case .up:
+      candidate.bottom <= top && horizontalRangeOverlaps(candidate)
+    case .down:
+      candidate.top >= bottom && horizontalRangeOverlaps(candidate)
+    }
+  }
+
+  private func verticalRangeOverlaps(_ candidate: TmuxActiveWindowPaneSnapshot) -> Bool {
+    top < candidate.bottom && candidate.top < bottom
+  }
+
+  private func horizontalRangeOverlaps(_ candidate: TmuxActiveWindowPaneSnapshot) -> Bool {
+    left < candidate.right && candidate.left < right
+  }
+
+  fileprivate func adjacencySortKey(
+    for candidate: TmuxActiveWindowPaneSnapshot,
+    direction: ToolPaneNavigationDirection
+  ) -> TmuxPaneAdjacencySortKey {
+    let distance: Int
+    let overlap: Int
+    switch direction {
+    case .left:
+      distance = left - candidate.right
+      overlap = min(bottom, candidate.bottom) - max(top, candidate.top)
+    case .right:
+      distance = candidate.left - right
+      overlap = min(bottom, candidate.bottom) - max(top, candidate.top)
+    case .up:
+      distance = top - candidate.bottom
+      overlap = min(right, candidate.right) - max(left, candidate.left)
+    case .down:
+      distance = candidate.top - bottom
+      overlap = min(right, candidate.right) - max(left, candidate.left)
+    }
+    return TmuxPaneAdjacencySortKey(distance: distance, overlap: -overlap, id: candidate.id)
+  }
+}
+
+private struct TmuxPaneAdjacencySortKey: Comparable {
+  let distance: Int
+  let overlap: Int
+  let id: String
+
+  static func < (lhs: TmuxPaneAdjacencySortKey, rhs: TmuxPaneAdjacencySortKey) -> Bool {
+    if lhs.distance != rhs.distance {
+      return lhs.distance < rhs.distance
+    }
+    if lhs.overlap != rhs.overlap {
+      return lhs.overlap < rhs.overlap
+    }
+    return lhs.id < rhs.id
+  }
+}
+
+extension NvimRPCNavigationKind {
+  fileprivate var requiredCapability: NvimTerminalContextCapability {
+    switch self {
+    case .tryMove:
+      .tryMove
+    case .focusEdge:
+      .focusEdge
+    }
+  }
 }
 
 private struct TmuxRuntimeServerSelector {

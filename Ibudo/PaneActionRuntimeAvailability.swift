@@ -195,6 +195,41 @@ extension PaneActionHandlers {
     return .available
   }
 
+  static func focusPaneNavigationAvailability(
+    request: ActionRequest,
+    direction _: NavigationDirection,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionAvailability {
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard let tab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    guard targetPaneID(request: request, context: context, store: store, tab: tab) != nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard surfaceForTab(tab.id) != nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      )
+    }
+    return .available
+  }
+
   static func maximizeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,

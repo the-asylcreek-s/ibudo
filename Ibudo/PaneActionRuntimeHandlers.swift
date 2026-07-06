@@ -21,6 +21,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let activityEventStore: ActivityEventStore?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
+  let navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)?
   let onPaneClosed: PaneClosedHandler?
   let onTabClosed: WorkspaceTabClosedHandler?
 
@@ -40,6 +41,7 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
@@ -56,6 +58,7 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
+    navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     storeBacked(
@@ -66,6 +69,7 @@ extension PaneActionHandlers {
       lastPaneExitPolicy: lastPaneExitPolicy,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed,
+      navigationBroker: navigationBroker,
       surfaceForTab: surfaceForTab
     )
   }
@@ -79,6 +83,7 @@ extension PaneActionHandlers {
     lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
+    navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
@@ -89,6 +94,7 @@ extension PaneActionHandlers {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
     )
@@ -102,13 +108,13 @@ extension PaneActionHandlers {
       close: closeHandler(runtime),
       focusAvailability: focusedAvailability(runtime),
       focus: focusHandler(runtime),
-      focusLeftAvailability: adjacentAvailability(runtime, direction: .left),
+      focusLeftAvailability: focusAdjacentAvailability(runtime, direction: .left),
       focusLeft: focusAdjacentHandler(runtime, direction: .left),
-      focusRightAvailability: adjacentAvailability(runtime, direction: .right),
+      focusRightAvailability: focusAdjacentAvailability(runtime, direction: .right),
       focusRight: focusAdjacentHandler(runtime, direction: .right),
-      focusUpAvailability: adjacentAvailability(runtime, direction: .up),
+      focusUpAvailability: focusAdjacentAvailability(runtime, direction: .up),
       focusUp: focusAdjacentHandler(runtime, direction: .up),
-      focusDownAvailability: adjacentAvailability(runtime, direction: .down),
+      focusDownAvailability: focusAdjacentAvailability(runtime, direction: .down),
       focusDown: focusAdjacentHandler(runtime, direction: .down),
       moveLeftAvailability: adjacentAvailability(runtime, direction: .left),
       moveLeft: moveAdjacentHandler(runtime, direction: .left),
@@ -184,6 +190,24 @@ extension PaneActionHandlers {
     }
   }
 
+  private static func focusAdjacentAvailability(
+    _ runtime: PaneActionRuntimeContext,
+    direction: NavigationDirection
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
+        return focusPaneNavigationAvailability(
+          request: request,
+          direction: direction,
+          context: context,
+          store: runtime.store(),
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    }
+  }
+
   private static func maximizeAvailability(
     _ runtime: PaneActionRuntimeContext
   ) -> ActionAvailabilityEvaluator {
@@ -232,7 +256,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_right",
       additionalAttributes: { _ in ["pane.direction": .string("right")] },
-      operation: { _, target, runtime, _ in
+      operation: { _, target, runtime, _, _ in
         dispatchSplitRight(target: target, surfaceForTab: runtime.surfaceForTab)
       }
     )
@@ -243,7 +267,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_down",
       additionalAttributes: { _ in ["pane.direction": .string("down")] },
-      operation: { _, target, runtime, _ in
+      operation: { _, target, runtime, _, _ in
         dispatchSplitDown(target: target, surfaceForTab: runtime.surfaceForTab)
       }
     )
@@ -251,7 +275,7 @@ extension PaneActionHandlers {
 
   private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
     tracedPaneHandler(runtime, spanName: "pane.operation.close") {
-      _, target, runtime, confirmation in
+      _, target, runtime, _, confirmation in
       dispatchClose(
         target: target,
         store: runtime.store(),
@@ -268,7 +292,7 @@ extension PaneActionHandlers {
   }
 
   private static func focusHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime, _ in
+    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime, _, _ in
       dispatchFocus(
         target: target,
         store: runtime.store(),
@@ -286,12 +310,14 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.focus",
       direction: direction,
-      operation: { direction, target, runtime in
+      operation: { direction, target, runtime, context in
         dispatchFocusAdjacent(
           direction: direction,
           target: target,
+          context: context,
           store: runtime.store(),
           terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          navigationBroker: runtime.navigationBroker?(),
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -306,7 +332,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.move",
       direction: direction,
-      operation: { direction, target, runtime in
+      operation: { direction, target, runtime, _ in
         dispatchMoveAdjacent(
           direction: direction,
           target: target,
@@ -325,7 +351,7 @@ extension PaneActionHandlers {
           ["pane.target_index": .number(Double($0))]
         } ?? [:]
       },
-      operation: { request, target, runtime, _ in
+      operation: { request, target, runtime, _, _ in
         dispatchReorderInSlot(
           request: request,
           target: target,
@@ -342,7 +368,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.move_to_slot",
       additionalAttributes: moveToSlotTraceAttributes,
-      operation: { request, target, runtime, _ in
+      operation: { request, target, runtime, _, _ in
         dispatchMoveToSlot(
           request: request,
           target: target,
@@ -359,7 +385,7 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_with_pane",
       additionalAttributes: splitWithPaneTraceAttributes,
-      operation: { request, target, runtime, _ in
+      operation: { request, target, runtime, _, _ in
         dispatchSplitWithPane(
           request: request,
           target: target,
@@ -378,7 +404,7 @@ extension PaneActionHandlers {
       additionalAttributes: { request in
         payloadString("title", in: request).map { ["pane.title": .string($0)] } ?? [:]
       },
-      operation: { request, target, runtime, _ in
+      operation: { request, target, runtime, _, _ in
         dispatchRename(
           request: request,
           target: target,
@@ -391,7 +417,7 @@ extension PaneActionHandlers {
   }
 
   private static func clearTitleHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime, _ in
+    tracedPaneHandler(runtime, spanName: "pane.operation.clear_title") { _, target, runtime, _, _ in
       dispatchClearTitle(
         target: target,
         store: runtime.store(),
@@ -405,7 +431,7 @@ extension PaneActionHandlers {
     _ runtime: PaneActionRuntimeContext
   ) -> ActionHandler {
     tracedPaneHandler(runtime, spanName: "pane.operation.toggle_maximize") {
-      _, target, runtime, _ in
+      _, target, runtime, _, _ in
       dispatchToggleMaximize(
         target: target,
         store: runtime.store(),
@@ -420,15 +446,15 @@ extension PaneActionHandlers {
     direction: NavigationDirection,
     operation:
       @escaping @MainActor (
-        NavigationDirection, PaneActionTarget, PaneActionRuntimeContext
+        NavigationDirection, PaneActionTarget, PaneActionRuntimeContext, ActionContextSnapshot
       ) -> ActionDispatchResult
   ) -> ActionHandler {
     tracedPaneHandler(
       runtime,
       spanName: spanName,
       additionalAttributes: { _ in ["pane.direction": .string(directionName(direction))] },
-      operation: { _, target, runtime, _ in
-        operation(direction, target, runtime)
+      operation: { _, target, runtime, context, _ in
+        operation(direction, target, runtime, context)
       }
     )
   }
@@ -441,7 +467,8 @@ extension PaneActionHandlers {
       RuntimeTraceAttributeValue] = { _ in [:] },
     operation:
       @escaping @MainActor (
-        ActionRequest, PaneActionTarget, PaneActionRuntimeContext, ActionDispatchConfirmation
+        ActionRequest, PaneActionTarget, PaneActionRuntimeContext, ActionContextSnapshot,
+        ActionDispatchConfirmation
       ) -> ActionDispatchResult
   ) -> ActionHandler {
     { request, context, confirmation in
@@ -471,7 +498,7 @@ extension PaneActionHandlers {
               diagnosticCode: "workspace_tab_not_found"
             )
           }
-          return operation(request, target, runtime, confirmation)
+          return operation(request, target, runtime, context, confirmation)
         }
       }
     }

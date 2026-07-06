@@ -56,6 +56,8 @@ public enum NvimTerminalContextCapability: String, Sendable, Codable, Equatable 
   case openFileInCurrentWindow = "open_file_current_window"
   case openFileInVerticalSplit = "open_file_vertical_split"
   case openFileInHorizontalSplit = "open_file_horizontal_split"
+  case tryMove = "tool.nvim.try_move"
+  case focusEdge = "tool.nvim.focus_edge"
 }
 
 public enum NvimTerminalContextDiagnosticCode: String, Sendable, Codable, Equatable {
@@ -326,6 +328,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
   public var selectableSessions: [TmuxSessionSnapshot]
   public var selectableWindows: [TmuxWindowSnapshot]
   public var selectablePanes: [TmuxPaneSnapshot]
+  public var activeWindowPanes: [TmuxActiveWindowPaneSnapshot]
   public var clientIdentity: TmuxClientSnapshot?
   public var lastSeenAt: Date?
   public var staleAfter: TimeInterval?
@@ -349,6 +352,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     selectableSessions: [TmuxSessionSnapshot] = [],
     selectableWindows: [TmuxWindowSnapshot] = [],
     selectablePanes: [TmuxPaneSnapshot] = [],
+    activeWindowPanes: [TmuxActiveWindowPaneSnapshot] = [],
     clientIdentity: TmuxClientSnapshot? = nil,
     lastSeenAt: Date? = nil,
     staleAfter: TimeInterval? = nil,
@@ -373,6 +377,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     self.selectableSessions = TerminalContextProviderDetailLimits.bounded(selectableSessions)
     self.selectableWindows = TerminalContextProviderDetailLimits.bounded(selectableWindows)
     self.selectablePanes = TerminalContextProviderDetailLimits.bounded(selectablePanes)
+    self.activeWindowPanes = TerminalContextProviderDetailLimits.bounded(activeWindowPanes)
     self.clientIdentity = clientIdentity
     self.lastSeenAt = lastSeenAt
     self.staleAfter = staleAfter
@@ -397,6 +402,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     case selectableSessions
     case selectableWindows
     case selectablePanes
+    case activeWindowPanes
     case clientIdentity
     case lastSeenAt
     case staleAfter
@@ -436,6 +442,10 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
         [TmuxPaneSnapshot].self,
         forKey: .selectablePanes
       ) ?? [],
+      activeWindowPanes: try container.decodeIfPresent(
+        [TmuxActiveWindowPaneSnapshot].self,
+        forKey: .activeWindowPanes
+      ) ?? [],
       clientIdentity: try container.decodeIfPresent(
         TmuxClientSnapshot.self,
         forKey: .clientIdentity
@@ -469,6 +479,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
   public var workingDirectory: String?
   public var bufferFilePaths: [String]
   public var rpcAddress: String?
+  public var tmuxPaneID: String?
   public var supportedOpenModes: [NvimOpenFileMode]
   public var nvimCapabilities: [NvimTerminalContextCapability]
   public var lastSeenAt: Date?
@@ -494,6 +505,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     currentFilePath: String? = nil,
     bufferFilePaths: [String] = [],
     rpcAddress: String? = nil,
+    tmuxPaneID: String? = nil,
     supportedOpenModes: [NvimOpenFileMode] = [],
     nvimCapabilities: [NvimTerminalContextCapability] = [],
     lastSeenAt: Date? = nil,
@@ -510,6 +522,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     self.workingDirectory = TerminalContextProviderDetailLimits.bounded(workingDirectory)
     self.bufferFilePaths = TerminalContextProviderDetailLimits.bounded(bufferFilePaths)
     self.rpcAddress = TerminalContextProviderDetailLimits.bounded(rpcAddress)
+    self.tmuxPaneID = TerminalContextProviderDetailLimits.bounded(tmuxPaneID)
     self.supportedOpenModes = TerminalContextProviderDetailLimits.bounded(supportedOpenModes)
     self.nvimCapabilities = TerminalContextProviderDetailLimits.bounded(nvimCapabilities)
     self.lastSeenAt = lastSeenAt
@@ -527,6 +540,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     case workingDirectory
     case bufferFilePaths
     case rpcAddress
+    case tmuxPaneID
     case supportedOpenModes
     case nvimCapabilities
     case lastSeenAt
@@ -547,6 +561,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
       currentFilePath: try container.decodeIfPresent(String.self, forKey: .currentFilePath),
       bufferFilePaths: try container.decodeIfPresent([String].self, forKey: .bufferFilePaths) ?? [],
       rpcAddress: try container.decodeIfPresent(String.self, forKey: .rpcAddress),
+      tmuxPaneID: try container.decodeIfPresent(String.self, forKey: .tmuxPaneID),
       supportedOpenModes: try container.decodeIfPresent(
         [NvimOpenFileMode].self,
         forKey: .supportedOpenModes
@@ -581,6 +596,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     try container.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
     try container.encode(bufferFilePaths, forKey: .bufferFilePaths)
     try container.encodeIfPresent(rpcAddress, forKey: .rpcAddress)
+    try container.encodeIfPresent(tmuxPaneID, forKey: .tmuxPaneID)
     try container.encode(supportedOpenModes, forKey: .supportedOpenModes)
     try container.encode(nvimCapabilities, forKey: .nvimCapabilities)
     try container.encodeIfPresent(lastSeenAt, forKey: .lastSeenAt)

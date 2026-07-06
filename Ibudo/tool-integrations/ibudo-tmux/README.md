@@ -1,5 +1,7 @@
 # ibudo-tmux
 
+Manual tmux helper for Ibudo terminal context.
+
 Enable and load the plugin from tmux:
 
 ```tmux
@@ -14,6 +16,11 @@ configuration.
 
 When Ibudo identity is available, the plugin registers the tmux client and keeps
 its identity synchronized automatically.
+
+Registered tmux lifecycle behavior is local to tmux: bootstrap stores bounded
+per-client identity, hooks synchronize client/pane changes, heartbeat keeps the
+client alive, and unregister removes helper-owned state. It does not require
+Neovim or any pane-navigation plugin.
 
 Unsupported tmux surfaces and disabled plugin configuration exit successfully
 without installing hooks, starting heartbeat, or syncing identity.
@@ -30,6 +37,18 @@ Ibudo-launched shell:
 
 Manual bootstrap reads the bounded `IBUDO_*` terminal identity variables from
 the calling shell and stores a per-client tmux option mapping.
+
+## Navigation Ownership
+
+Inside Ibudo, Ibudo keymaps are the expected default route for navigating across
+Neovim splits, tmux panes, and Ibudo panes. When Ibudo binds a chord in terminal
+context, that chord is handled by Ibudo and is not delivered to tmux or Neovim.
+
+Users who want raw terminal, tmux, or Neovim handling for a chord can unbind or
+remap the corresponding Ibudo `pane.focus_*` action.
+
+This helper does not install default keybindings. Copy-mode bindings and
+default helper keybinding snippets are out of scope for v1.
 
 Options:
 

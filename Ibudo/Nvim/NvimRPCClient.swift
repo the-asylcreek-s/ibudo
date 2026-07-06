@@ -10,7 +10,32 @@ struct NvimRPCOpenFileRequest: Equatable, Sendable {
   let mode: NvimOpenFileMode
 }
 
+enum NvimRPCNavigationKind: String, Equatable, Sendable {
+  case tryMove = "tool.nvim.try_move"
+  case focusEdge = "tool.nvim.focus_edge"
+}
+
+struct NvimRPCNavigationRequest: Equatable, Sendable {
+  let kind: NvimRPCNavigationKind
+  let rpcAddress: String
+  let paneID: PaneContentID
+  let instanceID: String
+  let direction: ToolPaneNavigationDirection
+}
+
+enum NvimRPCNavigationOutcome: String, Equatable, Sendable {
+  case handled
+  case edge
+  case unavailable
+}
+
 enum NvimRPCOpenFileFailure: Equatable, Sendable, Error {
+  case unavailable
+  case timeout
+  case rejected(String)
+}
+
+enum NvimRPCNavigationFailure: Equatable, Sendable, Error {
   case unavailable
   case timeout
   case rejected(String)
@@ -18,6 +43,8 @@ enum NvimRPCOpenFileFailure: Equatable, Sendable, Error {
 
 protocol NvimRPCClient: Sendable {
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure>
+  func navigate(_ request: NvimRPCNavigationRequest)
+    -> Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
 }
 
 struct NvimUnixRPCClient: NvimRPCClient {
@@ -29,8 +56,9 @@ struct NvimUnixRPCClient: NvimRPCClient {
 
   private struct WireRequest: Encodable {
     let kind: String
-    let path: String
-    let mode: String
+    let path: String?
+    let mode: String?
+    let direction: String?
     let paneID: String
     let instanceID: String
 
@@ -38,6 +66,7 @@ struct NvimUnixRPCClient: NvimRPCClient {
       case kind
       case path
       case mode
+      case direction
       case paneID = "pane_id"
       case instanceID = "instance_id"
     }
@@ -47,6 +76,7 @@ struct NvimUnixRPCClient: NvimRPCClient {
     let ok: Bool
     let code: String?
     let message: String?
+    let result: String?
   }
 
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
@@ -56,6 +86,7 @@ struct NvimUnixRPCClient: NvimRPCClient {
           kind: "tool.nvim.open_file",
           path: request.path,
           mode: request.mode.rawValue,
+          direction: nil,
           paneID: request.paneID.rawValue,
           instanceID: request.instanceID
         )
@@ -68,6 +99,36 @@ struct NvimUnixRPCClient: NvimRPCClient {
       return .success(())
     } catch let failure as NvimRPCOpenFileFailure {
       return .failure(failure)
+    } catch {
+      return .failure(.unavailable)
+    }
+  }
+
+  func navigate(_ request: NvimRPCNavigationRequest)
+    -> Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
+  {
+    do {
+      let payload = try JSONEncoder().encode(
+        WireRequest(
+          kind: request.kind.rawValue,
+          path: nil,
+          mode: nil,
+          direction: request.direction.rawValue,
+          paneID: request.paneID.rawValue,
+          instanceID: request.instanceID
+        )
+      )
+      let responseData = try send(payload, to: request.rpcAddress)
+      let response = try JSONDecoder().decode(WireResponse.self, from: responseData)
+      guard response.ok else {
+        return .failure(.rejected(response.message ?? response.code ?? "nvim_rpc_rejected"))
+      }
+      guard let result = response.result.flatMap(NvimRPCNavigationOutcome.init(rawValue:)) else {
+        return .failure(.rejected("invalid_nvim_navigation_result"))
+      }
+      return .success(result)
+    } catch let failure as NvimRPCOpenFileFailure {
+      return .failure(failure.navigationFailure)
     } catch {
       return .failure(.unavailable)
     }
@@ -227,5 +288,18 @@ struct NvimUnixRPCClient: NvimRPCClient {
       throw NvimRPCOpenFileFailure.timeout
     }
     return max(1, Int32((remaining * 1000).rounded(.up)))
+  }
+}
+
+extension NvimRPCOpenFileFailure {
+  fileprivate var navigationFailure: NvimRPCNavigationFailure {
+    switch self {
+    case .unavailable:
+      .unavailable
+    case .timeout:
+      .timeout
+    case .rejected(let detail):
+      .rejected(detail)
+    }
   }
 }

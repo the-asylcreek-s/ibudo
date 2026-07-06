@@ -523,6 +523,79 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
   }
 
+  func testTmuxRuntimeTraceRecordsNavigationEventsWithBoundedAttributes() throws {
+    let lines = TraceTestLineSink()
+    let recorder = TmuxRuntimeTraceRecorder(
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+    let provider = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      socketPath: "/private/tmp/raw-tmux-socket",
+      activeSessionID: "$1",
+      activeWindowID: "@2",
+      activePaneID: "%3",
+      activePaneCWD: "/Users/asyl/private-token-path",
+      activePaneCurrentCommand: "zsh",
+      activePanePID: 4321,
+      capabilities: [.reportActivePane]
+    )
+
+    recorder.recordNavigationHandled(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      direction: .right
+    )
+    recorder.recordNavigationEdge(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      direction: .left
+    )
+    recorder.recordNavigationFailed(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      provider: provider,
+      direction: .up,
+      diagnosticCode: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+    )
+
+    let handled = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.handledTmuxPane.rawValue
+    )
+    let edge = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.unhandledSurfaceEdge.rawValue
+    )
+    let failed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+    )
+    let handledAttributes = try XCTUnwrap(handled["attributes"] as? [String: Any])
+    let edgeAttributes = try XCTUnwrap(edge["attributes"] as? [String: Any])
+    let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
+
+    XCTAssertEqual(handledAttributes["navigation.direction"] as? String, "right")
+    XCTAssertEqual(handledAttributes["navigation.result"] as? String, "handled_movement")
+    XCTAssertEqual(handledAttributes["provider.kind"] as? String, "tmux")
+    XCTAssertEqual(handledAttributes["provider.status"] as? String, "available")
+    XCTAssertEqual(handledAttributes["tmux.session_id"] as? String, "$1")
+    XCTAssertEqual(handledAttributes["tmux.window_id"] as? String, "@2")
+    XCTAssertEqual(handledAttributes["tmux.pane_id"] as? String, "%3")
+    XCTAssertEqual(edgeAttributes["navigation.result"] as? String, "tool_edge")
+    XCTAssertEqual(failedAttributes["navigation.result"] as? String, "failed_tool_action")
+    XCTAssertEqual(
+      failedAttributes["diagnostic.code"] as? String,
+      ToolPaneNavigationDiagnosticCase.failedTmuxCommand.rawValue
+    )
+    XCTAssertFalse(lines.joined.contains("/Users/asyl/private-token-path"))
+    XCTAssertFalse(lines.joined.contains("/private/tmp/raw-tmux-socket"))
+  }
+
   func testNvimRuntimeTraceRecordsLifecycleEventsWithBoundedAttributes() throws {
     let lines = TraceTestLineSink()
     let recorder = NvimRuntimeTraceRecorder(
@@ -671,6 +744,30 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       controlErrorCode: "invalid_request",
       diagnosticCode: "nvim_path_outside_trusted_context"
     )
+    recorder.recordNavigationHandled(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      instanceID: "nvim-1",
+      requestID: "tool.nvim.try_move",
+      direction: .right
+    )
+    recorder.recordNavigationEdge(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      instanceID: "nvim-1",
+      requestID: "tool.nvim.try_move",
+      direction: .left
+    )
+    recorder.recordNavigationFailed(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneID: "pane-1",
+      instanceID: "nvim-1",
+      requestID: "tool.nvim.focus_edge",
+      direction: .up
+    )
 
     let requested = try Self.parseTraceObject(
       from: lines.lines,
@@ -689,12 +786,29 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       from: lines.lines,
       named: "terminal.context.nvim.file_preview_rejected"
     )
+    let navigationHandled = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.handledNvimSplit.rawValue
+    )
+    let navigationEdge = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.unhandledSurfaceEdge.rawValue
+    )
+    let navigationFailed = try Self.parseTraceObject(
+      from: lines.lines,
+      named: ToolPaneNavigationDiagnosticCase.failedNvimRPC.rawValue
+    )
     let requestedAttributes = try XCTUnwrap(requested["attributes"] as? [String: Any])
     let failedAttributes = try XCTUnwrap(failed["attributes"] as? [String: Any])
     let previewRequestedAttributes = try XCTUnwrap(
       previewRequested["attributes"] as? [String: Any])
     let previewRejectedAttributes = try XCTUnwrap(
       previewRejected["attributes"] as? [String: Any])
+    let navigationHandledAttributes = try XCTUnwrap(
+      navigationHandled["attributes"] as? [String: Any])
+    let navigationEdgeAttributes = try XCTUnwrap(navigationEdge["attributes"] as? [String: Any])
+    let navigationFailedAttributes = try XCTUnwrap(
+      navigationFailed["attributes"] as? [String: Any])
 
     XCTAssertEqual(requestedAttributes["request.id"] as? String, String(repeating: "r", count: 128))
     XCTAssertEqual(requestedAttributes["open.mode"] as? String, "vertical_split")
@@ -712,6 +826,14 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(
       previewRejectedAttributes["diagnostic.code"] as? String,
       "nvim_path_outside_trusted_context"
+    )
+    XCTAssertEqual(navigationHandledAttributes["navigation.direction"] as? String, "right")
+    XCTAssertEqual(navigationHandledAttributes["navigation.result"] as? String, "handled_movement")
+    XCTAssertEqual(navigationEdgeAttributes["navigation.result"] as? String, "tool_edge")
+    XCTAssertEqual(navigationFailedAttributes["navigation.result"] as? String, "failed_tool_action")
+    XCTAssertEqual(
+      navigationFailedAttributes["diagnostic.code"] as? String,
+      ToolPaneNavigationDiagnosticCase.failedNvimRPC.rawValue
     )
     XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
   }
@@ -922,9 +1044,17 @@ private final class TraceTestLineSink: @unchecked Sendable {
 
 private final class TraceRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
   private(set) var requests: [NvimRPCOpenFileRequest] = []
+  private(set) var navigationRequests: [NvimRPCNavigationRequest] = []
 
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
     requests.append(request)
     return .success(())
+  }
+
+  func navigate(_ request: NvimRPCNavigationRequest)
+    -> Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
+  {
+    navigationRequests.append(request)
+    return .success(.handled)
   }
 }

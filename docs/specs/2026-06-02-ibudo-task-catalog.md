@@ -1249,13 +1249,16 @@ Depends on: terminal-context.03, terminal-context.04, command-system.05, panes-l
 Exit criteria / evidence:
 
 ```text
-Ibudo can route directional focus intents through a navigation broker.
-`ibudo.nvim` can delegate outward when nvim reaches a split edge.
-`ibudo-tmux` can delegate outward when tmux reaches a pane edge.
-Ibudo can route into tmux when the target terminal context requires tmux pane/window/session selection.
-Helper requests are validated against focused or recently focused terminal context.
+Ibudo can route directional focus intents through an app-owned navigation broker.
+Ibudo-bundled `ibudo.nvim` implements nvim split movement and reports edge/unhandled states to the Ibudo broker when nvim reaches a split edge.
+Ibudo-bundled `ibudo-tmux` implements tmux pane movement and reports edge/unhandled states to the Ibudo broker when tmux reaches a pane edge.
+Ibudo pane navigation across nvim, tmux, and Ibudo panes does not require third-party pane-navigation plugins such as smart-splits or vim-tmux-navigator.
+Ibudo can route into tmux by selecting the appropriate pane within the active tmux window/session when entering a tmux-backed terminal context.
+Ibudo can route into nvim when the target terminal context has a registered nvim instance and an incoming edge split can be selected.
+Broker-to-helper capability calls and any helper-originated requests are validated against focused, selected, or recently focused terminal context as appropriate.
+Helpers do not call, source, detect, or depend on each other for navigation.
 Stale, unavailable, or degraded helper states are visible enough to explain why navigation did or did not happen.
-Normal nvim, tmux, and terminal navigation still works when Ibudo or a helper is unavailable.
+Normal nvim, tmux, and terminal behavior still works when Ibudo or a helper is unavailable.
 ```
 
 Unblocks: none
