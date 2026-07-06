@@ -206,6 +206,155 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(splitWithPaneAdapter.focusedPaneContentIDs, ["pane-2"])
   }
 
+  func testPaneFocusInSlotDispatchFocusesSecondSameSlotTerminalPane() throws {
+    let (runtime, _, adapter) = try Self.runtimeWithSameSlotPaneStack()
+    let prepareCallCount = adapter.prepareCallCount
+    let focusedCallCount = adapter.focusedPaneContentIDs.count
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus_in_slot",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "index": .number(2),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_in_slot")))
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      "pane-2"
+    )
+    XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-2")
+    XCTAssertEqual(adapter.prepareCallCount, prepareCallCount)
+    XCTAssertEqual(Array(adapter.focusedPaneContentIDs.dropFirst(focusedCallCount)), ["pane-2"])
+  }
+
+  func testPaneFocusInSlotDispatchCanFocusSecondSameSlotNonTerminalPane() throws {
+    let (runtime, _, adapter) = try Self.runtimeWithSameSlotPaneStack()
+    let focusedCallCount = adapter.focusedPaneContentIDs.count
+    let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents[1])
+    let browserPane = PaneContentRecord(
+      id: pane.id,
+      displayIndex: pane.displayIndex,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    XCTAssertEqual(
+      runtime.workspaceTabStore.replacePaneContent(pane.id, with: browserPane, in: "tab-1"),
+      .replaced(oldPaneContentID: pane.id, newPaneContentID: browserPane.id)
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus_in_slot",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "index": .number(2),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_in_slot")))
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      "pane-2"
+    )
+    XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-2")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.count, focusedCallCount)
+  }
+
+  func testPaneFocusInSlotInvalidIndexesAreUnavailableWithoutFocusMutation() throws {
+    let invalidPayloads: [[String: ActionPayload]] = [
+      [:],
+      ["index": .string("2")],
+      ["index": .number(1.5)],
+      ["index": .number(.infinity)],
+      ["index": .number(0)],
+      ["index": .number(10)],
+    ]
+
+    for payload in invalidPayloads {
+      let (runtime, _, adapter) = try Self.runtimeWithSameSlotPaneStack()
+      let focusedCallCount = adapter.focusedPaneContentIDs.count
+      var requestPayload = payload
+      requestPayload["workspace_tab_id"] = .string("tab-1")
+      requestPayload["pane_id"] = .string("pane-1")
+      let request = ActionRequest(id: "pane.focus_in_slot", payload: requestPayload)
+
+      XCTAssertEqual(
+        runtime.actionDispatcher.registry.descriptor(for: "pane.focus_in_slot")?.availability(
+          request,
+          runtime.currentActionContext(focusedWindowID: "window-1")
+        ),
+        .unavailable(
+          ActionUnavailable(
+            reason: "Pane slot index is invalid.",
+            diagnosticCode: "invalid_pane_slot_index"
+          ))
+      )
+
+      if case .number? = payload["index"] {
+        let result = runtime.actionDispatcher.dispatch(
+          request,
+          context: runtime.currentActionContext(focusedWindowID: "window-1")
+        )
+
+        XCTAssertEqual(
+          result,
+          .unavailable(
+            ActionUnavailable(
+              reason: "Pane slot index is invalid.",
+              diagnosticCode: "invalid_pane_slot_index"
+            ))
+        )
+      }
+      XCTAssertEqual(
+        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+        "pane-1"
+      )
+      XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-1")
+      XCTAssertEqual(adapter.focusedPaneContentIDs.count, focusedCallCount)
+    }
+  }
+
+  func testPaneFocusInSlotNineWithFewerThanNineSameSlotPanesIsUnavailable() throws {
+    let (runtime, _, adapter) = try Self.runtimeWithSameSlotPaneStack()
+    let focusedCallCount = adapter.focusedPaneContentIDs.count
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus_in_slot",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "index": .number(9),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Focus pane in slot is unavailable.",
+          diagnosticCode: "pane_slot_index_not_found"
+        ))
+    )
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      "pane-1"
+    )
+    XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-1")
+    XCTAssertEqual(adapter.focusedPaneContentIDs.count, focusedCallCount)
+  }
+
   func testSSHNewPaneDispatchKeepsSelectedSurfaceAndStoreInSync() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let database = try Self.migratedDatabase()
@@ -533,6 +682,25 @@ extension RuntimeLaunchBootstrapTests {
     let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     surface.controller.focusPane(rootPaneID)
+    return (runtime, surface, adapter)
+  }
+
+  private static func runtimeWithSameSlotPaneStack() throws -> (
+    runtime: IbudoRuntime,
+    surface: BonsplitWorkspaceTabSurface,
+    adapter: RecordingRuntimeMetadataTerminalAdapter
+  ) {
+    let (runtime, surface, adapter) = try runtimeWithSplitSurfaceAndTerminalAdapter()
+    XCTAssertEqual(
+      surface.performMoveToSlot(
+        paneContentID: "pane-2",
+        targetSlotID: "slot-1",
+        targetIndex: nil
+      ),
+      .succeeded
+    )
+    XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: runtime), ["pane-1", "pane-2"])
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
     return (runtime, surface, adapter)
   }
 

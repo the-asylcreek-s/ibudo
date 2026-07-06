@@ -130,6 +130,8 @@ extension PaneActionHandlers {
       moveToSlot: moveToSlotHandler(runtime),
       splitWithPaneAvailability: focusedAvailability(runtime),
       splitWithPane: splitWithPaneHandler(runtime),
+      focusInSlotAvailability: focusInSlotAvailability(runtime),
+      focusInSlot: focusInSlotHandler(runtime),
       renameAvailability: focusedAvailability(runtime),
       rename: renameHandler(runtime),
       clearTitleAvailability: focusedAvailability(runtime),
@@ -200,6 +202,22 @@ extension PaneActionHandlers {
         return focusPaneNavigationAvailability(
           request: request,
           direction: direction,
+          context: context,
+          store: runtime.store(),
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    }
+  }
+
+  private static func focusInSlotAvailability(
+    _ runtime: PaneActionRuntimeContext
+  ) -> ActionAvailabilityEvaluator {
+    { request, context in
+      MainActor.assumeIsolated {
+        let runtime = runtime.scoped(to: context)
+        return focusInSlotAvailability(
+          request: request,
           context: context,
           store: runtime.store(),
           surfaceForTab: runtime.surfaceForTab
@@ -318,6 +336,27 @@ extension PaneActionHandlers {
           store: runtime.store(),
           terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           navigationBroker: runtime.navigationBroker?(),
+          surfaceForTab: runtime.surfaceForTab
+        )
+      }
+    )
+  }
+
+  private static func focusInSlotHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
+    tracedPaneHandler(
+      runtime,
+      spanName: "pane.operation.focus_in_slot",
+      additionalAttributes: { request in
+        focusInSlotIndex(in: request).map {
+          ["pane.slot_index": .number(Double($0))]
+        } ?? [:]
+      },
+      operation: { request, target, runtime, _, _ in
+        dispatchFocusInSlot(
+          request: request,
+          target: target,
+          store: runtime.store(),
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
           surfaceForTab: runtime.surfaceForTab
         )
       }

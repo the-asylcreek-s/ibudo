@@ -230,6 +230,50 @@ extension PaneActionHandlers {
     return .available
   }
 
+  static func focusInSlotAvailability(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionAvailability {
+    if case .unavailable(let unavailable) = focusedPaneAvailability(
+      request: request, context: context, store: store)
+    {
+      return .unavailable(unavailable)
+    }
+    guard focusInSlotIndex(in: request) != nil else {
+      return .unavailable(invalidPaneSlotIndex)
+    }
+    guard let tab = targetTab(request: request, context: context, store: store) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No workspace tab is available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    guard targetPaneID(request: request, context: context, store: store, tab: tab) != nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused pane is available.",
+          diagnosticCode: "missing_focused_pane"
+        ))
+    }
+    guard surfaceForTab(tab.id) != nil else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+      )
+    }
+    return .available
+  }
+
+  static var invalidPaneSlotIndex: ActionUnavailable {
+    ActionUnavailable(
+      reason: "Pane slot index is invalid.",
+      diagnosticCode: "invalid_pane_slot_index"
+    )
+  }
+
   static func maximizeAvailability(
     request: ActionRequest,
     context: ActionContextSnapshot,
@@ -316,6 +360,17 @@ extension PaneActionHandlers {
 
   nonisolated static func payloadInt(_ key: String, in request: ActionRequest) -> Int? {
     guard case .number(let value)? = request.payload[key] else {
+      return nil
+    }
+    return Int(value)
+  }
+
+  nonisolated static func focusInSlotIndex(in request: ActionRequest) -> Int? {
+    guard case .number(let value)? = request.payload["index"],
+      value.isFinite,
+      value.rounded(.towardZero) == value,
+      (1.0...9.0).contains(value)
+    else {
       return nil
     }
     return Int(value)

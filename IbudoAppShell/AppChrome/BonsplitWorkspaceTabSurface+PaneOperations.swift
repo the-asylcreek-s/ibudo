@@ -109,6 +109,27 @@ extension BonsplitWorkspaceTabSurface {
     }
   }
 
+  public func performFocusInSlot(
+    index: Int,
+    from paneContentID: PaneContentID
+  ) -> PaneSurfaceOperationResult {
+    guard let sourcePaneID = paneID(for: paneContentID) else {
+      return .unavailable("pane_not_found")
+    }
+
+    let visibleTabs = controller.tabs(inPane: sourcePaneID)
+    let targetIndex = index - 1
+    guard visibleTabs.indices.contains(targetIndex) else {
+      return .unavailable("pane_slot_index_not_found")
+    }
+
+    guard let targetPaneContentID = tabIDMap[visibleTabs[targetIndex].id] else {
+      return .unavailable("pane_tab_not_found")
+    }
+
+    return performFocus(paneContentID: targetPaneContentID)
+  }
+
   public func performFocusAdjacent(
     direction: NavigationDirection,
     from paneContentID: PaneContentID

@@ -42,6 +42,33 @@ extension IbudoKeymap {
       context: .workspace, shortcut: Shortcut("cmd-0"),
       value: .action("workspace_tab.goto", payload: ["index": .number(0)])),
     KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-1"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(1)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-2"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(2)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-3"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(3)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-4"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(4)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-5"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(5)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-6"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(6)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-7"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(7)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-8"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(8)])),
+    KeymapBinding(
+      context: .workspaceTab, shortcut: Shortcut("ctrl-9"),
+      value: .action("pane.focus_in_slot", payload: ["index": .number(9)])),
+    KeymapBinding(
       context: .workspace, shortcut: Shortcut("ctrl-tab"),
       value: .action("workspace_tab.next", payload: [:])),
     KeymapBinding(

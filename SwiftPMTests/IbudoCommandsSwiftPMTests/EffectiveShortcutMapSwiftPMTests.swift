@@ -87,6 +87,132 @@ struct EffectiveShortcutMapSwiftPMTests {
   }
 
   @Test
+  func defaultKeymapResolvesPaneFocusInSlotShortcutsFromWorkspaceTab() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.diagnostics, [])
+    expectEqual(result.conflictDiagnostics, [])
+
+    for index in 1...9 {
+      let shortcut = Shortcut("ctrl-\(index)")
+      expectEqual(
+        result.map.binding(for: shortcut, in: .workspaceTab),
+        ResolvedShortcut(
+          context: .workspaceTab,
+          shortcut: shortcut,
+          actionID: "pane.focus_in_slot",
+          payload: ["index": .number(Double(index))]
+        ),
+        "ctrl-\(index)"
+      )
+    }
+
+    expectNil(result.map.binding(for: Shortcut("ctrl-0"), in: .workspaceTab))
+    expectEqual(
+      result.map.binding(for: Shortcut("cmd-1"), in: .workspace)?.request,
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)])
+    )
+    expectEqual(
+      result.map.binding(for: Shortcut("cmd-0"), in: .workspace)?.request,
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(0)])
+    )
+  }
+
+  @Test
+  func paneContextsInheritPaneFocusInSlotFromWorkspaceTab() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    let inheritedContexts: [[KeymapContext]] = [
+      [.terminalPane, .workspaceTab, .workspace],
+      [.sshPane, .terminalPane, .workspaceTab, .workspace],
+      [.filePreviewPane, .workspaceTab, .workspace],
+      [.changesPane, .workspaceTab, .workspace],
+    ]
+
+    for contexts in inheritedContexts {
+      for index in 1...9 {
+        let shortcut = Shortcut("ctrl-\(index)")
+        expectEqual(
+          result.map.binding(for: shortcut, in: contexts),
+          ResolvedShortcut(
+            context: .workspaceTab,
+            shortcut: shortcut,
+            actionID: "pane.focus_in_slot",
+            payload: ["index": .number(Double(index))]
+          ),
+          "\(shortcut.normalized) \(contexts)"
+        )
+      }
+    }
+  }
+
+  @Test
+  func paneSpecificBindingConflictsWithWorkspaceTabPaneFocusInSlotShortcut() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: IbudoKeymap.defaults.bindings + [
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("ctrl-1"),
+          value: .action("terminal.clear", payload: [:])
+        )
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.diagnostics, [])
+    expectEqual(
+      result.conflictDiagnostics,
+      [
+        .conflict(
+          shortcut: Shortcut("ctrl-1"),
+          leftContext: .workspaceTab,
+          rightContext: .terminalPane,
+          leftActionID: "pane.focus_in_slot",
+          rightActionID: "terminal.clear"
+        )
+      ]
+    )
+    expectNil(result.map.binding(for: Shortcut("ctrl-1"), in: .workspaceTab))
+    expectNil(result.map.binding(for: Shortcut("ctrl-1"), in: .terminalPane))
+  }
+
+  @Test
+  func nonPaneContextBindingConflictsWithWorkspaceTabPaneFocusInSlotShortcut() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: IbudoKeymap(bindings: IbudoKeymap.defaults.bindings + [
+        KeymapBinding(
+          context: .gitPanel,
+          shortcut: Shortcut("ctrl-1"),
+          value: .action("git.commit", payload: [:])
+        )
+      ]),
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.diagnostics, [])
+    expectEqual(
+      result.conflictDiagnostics,
+      [
+        .conflict(
+          shortcut: Shortcut("ctrl-1"),
+          leftContext: .workspaceTab,
+          rightContext: .gitPanel,
+          leftActionID: "pane.focus_in_slot",
+          rightActionID: "git.commit"
+        )
+      ]
+    )
+    expectNil(result.map.binding(for: Shortcut("ctrl-1"), in: .workspaceTab))
+    expectNil(result.map.binding(for: Shortcut("ctrl-1"), in: .gitPanel))
+  }
+
+  @Test
   func unknownActionRejectsBinding() throws {
     let shortcut = Shortcut("cmd-x")
     let result = EffectiveShortcutMap.build(

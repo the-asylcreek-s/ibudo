@@ -452,6 +452,12 @@ public enum BuiltInActions {
     "index": ActionPayloadField(.number)
   ])
 
+  private static let paneFocusInSlotPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+    "index": ActionPayloadField(.number),
+  ])
+
   private static let workspaceCreatePayloadSchema = ActionPayloadSchema(fields: [
     "name": ActionPayloadField(.string, required: false)
   ])
@@ -1164,6 +1170,16 @@ extension BuiltInActions {
         sideEffects: [.mutatesSession],
         availability: actions.splitWithPaneAvailability,
         handler: actions.splitWithPane
+      ),
+      descriptor(
+        id: "pane.focus_in_slot",
+        title: "Focus Pane in Slot",
+        category: .pane,
+        context: .workspaceTab,
+        payloadSchema: paneFocusInSlotPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.focusInSlotAvailability,
+        handler: actions.focusInSlot
       ),
     ]
   }

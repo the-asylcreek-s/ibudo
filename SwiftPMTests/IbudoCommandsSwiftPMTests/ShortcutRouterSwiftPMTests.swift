@@ -18,6 +18,22 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func workspaceTabPaneFocusInSlotShortcutClaimsFromTerminalFocus() throws {
+    let decision = try defaultRouter().route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-1"), isTextInput: false),
+      context: .terminalFocused
+    )
+
+    expectEqual(
+      decision,
+      .dispatch(
+        ActionRequest(id: "pane.focus_in_slot", payload: ["index": .number(1)]),
+        ActionContextSnapshot()
+      )
+    )
+  }
+
+  @Test
   func terminalShortcutClaimsOnlyWhenTerminalContextIsFocused() throws {
     let router = try defaultRouter()
 

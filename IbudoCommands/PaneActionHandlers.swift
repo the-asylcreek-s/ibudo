@@ -42,6 +42,8 @@ public struct PaneActionHandlers: Sendable {
   public let moveToSlot: ActionHandler
   public let splitWithPaneAvailability: ActionAvailabilityEvaluator
   public let splitWithPane: ActionHandler
+  public let focusInSlotAvailability: ActionAvailabilityEvaluator
+  public let focusInSlot: ActionHandler
   public let renameAvailability: ActionAvailabilityEvaluator
   public let rename: ActionHandler
   public let clearTitleAvailability: ActionAvailabilityEvaluator
@@ -86,6 +88,9 @@ public struct PaneActionHandlers: Sendable {
     moveToSlot: @escaping ActionHandler,
     splitWithPaneAvailability: @escaping ActionAvailabilityEvaluator,
     splitWithPane: @escaping ActionHandler,
+    focusInSlotAvailability: @escaping ActionAvailabilityEvaluator =
+      paneOperationUnavailableEvaluator,
+    focusInSlot: @escaping ActionHandler = paneOperationUnavailableHandler,
     renameAvailability: @escaping ActionAvailabilityEvaluator,
     rename: @escaping ActionHandler,
     clearTitleAvailability: @escaping ActionAvailabilityEvaluator,
@@ -129,6 +134,8 @@ public struct PaneActionHandlers: Sendable {
     self.moveToSlot = moveToSlot
     self.splitWithPaneAvailability = splitWithPaneAvailability
     self.splitWithPane = splitWithPane
+    self.focusInSlotAvailability = focusInSlotAvailability
+    self.focusInSlot = focusInSlot
     self.renameAvailability = renameAvailability
     self.rename = rename
     self.clearTitleAvailability = clearTitleAvailability
@@ -175,6 +182,8 @@ public struct PaneActionHandlers: Sendable {
       moveToSlot: handler,
       splitWithPaneAvailability: { _, _ in .available },
       splitWithPane: handler,
+      focusInSlotAvailability: { _, _ in .available },
+      focusInSlot: handler,
       renameAvailability: { _, _ in .available },
       rename: handler,
       clearTitleAvailability: { _, _ in .available },
@@ -220,6 +229,8 @@ public struct PaneActionHandlers: Sendable {
     moveToSlot: paneOperationUnavailableHandler,
     splitWithPaneAvailability: paneOperationUnavailableEvaluator,
     splitWithPane: paneOperationUnavailableHandler,
+    focusInSlotAvailability: paneOperationUnavailableEvaluator,
+    focusInSlot: paneOperationUnavailableHandler,
     renameAvailability: paneOperationUnavailableEvaluator,
     rename: paneOperationUnavailableHandler,
     clearTitleAvailability: paneOperationUnavailableEvaluator,

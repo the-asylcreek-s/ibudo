@@ -707,6 +707,76 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
   }
 
+  func testFocusInSlotSelectsSecondVisibleTab() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+
+    let result = surface.performFocusInSlot(index: 2, from: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-2")
+  }
+
+  func testFocusInSlotFollowsVisibleOrderAfterSameSlotReorder() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    let paneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    let thirdTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
+
+    XCTAssertTrue(surface.controller.reorderTab(thirdTabID, toIndex: 0))
+    let result = surface.performFocusInSlot(index: 1, from: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-3")
+    XCTAssertEqual(surface.controller.tabs(inPane: paneID).first?.id, thirdTabID)
+  }
+
+  func testFocusInSlotNineWithFewerThanNineTabsIsUnavailableWithoutMutation() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    let before = BonsplitSurfaceSnapshot(surface)
+    let focusedCountBefore = harness.focusedPaneContentIDs.count
+
+    let result = surface.performFocusInSlot(index: 9, from: "pane-1")
+
+    XCTAssertEqual(result, .unavailable("pane_slot_index_not_found"))
+    XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+    XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
+  }
+
+  func testFocusInSlotNineSelectsNinthPaneContent() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    for _ in 2...9 {
+      _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    }
+
+    let result = surface.performFocusInSlot(index: 9, from: "pane-1")
+
+    XCTAssertEqual(result, .succeeded)
+    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-9")
+  }
+
+  func testFocusInSlotMissingTabMapEntryIsUnavailableWithoutMutation() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    let secondTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    surface.tabIDMap[secondTabID] = nil
+    let before = BonsplitSurfaceSnapshot(surface)
+    let focusedCountBefore = harness.focusedPaneContentIDs.count
+
+    let result = surface.performFocusInSlot(index: 2, from: "pane-1")
+
+    XCTAssertEqual(result, .unavailable("pane_tab_not_found"))
+    XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+    XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
+  }
+
   func testCloseRemovesMappingsAndControllerTabForNonLastPaneAndRejectsLastPane() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

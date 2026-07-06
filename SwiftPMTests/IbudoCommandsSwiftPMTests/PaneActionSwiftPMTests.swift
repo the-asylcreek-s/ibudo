@@ -31,6 +31,7 @@ struct PaneActionSwiftPMTests {
       "pane.split_down",
       "pane.close",
       "pane.focus",
+      "pane.focus_in_slot",
       "pane.focus_left",
       "pane.focus_right",
       "pane.focus_up",
@@ -70,6 +71,37 @@ struct PaneActionSwiftPMTests {
     expectEqual(descriptor.payloadSchema.fields["index"]?.valueType, .number)
     expectEqual(descriptor.payloadSchema.fields["index"]?.isRequired, true)
     expectEqual(descriptor.sideEffects.contains(.mutatesSession), true)
+  }
+
+  @Test
+  func paneFocusInSlotRequiresNumericIndexPayload() throws {
+    let registry = try ActionRegistry.builtIns(paneActions: .unavailable)
+    let descriptor = try #require(registry.descriptor(for: "pane.focus_in_slot"))
+
+    expectEqual(descriptor.title, "Focus Pane in Slot")
+    expectEqual(descriptor.category, .pane)
+    expectEqual(descriptor.context, .workspaceTab)
+    expectEqual(
+      descriptor.payloadSchema.fields.keys.sorted(), ["index", "pane_id", "workspace_tab_id"])
+    expectEqual(descriptor.payloadSchema.fields["index"]?.valueType, .number)
+    expectEqual(descriptor.payloadSchema.fields["index"]?.isRequired, true)
+    expectEqual(descriptor.payloadSchema.fields["workspace_tab_id"]?.valueType, .string)
+    expectEqual(descriptor.payloadSchema.fields["workspace_tab_id"]?.isRequired, false)
+    expectEqual(descriptor.payloadSchema.fields["pane_id"]?.valueType, .string)
+    expectEqual(descriptor.payloadSchema.fields["pane_id"]?.isRequired, false)
+    expectEqual(descriptor.sideEffects.contains(.mutatesSession), true)
+
+    switch registry.validate(
+      ActionRequest(id: "pane.focus_in_slot", payload: ["index": .string("1")])
+    ) {
+    case .valid(let success):
+      Issue.record("Expected invalid action request, got \(success.canonicalID)")
+    case .invalid(let failure):
+      expectEqual(
+        failure,
+        .wrongPayloadType(actionID: "pane.focus_in_slot", key: "index", expected: .number)
+      )
+    }
   }
 
   @Test
@@ -152,6 +184,7 @@ private func paneActionHandlers(
   reorderInSlot: @escaping ActionHandler = testPaneUnavailableHandler,
   moveToSlot: @escaping ActionHandler = testPaneUnavailableHandler,
   splitWithPane: @escaping ActionHandler = testPaneUnavailableHandler,
+  focusInSlot: @escaping ActionHandler = testPaneUnavailableHandler,
   rename: @escaping ActionHandler = testPaneUnavailableHandler,
   clearTitle: @escaping ActionHandler = testPaneUnavailableHandler,
   toggleMaximize: @escaping ActionHandler = testPaneUnavailableHandler,
@@ -190,6 +223,8 @@ private func paneActionHandlers(
     moveToSlot: moveToSlot,
     splitWithPaneAvailability: { _, _ in .available },
     splitWithPane: splitWithPane,
+    focusInSlotAvailability: { _, _ in .available },
+    focusInSlot: focusInSlot,
     renameAvailability: { _, _ in .available },
     rename: rename,
     clearTitleAvailability: { _, _ in .available },

@@ -671,6 +671,7 @@ private struct DurableSessionActionPolicy {
     "pane.split_down",
     "pane.close",
     "pane.focus",
+    "pane.focus_in_slot",
     "pane.focus_left",
     "pane.focus_right",
     "pane.focus_up",

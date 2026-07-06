@@ -437,6 +437,48 @@ extension PaneActionHandlers {
     }
   }
 
+  static func dispatchFocusInSlot(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let index = focusInSlotIndex(in: request) else {
+      return .unavailable(invalidPaneSlotIndex)
+    }
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    switch surface.performFocusInSlot(index: index, from: paneID) {
+    case .succeeded:
+      focusCurrentRuntimeTerminalIfNeeded(
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
+      return succeeded("pane.focus_in_slot")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Focus pane in slot was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Focus pane in slot is unavailable.", diagnosticCode: code)
+    }
+  }
+
   static func dispatchFocusAdjacent(
     direction: NavigationDirection,
     target: PaneActionTarget,

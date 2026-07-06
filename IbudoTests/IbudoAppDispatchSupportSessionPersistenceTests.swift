@@ -265,6 +265,17 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       ),
       prepare: { runtime in try Self.splitSelectedTab(runtime) }
     )
+    try assertPaneMutationWritesOnce(
+      ActionRequest(
+        id: "pane.focus_in_slot",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+          "index": .number(2),
+        ]
+      ),
+      prepare: { runtime in try Self.stackSelectedTab(runtime) }
+    )
   }
 
   func testInstalledNativeTabCreateDispatchWritesExactlyOnce() throws {
@@ -458,6 +469,24 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
     surface.controller.focusPane(rootPaneID)
+  }
+
+  private static func stackSelectedTab(_ runtime: IbudoRuntime) throws {
+    try splitSelectedTab(runtime)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(
+      surface.performMoveToSlot(
+        paneContentID: "pane-2",
+        targetSlotID: "slot-1",
+        targetIndex: nil
+      ),
+      .succeeded
+    )
+    XCTAssertEqual(surface.performFocus(paneContentID: "pane-1"), .succeeded)
   }
 
   private static func decodeWorkspaceTabPayload(_ payload: String) throws
