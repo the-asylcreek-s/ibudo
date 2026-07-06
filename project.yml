@@ -296,6 +296,7 @@ targets:
       - sdk: QuickLookUI.framework
       - target: IbudoCore
       - target: IbudoCommands
+      - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - package: Bonsplit
         product: Bonsplit

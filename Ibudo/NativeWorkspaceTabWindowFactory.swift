@@ -2,6 +2,7 @@ import AppKit
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
 
 struct NativeWorkspaceTabWindowRequest {
@@ -107,6 +108,9 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       },
       workspaceTabStripModel: workspaceTabStripModel,
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
+      focusTraceRecorder: FocusTransitionTraceRecorder(
+        traceRecorder: request.runtime.runtimeTraceRecorder
+      ),
       onWindowResolved: { window in
         request.nativeWindowCoordinator.register(window, tabID: request.workspaceTabID)
         request.windowAppearanceController.apply(

@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
 
 struct AppShellView: View {
@@ -15,6 +16,7 @@ struct AppShellView: View {
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  private let focusTraceRecorder: FocusTransitionTraceRecorder?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
@@ -64,6 +66,7 @@ struct AppShellView: View {
         )
       )
     }
+    self.focusTraceRecorder = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
     self.refreshSnippets = {}
@@ -113,6 +116,7 @@ struct AppShellView: View {
         )
       )
     },
+    focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
@@ -132,6 +136,7 @@ struct AppShellView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
+    self.focusTraceRecorder = focusTraceRecorder
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
@@ -410,6 +415,15 @@ struct AppShellView: View {
       return
     }
 
+    focusTraceRecorder?.recordRestoreRequested(
+      attributes: focusDiagnosticAttributes(
+        reason: "right_sidebar_closed",
+        context: openedContext,
+        currentOwner: .string("right_sidebar"),
+        capturedOwner: focusOwnerAttribute(for: openedContext),
+        restoredOwner: focusOwnerAttribute(for: openedContext)
+      )
+    )
     _ = dispatchWorkspaceTabAction(
       ActionRequest(
         id: "pane.focus",
@@ -419,6 +433,52 @@ struct AppShellView: View {
         ]
       )
     )
+  }
+
+  private func focusDiagnosticAttributes(
+    reason: String,
+    context: ActionContextSnapshot,
+    currentOwner: RuntimeTraceAttributeValue,
+    capturedOwner: RuntimeTraceAttributeValue,
+    restoredOwner: RuntimeTraceAttributeValue
+  ) -> [String: RuntimeTraceAttributeValue] {
+    [
+      "focus.reason": .string(reason),
+      "focus.owner.current": currentOwner,
+      "focus.owner.captured": capturedOwner,
+      "focus.owner.restored": restoredOwner,
+      "window.id": stringOrNull(context.focusedWindowID),
+      "appkit.first_responder.class": .null,
+      "appkit.first_responder.is_text_input": .null,
+      "appkit.first_responder.has_marked_text": .null,
+      "pane.focused.id": stringOrNull(context.focusedPane?.id.rawValue),
+      "pane.focused.kind": stringOrNull(context.focusedPane?.kind.rawValue),
+      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
+      "terminal_runtime.focused_pane.id": .null,
+      "route.command_palette_open": .null,
+      "route.composer_focused": .null,
+      "route.native_text_input_focused": .null,
+      "route.terminal_focused": .null,
+      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
+      "diagnostic.code": .null,
+    ]
+  }
+
+  private func focusOwnerAttribute(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
+    if context.focusedPane?.kind.isTerminalLike == true {
+      return .string("terminal")
+    }
+    if context.focusedPane != nil {
+      return .string("pane")
+    }
+    if context.modalState != nil {
+      return .string("modal")
+    }
+    return .null
+  }
+
+  private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
+    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   private func shellActionContext() -> ActionContextSnapshot {

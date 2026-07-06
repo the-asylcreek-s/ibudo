@@ -3081,6 +3081,19 @@ enum RuntimeLaunchBootstrap {
         to: workspaceTabStore.selectedTabID,
         activeTabIDs: Set(workspaceTabStore.tabs.map(\.id))
       )
+      let focusTraceRecorder = FocusTransitionTraceRecorder(traceRecorder: runtimeTraceRecorder)
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+        focusTraceRecorder.recordRouteContext(attributes: attributes)
+        if case .string(let diagnosticCode) = attributes["diagnostic.code"] {
+          focusTraceRecorder.recordDivergenceDetected(
+            diagnosticCode: diagnosticCode,
+            attributes: attributes
+          )
+        }
+      }
+      CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { attributes, status in
+        focusTraceRecorder.recordFirstResponderRequest(attributes: attributes, status: status)
+      }
       let controller = commandPaletteController(
         registry: registry,
         controllerBox: controllerBox,
@@ -3089,6 +3102,8 @@ enum RuntimeLaunchBootstrap {
         usageScoreCache: usageScoreCache,
         recorder: recorder,
         restoreFocus: terminalRuntimeRegistry.restoreCommandPaletteFocus,
+        terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
+        focusTraceRecorder: focusTraceRecorder,
         traceDependencies: CommandPaletteTraceDependencies(
           commandRoutingRuntime: commandRoutingRuntime,
           activityEventStore: activityEventStore,
@@ -4535,6 +4550,8 @@ enum RuntimeLaunchBootstrap {
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void,
+    terminalRuntimeFocusedPaneID: @escaping @MainActor () -> PaneContentID?,
+    focusTraceRecorder: FocusTransitionTraceRecorder,
     traceDependencies: CommandPaletteTraceDependencies
   ) -> CommandPaletteController {
     let availability: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionAvailability =
@@ -4645,11 +4662,74 @@ enum RuntimeLaunchBootstrap {
       confirmAction: { prompt, _, _ in
         confirmAction(prompt)
       },
-      restoreFocus: restoreFocus,
+      restoreFocus: { context in
+        focusTraceRecorder.recordDivergenceDetected(
+          diagnosticCode: "focus_palette_restore_direct_terminal",
+          attributes: focusDiagnosticAttributes(
+            reason: "command_palette_restore_direct_terminal",
+            context: context,
+            currentOwner: .string("command_palette"),
+            capturedOwner: focusOwnerAttribute(for: context),
+            restoredOwner: focusOwnerAttribute(for: context),
+            terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID()
+          )
+        )
+        restoreFocus(context)
+      },
+      focusTraceRecorder: focusTraceRecorder,
       recordUsage: { actionID in
         usageScoreCache.record(actionID)
       }
     )
+  }
+
+  private static func focusDiagnosticAttributes(
+    reason: String,
+    context: ActionContextSnapshot,
+    currentOwner: RuntimeTraceAttributeValue,
+    capturedOwner: RuntimeTraceAttributeValue,
+    restoredOwner: RuntimeTraceAttributeValue,
+    terminalRuntimeFocusedPaneID: PaneContentID? = nil
+  ) -> [String: RuntimeTraceAttributeValue] {
+    [
+      "focus.reason": .string(reason),
+      "focus.owner.current": currentOwner,
+      "focus.owner.captured": capturedOwner,
+      "focus.owner.restored": restoredOwner,
+      "window.id": stringOrNull(context.focusedWindowID),
+      "appkit.first_responder.class": .null,
+      "appkit.first_responder.is_text_input": .null,
+      "appkit.first_responder.has_marked_text": .null,
+      "pane.focused.id": stringOrNull(context.focusedPane?.id.rawValue),
+      "pane.focused.kind": stringOrNull(context.focusedPane?.kind.rawValue),
+      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
+      "terminal_runtime.focused_pane.id": stringOrNull(terminalRuntimeFocusedPaneID?.rawValue),
+      "route.command_palette_open": .null,
+      "route.composer_focused": .null,
+      "route.native_text_input_focused": .null,
+      "route.terminal_focused": .null,
+      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
+      "diagnostic.code": .null,
+    ]
+  }
+
+  private static func focusOwnerAttribute(for context: ActionContextSnapshot)
+    -> RuntimeTraceAttributeValue
+  {
+    if context.focusedPane?.kind.isTerminalLike == true {
+      return .string("terminal")
+    }
+    if context.focusedPane != nil {
+      return .string("pane")
+    }
+    if context.modalState != nil {
+      return .string("modal")
+    }
+    return .null
+  }
+
+  private static func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
+    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   static func confirmAction(_ prompt: ActionConfirmationPrompt) -> Bool {

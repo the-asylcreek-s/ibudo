@@ -34,6 +34,10 @@ public final class TerminalRuntimeRegistry {
     bindAdapterMetadataHandler()
   }
 
+  public var focusedPaneID: PaneContentID? {
+    focusedPaneContentID
+  }
+
   public init(
     adapter: TerminalRuntimeAdapter,
     pasteboard: TerminalPasteboard,

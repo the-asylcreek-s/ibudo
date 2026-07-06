@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import XCTest
@@ -1297,6 +1298,107 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(longerCounter.count, 0)
   }
 
+  func testRouteContextDiagnosticsRecordNativeInputOwnershipFacts() throws {
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    let firstResponder = MarkedNativeInputResponder()
+    firstResponder.setMarkedText(
+      "",
+      selectedRange: NSRange(location: 0, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0)
+    )
+    let actionContext = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      modalState: "test.modal",
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .filePreview,
+        title: "Preview"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-2")
+    )
+
+    AppShellRouteContextProvider.isCommandPaletteOpen = { true }
+    AppShellRouteContextProvider.isComposerFocused = { false }
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.isCommandPaletteOpen = { false }
+      AppShellRouteContextProvider.isComposerFocused = { false }
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 88.5),
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1",
+      windowHasModalSurface: false
+    )
+
+    XCTAssertTrue(context.commandPaletteOpen)
+    XCTAssertFalse(context.terminalFocused)
+    XCTAssertTrue(context.nativeTextInputFocused)
+    XCTAssertTrue(context.firstResponderHasMarkedText)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
+    XCTAssertEqual(attributes["route.composer_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.modal_active"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.has_marked_text"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.class"], .string("MarkedNativeInputResponder"))
+    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.filePreview.rawValue))
+    XCTAssertEqual(attributes["pane.last_terminal_like.id"], .string("pane-2"))
+    XCTAssertEqual(attributes["window.id"], .string("window-1"))
+  }
+
+  func testRouteContextDiagnosticsRecordPlatformDisagreementFromRawResponderFacts() throws {
+    let firstResponder = MarkedNativeInputResponder()
+    let actionContext = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: keyEvent(characters: "x", modifierFlags: [], keyCode: 7, timestamp: 89.5),
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1",
+      windowHasModalSurface: false
+    )
+
+    XCTAssertTrue(context.terminalFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+    XCTAssertEqual(
+      attributes["diagnostic.code"],
+      .string("focus_route_platform_disagreement")
+    )
+  }
+
   func testLifecycleCancellationInvalidatesStaleTimeoutCallbackSynchronously() throws {
     let counter = DispatchCounter()
     let scheduler = ManualLeaderTimeoutScheduler()
@@ -1341,4 +1443,54 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(counter.count, 0)
   }
 
+}
+
+private final class MarkedNativeInputResponder: NSResponder, @preconcurrency NSTextInputClient {
+  private var currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  private var currentSelectedRange = NSRange(location: 0, length: 0)
+
+  func insertText(_: Any, replacementRange _: NSRange) {}
+
+  override func doCommand(by _: Selector) {}
+
+  func setMarkedText(_: Any, selectedRange: NSRange, replacementRange _: NSRange) {
+    currentSelectedRange = selectedRange
+    currentMarkedRange = NSRange(location: 0, length: 1)
+  }
+
+  func unmarkText() {
+    currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  }
+
+  func selectedRange() -> NSRange {
+    currentSelectedRange
+  }
+
+  func markedRange() -> NSRange {
+    currentMarkedRange
+  }
+
+  func hasMarkedText() -> Bool {
+    currentMarkedRange.location != NSNotFound
+  }
+
+  func attributedSubstring(forProposedRange _: NSRange, actualRange: NSRangePointer?)
+    -> NSAttributedString?
+  {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return nil
+  }
+
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    []
+  }
+
+  func firstRect(forCharacterRange _: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return .zero
+  }
+
+  func characterIndex(for _: NSPoint) -> Int {
+    0
+  }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
 import XCTest
 
@@ -548,6 +549,50 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(window.firstResponderRequests, 3)
   }
 
+  func testSearchFieldRecordsAcceptedAndRejectedFirstResponderRequests() throws {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [],
+      backing: .buffered,
+      defer: false
+    )
+    let contentView = NSView(frame: window.frame)
+    let field = CommandPaletteNSTextField()
+    var records: [([String: RuntimeTraceAttributeValue], RuntimeTraceStatus)] = []
+    contentView.addSubview(field)
+    window.contentView = contentView
+    window.rejectedFocusRequestsRemaining = 1
+    CommandPaletteFocusDiagnostics.recordFirstResponderRequest = {
+      attributes,
+      status in
+      records.append((attributes, status))
+    }
+    defer {
+      CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { _, _ in }
+    }
+
+    field.requestInitialFocus()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+
+    XCTAssertEqual(records.map(\.1), [.failed, .succeeded])
+    XCTAssertEqual(records[0].0["focus.reason"], .string("command_palette_initial_focus"))
+    XCTAssertEqual(records[0].0["focus.owner.current"], .string("command_palette"))
+    XCTAssertEqual(records[0].0["appkit.first_responder.class"], .string("NSResponder"))
+    XCTAssertEqual(records[0].0["appkit.first_responder.is_text_input"], .bool(false))
+    XCTAssertEqual(
+      records[0].0["appkit.first_responder.target.class"],
+      .string("CommandPaletteNSTextField")
+    )
+    XCTAssertEqual(records[0].0["appkit.first_responder.target.is_text_input"], .bool(true))
+    XCTAssertEqual(records[0].0["appkit.first_responder.request.accepted"], .bool(false))
+    XCTAssertEqual(records[0].0["appkit.first_responder.attempts_remaining"], .number(5))
+    XCTAssertEqual(records[1].0["appkit.first_responder.class"], .string("NSTextView"))
+    XCTAssertEqual(records[1].0["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(records[1].0["appkit.first_responder.request.accepted"], .bool(true))
+    XCTAssertEqual(records[1].0["appkit.first_responder.attempts_remaining"], .number(4))
+  }
+
   private func row(id: String, title: String) -> RootSearchRow {
     RootSearchRowFixture.action(
       actionID: ActionID(id.replacingOccurrences(of: "action:", with: "")),
@@ -600,6 +645,11 @@ final class CommandPaletteOverlayTests: XCTestCase {
 private final class TrackingWindow: NSWindow {
   var firstResponderRequests = 0
   var rejectedFocusRequestsRemaining = 0
+  private var trackedFirstResponder: NSResponder? = NSResponder()
+
+  override var firstResponder: NSResponder? {
+    trackedFirstResponder
+  }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if responder != nil {
@@ -609,6 +659,7 @@ private final class TrackingWindow: NSWindow {
       rejectedFocusRequestsRemaining -= 1
       return false
     }
+    trackedFirstResponder = responder == nil ? nil : NSTextView()
     return true
   }
 }

@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import XCTest
 
 @testable import IbudoAppShell
@@ -19,6 +20,51 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "")
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testOpenAndCloseRecordFocusCaptureAndRestoreSpans() throws {
+    let sink = CommandPaletteTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      focusTraceRecorder: recorder,
+      recordUsage: { _ in }
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+
+    controller.open(context: context)
+    controller.close()
+
+    let entries = try sink.lines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+    XCTAssertEqual(entries.map { $0["name"] as? String }, [
+      "focus.transition.capture",
+      "focus.transition.restore_requested",
+    ])
+
+    let captureAttributes = try XCTUnwrap(entries[0]["attributes"] as? [String: Any])
+    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
+    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertEqual(captureAttributes["window.id"] as? String, "window-1")
+    XCTAssertEqual(captureAttributes["pane.focused.id"] as? String, "pane-1")
+
+    let restoreAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
+    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
+    XCTAssertEqual(restoreAttributes["focus.owner.restored"] as? String, "terminal")
   }
 
   func testSearchUpdatesResultsAndSelection() {
@@ -918,5 +964,13 @@ final class CommandPaletteControllerTests: XCTestCase {
         )
       ]
     )
+  }
+}
+
+private final class CommandPaletteTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
   }
 }

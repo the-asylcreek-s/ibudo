@@ -3,6 +3,7 @@ import GhosttyTerminal
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import SwiftUI
@@ -474,6 +475,7 @@ struct IbudoApp: App {
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
+        focusTraceRecorder: runtime.map { FocusTransitionTraceRecorder(traceRecorder: $0.runtimeTraceRecorder) },
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
         refreshSnippets: { runtime?.refreshSnippets() },

@@ -111,6 +111,51 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 
+  func testCommandPaletteFocusDiagnosticsUseRuntimeTraceRecorder() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let adapter = RecordingPaletteFocusTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: context
+    )
+    runtime.commandPaletteController.close()
+
+    let capture = try Self.parseTraceObject(from: lines.lines, named: "focus.transition.capture")
+    let captureAttributes = try XCTUnwrap(capture["attributes"] as? [String: Any])
+    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
+    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
+
+    let restore = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "focus.transition.restore_requested"
+    )
+    let restoreAttributes = try XCTUnwrap(restore["attributes"] as? [String: Any])
+    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
+
+    let divergence = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "focus.transition.divergence_detected"
+    )
+    let divergenceAttributes = try XCTUnwrap(divergence["attributes"] as? [String: Any])
+    XCTAssertEqual(
+      divergenceAttributes["diagnostic.code"] as? String,
+      "focus_palette_restore_direct_terminal"
+    )
+    XCTAssertNil(divergenceAttributes["terminal_runtime.focused_pane.id"] as? String)
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
+  }
+
   func testReloadTerminalConfigActionIsAvailableFromRuntimePalette() throws {
     let runtime = try Self.runtime()
 
