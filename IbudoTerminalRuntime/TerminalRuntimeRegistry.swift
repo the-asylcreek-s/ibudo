@@ -409,6 +409,68 @@ public final class TerminalRuntimeRegistry {
     return .delivered(paneContentID)
   }
 
+  public func sendKey(
+    _ key: InputKeyStroke,
+    to paneContentID: PaneContentID
+  ) -> TerminalKeyDeliveryResult {
+    guard let entry = entries[paneContentID] else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal pane is unavailable.",
+        diagnosticCode: "terminal_key_pane_unavailable"
+      )
+    }
+
+    guard entry.state == .running else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal is not running.",
+        diagnosticCode: "terminal_key_not_running"
+      )
+    }
+
+    guard let adapter = adapter as? TerminalKeyInputDeliveringAdapter else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal runtime does not support key delivery.",
+        diagnosticCode: "terminal_key_delivery_unsupported"
+      )
+    }
+
+    return adapter.sendKey(key, to: paneContentID)
+  }
+
+  public func keyAvailability(
+    _ key: InputKeyStroke,
+    to paneContentID: PaneContentID
+  ) -> TerminalKeyDeliveryResult {
+    guard let entry = entries[paneContentID] else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal pane is unavailable.",
+        diagnosticCode: "terminal_key_pane_unavailable"
+      )
+    }
+
+    guard entry.state == .running else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal is not running.",
+        diagnosticCode: "terminal_key_not_running"
+      )
+    }
+
+    guard adapter is TerminalKeyInputDeliveringAdapter else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal runtime does not support key delivery.",
+        diagnosticCode: "terminal_key_delivery_unsupported"
+      )
+    }
+
+    return TerminalKeyInputDelivery.availability(key, to: paneContentID)
+  }
+
   public func reloadConfiguration(
     _ configuration: EffectiveTerminalConfiguration,
     for paneContentID: PaneContentID,

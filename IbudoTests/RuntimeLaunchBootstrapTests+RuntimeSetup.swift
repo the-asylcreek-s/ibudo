@@ -4,6 +4,7 @@ import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -187,6 +188,325 @@ extension RuntimeLaunchBootstrapTests {
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
     XCTAssertEqual(context.focusedPane?.localCWD, directory.path)
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, directory.path)
+  }
+
+  func testInputSendKeyDispatchesToFocusedLocalTerminalRuntime() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let paneID = try XCTUnwrap(runtime.currentActionContext().focusedPane?.id)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "input.send_key", payload: ["key": .string("ctrl-l")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
+    XCTAssertEqual(
+      adapter.deliveredKeyRequests,
+      [
+        TerminalKeyDeliveryRecord(
+          paneContentID: paneID,
+          key: try XCTUnwrap(InputKeyStroke("ctrl-l")),
+          input: TerminalKeyInputEvent(
+            keyCode: 37,
+            modifiers: [.control],
+            text: "l",
+            unshiftedCodepoint: 108
+          )
+        )
+      ]
+    )
+  }
+
+  func testInputSendKeyDispatchesToFocusedSSHTerminalRuntime() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let sshPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
+    XCTAssertEqual(
+      adapter.deliveredKeyRequests,
+      [
+        TerminalKeyDeliveryRecord(
+          paneContentID: sshPane.id,
+          key: try XCTUnwrap(InputKeyStroke("up")),
+          input: TerminalKeyInputEvent(keyCode: 126)
+        )
+      ]
+    )
+  }
+
+  func testInputSendKeyReturnsUnavailableWhenTerminalRuntimeCannotEncodeKey() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "input.send_key", payload: ["key": .string("!")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Input key '!' is unsupported in the focused terminal.",
+          diagnosticCode: "terminal_key_unsupported"
+        ))
+    )
+    XCTAssertEqual(adapter.deliveredKeyRequests, [])
+  }
+
+  func testInputKeyDeliveryServiceReturnsUnavailableForNonTerminalFocus() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let service = InputKeyDeliveryService(
+      terminalRuntimeRegistry: TerminalRuntimeRegistry(adapter: adapter)
+    )
+    let key = try XCTUnwrap(InputKeyStroke("ctrl-l"))
+    let unsupportedContexts = [
+      ActionContextSnapshot(
+        focusedPane: PaneActionContext(
+          id: "composer-1",
+          index: 0,
+          kind: .browser,
+          title: "Composer"
+        )
+      ),
+      ActionContextSnapshot(modalState: "composer"),
+      ActionContextSnapshot(
+        focusedPane: PaneActionContext(
+          id: "preview-1",
+          index: 0,
+          kind: .filePreview,
+          title: "README.md"
+        )
+      ),
+      ActionContextSnapshot(
+        focusedPane: PaneActionContext(
+          id: "panel-1",
+          index: 0,
+          kind: .capturedPanel,
+          title: "Files"
+        )
+      ),
+      ActionContextSnapshot(configState: "settings"),
+      ActionContextSnapshot(modalState: "command_palette"),
+      ActionContextSnapshot(activePanelMode: .files),
+      ActionContextSnapshot(keymapState: "shortcut_recorder"),
+    ]
+    let unavailableContexts = [
+      ActionContextSnapshot(
+        workspace: WorkspaceActionContext(id: "workspace-1", index: 0, name: "Main")
+      ),
+      ActionContextSnapshot(
+        lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-1")
+      ),
+      ActionContextSnapshot(),
+    ]
+
+    for context in unsupportedContexts {
+      let availability = service.availability(InputSendKeyRequest(key: key), context: context)
+      let result = service.sendKey(InputSendKeyRequest(key: key), context: context)
+
+      XCTAssertEqual(
+        availability,
+        .unavailable(
+          ActionUnavailable(
+            reason:
+              "Input key delivery is unavailable for \(Self.unsupportedInputContextSummary(context)).",
+            diagnosticCode: "input_key_unsupported_context"
+          )
+        )
+      )
+      XCTAssertEqual(
+        result,
+        .unavailable(
+          ActionUnavailable(
+            reason:
+              "Input key delivery is unavailable for \(Self.unsupportedInputContextSummary(context)).",
+            diagnosticCode: "input_key_unsupported_context"
+          )
+        )
+      )
+    }
+
+    for context in unavailableContexts {
+      let availability = service.availability(InputSendKeyRequest(key: key), context: context)
+      let result = service.sendKey(InputSendKeyRequest(key: key), context: context)
+
+      XCTAssertEqual(
+        availability,
+        .unavailable(
+          ActionUnavailable(
+            reason: "No focused context can receive key input.",
+            diagnosticCode: "input_key_context_unavailable"
+          )
+        )
+      )
+      XCTAssertEqual(
+        result,
+        .unavailable(
+          ActionUnavailable(
+            reason: "No focused context can receive key input.",
+            diagnosticCode: "input_key_context_unavailable"
+          )
+        )
+      )
+    }
+    XCTAssertEqual(adapter.deliveredKeyRequests, [])
+  }
+
+  func testInputKeyDeliveryServiceBlocksNonTerminalOwnersOverFocusedTerminal() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let service = InputKeyDeliveryService(
+      terminalRuntimeRegistry: TerminalRuntimeRegistry(adapter: adapter)
+    )
+    let key = try XCTUnwrap(InputKeyStroke("ctrl-l"))
+    let focusedTerminal = PaneActionContext(
+      id: "terminal-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let contexts = [
+      ActionContextSnapshot(modalState: "command_palette", focusedPane: focusedTerminal),
+      ActionContextSnapshot(configState: "settings", focusedPane: focusedTerminal),
+      ActionContextSnapshot(keymapState: "shortcut_recorder", focusedPane: focusedTerminal),
+    ]
+
+    for context in contexts {
+      let result = service.sendKey(InputSendKeyRequest(key: key), context: context)
+
+      XCTAssertEqual(
+        result,
+        .unavailable(
+          ActionUnavailable(
+            reason:
+              "Input key delivery is unavailable for \(Self.unsupportedInputContextSummary(context)).",
+            diagnosticCode: "input_key_unsupported_context"
+          )
+        )
+      )
+    }
+    XCTAssertEqual(adapter.deliveredKeyRequests, [])
+  }
+
+  func testInputKeyDeliveryServiceAllowsVisiblePanelWhenTerminalRemainsFocused() throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let service = InputKeyDeliveryService(terminalRuntimeRegistry: registry)
+    let key = try XCTUnwrap(InputKeyStroke("ctrl-l"))
+    let paneID: PaneContentID = "terminal-1"
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "workspace-1",
+        paneContentID: paneID,
+        paneIndex: 0,
+        requestedCWD: "/tmp/project"
+      ))
+    let context = ActionContextSnapshot(
+      focusedPane: PaneActionContext(
+        id: paneID,
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      activePanelMode: .git
+    )
+
+    let availability = service.availability(InputSendKeyRequest(key: key), context: context)
+    let result = service.sendKey(InputSendKeyRequest(key: key), context: context)
+
+    XCTAssertEqual(availability, .available)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
+    XCTAssertEqual(
+      adapter.deliveredKeyRequests,
+      [
+        TerminalKeyDeliveryRecord(
+          paneContentID: paneID,
+          key: key,
+          input: TerminalKeyInputEvent(
+            keyCode: 37,
+            modifiers: [.control],
+            text: "l",
+            unshiftedCodepoint: 108
+          )
+        )
+      ]
+    )
+  }
+
+  func testInputSendKeyAvailabilityReturnsUnavailableForUnsupportedTerminalKey() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in RecordingRuntimeMetadataTerminalAdapter() }
+    )
+
+    let availability = runtime.actionDispatcher.availability(
+      ActionRequest(id: "input.send_key", payload: ["key": .string("!")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      availability,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Input key '!' is unsupported in the focused terminal.",
+          diagnosticCode: "terminal_key_unsupported"
+        ))
+    )
+  }
+
+  private static func unsupportedInputContextSummary(_ context: ActionContextSnapshot) -> String {
+    if let modalState = context.modalState {
+      return "modal:\(modalState)"
+    }
+    if let configState = context.configState {
+      return "config:\(configState)"
+    }
+    if let keymapState = context.keymapState {
+      return "keymap:\(keymapState)"
+    }
+    if let activePanelMode = context.activePanelMode {
+      return "panel:\(activePanelMode.rawValue)"
+    }
+    if let focusedPane = context.focusedPane {
+      return "pane:\(focusedPane.kind.rawValue)"
+    }
+    return "unknown"
   }
 
   func testShellCWDMetadataInvalidatesProjectionAndLocalControlFreshness() throws {

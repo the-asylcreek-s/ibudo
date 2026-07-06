@@ -2259,6 +2259,9 @@ enum RuntimeLaunchBootstrap {
         activityEventStore: activityEventStore,
         adapterFactory: terminalRuntimeAdapterFactory
       )
+      let inputKeyDeliveryService = InputKeyDeliveryService(
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
       let localControlRuntimeIdentity = LocalControlRuntimeIdentity()
       let localControlEndpointEnvironmentReference = LocalControlEndpointEnvironmentReference()
       let tmuxIdentityRegistry = TmuxIdentityRegistry()
@@ -2694,6 +2697,34 @@ enum RuntimeLaunchBootstrap {
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
         terminalConfigActions: terminalConfigActions,
+        inputActions: InputSendKeyActionHandlers(
+          availability: { request, context in
+            guard Thread.isMainThread else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Key input delivery is unavailable.",
+                  diagnosticCode: "input_key_off_main_thread"
+                )
+              )
+            }
+            return MainActor.assumeIsolated {
+              inputKeyDeliveryService.availability(request, context: context)
+            }
+          },
+          sendKey: { request, context in
+            guard Thread.isMainThread else {
+              return .failed(
+                RuntimeLaunchBootstrap.inputKeyDeliveryFailure(
+                  "Key input delivery is unavailable.",
+                  diagnosticCode: "input_key_off_main_thread"
+                )
+              )
+            }
+            return MainActor.assumeIsolated {
+              inputKeyDeliveryService.sendKey(request, context: context)
+            }
+          }
+        ),
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
         nvimActions: nvimActions,
@@ -3743,6 +3774,23 @@ enum RuntimeLaunchBootstrap {
       diagnostic: ActionDispatchDiagnostic(
         actionID: actionID,
         domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+
+  nonisolated fileprivate static func inputKeyDeliveryFailure(
+    _ message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: "input.send_key",
+        domain: .system,
         severity: .error,
         recovery: .needsUserAction,
         message: message,

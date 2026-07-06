@@ -114,6 +114,39 @@ struct TerminalHardwareKeyRouterTests {
     }
 
     @Test
+    func `routes public app kit hardware keys to ghostty for in memory backends`() {
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        #expect(
+            TerminalHardwareKeyRouter.routePublicAppKit(
+                keyCode: 0x7B,
+                backend: .inMemory(session),
+                modifiers: []
+            ) == .ghostty(GHOSTTY_KEY_ARROW_LEFT)
+        )
+        #expect(
+            TerminalHardwareKeyRouter.routePublicAppKit(
+                keyCode: 0x7E,
+                backend: .inMemory(session),
+                modifiers: []
+            ) == .ghostty(GHOSTTY_KEY_ARROW_UP)
+        )
+        #expect(
+            TerminalHardwareKeyRouter.routePublicAppKit(
+                keyCode: 0x74,
+                backend: .inMemory(session),
+                modifiers: []
+            ) == .ghostty(GHOSTTY_KEY_PAGE_UP)
+        )
+        #expect(
+            TerminalHardwareKeyRouter.routePublicAppKit(
+                keyCode: 0xFFFF,
+                backend: .inMemory(session),
+                modifiers: []
+            ) == .ghostty(GHOSTTY_KEY_UNIDENTIFIED)
+        )
+    }
+
+    @Test
     func `routes app kit keys to ghostty for exec backends`() {
         #expect(
             TerminalHardwareKeyRouter.routeAppKit(

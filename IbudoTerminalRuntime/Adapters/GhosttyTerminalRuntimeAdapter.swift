@@ -129,7 +129,8 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalWorkingDirectoryReportingAdapter,
   TerminalMetadataReportingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
-  TerminalClipboardPasteDeliveringAdapter
+  TerminalClipboardPasteDeliveringAdapter,
+  TerminalKeyInputDeliveringAdapter
 {
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
@@ -502,6 +503,35 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     invokeBinding: (String) -> Bool
   ) -> Bool {
     invokeBinding("paste_from_clipboard")
+  }
+
+  public func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult {
+    guard let handle = handles[paneContentID] else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal pane is unavailable.",
+        diagnosticCode: "terminal_key_pane_unavailable"
+      )
+    }
+    guard handle.state == .running else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal is not running.",
+        diagnosticCode: "terminal_key_not_running"
+      )
+    }
+    return TerminalKeyInputDelivery.deliver(
+      key,
+      to: paneContentID,
+      sendKeyEvent: { event in
+        handle.view.sendHardwareKey(
+          keyCode: event.keyCode,
+          modifiers: event.modifiers.ghosttyModifiers,
+          text: event.text,
+          unshiftedCodepoint: event.unshiftedCodepoint
+        )
+      }
+    )
   }
 
   private func launchConfiguration(
@@ -1446,5 +1476,24 @@ private final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
 
   private var acceptsTerminalCloseCallback: Bool {
     handle?.acceptsTerminalCloseCallback == true
+  }
+}
+
+private extension TerminalKeyInputModifiers {
+  var ghosttyModifiers: TerminalInputModifiers {
+    var modifiers = TerminalInputModifiers()
+    if contains(.shift) {
+      modifiers.insert(.shift)
+    }
+    if contains(.control) {
+      modifiers.insert(.ctrl)
+    }
+    if contains(.option) {
+      modifiers.insert(.alt)
+    }
+    if contains(.command) {
+      modifiers.insert(.super_)
+    }
+    return modifiers
   }
 }

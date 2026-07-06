@@ -138,6 +138,191 @@ public enum TerminalPasteDeliveryResult: Equatable, Sendable {
   case failed(PaneContentID, message: String, diagnosticCode: String)
 }
 
+public enum TerminalKeyDeliveryResult: Equatable, Sendable {
+  case delivered(PaneContentID)
+  case unavailable(PaneContentID, reason: String, diagnosticCode: String)
+  case unsupportedKey(PaneContentID, key: InputKeyStroke, diagnosticCode: String)
+  case failed(PaneContentID, message: String, diagnosticCode: String)
+}
+
+public struct TerminalKeyDeliveryRecord: Equatable, Sendable {
+  public var paneContentID: PaneContentID
+  public var key: InputKeyStroke
+  public var input: TerminalKeyInputEvent
+
+  public init(paneContentID: PaneContentID, key: InputKeyStroke, input: TerminalKeyInputEvent) {
+    self.paneContentID = paneContentID
+    self.key = key
+    self.input = input
+  }
+}
+
+public struct TerminalKeyInputModifiers: OptionSet, Equatable, Sendable {
+  public let rawValue: UInt8
+
+  public init(rawValue: UInt8) {
+    self.rawValue = rawValue
+  }
+
+  public static let shift = TerminalKeyInputModifiers(rawValue: 1 << 0)
+  public static let control = TerminalKeyInputModifiers(rawValue: 1 << 1)
+  public static let option = TerminalKeyInputModifiers(rawValue: 1 << 2)
+  public static let command = TerminalKeyInputModifiers(rawValue: 1 << 3)
+}
+
+public struct TerminalKeyInputEvent: Equatable, Sendable {
+  public var keyCode: UInt16
+  public var modifiers: TerminalKeyInputModifiers
+  public var text: String?
+  public var unshiftedCodepoint: UInt32?
+
+  public init(
+    keyCode: UInt16,
+    modifiers: TerminalKeyInputModifiers = [],
+    text: String? = nil,
+    unshiftedCodepoint: UInt32? = nil
+  ) {
+    self.keyCode = keyCode
+    self.modifiers = modifiers
+    self.text = text
+    self.unshiftedCodepoint = unshiftedCodepoint
+  }
+}
+
+enum TerminalKeyInputResolver {
+  static func event(for key: InputKeyStroke) -> TerminalKeyInputEvent? {
+    guard let keyCode = keyCode(for: key.key) else {
+      return nil
+    }
+
+    let modifiers = terminalModifiers(for: key.modifiers)
+    return TerminalKeyInputEvent(
+      keyCode: keyCode,
+      modifiers: modifiers,
+      text: text(for: key.key, modifiers: modifiers),
+      unshiftedCodepoint: unshiftedCodepoint(for: key.key)
+    )
+  }
+
+  private static func terminalModifiers(for modifiers: [String]) -> TerminalKeyInputModifiers {
+    var terminalModifiers = TerminalKeyInputModifiers()
+    for modifier in modifiers {
+      switch modifier {
+      case ShortcutModifierName.shift:
+        terminalModifiers.insert(.shift)
+      case ShortcutModifierName.control:
+        terminalModifiers.insert(.control)
+      case ShortcutModifierName.option:
+        terminalModifiers.insert(.option)
+      case ShortcutModifierName.command:
+        terminalModifiers.insert(.command)
+      default:
+        break
+      }
+    }
+    return terminalModifiers
+  }
+
+  private static func keyCode(for key: String) -> UInt16? {
+    keyCodesByName[key]
+  }
+
+  private static func text(for key: String, modifiers: TerminalKeyInputModifiers) -> String? {
+    guard !modifiers.contains(.command), !modifiers.contains(.option) else {
+      return nil
+    }
+    guard let printableText = printableText(for: key) else {
+      return nil
+    }
+    guard modifiers.contains(.shift), printableText.count == 1 else {
+      return printableText
+    }
+    return printableText.allSatisfy(\.isLetter) ? printableText.uppercased() : nil
+  }
+
+  private static func unshiftedCodepoint(for key: String) -> UInt32? {
+    guard let printableText = printableText(for: key),
+      let scalar = printableText.unicodeScalars.first
+    else {
+      return nil
+    }
+    return scalar.value
+  }
+
+  private static func printableText(for key: String) -> String? {
+    if key == InputKeyName.space {
+      return " "
+    }
+    guard ShortcutKeyName.isPrintableShortcutKey(key), keyCodesByName[key] != nil else {
+      return nil
+    }
+    return key
+  }
+
+  private static let keyCodesByName: [String: UInt16] = {
+    var keyCodes: [String: UInt16] = [:]
+    for (keyCode, keyName) in ShortcutKeyName.baseKeyNamesByKeyCode {
+      keyCodes[keyName] = min(keyCode, keyCodes[keyName] ?? keyCode)
+    }
+    for (keyCode, keyName) in ShortcutKeyName.keyNamesByKeyCode {
+      keyCodes[keyName] = min(keyCode, keyCodes[keyName] ?? keyCode)
+    }
+    keyCodes[InputKeyName.home] = 0x73
+    keyCodes[InputKeyName.end] = 0x77
+    keyCodes[InputKeyName.pageUp] = 0x74
+    keyCodes[InputKeyName.pageDown] = 0x79
+    return keyCodes
+  }()
+}
+
+extension TerminalKeyInputEvent {
+  public static func resolve(_ key: InputKeyStroke) -> TerminalKeyInputEvent? {
+    TerminalKeyInputResolver.event(for: key)
+  }
+}
+
+enum TerminalKeyInputDelivery {
+  static func availability(
+    _ key: InputKeyStroke,
+    to paneContentID: PaneContentID
+  ) -> TerminalKeyDeliveryResult {
+    guard TerminalKeyInputResolver.event(for: key) != nil else {
+      return .unsupportedKey(
+        paneContentID,
+        key: key,
+        diagnosticCode: "terminal_key_unsupported"
+      )
+    }
+
+    return .delivered(paneContentID)
+  }
+
+  @MainActor
+  static func deliver(
+    _ key: InputKeyStroke,
+    to paneContentID: PaneContentID,
+    sendKeyEvent: (TerminalKeyInputEvent) -> Bool
+  ) -> TerminalKeyDeliveryResult {
+    guard let event = TerminalKeyInputResolver.event(for: key) else {
+      return .unsupportedKey(
+        paneContentID,
+        key: key,
+        diagnosticCode: "terminal_key_unsupported"
+      )
+    }
+
+    guard sendKeyEvent(event) else {
+      return .failed(
+        paneContentID,
+        message: "Terminal key delivery failed.",
+        diagnosticCode: "terminal_key_delivery_failed"
+      )
+    }
+
+    return .delivered(paneContentID)
+  }
+}
+
 public struct TerminalPasteboardSnapshot: Equatable, Sendable {
   public var string: String?
   var items: [TerminalPasteboardItemSnapshot]
@@ -408,6 +593,11 @@ public protocol TerminalPasteboard: AnyObject {
 @MainActor
 public protocol TerminalClipboardPasteDeliveringAdapter: AnyObject {
   func pasteFromClipboard(to paneContentID: PaneContentID) -> Bool
+}
+
+@MainActor
+public protocol TerminalKeyInputDeliveringAdapter: AnyObject {
+  func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult
 }
 
 @MainActor

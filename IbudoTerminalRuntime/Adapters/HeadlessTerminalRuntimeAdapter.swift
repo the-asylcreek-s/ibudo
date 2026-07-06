@@ -7,12 +7,14 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalMetadataReportingAdapter,
-  TerminalClipboardPasteDeliveringAdapter
+  TerminalClipboardPasteDeliveringAdapter,
+  TerminalKeyInputDeliveringAdapter
 {
   public var metadataHandler: TerminalMetadataHandler?
   public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
   public private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   public private(set) var deliveredPasteTexts: [String] = []
+  public private(set) var deliveredKeyInputs: [TerminalKeyDeliveryRecord] = []
   private let clipboardTextProvider: @MainActor () -> String?
 
   private var handles: [PaneContentID: TerminalRuntimeState] = [:]
@@ -84,6 +86,30 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     }
     deliveredPasteTexts.append(text)
     return true
+  }
+
+  public func sendKey(_ key: InputKeyStroke, to paneContentID: PaneContentID) -> TerminalKeyDeliveryResult {
+    guard handles[paneContentID] != nil else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal pane is unavailable.",
+        diagnosticCode: "terminal_key_pane_unavailable"
+      )
+    }
+    return TerminalKeyInputDelivery.deliver(
+      key,
+      to: paneContentID,
+      sendKeyEvent: { event in
+        deliveredKeyInputs.append(
+          TerminalKeyDeliveryRecord(
+            paneContentID: paneContentID,
+            key: key,
+            input: event
+          )
+        )
+        return true
+      }
+    )
   }
 
   public func close(

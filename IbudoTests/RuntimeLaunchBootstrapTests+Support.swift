@@ -219,7 +219,7 @@ extension RuntimeLaunchBootstrapTests {
 @MainActor
 final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   TerminalMetadataReportingAdapter, TerminalObservedFocusReportingAdapter,
-  SSHTerminalRuntimeAdapter
+  SSHTerminalRuntimeAdapter, TerminalKeyInputDeliveringAdapter
 {
   var metadataHandler: TerminalMetadataHandler?
   var observedFocusHandler: TerminalObservedFocusHandler?
@@ -229,6 +229,8 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
   private(set) var prepareCallCount = 0
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
+  private(set) var deliveredKeyRequests: [TerminalKeyDeliveryRecord] = []
+  var unsupportedKeyStrokes = Set<InputKeyStroke>()
   var failedSSHPaneIDs = Set<PaneContentID>()
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
@@ -296,6 +298,41 @@ final class RecordingRuntimeMetadataTerminalAdapter: TerminalRuntimeAdapter,
 
   func emitObservedFocus(_ paneContentID: PaneContentID, focused: Bool) {
     observedFocusHandler?(paneContentID, focused)
+  }
+
+  func sendKey(
+    _ key: InputKeyStroke,
+    to paneContentID: PaneContentID
+  ) -> TerminalKeyDeliveryResult {
+    guard handles.contains(paneContentID) else {
+      return .unavailable(
+        paneContentID,
+        reason: "Terminal pane is unavailable.",
+        diagnosticCode: "terminal_key_pane_unavailable"
+      )
+    }
+    if unsupportedKeyStrokes.contains(key) {
+      return .unsupportedKey(
+        paneContentID,
+        key: key,
+        diagnosticCode: "terminal_key_unsupported"
+      )
+    }
+    guard let input = TerminalKeyInputEvent.resolve(key) else {
+      return .unsupportedKey(
+        paneContentID,
+        key: key,
+        diagnosticCode: "terminal_key_unsupported"
+      )
+    }
+    deliveredKeyRequests.append(
+      TerminalKeyDeliveryRecord(
+        paneContentID: paneContentID,
+        key: key,
+        input: input
+      )
+    )
+    return .delivered(paneContentID)
   }
 }
 

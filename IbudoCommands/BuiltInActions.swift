@@ -9,6 +9,7 @@ extension ActionRegistry {
       workspaceTabActions: .unavailable,
       paneActions: .unavailable,
       terminalConfigActions: .unavailable,
+      inputActions: .unavailable,
       sshActions: .unavailable,
       filePreviewActions: .unavailable,
       nvimActions: .unavailable,
@@ -23,6 +24,7 @@ extension ActionRegistry {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
@@ -37,6 +39,7 @@ extension ActionRegistry {
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
         terminalConfigActions: terminalConfigActions,
+        inputActions: inputActions,
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
         nvimActions: nvimActions,
@@ -119,6 +122,12 @@ extension ActionRegistry {
       workspaceActions: .unavailable,
       nvimActions: nvimActions
     )
+  }
+
+  public static func builtIns(
+    inputActions: InputSendKeyActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(shellActions: .unavailable, inputActions: inputActions)
   }
 
   public static func builtIns(
@@ -296,6 +305,7 @@ public enum BuiltInActions {
     workspaceTabActions: .unavailable,
     paneActions: .unavailable,
     terminalConfigActions: .unavailable,
+    inputActions: .unavailable,
     sshActions: .unavailable,
     filePreviewActions: .unavailable,
     nvimActions: .unavailable,
@@ -309,6 +319,7 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
+    inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
@@ -322,6 +333,7 @@ public enum BuiltInActions {
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
       terminalConfigActions: terminalConfigActions,
+      inputActions: inputActions,
       sshActions: sshActions,
       filePreviewActions: filePreviewActions,
       nvimActions: nvimActions,
@@ -348,6 +360,7 @@ public enum BuiltInActions {
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
+    inputActions: InputSendKeyActionHandlers,
     sshActions: SSHActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
     nvimActions: NvimActionHandlers,
@@ -363,6 +376,7 @@ public enum BuiltInActions {
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
+      + InputSendKeyActionHandlers.descriptors(actions: inputActions)
       + sshDescriptors(actions: sshActions)
       + filePreviewDescriptors(actions: filePreviewActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)

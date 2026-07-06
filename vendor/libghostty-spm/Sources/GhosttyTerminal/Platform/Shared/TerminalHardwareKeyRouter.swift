@@ -59,6 +59,26 @@ enum TerminalHardwareKeyRouter {
         return .ghostty(ghosttyKeyForAppKit(keyCode: keyCode))
     }
 
+    static func routeAppKit(
+        keyCode: UInt16,
+        backend: TerminalSessionBackend,
+        modifiers: TerminalInputModifiers
+    ) -> TerminalHardwareKeyDelivery {
+        guard modifiers.isEmpty else {
+            return .ghostty(ghosttyKeyForAppKit(keyCode: keyCode))
+        }
+
+        return routeAppKit(keyCode: keyCode, backend: backend)
+    }
+
+    static func routePublicAppKit(
+        keyCode: UInt16,
+        backend _: TerminalSessionBackend,
+        modifiers _: TerminalInputModifiers
+    ) -> TerminalHardwareKeyDelivery {
+        .ghostty(ghosttyKeyForAppKit(keyCode: keyCode))
+    }
+
     private static func directControlInputForUIKit(usage: UInt16) -> Data? {
         switch usage {
         case 0x2A:

@@ -75,6 +75,74 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func terminalInputSendKeyRemapsDispatchBeforePassthrough() throws {
+    let router = try inputSendKeyRouter()
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-k"), isTextInput: false),
+        context: .terminalFocused
+      ),
+      .dispatch(
+        ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
+        ActionContextSnapshot()
+      )
+    )
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-j"), isTextInput: false),
+        context: .terminalFocused
+      ),
+      .dispatch(
+        ActionRequest(id: "input.send_key", payload: ["key": .string("down")]),
+        ActionContextSnapshot()
+      )
+    )
+  }
+
+  @Test
+  func sshPaneInheritsTerminalInputSendKeyRemaps() throws {
+    expectEqual(
+      try inputSendKeyRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("ctrl-k"), isTextInput: false),
+        context: .sshFocused
+      ),
+      .dispatch(
+        ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
+        ActionContextSnapshot()
+      )
+    )
+  }
+
+  @Test
+  func terminalLeaderCanDispatchInputSendKeyRemap() throws {
+    let router = try terminalInputSendKeyLeaderRouter()
+    var session = LeaderRoutingSession()
+
+    _ = router.route(
+      ShortcutKeyEvent(shortcut: Shortcut("ctrl-."), isTextInput: false),
+      context: .leaderTerminalFocused,
+      session: &session
+    )
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("k"), isTextInput: true),
+        context: .leaderTerminalFocused,
+        session: &session
+      ),
+      ShortcutRouteResult(
+        decision: .dispatch(
+          ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
+          ActionContextSnapshot()
+        ),
+        effects: [.cancelLeaderTimeout],
+        pendingState: nil
+      )
+    )
+  }
+
+  @Test
   func keyAfterCancelledPendingLeaderRoutesNormallyInCurrentContext() throws {
     let router = try leaderRouter()
     var session = LeaderRoutingSession()
@@ -944,6 +1012,43 @@ struct ShortcutRouterSwiftPMTests {
 
   private func leaderRouter() throws -> ShortcutRouter {
     ShortcutRouter(map: try leaderMap())
+  }
+
+  private func inputSendKeyRouter() throws -> ShortcutRouter {
+    ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("ctrl-k"),
+            value: .action("input.send_key", payload: ["key": .string("up")])
+          ),
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("ctrl-j"),
+            value: .action("input.send_key", payload: ["key": .string("down")])
+          ),
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map
+    )
+  }
+
+  private func terminalInputSendKeyLeaderRouter() throws -> ShortcutRouter {
+    ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindingEntries: [
+          .leader(
+            LeaderKeymapBinding(
+              context: .terminalPane,
+              sequence: LeaderSequence(keys: ["k"]),
+              value: .action("input.send_key", payload: ["key": .string("up")])
+            ))
+        ]),
+        configuredLeader: ConfiguredLeaderShortcut(shortcut: Shortcut("ctrl-.")),
+        registry: try ActionRegistry.builtIns()
+      ).map
+    )
   }
 
   private func leaderRouterWithDisabledTerminalAndSshBindings() throws -> ShortcutRouter {
