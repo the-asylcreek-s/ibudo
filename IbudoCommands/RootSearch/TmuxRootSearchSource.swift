@@ -30,8 +30,8 @@ public struct TmuxRootSearchSource: Sendable {
     return pane.tmux.selectableSessions.map { session in
       row(
         id: "tmux-session:\(session.id):\(pane.paneID.rawValue)",
-        title: "Tmux Session \(session.name)",
-        subtitle: subtitle(active: session.isActive == true, details: [session.id]),
+        title: switchTitle("tmux session", label: displayLabel(session.name)),
+        subtitle: session.isActive == true ? "Current session" : "Session",
         actionID: "tool.tmux.select_session",
         payload: [
           "tmux_session_id": .string(session.id), "pane_id": .string(pane.paneID.rawValue),
@@ -53,9 +53,8 @@ public struct TmuxRootSearchSource: Sendable {
       .map { window in
         row(
           id: "tmux-window:\(window.id):\(pane.paneID.rawValue)",
-          title: "Tmux Window \(window.name)",
-          subtitle: subtitle(
-            active: window.isActive == true, details: [window.id, window.index.map(String.init)]),
+          title: switchTitle("tmux window", label: windowLabel(window)),
+          subtitle: windowSubtitle(window),
           actionID: "tool.tmux.select_window",
           payload: [
             "tmux_window_id": .string(window.id), "pane_id": .string(pane.paneID.rawValue),
@@ -78,12 +77,10 @@ public struct TmuxRootSearchSource: Sendable {
     return pane.tmux.selectablePanes
       .filter { $0.sessionID == activeSessionID && $0.windowID == activeWindowID }
       .map { tmuxPane in
-        let titleParts = [tmuxPane.id, tmuxPane.title].compactMap { $0 }
         return row(
           id: "tmux-pane:\(tmuxPane.id):\(pane.paneID.rawValue)",
-          title: "Tmux Pane \(titleParts.joined(separator: " "))",
-          subtitle: subtitle(
-            active: tmuxPane.isActive == true, details: [tmuxPane.index.map(String.init)]),
+          title: switchTitle("tmux pane", label: paneLabel(tmuxPane)),
+          subtitle: paneSubtitle(tmuxPane, windowName: activeWindowName(pane.tmux)),
           actionID: "tool.tmux.select_pane",
           payload: [
             "tmux_pane_id": .string(tmuxPane.id), "pane_id": .string(pane.paneID.rawValue),
@@ -117,7 +114,7 @@ public struct TmuxRootSearchSource: Sendable {
       context: .terminalPane,
       shortcutLabel: nil,
       primaryAction: RootSearchAction(
-        title: "Select",
+        title: "Switch",
         actionID: actionID,
         payload: payload,
         enabled: true
@@ -127,9 +124,60 @@ public struct TmuxRootSearchSource: Sendable {
     )
   }
 
-  private func subtitle(active: Bool, details: [String?]) -> String? {
-    let parts = (active ? ["Active"] : []) + details.compactMap { $0 }.filter { !$0.isEmpty }
-    return parts.isEmpty ? nil : parts.joined(separator: " - ")
+  private func switchTitle(_ target: String, label: String?) -> String {
+    guard let label else {
+      return "Switch to \(target)"
+    }
+    return "Switch to \(target): \(label)"
+  }
+
+  private func windowLabel(_ window: TmuxWindowSnapshot) -> String? {
+    displayLabel(window.name) ?? numberedLabel("Window", index: window.index)
+  }
+
+  private func paneLabel(_ pane: TmuxPaneSnapshot) -> String? {
+    displayLabel(pane.title) ?? numberedLabel("Pane", index: pane.index)
+  }
+
+  private func windowSubtitle(_ window: TmuxWindowSnapshot) -> String {
+    if window.isActive == true {
+      return "Current window"
+    }
+    return numberedLabel("Window", index: window.index) ?? "Window"
+  }
+
+  private func paneSubtitle(_ pane: TmuxPaneSnapshot, windowName: String?) -> String {
+    let paneText =
+      if pane.isActive == true {
+        "Current pane"
+      } else {
+        numberedLabel("Pane", index: pane.index) ?? "Pane"
+      }
+
+    guard let windowName else {
+      return paneText
+    }
+    return "\(paneText) in \(windowName)"
+  }
+
+  private func activeWindowName(_ tmux: TmuxTerminalContextProviderSnapshot) -> String? {
+    displayLabel(tmux.activeWindowName)
+      ?? tmux.selectableWindows
+      .first { $0.id == tmux.activeWindowID }
+      .flatMap { displayLabel($0.name) }
+  }
+
+  private func numberedLabel(_ prefix: String, index: Int?) -> String? {
+    index.map { "\(prefix) \($0)" }
+  }
+
+  private func displayLabel(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmed.isEmpty
+    else {
+      return nil
+    }
+    return trimmed
   }
 
   private static func resolvedTerminalPane(from context: ActionContextSnapshot)

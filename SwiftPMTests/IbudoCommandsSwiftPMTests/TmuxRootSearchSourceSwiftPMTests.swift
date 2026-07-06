@@ -32,9 +32,15 @@ struct TmuxRootSearchSourceSwiftPMTests {
       pane.primaryAction.payload,
       ["tmux_pane_id": .string("%2"), "pane_id": .string("terminal-1")]
     )
-    expectTrue(session.title.contains("api"))
-    expectTrue(window.title.contains("editor"))
-    expectTrue(pane.title.contains("%2"))
+    expectEqual(session.title, "Switch to tmux session: api")
+    expectEqual(session.subtitle, "Session")
+    expectEqual(session.primaryAction.title, "Switch")
+    expectEqual(window.title, "Switch to tmux window: editor")
+    expectEqual(window.subtitle, "Window 2")
+    expectEqual(window.primaryAction.title, "Switch")
+    expectEqual(pane.title, "Switch to tmux pane: shell")
+    expectEqual(pane.subtitle, "Pane 2 in server")
+    expectEqual(pane.primaryAction.title, "Switch")
   }
 
   @Test
@@ -191,7 +197,7 @@ struct TmuxRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func activeSubtitlesAndSearchTextExposeIdsNamesWithoutCommandsOrPaths() {
+  func activeSubtitlesAndSearchTextHideVolatileDetails() {
     let rows = TmuxRootSearchSource().rows(
       context: RootSearchContext(
         capturedActionContext: Self.context(tmux: Self.availableTmux()),
@@ -204,12 +210,15 @@ struct TmuxRootSearchSourceSwiftPMTests {
     let activeWindow = rows.first { $0.id == "tmux-window:@1:terminal-1" }
     let activePane = rows.first { $0.id == "tmux-pane:%1:terminal-1" }
 
-    expectTrue(activeSession?.subtitle?.contains("Active") == true)
-    expectTrue(activeWindow?.subtitle?.contains("Active") == true)
-    expectTrue(activePane?.subtitle?.contains("Active") == true)
+    expectEqual(activeSession?.subtitle, "Current session")
+    expectEqual(activeWindow?.subtitle, "Current window")
+    expectEqual(activePane?.subtitle, "Current pane in server")
     expectFalse(activeSession?.subtitle?.contains("/repo") == true)
     expectFalse(activeWindow?.subtitle?.contains("/repo") == true)
     expectFalse(activePane?.subtitle?.contains("/repo") == true)
+    expectFalse(activeSession?.subtitle?.contains("$1") == true)
+    expectFalse(activeWindow?.subtitle?.contains("@1") == true)
+    expectFalse(activePane?.subtitle?.contains("%1") == true)
     expectFalse(activePane?.title.contains("vim") == true)
     expectTrue(
       Self.ids(engine.search("main", rows: rows, usage: [:], context: .empty, limit: 10))

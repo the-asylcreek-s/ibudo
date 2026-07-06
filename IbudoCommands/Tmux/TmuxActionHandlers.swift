@@ -97,7 +97,7 @@ public struct TmuxActionHandlers: Sendable {
     [
       descriptor(
         id: "tool.tmux.select_session",
-        title: "Select Tmux Session",
+        title: "Switch Tmux Session",
         payloadSchema: ActionPayloadSchema(fields: [
           "tmux_session_id": ActionPayloadField(.string),
           "pane_id": ActionPayloadField(.string, required: false),
@@ -107,7 +107,7 @@ public struct TmuxActionHandlers: Sendable {
       ),
       descriptor(
         id: "tool.tmux.select_window",
-        title: "Select Tmux Window",
+        title: "Switch Tmux Window",
         payloadSchema: ActionPayloadSchema(fields: [
           "tmux_window_id": ActionPayloadField(.string),
           "pane_id": ActionPayloadField(.string, required: false),
@@ -117,7 +117,7 @@ public struct TmuxActionHandlers: Sendable {
       ),
       descriptor(
         id: "tool.tmux.select_pane",
-        title: "Select Tmux Pane",
+        title: "Switch Tmux Pane",
         payloadSchema: ActionPayloadSchema(fields: [
           "tmux_pane_id": ActionPayloadField(.string),
           "pane_id": ActionPayloadField(.string, required: false),
