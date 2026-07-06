@@ -654,7 +654,7 @@ private struct FilePreviewMarkdownBlocksView: View {
   let blocks: [FilePreviewRenderedMarkdownBlock]
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 13) {
+    LazyVStack(alignment: .leading, spacing: 13) {
       ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
         FilePreviewMarkdownBlockView(block: block)
       }
