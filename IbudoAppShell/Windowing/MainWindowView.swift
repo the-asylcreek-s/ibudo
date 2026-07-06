@@ -123,7 +123,6 @@ public struct MainWindowView: View {
         )
       }
     }
-    .frame(minWidth: AppChromeStyle.windowMinWidth, minHeight: AppChromeStyle.windowMinHeight)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)
     .containerBackground(.clear, for: .window)
