@@ -86,13 +86,25 @@ public enum AppShellRouteContextProvider {
     firstResponderHasMarkedText: Bool,
     windowHasModalSurface: Bool
   ) -> ShortcutRouteContext {
-    let terminalFocused = actionContext.focusedPane?.kind.isTerminalLike == true
+    let modalState: ShortcutModalState =
+      actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
+    let terminalFocused =
+      !isCommandPaletteOpen()
+      && !isComposerFocused()
+      && modalState == .inactive
+      && !firstResponderIsNativeTextInput
+      && actionContext.focusedPane?.kind.isTerminalLike == true
+    let nativeTextInputFocused =
+      !isCommandPaletteOpen()
+      && !isComposerFocused()
+      && modalState == .inactive
+      && firstResponderIsNativeTextInput
     return ShortcutRouteContext(
       activeContexts: activeContexts(for: actionContext),
-      modalState: actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active,
+      modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
       composerFocused: isComposerFocused(),
-      nativeTextInputFocused: !terminalFocused && firstResponderIsNativeTextInput,
+      nativeTextInputFocused: nativeTextInputFocused,
       firstResponderHasMarkedText: firstResponderHasMarkedText,
       terminalFocused: terminalFocused,
       actionContext: actionContext
@@ -137,8 +149,16 @@ public enum AppShellRouteContextProvider {
       "appkit.first_responder.is_text_input": .bool(firstResponder is NSTextInputClient),
       "appkit.first_responder.is_native_text_input": .bool(firstResponderIsNativeTextInput),
       "appkit.first_responder.has_marked_text": .bool(context.firstResponderHasMarkedText),
-      "pane.focused.id": stringOrNull(context.actionContext.focusedPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(context.actionContext.focusedPane?.kind.rawValue),
+      "pane.focused.id": stringOrNull(focusedPane(for: context)?.id.rawValue),
+      "pane.focused.kind": stringOrNull(focusedPane(for: context)?.kind.rawValue),
+      "pane.selected.id": stringOrNull(context.actionContext.selectedPane?.id.rawValue),
+      "pane.selected.kind": stringOrNull(context.actionContext.selectedPane?.kind.rawValue),
+      "pane.delivery_target.id": stringOrNull(
+        context.actionContext.deliveryTargetPane?.id.rawValue
+      ),
+      "pane.delivery_target.kind": stringOrNull(
+        context.actionContext.deliveryTargetPane?.kind.rawValue
+      ),
       "pane.last_terminal_like.id": stringOrNull(
         context.actionContext.lastTerminalLikePane?.id.rawValue
       ),
@@ -154,6 +174,17 @@ public enum AppShellRouteContextProvider {
       attributes["diagnostic.code"] = .string("focus_route_platform_disagreement")
     }
     return attributes
+  }
+
+  private static func focusedPane(for context: ShortcutRouteContext) -> PaneActionContext? {
+    if context.commandPaletteOpen
+      || context.composerFocused
+      || context.nativeTextInputFocused
+      || context.modalState == .active
+    {
+      return nil
+    }
+    return context.actionContext.focusedPane
   }
 
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {

@@ -38,6 +38,54 @@ struct ActionContextSnapshotSwiftPMTests {
   }
 
   @Test
+  func actionContextCarriesSelectedAndDeliveryTargetPanesSeparatelyFromFocusCompatibility() {
+    let focusedPane = PaneActionContext(
+      id: "pane-1",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let selectedPane = PaneActionContext(
+      id: "pane-2",
+      index: 2,
+      kind: .filePreview,
+      title: "Preview"
+    )
+    let deliveryTargetPane = PaneActionContext(
+      id: "pane-3",
+      index: 3,
+      kind: .browser,
+      title: "Browser"
+    )
+
+    let context = ActionContextSnapshot(
+      focusedPane: focusedPane,
+      selectedPane: selectedPane,
+      deliveryTargetPane: deliveryTargetPane
+    )
+
+    expectEqual(context.focusedPane, focusedPane)
+    expectEqual(context.selectedPane, selectedPane)
+    expectEqual(context.deliveryTargetPane, deliveryTargetPane)
+  }
+
+  @Test
+  func actionContextDefaultsSelectedAndDeliveryTargetPanesToCompatibilityFocusedPane() {
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal"
+    )
+
+    let context = ActionContextSnapshot(focusedPane: pane)
+
+    expectEqual(context.focusedPane, pane)
+    expectEqual(context.selectedPane, pane)
+    expectEqual(context.deliveryTargetPane, pane)
+  }
+
+  @Test
   func paneContextEqualityIgnoresVolatileResolvedSnapshotDetails() {
     let first = resolvedSnapshot(resolvedAt: Date(timeIntervalSince1970: 1))
     let second = resolvedSnapshot(resolvedAt: Date(timeIntervalSince1970: 2))

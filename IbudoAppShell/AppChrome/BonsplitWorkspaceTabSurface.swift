@@ -63,6 +63,14 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.isInteractive = isActive
   }
 
+  public func setKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID?) {
+    guard let paneContentID else {
+      controller.keyboardFocusedPaneId = nil
+      return
+    }
+    controller.keyboardFocusedPaneId = paneID(for: paneContentID)
+  }
+
   public init(
     workspaceTabID: WorkspaceTabID,
     layoutState: WorkspaceTabLayoutState,
@@ -207,7 +215,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     let selectedTabID = controller.selectedTab(inPane: paneID)?.id
     let isFocused =
-      controller.isInteractive && controller.focusedPaneId == paneID
+      controller.isInteractive && controller.keyboardFocusedPaneId == paneID
       && selectedTabID == tabID
 
     return PaneContentRenderRequest(

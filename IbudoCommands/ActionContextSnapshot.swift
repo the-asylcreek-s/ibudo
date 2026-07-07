@@ -9,6 +9,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
   public var workspace: WorkspaceActionContext?
   public var workspaceTab: WorkspaceTabContext?
   public var focusedPane: PaneActionContext?
+  public var selectedPane: PaneActionContext?
+  public var deliveryTargetPane: PaneActionContext?
   public var lastTerminalLikePane: TerminalLikeActionContext?
   public var activePanelMode: PanelModeID?
   public var selectedPanelItemID: String?
@@ -22,6 +24,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     workspace: WorkspaceActionContext? = nil,
     workspaceTab: WorkspaceTabContext? = nil,
     focusedPane: PaneActionContext? = nil,
+    selectedPane: PaneActionContext? = nil,
+    deliveryTargetPane: PaneActionContext? = nil,
     lastTerminalLikePane: TerminalLikeActionContext? = nil,
     activePanelMode: PanelModeID? = nil,
     selectedPanelItemID: String? = nil,
@@ -34,6 +38,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.workspace = workspace
     self.workspaceTab = workspaceTab
     self.focusedPane = focusedPane
+    self.selectedPane = selectedPane ?? focusedPane
+    self.deliveryTargetPane = deliveryTargetPane ?? selectedPane ?? focusedPane
     self.lastTerminalLikePane = lastTerminalLikePane
     self.activePanelMode = activePanelMode
     self.selectedPanelItemID = selectedPanelItemID

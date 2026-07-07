@@ -10,6 +10,7 @@ public final class FocusTransitionCoordinator {
   public typealias ComposerFocusRequester = @MainActor () -> Bool
   public typealias TerminalRuntimeFocusedPaneIDProvider = @MainActor () -> PaneContentID?
   public typealias RestoreStarted = @MainActor (FocusSnapshot, FocusTransitionReason) -> Void
+  public typealias FocusPresentationUpdater = @MainActor (PaneContentID?) -> Void
 
   private let dispatchPaneFocus: PaneFocusDispatcher
   private let requestComposerFocus: ComposerFocusRequester
@@ -18,6 +19,7 @@ public final class FocusTransitionCoordinator {
   private let isComposerFocused: @MainActor () -> Bool
   private let traceRecorder: FocusTransitionTraceRecorder?
   private let restoreStarted: RestoreStarted
+  private let focusPresentationUpdater: FocusPresentationUpdater
 
   public init(
     dispatchPaneFocus: @escaping PaneFocusDispatcher = { _, _ in
@@ -33,7 +35,8 @@ public final class FocusTransitionCoordinator {
     isCommandPaletteOpen: @escaping @MainActor () -> Bool = { false },
     isComposerFocused: @escaping @MainActor () -> Bool = { false },
     traceRecorder: FocusTransitionTraceRecorder? = nil,
-    restoreStarted: @escaping RestoreStarted = { _, _ in }
+    restoreStarted: @escaping RestoreStarted = { _, _ in },
+    focusPresentationUpdater: @escaping FocusPresentationUpdater = { _ in }
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
     self.requestComposerFocus = requestComposerFocus
@@ -42,6 +45,7 @@ public final class FocusTransitionCoordinator {
     self.isComposerFocused = isComposerFocused
     self.traceRecorder = traceRecorder
     self.restoreStarted = restoreStarted
+    self.focusPresentationUpdater = focusPresentationUpdater
   }
 
   public func captureCurrentFocus(
@@ -74,6 +78,7 @@ public final class FocusTransitionCoordinator {
     )
     traceRecorder?.recordCapture(attributes: attributes(for: snapshot, reason: reason))
     recordDivergenceIfNeeded(snapshot: snapshot, reason: reason)
+    updateFocusPresentation(owner: snapshot.capturedOwner, actionContext: actionContext)
     return snapshot
   }
 
@@ -92,6 +97,7 @@ public final class FocusTransitionCoordinator {
     )
 
     let applied = applyRestore(snapshot)
+    updateFocusPresentation(paneID: applied.restoredPaneID, owner: applied.restoredOwner)
     traceRecorder?.recordRestoreApplied(
       attributes: attributes(
         for: snapshot,
@@ -104,12 +110,29 @@ public final class FocusTransitionCoordinator {
     )
   }
 
+  public func syncFocusPresentation(
+    window: NSWindow?,
+    actionContext: ActionContextSnapshot
+  ) {
+    let firstResponderIsNativeTextInput = Self.isNativeTextInput(window?.firstResponder)
+    let owner = currentOwner(
+      actionContext: actionContext,
+      firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      modalActive: actionContext.modalState != nil || Self.windowHasModalSurface(window)
+    )
+    updateFocusPresentation(owner: owner, actionContext: actionContext)
+  }
+
   public func focusPane(
     _ paneID: PaneContentID,
     context: ActionContextSnapshot,
     reason: FocusTransitionReason
   ) {
     let result = dispatchPaneFocus(paneID, context)
+    updateFocusPresentation(
+      paneID: result.succeeded ? paneID : nil,
+      owner: result.succeeded ? focusOwner(for: context) : .none
+    )
     let snapshot = FocusSnapshot(
       window: nil,
       windowID: context.focusedWindowID,
@@ -143,65 +166,151 @@ public final class FocusTransitionCoordinator {
     var actionContext = event.window.flatMap(AppShellRouteContextProvider.actionContextForWindow)
       ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
-    let terminalFocused = actionContext.focusedPane?.kind.isTerminalLike == true
     let firstResponderIsNativeTextInput = Self.isNativeTextInput(firstResponder)
-    let nativeTextInputFocused = !terminalFocused && firstResponderIsNativeTextInput
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
+    let owner = currentOwner(
+      actionContext: actionContext,
+      firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      modalActive: modalState == .active
+    )
+    updateFocusPresentation(owner: owner, actionContext: actionContext)
 
     return ShortcutRouteContext(
       activeContexts: AppShellRouteContextProvider.activeContextsForCoordinator(actionContext),
       modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
       composerFocused: isComposerFocused(),
-      nativeTextInputFocused: nativeTextInputFocused,
+      nativeTextInputFocused: owner == .nativeTextInput,
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
-      terminalFocused: terminalFocused,
+      terminalFocused: owner == .terminal,
       actionContext: actionContext
     )
   }
 
   private func applyRestore(_ snapshot: FocusSnapshot) -> (
-    succeeded: Bool, restoredOwner: FocusTransitionOwner, diagnosticCode: String?
+    succeeded: Bool,
+    restoredOwner: FocusTransitionOwner,
+    restoredPaneID: PaneContentID?,
+    diagnosticCode: String?
   ) {
     switch snapshot.capturedOwner {
     case .nativeTextInput:
       return restoreNativeTextInput(snapshot)
     case .composer:
       let succeeded = requestComposerFocus()
-      return (succeeded, succeeded ? .composer : .none, succeeded ? nil : "composer_restore_failed")
+      return (
+        succeeded,
+        succeeded ? .composer : .none,
+        nil,
+        succeeded ? nil : "composer_restore_failed"
+      )
     case .terminal, .pane:
-      guard let paneID = snapshot.focusedPane?.id else {
-        return (false, .none, "pane_restore_missing")
+      guard let paneID = snapshot.focusedPane?.id ?? fallbackPaneID(for: snapshot) else {
+        return (false, .none, nil, "pane_restore_missing")
       }
       let result = dispatchPaneFocus(paneID, snapshot.actionContext)
       return (
         result.succeeded,
         result.succeeded ? snapshot.capturedOwner : .none,
+        result.succeeded ? paneID : nil,
         result.succeeded ? nil : "pane_focus_restore_failed"
       )
     case .commandPalette, .modal, .none:
-      return (false, .none, "focus_restore_skipped")
+      return (false, .none, nil, "focus_restore_skipped")
     }
   }
 
   private func restoreNativeTextInput(_ snapshot: FocusSnapshot) -> (
-    succeeded: Bool, restoredOwner: FocusTransitionOwner, diagnosticCode: String?
+    succeeded: Bool,
+    restoredOwner: FocusTransitionOwner,
+    restoredPaneID: PaneContentID?,
+    diagnosticCode: String?
   ) {
     guard
       let window = snapshot.window,
       let responder = snapshot.firstResponder,
       Self.window(containing: responder) === window
     else {
-      return (false, .none, "native_text_input_restore_stale_responder")
+      return restoreFallbackPane(
+        snapshot,
+        diagnosticCode: "native_text_input_restore_stale_responder"
+      )
     }
 
     let succeeded = window.makeFirstResponder(responder)
+    guard succeeded else {
+      return restoreFallbackPane(
+        snapshot,
+        diagnosticCode: "native_text_input_restore_rejected"
+      )
+    }
     return (
-      succeeded,
-      succeeded ? .nativeTextInput : .none,
-      succeeded ? nil : "native_text_input_restore_rejected"
+      true,
+      .nativeTextInput,
+      nil,
+      nil
     )
+  }
+
+  private func restoreFallbackPane(
+    _ snapshot: FocusSnapshot,
+    diagnosticCode: String
+  ) -> (
+    succeeded: Bool,
+    restoredOwner: FocusTransitionOwner,
+    restoredPaneID: PaneContentID?,
+    diagnosticCode: String?
+  ) {
+    guard let paneID = fallbackPaneID(for: snapshot) else {
+      return (false, .none, nil, diagnosticCode)
+    }
+    let result = dispatchPaneFocus(paneID, snapshot.actionContext)
+    let restoredOwner = fallbackPaneOwner(for: paneID, in: snapshot.actionContext)
+    return (
+      result.succeeded,
+      result.succeeded ? restoredOwner : .none,
+      result.succeeded ? paneID : nil,
+      result.succeeded ? nil : "pane_focus_restore_failed"
+    )
+  }
+
+  private func fallbackPaneID(for snapshot: FocusSnapshot) -> PaneContentID? {
+    snapshot.actionContext.deliveryTargetPane?.id
+      ?? snapshot.actionContext.selectedPane?.id
+      ?? snapshot.actionContext.focusedPane?.id
+      ?? snapshot.lastTerminalLikePaneID
+  }
+
+  private func fallbackPaneOwner(
+    for paneID: PaneContentID,
+    in context: ActionContextSnapshot
+  ) -> FocusTransitionOwner {
+    let paneKind =
+      context.deliveryTargetPane?.id == paneID ? context.deliveryTargetPane?.kind
+      : context.selectedPane?.id == paneID ? context.selectedPane?.kind
+      : context.focusedPane?.id == paneID ? context.focusedPane?.kind
+      : nil
+    return paneKind?.isTerminalLike == true ? .terminal : .pane
+  }
+
+  private func updateFocusPresentation(
+    owner: FocusTransitionOwner,
+    actionContext: ActionContextSnapshot
+  ) {
+    updateFocusPresentation(paneID: actionContext.focusedPane?.id, owner: owner)
+  }
+
+  private func updateFocusPresentation(
+    paneID: PaneContentID?,
+    owner: FocusTransitionOwner
+  ) {
+    switch owner {
+    case .terminal, .pane:
+      focusPresentationUpdater(paneID)
+    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+      focusPresentationUpdater(nil)
+    }
   }
 
   private func currentOwner(
@@ -214,6 +323,9 @@ public final class FocusTransitionCoordinator {
     }
     if isComposerFocused() {
       return .composer
+    }
+    if modalActive {
+      return .modal
     }
     if firstResponderIsNativeTextInput {
       return .nativeTextInput
@@ -256,6 +368,14 @@ public final class FocusTransitionCoordinator {
       "appkit.first_responder.has_marked_text": .bool(snapshot.firstResponderHasMarkedText),
       "pane.focused.id": stringOrNull(snapshot.focusedPane?.id.rawValue),
       "pane.focused.kind": stringOrNull(snapshot.focusedPane?.kind.rawValue),
+      "pane.selected.id": stringOrNull(snapshot.actionContext.selectedPane?.id.rawValue),
+      "pane.selected.kind": stringOrNull(snapshot.actionContext.selectedPane?.kind.rawValue),
+      "pane.delivery_target.id": stringOrNull(
+        snapshot.actionContext.deliveryTargetPane?.id.rawValue
+      ),
+      "pane.delivery_target.kind": stringOrNull(
+        snapshot.actionContext.deliveryTargetPane?.kind.rawValue
+      ),
       "pane.last_terminal_like.id": stringOrNull(snapshot.lastTerminalLikePaneID?.rawValue),
       "terminal_runtime.focused_pane.id": stringOrNull(
         snapshot.terminalRuntimeFocusedPaneID?.rawValue

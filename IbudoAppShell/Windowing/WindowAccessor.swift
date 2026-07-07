@@ -1,4 +1,5 @@
-import AppKit
+@preconcurrency import AppKit
+import IbudoCommands
 import SwiftUI
 
 struct WindowAccessor: NSViewRepresentable {
@@ -42,6 +43,120 @@ final class WindowResolvingView: NSView {
       guard let window, self.window === window else { return }
       self.resolvedWindowIdentifier = windowIdentifier
       self.onResolve?(window)
+    }
+  }
+}
+
+struct FocusPresentationSyncView: NSViewRepresentable {
+  let window: NSWindow?
+  let actionContext: () -> ActionContextSnapshot
+  let focusTransitionCoordinator: FocusTransitionCoordinator?
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
+  func makeNSView(context: Context) -> NSView {
+    NSView(frame: .zero)
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {
+    context.coordinator.update(
+      window: window,
+      actionContext: actionContext,
+      focusTransitionCoordinator: focusTransitionCoordinator
+    )
+  }
+
+  @MainActor
+  final class Coordinator {
+    private weak var window: NSWindow?
+    private var windowIdentifier: ObjectIdentifier?
+    private var actionContext: () -> ActionContextSnapshot = { ActionContextSnapshot() }
+    private weak var focusTransitionCoordinator: FocusTransitionCoordinator?
+    nonisolated(unsafe) private var eventMonitor: Any?
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    deinit {
+      let eventMonitor = eventMonitor
+      let observers = observers
+      Task { @MainActor in
+        if let eventMonitor {
+          NSEvent.removeMonitor(eventMonitor)
+        }
+        observers.forEach(NotificationCenter.default.removeObserver)
+      }
+    }
+
+    func update(
+      window: NSWindow?,
+      actionContext: @escaping () -> ActionContextSnapshot,
+      focusTransitionCoordinator: FocusTransitionCoordinator?
+    ) {
+      self.actionContext = actionContext
+      self.focusTransitionCoordinator = focusTransitionCoordinator
+      let nextIdentifier = window.map(ObjectIdentifier.init)
+      guard nextIdentifier != windowIdentifier else {
+        syncSoon()
+        return
+      }
+      clearObservers()
+      self.window = window
+      windowIdentifier = nextIdentifier
+      guard let window else { return }
+      installObservers(for: window)
+      syncSoon()
+    }
+
+    private func installObservers(for window: NSWindow) {
+      eventMonitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+      ) { [weak self, weak window] event in
+        guard let self, let window else { return event }
+        guard event.window === window else { return event }
+        Task { @MainActor in
+          self.syncSoon()
+        }
+        return event
+      }
+
+      let names: [NSNotification.Name] = [
+        NSWindow.didBecomeKeyNotification,
+        NSWindow.didResignKeyNotification,
+      ]
+      observers = names.map { name in
+        NotificationCenter.default.addObserver(
+          forName: name,
+          object: window,
+          queue: .main
+        ) { [weak self] _ in
+          Task { @MainActor in
+            self?.syncSoon()
+          }
+        }
+      }
+    }
+
+    private func syncSoon() {
+      DispatchQueue.main.async { [weak self] in
+        self?.sync()
+      }
+    }
+
+    private func sync() {
+      focusTransitionCoordinator?.syncFocusPresentation(
+        window: window,
+        actionContext: actionContext()
+      )
+    }
+
+    private func clearObservers() {
+      if let eventMonitor {
+        NSEvent.removeMonitor(eventMonitor)
+      }
+      eventMonitor = nil
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers.removeAll()
     }
   }
 }

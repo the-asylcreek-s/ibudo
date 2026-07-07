@@ -374,6 +374,14 @@ final class IbudoRuntime {
       context.focusedPane.flatMap { pane in
         refreshedPaneContext(paneID: pane.id, tabID: tabID)
       } ?? context.focusedPane
+    let selectedPane =
+      context.selectedPane.flatMap { pane in
+        refreshedPaneContext(paneID: pane.id, tabID: tabID)
+      } ?? context.selectedPane
+    let deliveryTargetPane =
+      context.deliveryTargetPane.flatMap { pane in
+        refreshedPaneContext(paneID: pane.id, tabID: tabID)
+      } ?? context.deliveryTargetPane
     let lastTerminalLikePane =
       context.lastTerminalLikePane.flatMap { pane in
         refreshedTerminalLikeContext(paneID: pane.id, tabID: tabID)
@@ -386,6 +394,8 @@ final class IbudoRuntime {
       workspace: refreshed.workspace ?? context.workspace,
       workspaceTab: refreshed.workspaceTab ?? context.workspaceTab,
       focusedPane: focusedPane,
+      selectedPane: selectedPane,
+      deliveryTargetPane: deliveryTargetPane,
       lastTerminalLikePane: lastTerminalLikePane,
       activePanelMode: refreshed.activePanelMode,
       selectedPanelItemID: refreshed.selectedPanelItemID,
@@ -3118,7 +3128,12 @@ enum RuntimeLaunchBootstrap {
         terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
         isCommandPaletteOpen: { controllerBox.controller?.isOpen == true },
         isComposerFocused: { AppShellRouteContextProvider.isComposerFocused() },
-        traceRecorder: focusTraceRecorder
+        traceRecorder: focusTraceRecorder,
+        focusPresentationUpdater: { paneID in
+          let tabID = workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
+            .setKeyboardFocusedPaneContentID(paneID)
+        }
       )
       AppShellRouteContextProvider.focusTransitionCoordinator = focusTransitionCoordinator
       let controller = commandPaletteController(

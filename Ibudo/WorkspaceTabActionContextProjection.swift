@@ -102,15 +102,18 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = selectedTab
+    let paneContext = focusedPaneContext(
+      for: tab,
+      workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+      terminalContextProviders: terminalContextProviders
+    )
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: selectedWorkspaceTabContext(),
-      focusedPane: focusedPaneContext(
-        for: tab,
-        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
-        terminalContextProviders: terminalContextProviders
-      ),
+      focusedPane: paneContext,
+      selectedPane: paneContext,
+      deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(
         for: tab,
         workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
@@ -128,15 +131,18 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = tabs.first { $0.id == tabID }
+    let paneContext = focusedPaneContext(
+      for: tab,
+      workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+      terminalContextProviders: terminalContextProviders
+    )
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: workspaceTabContext(for: tabID),
-      focusedPane: focusedPaneContext(
-        for: tab,
-        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
-        terminalContextProviders: terminalContextProviders
-      ),
+      focusedPane: paneContext,
+      selectedPane: paneContext,
+      deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(
         for: tab,
         workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,

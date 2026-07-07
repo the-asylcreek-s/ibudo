@@ -131,6 +131,10 @@ public final class CommandPaletteController {
       recordFocusCapture(context)
     }
     isOpen = true
+    focusCoordinator?.syncFocusPresentation(
+      window: currentFocusWindow(),
+      actionContext: context
+    )
     query = ""
     selectedIndex = 0
     feedback = nil
@@ -408,7 +412,8 @@ public final class CommandPaletteController {
     capturedOwner: RuntimeTraceAttributeValue,
     restoredOwner: RuntimeTraceAttributeValue
   ) -> [String: RuntimeTraceAttributeValue] {
-    [
+    let focusedPane = focusedPane(for: currentOwner, context: context)
+    return [
       "focus.reason": .string(reason),
       "focus.owner.current": currentOwner,
       "focus.owner.captured": capturedOwner,
@@ -417,8 +422,12 @@ public final class CommandPaletteController {
       "appkit.first_responder.class": .null,
       "appkit.first_responder.is_text_input": .null,
       "appkit.first_responder.has_marked_text": .null,
-      "pane.focused.id": stringOrNull(context.focusedPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(context.focusedPane?.kind.rawValue),
+      "pane.focused.id": stringOrNull(focusedPane?.id.rawValue),
+      "pane.focused.kind": stringOrNull(focusedPane?.kind.rawValue),
+      "pane.selected.id": stringOrNull(context.selectedPane?.id.rawValue),
+      "pane.selected.kind": stringOrNull(context.selectedPane?.kind.rawValue),
+      "pane.delivery_target.id": stringOrNull(context.deliveryTargetPane?.id.rawValue),
+      "pane.delivery_target.kind": stringOrNull(context.deliveryTargetPane?.kind.rawValue),
       "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
       "terminal_runtime.focused_pane.id": .null,
       "route.command_palette_open": .null,
@@ -441,6 +450,18 @@ public final class CommandPaletteController {
       return .string("modal")
     }
     return .null
+  }
+
+  private func focusedPane(
+    for currentOwner: RuntimeTraceAttributeValue,
+    context: ActionContextSnapshot
+  ) -> PaneActionContext? {
+    switch currentOwner {
+    case .string("terminal"), .string("pane"):
+      context.focusedPane
+    default:
+      nil
+    }
   }
 
   private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {

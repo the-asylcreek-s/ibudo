@@ -1339,25 +1339,29 @@ extension CommandRoutingLaunchBootstrapTests {
 
     XCTAssertTrue(context.commandPaletteOpen)
     XCTAssertFalse(context.terminalFocused)
-    XCTAssertTrue(context.nativeTextInputFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
     XCTAssertTrue(context.firstResponderHasMarkedText)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
     XCTAssertEqual(attributes["route.composer_focused"], .bool(false))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
     XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
     XCTAssertEqual(attributes["route.modal_active"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.has_marked_text"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.class"], .string("MarkedNativeInputResponder"))
-    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
-    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.filePreview.rawValue))
+    XCTAssertEqual(attributes["pane.focused.id"], .null)
+    XCTAssertEqual(attributes["pane.focused.kind"], .null)
+    XCTAssertEqual(attributes["pane.selected.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.selected.kind"], .string(PaneKind.filePreview.rawValue))
+    XCTAssertEqual(attributes["pane.delivery_target.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.delivery_target.kind"], .string(PaneKind.filePreview.rawValue))
     XCTAssertEqual(attributes["pane.last_terminal_like.id"], .string("pane-2"))
     XCTAssertEqual(attributes["window.id"], .string("window-1"))
   }
 
-  func testRouteContextDiagnosticsRecordPlatformDisagreementFromRawResponderFacts() throws {
+  func testRouteContextUsesNativeInputOwnerWhilePreservingSelectedTerminalContext() throws {
     let firstResponder = MarkedNativeInputResponder()
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
@@ -1385,18 +1389,19 @@ extension CommandRoutingLaunchBootstrapTests {
       windowHasModalSurface: false
     )
 
-    XCTAssertTrue(context.terminalFocused)
-    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertFalse(context.terminalFocused)
+    XCTAssertTrue(context.nativeTextInputFocused)
+    XCTAssertEqual(context.actionContext.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.actionContext.lastTerminalLikePane?.id, "pane-1")
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
-    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
-    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
-    XCTAssertEqual(
-      attributes["diagnostic.code"],
-      .string("focus_route_platform_disagreement")
-    )
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
+    XCTAssertEqual(attributes["pane.focused.id"], .null)
+    XCTAssertEqual(attributes["pane.focused.kind"], .null)
+    XCTAssertEqual(attributes["diagnostic.code"], .null)
   }
 
   func testLifecycleCancellationInvalidatesStaleTimeoutCallbackSynchronously() throws {

@@ -130,13 +130,18 @@ public struct MainWindowView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)
     .containerBackground(.clear, for: .window)
-    .background(
+    .background {
       WindowAccessor { window in
         resolvedWindow = MainWindowReference(window)
         workspaceTabLeadingInset = AppChromeStyle.workspaceTabLeadingInset(for: window)
         onWindowResolved(window)
       }
-    )
+      FocusPresentationSyncView(
+        window: resolvedWindow?.window,
+        actionContext: currentActionContext,
+        focusTransitionCoordinator: focusTransitionCoordinator
+      )
+    }
   }
 
   private func scheduleTitlebarTitleVisibilityRefresh() {

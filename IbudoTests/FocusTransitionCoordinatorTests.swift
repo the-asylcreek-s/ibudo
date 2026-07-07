@@ -49,6 +49,56 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertTrue(snapshot.firstResponder === textField)
   }
 
+  func testCapturingNativeTextInputDoesNotReportPaneAsFocused() {
+    let window = NSWindow()
+    let textField = NSTextView()
+    window.contentView = textField
+    _ = window.makeFirstResponder(textField)
+    let coordinator = FocusTransitionCoordinator()
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+
+    XCTAssertEqual(snapshot.capturedOwner, .nativeTextInput)
+    XCTAssertNil(snapshot.focusedPane)
+    XCTAssertEqual(snapshot.actionContext.focusedPane?.id, "pane-1")
+  }
+
+  func testSyncFocusPresentationClearsPaneWhenNativeInputOwnsFocus() {
+    let window = NSWindow()
+    let textField = NSTextView()
+    window.contentView = textField
+    _ = window.makeFirstResponder(textField)
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+    )
+
+    coordinator.syncFocusPresentation(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .terminal)
+    )
+
+    XCTAssertEqual(presentedPaneIDs, [nil])
+  }
+
+  func testSyncFocusPresentationShowsPaneWhenPaneOwnsFocus() {
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+    )
+
+    coordinator.syncFocusPresentation(
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal)
+    )
+
+    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+  }
+
   func testCapturingTextFieldFieldEditorRestoresOwningTextField() throws {
     let window = TrackingWindow()
     defer { window.close() }
@@ -135,16 +185,43 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertTrue(window.requestedResponders.compactMap { $0 }.last === textField)
   }
 
-  func testRestoreRefusesNativeResponderMovedToDifferentWindow() {
+  func testRestoreStaleNativeResponderFallsBackToDeliveryTargetPane() {
     let originalWindow = TrackingWindow()
     let otherWindow = NSWindow()
     let textField = NSTextView()
     originalWindow.contentView = textField
     _ = originalWindow.makeFirstResponder(textField)
-    let coordinator = FocusTransitionCoordinator()
+    var focusedPaneIDs: [PaneContentID] = []
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+    )
+    let deliveryTargetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .filePreview,
+      title: "Preview"
+    )
+    let actionContext = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      selectedPane: deliveryTargetPane,
+      deliveryTargetPane: deliveryTargetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
     let snapshot = coordinator.captureCurrentFocus(
       window: originalWindow,
-      actionContext: Self.context(focusedPaneKind: .terminal),
+      actionContext: actionContext,
       reason: .commandPaletteOpened
     )
     otherWindow.contentView = textField
@@ -153,6 +230,8 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     coordinator.restore(snapshot, reason: .commandPaletteClosed)
 
     XCTAssertEqual(originalWindow.requestedResponders.count, requestCountBeforeRestore)
+    XCTAssertEqual(focusedPaneIDs, ["pane-2"])
+    XCTAssertEqual(presentedPaneIDs.last ?? nil, "pane-2")
   }
 
   func testPaletteCloseUsesCoordinatorRestoreInsteadOfDirectTerminalRestore() {

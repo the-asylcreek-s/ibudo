@@ -52,7 +52,12 @@ public final class FocusSnapshot {
     self.windowID = windowID
     self.capturedOwner = capturedOwner
     self.actionContext = actionContext
-    self.focusedPane = actionContext.focusedPane
+    switch capturedOwner {
+    case .terminal, .pane:
+      self.focusedPane = actionContext.focusedPane
+    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+      self.focusedPane = nil
+    }
     self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.firstResponder =

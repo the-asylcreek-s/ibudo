@@ -14,6 +14,9 @@ final class SplitViewController {
     /// Currently focused pane ID
     var focusedPaneId: PaneID?
 
+    /// Pane that should render keyboard-focus presentation.
+    var keyboardFocusedPaneId: PaneID?
+
     /// Tab currently being dragged (for visual feedback and hit-testing).
     /// This is @Observable so SwiftUI views react (e.g. allowsHitTesting).
     var draggingTab: TabItem?
@@ -60,12 +63,15 @@ final class SplitViewController {
     init(rootNode: SplitNode? = nil) {
         if let rootNode {
             self.rootNode = rootNode
+            self.focusedPaneId = rootNode.allPaneIds.first
+            self.keyboardFocusedPaneId = rootNode.allPaneIds.first
         } else {
             // Initialize with a single pane containing a welcome tab
             let welcomeTab = TabItem(title: "Welcome", icon: "star")
             let initialPane = PaneState(tabs: [welcomeTab])
             self.rootNode = .pane(initialPane)
             self.focusedPaneId = initialPane.id
+            self.keyboardFocusedPaneId = initialPane.id
         }
     }
 
@@ -78,6 +84,7 @@ final class SplitViewController {
         dlog("focus.bonsplit pane=\(paneId.id.uuidString.prefix(5))")
 #endif
         focusedPaneId = paneId
+        keyboardFocusedPaneId = paneId
     }
 
     /// Get the currently focused pane state
@@ -111,6 +118,7 @@ final class SplitViewController {
         guard rootNode.allPaneIds.count > 1 else { return false }
         zoomedPaneId = paneId
         focusedPaneId = paneId
+        keyboardFocusedPaneId = paneId
         return true
     }
 
@@ -158,6 +166,7 @@ final class SplitViewController {
 
                 // Focus the new pane
                 focusedPaneId = newPane.id
+                keyboardFocusedPaneId = newPane.id
 
                 return .split(splitState)
             }
@@ -229,6 +238,7 @@ final class SplitViewController {
 
                 // Focus the new pane
                 focusedPaneId = newPane.id
+                keyboardFocusedPaneId = newPane.id
 
                 return .split(splitState)
             }
@@ -267,8 +277,10 @@ final class SplitViewController {
         // Focus the sibling or first available pane
         if let siblingPaneId {
             focusedPaneId = siblingPaneId
+            keyboardFocusedPaneId = siblingPaneId
         } else if let firstPane = rootNode.allPaneIds.first {
             focusedPaneId = firstPane
+            keyboardFocusedPaneId = firstPane
         }
 
         if let zoomedPaneId, rootNode.findPane(zoomedPaneId) == nil {

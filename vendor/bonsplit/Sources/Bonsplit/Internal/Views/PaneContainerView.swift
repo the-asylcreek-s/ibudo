@@ -160,7 +160,7 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
   @State private var dropLifecycle: PaneDropLifecycle = .idle
 
   private var isFocused: Bool {
-    controller.focusedPaneId == pane.id
+    controller.keyboardFocusedPaneId == pane.id
   }
 
   private var isTabDragActive: Bool {

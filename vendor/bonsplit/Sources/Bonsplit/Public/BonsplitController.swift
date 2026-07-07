@@ -609,6 +609,24 @@ public final class BonsplitController {
     return internalId
   }
 
+  /// Pane ID that should render keyboard-focus chrome.
+  public var keyboardFocusedPaneId: PaneID? {
+    get {
+      guard let internalId = internalController.keyboardFocusedPaneId else { return nil }
+      return internalId
+    }
+    set {
+      guard let newValue else {
+        internalController.keyboardFocusedPaneId = nil
+        return
+      }
+      guard internalController.rootNode.findPane(newValue) != nil else {
+        return
+      }
+      internalController.keyboardFocusedPaneId = newValue
+    }
+  }
+
   /// Focus a specific pane
   public func focusPane(_ paneId: PaneID) {
     internalController.focusPane(PaneID(id: paneId.id))
