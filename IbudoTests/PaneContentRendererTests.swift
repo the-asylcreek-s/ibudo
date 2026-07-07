@@ -75,7 +75,7 @@ final class PaneContentRendererTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 1"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
     )
@@ -102,7 +102,7 @@ final class PaneContentRendererTests: XCTestCase {
           kind: .terminal,
           fallbackTitle: "Terminal 1"
         ),
-        isFocused: false
+        isKeyboardFocused: false
       )
     )
   }
@@ -143,7 +143,7 @@ final class PaneContentRendererTests: XCTestCase {
           kind: .browser,
           fallbackTitle: "Browser"
         ),
-        isFocused: true
+        isKeyboardFocused: true
       )
     )
   }
@@ -199,7 +199,7 @@ final class PaneContentRendererTests: XCTestCase {
             kind: .sshTerminal,
             fallbackTitle: "ssh"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
     )
@@ -251,7 +251,7 @@ final class PaneContentRendererTests: XCTestCase {
             filePreviewContext: context,
             fallbackTitle: "Preview"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
     )
@@ -286,7 +286,7 @@ final class PaneContentRendererTests: XCTestCase {
               kind: .sshTerminal,
               fallbackTitle: "ssh"
             ),
-            isFocused: true
+            isKeyboardFocused: true
           )
         ]
       ]

@@ -293,8 +293,11 @@ struct BuiltInActionCatalogSwiftPMTests {
   @Test
   func terminalClearIsRuntimeUnavailableWithFocusedTerminalPane() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane
     )
 
     let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
@@ -313,7 +316,6 @@ struct BuiltInActionCatalogSwiftPMTests {
   func terminalClearFallsBackToCommandDeliveryTargetPane() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
       selectedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
       deliveryTargetPane: PaneActionContext(
         id: "pane-2",
@@ -338,8 +340,11 @@ struct BuiltInActionCatalogSwiftPMTests {
   @Test
   func terminalClearIsRuntimeUnavailableWithFocusedSSHTerminalPane() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane
     )
 
     let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)

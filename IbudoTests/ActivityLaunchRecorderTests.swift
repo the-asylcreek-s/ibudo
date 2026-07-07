@@ -208,7 +208,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
   }
 
-  func testActionContextSnapshotMapsFocusedPaneAndRepo() {
+  func testActionContextSnapshotMapsDeliveryTargetPaneAndRepo() {
     let occurredAt = Date(timeIntervalSince1970: 1_760_000_005)
     let focusedPane = PaneActionContext(
       id: "focused-pane",
@@ -228,7 +228,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
         index: 1,
         title: "Workspace Tab"
       ),
-      focusedPane: focusedPane,
+      selectedPane: focusedPane,
+      deliveryTargetPane: focusedPane,
       lastTerminalLikePane: terminalLikePane,
       repo: RepoActionContext(
         root: "/Users/example/project",
@@ -263,7 +264,7 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeID, "focused-pane")
   }
 
-  func testActionContextSnapshotPrefersFocusedPaneRemoteContext() {
+  func testActionContextSnapshotPrefersDeliveryTargetPaneRemoteContext() {
     let focusedPane = PaneActionContext(
       id: "focused-pane",
       index: 3,
@@ -279,7 +280,8 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     )
 
     let context = ActionContextSnapshot(
-      focusedPane: focusedPane,
+      selectedPane: focusedPane,
+      deliveryTargetPane: focusedPane,
       lastTerminalLikePane: fallbackPane
     )
 
@@ -334,15 +336,17 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.scopeID, "workspace-tab")
   }
 
-  func testWorkspaceTabActionUsesWorkspaceTabScopeWhenPaneIsFocused() {
+  func testWorkspaceTabActionUsesWorkspaceTabScopeWhenPaneIsTargeted() {
+    let pane = PaneActionContext(
+      id: "focused-pane",
+      index: 3,
+      kind: .terminal,
+      title: "Terminal"
+    )
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "workspace-tab", index: 1, title: "Workspace"),
-      focusedPane: PaneActionContext(
-        id: "focused-pane",
-        index: 3,
-        kind: .terminal,
-        title: "Terminal"
-      )
+      selectedPane: pane,
+      deliveryTargetPane: pane
     )
 
     let draft = ActivityLaunchRecorder.draft(

@@ -76,15 +76,21 @@ final class AppShortcutMonitorTests: XCTestCase {
     let context = AppShellRouteContextProvider.routeContext(
       for: event,
       currentActionContext: {
-        ActionContextSnapshot(
-          focusedPane: PaneActionContext(
-            id: "pane-1", index: 0, kind: .terminal, title: "Terminal"),
+        let pane = PaneActionContext(
+          id: "pane-1",
+          index: 0,
+          kind: .terminal,
+          title: "Terminal"
+        )
+        return ActionContextSnapshot(
+          keyboardOwnerPane: pane,
+          selectedPane: pane,
           activePanelMode: .git,
           selectedPanelItemID: "file-1"
         )
       })
 
-    XCTAssertEqual(context.actionContext.focusedPane?.id, "pane-1")
+    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.activePanelMode, .git)
     XCTAssertEqual(context.actionContext.selectedPanelItemID, "file-1")
     XCTAssertEqual(context.activeContexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
@@ -98,9 +104,15 @@ final class AppShortcutMonitorTests: XCTestCase {
     let context = AppShellRouteContextProvider.routeContext(
       for: event,
       currentActionContext: {
-        ActionContextSnapshot(
-          focusedPane: PaneActionContext(
-            id: "pane-1", index: 0, kind: .filePreview, title: "Preview")
+        let pane = PaneActionContext(
+          id: "pane-1",
+          index: 0,
+          kind: .filePreview,
+          title: "Preview"
+        )
+        return ActionContextSnapshot(
+          keyboardOwnerPane: pane,
+          selectedPane: pane
         )
       })
 
@@ -161,7 +173,7 @@ final class AppShortcutMonitorTests: XCTestCase {
       for: event,
       currentActionContext: {
         ActionContextSnapshot(
-          focusedPane: PaneActionContext(
+          keyboardOwnerPane: PaneActionContext(
             id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
         )
       },
@@ -178,7 +190,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     let event = try keyDown(characters: "x", keyCode: 7)
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .terminal,
@@ -222,7 +234,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     let firstResponder = TerminalTextInputResponder()
     let event = try keyDown(characters: "x", keyCode: 7)
     let actionContext = ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .terminal,
@@ -248,6 +260,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertFalse(context.terminalFocused)
     XCTAssertTrue(context.nativeTextInputFocused)
+    XCTAssertNil(context.actionContext.keyboardOwnerPane)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(false))
@@ -333,7 +346,7 @@ final class AppShortcutMonitorTests: XCTestCase {
 
   private func terminalActionContext() -> ActionContextSnapshot {
     ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     )
   }

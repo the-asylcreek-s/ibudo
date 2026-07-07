@@ -38,8 +38,8 @@ struct ActionContextSnapshotSwiftPMTests {
   }
 
   @Test
-  func actionContextCarriesSelectedAndDeliveryTargetPanesSeparatelyFromFocusCompatibility() {
-    let focusedPane = PaneActionContext(
+  func actionContextCarriesSelectedDeliveryTargetAndKeyboardOwnerPanesSeparately() {
+    let keyboardOwnerPane = PaneActionContext(
       id: "pane-1",
       index: 1,
       kind: .terminal,
@@ -59,13 +59,12 @@ struct ActionContextSnapshotSwiftPMTests {
     )
 
     let context = ActionContextSnapshot(
-      focusedPane: focusedPane,
+      keyboardOwnerPane: keyboardOwnerPane,
       selectedPane: selectedPane,
       deliveryTargetPane: deliveryTargetPane
     )
 
-    expectEqual(context.focusedPane, focusedPane)
-    expectEqual(context.compatibilityFocusedPane, focusedPane)
+    expectEqual(context.keyboardOwnerPane, keyboardOwnerPane)
     expectEqual(context.selectedPane, selectedPane)
     expectEqual(context.selectedOrCurrentPane, selectedPane)
     expectEqual(context.deliveryTargetPane, deliveryTargetPane)
@@ -73,7 +72,7 @@ struct ActionContextSnapshotSwiftPMTests {
   }
 
   @Test
-  func actionContextDefaultsSelectedAndDeliveryTargetPanesToCompatibilityFocusedPane() {
+  func keyboardOwnerPaneDoesNotDefaultSelectedOrDeliveryTargetPanes() {
     let pane = PaneActionContext(
       id: "pane-1",
       index: 1,
@@ -81,11 +80,11 @@ struct ActionContextSnapshotSwiftPMTests {
       title: "Terminal"
     )
 
-    let context = ActionContextSnapshot(focusedPane: pane)
+    let context = ActionContextSnapshot(keyboardOwnerPane: pane)
 
-    expectEqual(context.focusedPane, pane)
-    expectEqual(context.selectedPane, pane)
-    expectEqual(context.deliveryTargetPane, pane)
+    expectEqual(context.keyboardOwnerPane, pane)
+    expectEqual(context.selectedPane, nil)
+    expectEqual(context.deliveryTargetPane, nil)
   }
 
   @Test
@@ -117,7 +116,7 @@ struct ActionContextSnapshotSwiftPMTests {
 
     #expect(routeContext.nativeTextInputFocused)
     #expect(!routeContext.terminalFocused)
-    #expect(routeContext.actionContext.compatibilityFocusedPane == nil)
+    #expect(routeContext.actionContext.keyboardOwnerPane == nil)
     expectEqual(routeContext.actionContext.selectedOrCurrentPane, selectedPane)
     expectEqual(routeContext.actionContext.commandDeliveryTargetPane, deliveryTargetPane)
     expectEqual(routeContext.actionContext.lastTerminalLikePane?.id, "pane-3")

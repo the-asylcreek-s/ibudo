@@ -59,7 +59,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     )
 
     expectEqual(result, .applied("tab-1"))
-    expectEqual(store.selectedTab?.focusState.focusedPaneContentID, placeholder.paneContent.id)
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, placeholder.paneContent.id)
     expectEqual(
       store.selectedTab?.focusState.focusHistory, [placeholder.paneContent.id, "pane-1"])
     expectEqual(
@@ -94,7 +94,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(shrinkResult, .applied("tab-1"))
     expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-1"])
     expectEqual(store.selectedTab?.layoutState.slotRecords.flatMap(\.contentIDs), ["pane-1"])
-    expectEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
     expectEqual(store.selectedTab?.focusState.focusHistory, ["pane-1"])
     expectEqual(
       recorder.events,
@@ -215,7 +215,7 @@ extension WorkspaceTabStoreSwiftPMTests {
       now: Date(timeIntervalSince1970: 2)
     )
 
-    expectEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-1")
     assertSelectedLayoutFocus(store.selectedTab, paneID: "pane-1", slotID: "slot-1")
     expectEqual(store.selectedTab?.updatedAt, Date(timeIntervalSince1970: 2))
   }

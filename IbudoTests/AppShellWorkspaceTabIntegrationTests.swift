@@ -781,9 +781,12 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
     surface.splitRight(from: paneID)
     projection.refresh()
 
-    XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
-    XCTAssertEqual(projection.actionContext().focusedPane?.id, "pane-2")
-    XCTAssertEqual(projection.actionContext().lastTerminalLikePane?.id, "pane-2")
+    XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-2")
+    let context = projection.actionContext()
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-2")
+    XCTAssertEqual(context.commandDeliveryTargetPane?.id, "pane-2")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-2")
   }
 
   func testSplitFocusDoesNotRecordMissingPaneFailure() {
@@ -803,7 +806,7 @@ final class AppShellWorkspaceTabIntegrationTests: XCTestCase {
 
     surface.splitRight(from: paneID)
 
-    XCTAssertEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertEqual(recorder.focusedPaneIDs.last, "pane-2")
     XCTAssertTrue(recorder.failureReasons.isEmpty)
   }

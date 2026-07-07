@@ -588,7 +588,7 @@ final class LocalControlEndpointTests: XCTestCase {
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
-    let paneID = try XCTUnwrap(tab.focusState.focusedPaneContentID)
+    let paneID = try XCTUnwrap(tab.focusState.selectedPaneContentID)
     let address = try Self.address(
       workspace: workspace.id,
       tab: tab.id,
@@ -757,7 +757,12 @@ final class LocalControlEndpointTests: XCTestCase {
       identify.body?["selected_workspace"]?.objectValue?["handle"], .string("workspace:base"))
     XCTAssertEqual(identify.body?["selected_tab"]?.objectValue?["handle"], .string("tab:tab-one-a"))
     XCTAssertEqual(
-      identify.body?["focused_pane"]?.objectValue?["handle"], .string("pane:pane-one-a-1"))
+      identify.body?["selected_pane"]?.objectValue?["handle"], .string("pane:pane-one-a-1"))
+    XCTAssertEqual(
+      identify.body?["delivery_target_pane"]?.objectValue?["handle"],
+      .string("pane:pane-one-a-1"))
+    XCTAssertEqual(identify.body?["keyboard_owner_pane"], .null)
+    XCTAssertEqual(identify.body?["focused_pane"], .null)
     XCTAssertTrue(
       identify.body?["capabilities"]?.arrayValue?.contains(.string("action.run")) == true)
     XCTAssertTrue(
@@ -1068,7 +1073,10 @@ final class LocalControlEndpointTests: XCTestCase {
           && $0.objectValue?["status"] == .string("available")
       } == true
     )
-    XCTAssertEqual(response.body?["focused_pane"]?.objectValue?["kind"], .string("terminal"))
+    XCTAssertEqual(response.body?["keyboard_owner_pane"], .null)
+    XCTAssertEqual(response.body?["focused_pane"], .null)
+    XCTAssertEqual(
+      response.body?["delivery_target_pane"]?.objectValue?["kind"], .string("terminal"))
   }
 
   func testContextCurrentUsesAsyncPreflightForAddressedTmuxTerminalContext() async throws {
@@ -2175,7 +2183,7 @@ final class LocalControlEndpointTests: XCTestCase {
       runAction: { request, context, confirmation in
         XCTAssertEqual(confirmation, .none)
         dispatchedRequests.append(request)
-        dispatchedPaneIDs.append(context.focusedPane?.id)
+        dispatchedPaneIDs.append(context.deliveryTargetPane?.id)
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }
     )
@@ -2492,7 +2500,8 @@ final class LocalControlEndpointTests: XCTestCase {
     XCTAssertEqual(result.target.paneID, "pane-two-b-1")
     XCTAssertEqual(result.context.workspace?.id, "workspace-two")
     XCTAssertEqual(result.context.workspaceTab?.id, "tab-two-b")
-    XCTAssertEqual(result.context.focusedPane?.id, "pane-two-b-1")
+    XCTAssertNil(result.context.keyboardOwnerPane)
+    XCTAssertEqual(result.context.deliveryTargetPane?.id, "pane-two-b-1")
     XCTAssertEqual(fixture.workspaceStore.selectedWorkspaceID, "base")
     XCTAssertEqual(fixture.workspaceStore.selectedTabStore.selectedTabID, "tab-one-a")
   }
@@ -3344,7 +3353,7 @@ final class LocalControlEndpointTests: XCTestCase {
         let providerBefore = fixture.nvimProvider(for: "pane-one-a-1")
         let selectedTabBefore = fixture.workspaceStore.selectedTabStore.selectedTabID
         let focusedPaneBefore =
-          fixture.workspaceStore.selectedTabStore.selectedTab?.focusState.focusedPaneContentID
+          fixture.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID
         var dispatchCount = 0
         let endpoint = fixture.endpoint(
           runAction: { request, _, _ in
@@ -3380,7 +3389,7 @@ final class LocalControlEndpointTests: XCTestCase {
         XCTAssertEqual(dispatchCount, 0, requestID)
         XCTAssertEqual(fixture.workspaceStore.selectedTabStore.selectedTabID, selectedTabBefore)
         XCTAssertEqual(
-          fixture.workspaceStore.selectedTabStore.selectedTab?.focusState.focusedPaneContentID,
+          fixture.workspaceStore.selectedTabStore.selectedTab?.focusState.selectedPaneContentID,
           focusedPaneBefore
         )
         XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1"), providerBefore)
@@ -4087,8 +4096,8 @@ private final class LocalControlEndpointFixture {
   func refreshedContext(for context: ActionContextSnapshot) -> ActionContextSnapshot {
     let providers = terminalContextProviderSnapshot()
     var refreshed = context
-    if let focusedPane = context.focusedPane {
-      refreshed.focusedPane = paneContext(
+    if let focusedPane = context.keyboardOwnerPane {
+      refreshed.keyboardOwnerPane = paneContext(
         id: focusedPane.id,
         index: focusedPane.index,
         kind: focusedPane.kind,
@@ -4099,8 +4108,8 @@ private final class LocalControlEndpointFixture {
     if let lastTerminalLikePane = context.lastTerminalLikePane {
       let terminalContext = terminalContext(
         paneID: lastTerminalLikePane.id,
-        paneKind: context.focusedPane?.id == lastTerminalLikePane.id
-          ? context.focusedPane?.kind ?? .terminal
+        paneKind: context.keyboardOwnerPane?.id == lastTerminalLikePane.id
+          ? context.keyboardOwnerPane?.kind ?? .terminal
           : .terminal,
         providers: providers
       )
@@ -4388,7 +4397,7 @@ private final class LocalControlEndpointFixture {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: paneID,
+        selectedPaneContentID: paneID,
         lastFocusedTerminalLikePaneContentID: paneID,
         focusHistory: [paneID]
       ),

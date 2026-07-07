@@ -50,10 +50,10 @@ focus ownership. A selected/current pane may remain the command target while an
 input, palette, composer, modal, or future surface owns keyboard focus, but it
 must not visually claim focus.
 
-Existing names such as `focusedPaneContentID`, `ActionContextSnapshot.focusedPane`,
-and `pane.focus.*` are suspect during migration. If a path uses those values as
-selected pane, action target, or delivery target, it must not be treated as proof
-that the pane owns keyboard focus.
+Names containing "focus" must mean keyboard ownership unless they are stable
+external action IDs, legacy decode-only payload keys, or trace fields explicitly
+documented as pane keyboard-owner facts. Selected/current pane and command
+delivery target paths must use explicit selected or delivery vocabulary.
 
 ## Inputs Reviewed
 
@@ -210,9 +210,11 @@ struct FocusSnapshot: Equatable {
 The snapshot can carry more platform metadata later, such as a weak responder
 anchor. Do not persist it.
 
-`ActionContextSnapshot` remains useful, but its `focusedPane` field must be
-treated as legacy naming until migrated. It can describe the pane commands should
-target; it cannot prove that the pane has keyboard focus.
+`ActionContextSnapshot` remains useful, but pane facts must stay explicit:
+`keyboardOwnerPane` records the actual pane keyboard owner, `selectedPane`
+records the selected/current pane, and `deliveryTargetPane` records the command
+delivery target. None of these facts should be inferred from another axis by the
+snapshot initializer.
 
 ## Coordinator Contract
 
@@ -508,33 +510,34 @@ job is to remove ambiguity from the remaining contracts:
 Each remaining use must be classified as keyboard focus, selected/current pane,
 action target, delivery target, restore target, or historical fallback.
 
-Phase 5 vocabulary:
+Phase 5 vocabulary after Phase 6 cleanup:
 
 | Name | Classification | Phase 5 decision |
 | --- | --- | --- |
 | `FocusTransitionOwner` | keyboard focus owner | Canonical route/trace owner vocabulary. |
-| `ActionContextSnapshot.focusedPane` | compatibility alias | Stored for existing payloads/tests; not proof of keyboard focus. New code should prefer `compatibilityFocusedPane`, `selectedOrCurrentPane`, or `commandDeliveryTargetPane` according to purpose. |
-| `ActionContextSnapshot.compatibilityFocusedPane` | compatibility alias | Explicit read alias for legacy `focusedPane`. |
+| `ActionContextSnapshot.focusedPane` | removed compatibility alias | Removed in Phase 6. Use `keyboardOwnerPane`, `selectedOrCurrentPane`, or `commandDeliveryTargetPane` according to purpose. |
+| `ActionContextSnapshot.compatibilityFocusedPane` | removed compatibility alias | Removed in Phase 6. |
+| `ActionContextSnapshot.keyboardOwnerPane` | pane keyboard focus owner | Explicit pane identity only when a pane owns keyboard focus; nil for native input, palette, composer, modal, and no owner. |
 | `ActionContextSnapshot.selectedPane` / `selectedOrCurrentPane` | selected/current pane | Current workspace-tab pane fact for pane operations and active action contexts. |
 | `ActionContextSnapshot.deliveryTargetPane` / `commandDeliveryTargetPane` | command delivery target | Command payload target; may remain populated while native input, palette, composer, modal, or no owner has keyboard focus. |
 | `ActionContextSnapshot.lastTerminalLikePane` | historical last-terminal-like target | Fallback for composer, tmux/nvim context, and restore paths that intentionally target the last terminal-like pane. |
-| `WorkspaceTabFocusState.focusedPaneContentID` | compatibility storage | Stored model name retained to avoid persistence and broad churn. Phase 5 adds `selectedPaneContentID` for selected/current pane reads and writes. |
-| `WorkspaceTabFocusState.selectedPaneContentID` | selected/current pane | Preferred pane-runtime vocabulary for durable current pane state until Phase 7 rewires entrypoints. |
+| `WorkspaceTabFocusState.focusedPaneContentID` | removed compatibility storage | Removed from internal model code in Phase 6. Decode-only legacy session payload keys may still accept this spelling at persistence boundaries. |
+| `WorkspaceTabFocusState.selectedPaneContentID` | selected/current pane | Stored pane-runtime vocabulary for durable current pane state until Phase 7 rewires entrypoints. |
 | `ShortcutRouteContext.terminalFocused` | keyboard focus owner route flag | True only when the active owner is a terminal-like pane. |
 | `ShortcutRouteContext.nativeTextInputFocused` | keyboard focus owner route flag | True only when native text input owns keyboard focus. |
 | `pane.focused.*` trace fields | pane keyboard focus owner | Emitted only for active/restored pane or terminal owners; null for palette, native input, composer, modal, and no owner. |
 | `pane.selected.*` trace fields | selected/current pane | Selected/current pane fact, independent from keyboard owner. |
 | `pane.delivery_target.*` trace fields | command delivery target | Delivery target fact, independent from keyboard owner. |
-| `PaneContentRenderRequest.isFocused` | pane keyboard focus presentation | Compatibility render input. Phase 5 adds `isKeyboardFocused`; both control focused rendering/red-bar presentation only. |
-| `PaneContentRenderRequest.isKeyboardFocused` | pane keyboard focus presentation | Preferred renderer read name. |
+| `PaneContentRenderRequest.isFocused` | removed compatibility render input | Removed in Phase 6. |
+| `PaneContentRenderRequest.isKeyboardFocused` | pane keyboard focus presentation | Renderer input for focused rendering/red-bar presentation. |
 | `pane.focus`, `pane.focus_in_slot`, adjacent pane focus action IDs | action payload target and stable action IDs | Names remain stable for user shortcuts and local-control envelopes; Phase 7 owns entrypoint rewiring. |
 | `input.send_key` focused-pane reads | keyboard focus owner | Intentionally active-owner based; it must not fall back to selected or last terminal-like panes. |
 
-Phase 5 migrated command/action reads that meant selected or delivery target to
-the explicit aliases. Remaining `focused*` production hits are one of: stable
-action IDs, compatibility storage/payload names, route-owner facts, focused
-renderer presentation, true active-owner input delivery, or Phase 7 pane-focus
-entrypoints.
+Phase 6 removed compatibility focus vocabulary from internal action-context,
+workspace-tab, persistence encoding, and renderer contracts. Remaining
+`focused*` production hits are limited to stable action IDs, pane keyboard-owner
+trace fields, decode-only legacy payload keys, true terminal runtime focus
+state, or Phase 7 pane-focus entrypoints.
 
 ### Phase 6: Remove Compatibility Focus Vocabulary
 

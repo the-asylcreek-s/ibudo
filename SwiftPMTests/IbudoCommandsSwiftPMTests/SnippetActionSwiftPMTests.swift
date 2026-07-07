@@ -468,7 +468,7 @@ struct SnippetActionSwiftPMTests {
 
   private static func context(kind: PaneKind) -> ActionContextSnapshot {
     ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: kind, title: kind.rawValue)
+      deliveryTargetPane: PaneActionContext(id: "pane-1", index: 0, kind: kind, title: kind.rawValue)
     )
   }
 

@@ -26,7 +26,7 @@ public final class FocusSnapshot {
   public private(set) weak var window: NSWindow?
   public let capturedOwner: FocusTransitionOwner
   public let actionContext: ActionContextSnapshot
-  public let focusedPane: PaneActionContext?
+  public let keyboardOwnerPane: PaneActionContext?
   public let lastTerminalLikePaneID: PaneContentID?
   public let terminalRuntimeFocusedPaneID: PaneContentID?
   public private(set) weak var firstResponder: NSResponder?
@@ -54,9 +54,9 @@ public final class FocusSnapshot {
     self.actionContext = actionContext
     switch capturedOwner {
     case .terminal, .pane:
-      self.focusedPane = actionContext.focusedPane
+      self.keyboardOwnerPane = actionContext.keyboardOwnerPane
     case .commandPalette, .composer, .nativeTextInput, .modal, .none:
-      self.focusedPane = nil
+      self.keyboardOwnerPane = nil
     }
     self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID

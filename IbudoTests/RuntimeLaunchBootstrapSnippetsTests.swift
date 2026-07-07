@@ -260,7 +260,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       runtime.actionDispatcher.dispatch(
         request,
         context: ActionContextSnapshot(
-          focusedPane: PaneActionContext(
+          keyboardOwnerPane: PaneActionContext(
             id: "pane-2",
             index: 1,
             kind: .browser,

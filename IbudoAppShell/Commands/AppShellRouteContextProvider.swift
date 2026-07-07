@@ -93,20 +93,24 @@ public enum AppShellRouteContextProvider {
       && !isComposerFocused()
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
-      && actionContext.compatibilityFocusedPane?.kind.isTerminalLike == true
+      && actionContext.keyboardOwnerPane?.kind.isTerminalLike == true
     let paneKeyboardFocused =
       !isCommandPaletteOpen()
       && !isComposerFocused()
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
-      && actionContext.compatibilityFocusedPane != nil
+      && actionContext.keyboardOwnerPane != nil
     let nativeTextInputFocused =
       !isCommandPaletteOpen()
       && !isComposerFocused()
       && modalState == .inactive
       && firstResponderIsNativeTextInput
+    var routedActionContext = actionContext
+    if !paneKeyboardFocused {
+      routedActionContext.keyboardOwnerPane = nil
+    }
     return ShortcutRouteContext(
-      activeContexts: activeContexts(for: actionContext),
+      activeContexts: activeContexts(for: routedActionContext),
       modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
       composerFocused: isComposerFocused(),
@@ -114,7 +118,7 @@ public enum AppShellRouteContextProvider {
       firstResponderHasMarkedText: firstResponderHasMarkedText,
       paneKeyboardFocused: paneKeyboardFocused,
       terminalFocused: terminalFocused,
-      actionContext: actionContext
+      actionContext: routedActionContext
     )
   }
 
@@ -192,7 +196,7 @@ public enum AppShellRouteContextProvider {
     if !context.paneKeyboardFocused {
       return nil
     }
-    return context.actionContext.compatibilityFocusedPane
+    return context.actionContext.keyboardOwnerPane
   }
 
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {

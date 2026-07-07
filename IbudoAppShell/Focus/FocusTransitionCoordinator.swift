@@ -61,15 +61,17 @@ public final class FocusTransitionCoordinator {
       in: window
     )
     let modalActive = actionContext.modalState != nil || Self.windowHasModalSurface(window)
+    let capturedOwner = currentOwner(
+      actionContext: actionContext,
+      firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      modalActive: modalActive
+    )
+    let capturedActionContext = actionContext.clearingKeyboardOwner(unless: capturedOwner)
     let snapshot = FocusSnapshot(
       window: window,
       windowID: Self.windowID(for: window) ?? actionContext.focusedWindowID,
-      capturedOwner: currentOwner(
-        actionContext: actionContext,
-        firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
-        modalActive: modalActive
-      ),
-      actionContext: actionContext,
+      capturedOwner: capturedOwner,
+      actionContext: capturedActionContext,
       terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID(),
       firstResponder: firstResponder,
       nativeTextInputRestoreTarget: nativeTextInputRestoreTarget,
@@ -79,7 +81,7 @@ public final class FocusTransitionCoordinator {
     )
     traceRecorder?.recordCapture(attributes: attributes(for: snapshot, reason: reason))
     recordDivergenceIfNeeded(snapshot: snapshot, reason: reason)
-    updateFocusPresentation(owner: snapshot.capturedOwner, actionContext: actionContext)
+    updateFocusPresentation(owner: snapshot.capturedOwner, actionContext: capturedActionContext)
     return snapshot
   }
 
@@ -190,6 +192,7 @@ public final class FocusTransitionCoordinator {
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
       modalActive: modalState == .active
     )
+    actionContext = actionContext.clearingKeyboardOwner(unless: owner)
     updateFocusPresentation(owner: owner, actionContext: actionContext)
 
     return ShortcutRouteContext(
@@ -223,7 +226,7 @@ public final class FocusTransitionCoordinator {
         succeeded ? nil : "composer_restore_failed"
       )
     case .terminal, .pane:
-      guard let paneID = snapshot.focusedPane?.id ?? fallbackPaneID(for: snapshot) else {
+      guard let paneID = snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot) else {
         return (false, .none, nil, "pane_restore_missing")
       }
       let result = dispatchPaneFocus(paneID, snapshot.actionContext)
@@ -295,7 +298,7 @@ public final class FocusTransitionCoordinator {
   private func fallbackPaneID(for snapshot: FocusSnapshot) -> PaneContentID? {
     snapshot.actionContext.deliveryTargetPane?.id
       ?? snapshot.actionContext.selectedPane?.id
-      ?? snapshot.actionContext.compatibilityFocusedPane?.id
+      ?? snapshot.actionContext.keyboardOwnerPane?.id
       ?? snapshot.lastTerminalLikePaneID
   }
 
@@ -308,8 +311,8 @@ public final class FocusTransitionCoordinator {
       ? context.deliveryTargetPane?.kind
       : context.selectedPane?.id == paneID
         ? context.selectedPane?.kind
-        : context.compatibilityFocusedPane?.id == paneID
-          ? context.compatibilityFocusedPane?.kind
+        : context.keyboardOwnerPane?.id == paneID
+          ? context.keyboardOwnerPane?.kind
           : nil
     if paneKind?.isTerminalLike == true || context.lastTerminalLikePane?.id == paneID {
       return .terminal
@@ -322,7 +325,7 @@ public final class FocusTransitionCoordinator {
     actionContext: ActionContextSnapshot
   ) {
     updateFocusPresentation(
-      paneID: actionContext.compatibilityFocusedPane?.id,
+      paneID: actionContext.keyboardOwnerPane?.id,
       owner: owner,
       actionContext: actionContext
     )
@@ -365,10 +368,10 @@ public final class FocusTransitionCoordinator {
     for context: ActionContextSnapshot,
     modalActive: Bool? = nil
   ) -> FocusTransitionOwner {
-    if context.compatibilityFocusedPane?.kind.isTerminalLike == true {
+    if context.keyboardOwnerPane?.kind.isTerminalLike == true {
       return .terminal
     }
-    if context.compatibilityFocusedPane != nil {
+    if context.keyboardOwnerPane != nil {
       return .pane
     }
     if modalActive ?? (context.modalState != nil) {
@@ -385,11 +388,11 @@ public final class FocusTransitionCoordinator {
     appliedRestore: (owner: FocusTransitionOwner, paneID: PaneContentID?)? = nil,
     diagnosticCode: String? = nil
   ) -> [String: RuntimeTraceAttributeValue] {
-    let focusedPaneID = appliedRestore.map(\.paneID) ?? snapshot.focusedPane?.id
+    let focusedPaneID = appliedRestore.map(\.paneID) ?? snapshot.keyboardOwnerPane?.id
     let focusedPaneKind =
       appliedRestore.map {
         paneKind(for: $0.paneID, restoredOwner: $0.owner, in: snapshot.actionContext)
-      } ?? snapshot.focusedPane?.kind
+      } ?? snapshot.keyboardOwnerPane?.kind
     let routeNativeTextInputFocused =
       appliedRestore.map { $0.owner == .nativeTextInput }
       ?? (snapshot.capturedOwner == .nativeTextInput)
@@ -449,8 +452,8 @@ public final class FocusTransitionCoordinator {
     if context.selectedPane?.id == paneID {
       return context.selectedPane?.kind
     }
-    if context.compatibilityFocusedPane?.id == paneID {
-      return context.compatibilityFocusedPane?.kind
+    if context.keyboardOwnerPane?.id == paneID {
+      return context.keyboardOwnerPane?.kind
     }
     if restoredOwner == .terminal {
       return .terminal
@@ -461,7 +464,7 @@ public final class FocusTransitionCoordinator {
   private func recordDivergenceIfNeeded(snapshot: FocusSnapshot, reason: FocusTransitionReason) {
     guard
       snapshot.capturedOwner == .terminal,
-      let productPaneID = snapshot.focusedPane?.id,
+      let productPaneID = snapshot.keyboardOwnerPane?.id,
       let terminalPaneID = snapshot.terminalRuntimeFocusedPaneID,
       productPaneID != terminalPaneID
     else {
@@ -550,6 +553,21 @@ public final class FocusTransitionCoordinator {
       return false
     }
     return window.attachedSheet != nil || window.sheetParent != nil
+  }
+}
+
+extension ActionContextSnapshot {
+  fileprivate func clearingKeyboardOwner(
+    unless owner: FocusTransitionOwner
+  ) -> ActionContextSnapshot {
+    switch owner {
+    case .terminal, .pane:
+      return self
+    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+      var context = self
+      context.keyboardOwnerPane = nil
+      return context
+    }
   }
 }
 

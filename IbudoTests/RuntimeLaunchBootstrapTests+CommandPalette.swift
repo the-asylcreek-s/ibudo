@@ -106,7 +106,8 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
 
     let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
       ActionRequest(id: "command_palette.open"),
@@ -136,7 +137,8 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
     )
     _ = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
 
     _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
       ActionRequest(id: "command_palette.open"),

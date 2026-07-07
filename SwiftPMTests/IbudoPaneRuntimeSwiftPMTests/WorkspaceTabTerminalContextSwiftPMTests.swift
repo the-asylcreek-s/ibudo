@@ -136,7 +136,7 @@ struct WorkspaceTabTerminalContextSwiftPMTests {
     expectEqual(result, .replaced(oldPaneContentID: "pane-1", newPaneContentID: "pane-2"))
     expectEqual(store.selectedTab?.paneContents.map(\.id), ["pane-2"])
     expectEqual(store.selectedTab?.paneContents.first?.terminalContext?.requestedCWD, "/repo")
-    expectEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     expectEqual(store.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID, "pane-2")
   }
 

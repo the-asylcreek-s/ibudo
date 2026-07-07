@@ -219,7 +219,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     let selectedTabID = controller.selectedTab(inPane: paneID)?.id
-    let isFocused =
+    let isKeyboardFocused =
       controller.isInteractive && controller.keyboardFocusedPaneId == paneID
       && selectedTabID == tabID
 
@@ -229,7 +229,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       title: content.effectiveTitle,
       kind: content.kind,
       paneContent: content,
-      isFocused: isFocused
+      isKeyboardFocused: isKeyboardFocused
     )
   }
 

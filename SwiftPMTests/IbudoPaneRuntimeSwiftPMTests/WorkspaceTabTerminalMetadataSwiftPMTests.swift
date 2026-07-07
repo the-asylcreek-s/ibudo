@@ -64,7 +64,7 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
       fallbackTitle: "Tab 1",
       layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: Date()),
       paneContents: [terminalPane, browserPane],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1"),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1"),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
@@ -91,7 +91,7 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
       fallbackTitle: "Tab 1",
       layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: Date()),
       paneContents: [terminalPane],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1"),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1"),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
@@ -156,10 +156,10 @@ struct WorkspaceTabTerminalMetadataSwiftPMTests {
 
     expectEqual(firstTabLocation?.workspaceTabID, "tab-1")
     expectEqual(firstTabLocation?.paneContentID, "pane-1")
-    expectEqual(firstTabLocation?.isFocused, false)
+    expectEqual(firstTabLocation?.isSelected, false)
     expectEqual(selectedTabLocation?.workspaceTabID, "tab-2")
     expectEqual(selectedTabLocation?.paneContentID, "pane-2")
-    expectEqual(selectedTabLocation?.isFocused, true)
+    expectEqual(selectedTabLocation?.isSelected, true)
   }
 
   @Test func newPaneAndNewTabInheritAcceptedEffectiveCWD() {

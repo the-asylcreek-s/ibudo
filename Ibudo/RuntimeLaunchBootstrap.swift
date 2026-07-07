@@ -370,10 +370,10 @@ final class IbudoRuntime {
         tabID: tabID,
         focusedWindowID: context.focusedWindowID
       ) ?? context
-    let focusedPane =
-      context.focusedPane.flatMap { pane in
+    let keyboardOwnerPane =
+      context.keyboardOwnerPane.flatMap { pane in
         refreshedPaneContext(paneID: pane.id, tabID: tabID)
-      } ?? context.focusedPane
+      } ?? context.keyboardOwnerPane
     let selectedPane =
       context.selectedPane.flatMap { pane in
         refreshedPaneContext(paneID: pane.id, tabID: tabID)
@@ -393,7 +393,7 @@ final class IbudoRuntime {
       keymapState: refreshed.keymapState,
       workspace: refreshed.workspace ?? context.workspace,
       workspaceTab: refreshed.workspaceTab ?? context.workspaceTab,
-      focusedPane: focusedPane,
+      keyboardOwnerPane: keyboardOwnerPane,
       selectedPane: selectedPane,
       deliveryTargetPane: deliveryTargetPane,
       lastTerminalLikePane: lastTerminalLikePane,

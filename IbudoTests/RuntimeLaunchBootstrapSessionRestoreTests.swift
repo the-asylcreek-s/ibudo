@@ -49,7 +49,10 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(harness.runtime.paneOwner(for: "pane-c")?.workspaceID.rawValue, "workspace-main")
     XCTAssertEqual(harness.runtime.currentActionContext().workspace?.id.rawValue, "workspace-main")
     XCTAssertEqual(harness.runtime.currentActionContext().workspaceTab?.id.rawValue, "tab-b")
-    XCTAssertEqual(harness.runtime.currentActionContext().focusedPane?.id.rawValue, "pane-c")
+    XCTAssertNil(harness.runtime.currentActionContext().keyboardOwnerPane)
+    XCTAssertEqual(harness.runtime.currentActionContext().selectedPane?.id.rawValue, "pane-c")
+    XCTAssertEqual(
+      harness.runtime.currentActionContext().commandDeliveryTargetPane?.id.rawValue, "pane-c")
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
   }
 
@@ -413,7 +416,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
                 )
               ],
               focusState: WorkspaceTabFocusState(
-                focusedPaneContentID: recoveredPaneID,
+                selectedPaneContentID: recoveredPaneID,
                 lastFocusedTerminalLikePaneContentID: recoveredPaneID,
                 focusHistory: [recoveredPaneID]
               ),

@@ -8,7 +8,7 @@ struct PaneOperationSwiftPMTests {
   @Test func testRenamePaneStoresTrimmedTitleOverride() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.focusedPaneContentID!
+    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
 
     let result = store.renamePaneContent(paneID, in: tabID, title: "  server  ")
 
@@ -21,7 +21,7 @@ struct PaneOperationSwiftPMTests {
   @Test func testRenamePaneRejectsEmptyTitle() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.focusedPaneContentID!
+    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
 
     let result = store.renamePaneContent(paneID, in: tabID, title: "   ")
 
@@ -33,7 +33,7 @@ struct PaneOperationSwiftPMTests {
   @Test func testClearPaneTitleRemovesOnlyOverride() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID
-    let paneID = store.selectedTab!.focusState.focusedPaneContentID!
+    let paneID = store.selectedTab!.focusState.selectedPaneContentID!
     _ = store.renamePaneContent(paneID, in: tabID, title: "server")
 
     let result = store.clearPaneContentTitle(paneID, in: tabID)
@@ -47,7 +47,7 @@ struct PaneOperationSwiftPMTests {
   @Test func testMaximizePaneIsSessionOnlyTabState() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let tabID = store.selectedTabID
-    let sourcePaneID = store.selectedTab!.focusState.focusedPaneContentID!
+    let sourcePaneID = store.selectedTab!.focusState.selectedPaneContentID!
     let placeholderPaneID: PaneContentID = "pane-2"
     let snapshot = twoPaneSnapshot(
       selectedSlotID: "slot-1",

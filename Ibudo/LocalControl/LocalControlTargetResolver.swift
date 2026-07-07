@@ -67,8 +67,6 @@ struct LocalControlTargetResolver {
         workspaceTabID: tab.record.id,
         providers: providers
       )
-      context.focusedPane = resolvedPaneContext
-      context.selectedPane = resolvedPaneContext
       context.deliveryTargetPane = resolvedPaneContext
       context.lastTerminalLikePane =
         pane.record.kind.isTerminalLike

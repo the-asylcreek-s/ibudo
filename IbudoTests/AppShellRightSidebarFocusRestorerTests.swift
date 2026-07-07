@@ -100,7 +100,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     restorer.restorePaneFocusAfterSidebarClose(
       openedContext: Self.context(
         tabID: "tab-1",
-        focusedPane: nil,
+        keyboardOwnerPane: nil,
         selectedPaneID: "selected-pane",
         deliveryTargetPaneID: "delivery-pane",
         lastTerminalLikePaneID: "terminal-pane"
@@ -133,7 +133,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     restorer.restorePaneFocusAfterSidebarClose(
       openedContext: Self.context(
         tabID: "tab-1",
-        focusedPane: nil,
+        keyboardOwnerPane: nil,
         selectedPaneID: "selected-pane",
         deliveryTargetPaneID: nil,
         lastTerminalLikePaneID: "terminal-pane"
@@ -157,7 +157,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     restorer.restorePaneFocusAfterSidebarClose(
       openedContext: Self.context(
         tabID: "tab-1",
-        focusedPane: nil,
+        keyboardOwnerPane: nil,
         selectedPaneID: "selected-pane",
         deliveryTargetPaneID: "delivery-pane",
         lastTerminalLikePaneID: "terminal-pane"
@@ -174,7 +174,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
   {
     context(
       tabID: tabID,
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: paneID,
         index: 0,
         kind: .terminal,
@@ -185,14 +185,14 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
 
   private static func context(
     tabID: WorkspaceTabID,
-    focusedPane: PaneActionContext?,
+    keyboardOwnerPane: PaneActionContext?,
     selectedPaneID: PaneContentID? = nil,
     deliveryTargetPaneID: PaneContentID? = nil,
     lastTerminalLikePaneID: PaneContentID? = nil
   ) -> ActionContextSnapshot {
     ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Tab"),
-      focusedPane: focusedPane,
+      keyboardOwnerPane: keyboardOwnerPane,
       selectedPane: selectedPaneID.map {
         PaneActionContext(id: $0, index: 1, kind: .filePreview, title: "Selected")
       },

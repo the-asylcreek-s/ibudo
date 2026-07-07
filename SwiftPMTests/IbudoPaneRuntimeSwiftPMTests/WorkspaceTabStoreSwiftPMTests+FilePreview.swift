@@ -35,7 +35,7 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
     #expect(pane.sshTerminalContext == nil)
     #expect(pane.effectiveTitle == "App.swift")
     #expect(tab.layoutState.slotRecords.flatMap(\.contentIDs).contains(paneID))
-    #expect(tab.focusState.focusedPaneContentID == paneID)
+    #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == terminalPaneID)
     #expect(tab.focusState.focusHistory.first == paneID)
   }
@@ -86,7 +86,7 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
       store.selectedTab?.paneContents.first { $0.id == createdPaneID }?.filePreviewContext
         == originalContext
     )
-    #expect(store.selectedTab?.focusState.focusedPaneContentID == createdPaneID)
+    #expect(store.selectedTab?.focusState.selectedPaneContentID == createdPaneID)
   }
 
   @Test func appendsLocalFilePreviewPaneToSelectedSplitSlot() throws {
@@ -127,7 +127,7 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
     #expect(selectedSlot.contentIDs == [secondSlotPane.paneContent.id, paneID])
     #expect(selectedSlot.selectedContentID == paneID)
     #expect(store.selectedTab?.layoutState.selectedSlotID == secondSlotPane.slotID)
-    #expect(store.selectedTab?.focusState.focusedPaneContentID == paneID)
+    #expect(store.selectedTab?.focusState.selectedPaneContentID == paneID)
   }
 
   @Test func createsSeparateLocalFilePreviewPaneForDifferentNormalizedPath() throws {
@@ -149,7 +149,7 @@ struct WorkspaceTabStoreFilePreviewSwiftPMTests {
       return
     }
     #expect(store.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count == 2)
-    #expect(store.selectedTab?.focusState.focusedPaneContentID == paneID)
+    #expect(store.selectedTab?.focusState.selectedPaneContentID == paneID)
   }
 
   @Test func reportsMissingTabWithoutCreatingLocalFilePreviewPane() throws {

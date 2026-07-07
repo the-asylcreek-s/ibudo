@@ -59,7 +59,9 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
     XCTAssertEqual(context.workspaceTab?.title, "Terminal 1")
     XCTAssertEqual(context.activePanelMode, .git)
-    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-1")
+    XCTAssertEqual(context.deliveryTargetPane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
   }
 
@@ -89,7 +91,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertNil(context.selectedPanelItemID)
   }
 
-  func testActionContextIncludesFocusedPaneAndLastTerminalLikePane() {
+  func testActionContextIncludesSelectedPaneAndLastTerminalLikePane() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/Users/example"
@@ -97,18 +99,20 @@ final class WorkspaceTabActionContextTests: XCTestCase {
 
     let context = store.actionContext(focusedWindowID: "window-1")
 
-    XCTAssertEqual(context.focusedPane?.id, "pane-1")
-    XCTAssertEqual(context.focusedPane?.index, 1)
-    XCTAssertEqual(context.focusedPane?.kind, .terminal)
-    XCTAssertEqual(context.focusedPane?.title, "Terminal 1")
-    XCTAssertEqual(context.focusedPane?.localCWD, "/Users/example")
-    XCTAssertNil(context.focusedPane?.remoteCWD)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-1")
+    XCTAssertEqual(context.selectedPane?.index, 1)
+    XCTAssertEqual(context.selectedPane?.kind, .terminal)
+    XCTAssertEqual(context.selectedPane?.title, "Terminal 1")
+    XCTAssertEqual(context.selectedPane?.localCWD, "/Users/example")
+    XCTAssertNil(context.selectedPane?.remoteCWD)
+    XCTAssertEqual(context.deliveryTargetPane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/Users/example")
     XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
   }
 
-  func testActionContextUsesResolverDerivedFocusedPaneCWD() {
+  func testActionContextUsesResolverDerivedSelectedPaneCWD() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/Users/example"
@@ -143,15 +147,16 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       terminalContextProviders: providers.snapshot()
     )
 
-    XCTAssertEqual(context.focusedPane?.localCWD, "/nvim")
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.localCWD, "/nvim")
+    XCTAssertEqual(context.selectedPane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/nvim")
     XCTAssertEqual(context.lastTerminalLikePane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
-    XCTAssertNil(context.focusedPane?.remoteCWD)
+    XCTAssertNil(context.selectedPane?.remoteCWD)
     XCTAssertNil(context.lastTerminalLikePane?.remoteCWD)
   }
 
-  func testFocusedFilePreviewContextKeepsResolverDerivedLastTerminalLikeCWD() throws {
+  func testSelectedFilePreviewContextKeepsResolverDerivedLastTerminalLikeCWD() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/repo"
@@ -180,16 +185,17 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       terminalContextProviders: providers.snapshot()
     )
 
-    XCTAssertEqual(context.focusedPane?.id, "pane-2")
-    XCTAssertEqual(context.focusedPane?.kind, .filePreview)
-    XCTAssertNil(context.focusedPane?.localCWD)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-2")
+    XCTAssertEqual(context.selectedPane?.kind, .filePreview)
+    XCTAssertNil(context.selectedPane?.localCWD)
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, "/tmux")
     XCTAssertEqual(
       context.lastTerminalLikePane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
   }
 
-  func testActionContextUsesResolverDerivedRemoteCWDForFocusedSSHTerminal() {
+  func testActionContextUsesResolverDerivedRemoteCWDForSelectedSSHTerminal() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let remote = RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
     let pane = PaneContentRecord(
@@ -213,10 +219,11 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       workspace: WorkspaceActionContext(id: "workspace-1", index: 1, name: "Main")
     )
 
-    XCTAssertEqual(context.focusedPane?.kind, .sshTerminal)
-    XCTAssertNil(context.focusedPane?.localCWD)
-    XCTAssertEqual(context.focusedPane?.remoteCWD, "/srv/app")
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.remoteCWD, remote)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.kind, .sshTerminal)
+    XCTAssertNil(context.selectedPane?.localCWD)
+    XCTAssertEqual(context.selectedPane?.remoteCWD, "/srv/app")
+    XCTAssertEqual(context.selectedPane?.resolvedTerminalContext?.remoteCWD, remote)
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
     XCTAssertNil(context.lastTerminalLikePane?.localCWD)
     XCTAssertEqual(context.lastTerminalLikePane?.remoteCWD, "/srv/app")
@@ -231,7 +238,8 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     let context = store.actionContext(focusedWindowID: "window-1")
 
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
-    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
   }
 
@@ -242,7 +250,9 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     let context = store.actionContext(tabID: "tab-1", focusedWindowID: "window-1")
 
     XCTAssertEqual(context.workspaceTab?.id, "tab-1")
-    XCTAssertEqual(context.focusedPane?.id, "pane-1")
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-1")
+    XCTAssertEqual(context.deliveryTargetPane?.id, "pane-1")
     XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-1")
   }
 
@@ -273,7 +283,8 @@ final class WorkspaceTabActionContextTests: XCTestCase {
     XCTAssertEqual(context.workspace?.index, 2)
     XCTAssertEqual(context.workspace?.name, "Feature")
     XCTAssertEqual(context.workspaceTab?.id, featureTabID)
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.workspaceID, "workspace-1")
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.resolvedTerminalContext?.workspaceID, "workspace-1")
   }
 
   func testActionContextOmitsLastTerminalLikePaneWhenRecordedPaneIsNoLongerTerminalLike() {
@@ -292,8 +303,9 @@ final class WorkspaceTabActionContextTests: XCTestCase {
 
     let context = store.actionContext(focusedWindowID: "window-1")
 
-    XCTAssertEqual(context.focusedPane?.id, "pane-1")
-    XCTAssertEqual(context.focusedPane?.kind, .browser)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.id, "pane-1")
+    XCTAssertEqual(context.selectedPane?.kind, .browser)
     XCTAssertNil(context.lastTerminalLikePane)
   }
 
@@ -317,7 +329,7 @@ final class WorkspaceTabActionContextTests: XCTestCase {
       ],
       sidebarState: sidebarState,
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-1",
+        selectedPaneContentID: "pane-1",
         lastFocusedTerminalLikePaneContentID: "pane-1",
         focusHistory: ["pane-1"]
       ),

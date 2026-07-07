@@ -289,13 +289,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-3")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testTabChromeCloseFocusesHistorySelectedSurvivorRuntime() async throws {
@@ -324,13 +325,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-3")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testMismatchedConfirmationIDDoesNotCloseTerminalPane() throws {
@@ -557,13 +559,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-2")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testShellExitReplacesLastPaneWithFreshTerminalForNewTerminalPolicy() throws {

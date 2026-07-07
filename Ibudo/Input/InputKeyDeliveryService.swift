@@ -19,12 +19,13 @@ struct InputKeyDeliveryService {
       return .unavailable(unavailable)
     }
 
-    guard let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike else {
+    guard let keyboardOwnerPane = context.keyboardOwnerPane, keyboardOwnerPane.kind.isTerminalLike
+    else {
       return .unavailable(Self.contextUnavailable)
     }
 
     return availability(
-      from: terminalRuntimeRegistry.keyAvailability(request.key, to: focusedPane.id))
+      from: terminalRuntimeRegistry.keyAvailability(request.key, to: keyboardOwnerPane.id))
   }
 
   func sendKey(
@@ -35,11 +36,12 @@ struct InputKeyDeliveryService {
       return .unavailable(unavailable)
     }
 
-    guard let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike else {
+    guard let keyboardOwnerPane = context.keyboardOwnerPane, keyboardOwnerPane.kind.isTerminalLike
+    else {
       return .unavailable(Self.contextUnavailable)
     }
 
-    switch terminalRuntimeRegistry.sendKey(request.key, to: focusedPane.id) {
+    switch terminalRuntimeRegistry.sendKey(request.key, to: keyboardOwnerPane.id) {
     case .delivered:
       return .succeeded(ActionDispatchReceipt(actionID: "input.send_key"))
     case .unavailable(_, let reason, let diagnosticCode):
@@ -87,13 +89,13 @@ struct InputKeyDeliveryService {
     if let keymapState = context.keymapState {
       return unsupportedContext("keymap:\(keymapState)")
     }
-    if context.focusedPane?.kind.isTerminalLike != true,
+    if context.keyboardOwnerPane?.kind.isTerminalLike != true,
       let activePanelMode = context.activePanelMode
     {
       return unsupportedContext("panel:\(activePanelMode.rawValue)")
     }
-    if let focusedPane = context.focusedPane, !focusedPane.kind.isTerminalLike {
-      return unsupportedContext("pane:\(focusedPane.kind.rawValue)")
+    if let keyboardOwnerPane = context.keyboardOwnerPane, !keyboardOwnerPane.kind.isTerminalLike {
+      return unsupportedContext("pane:\(keyboardOwnerPane.kind.rawValue)")
     }
     return nil
   }

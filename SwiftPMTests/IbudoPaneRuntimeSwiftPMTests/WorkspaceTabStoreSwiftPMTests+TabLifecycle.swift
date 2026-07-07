@@ -362,7 +362,7 @@ extension WorkspaceTabStoreSwiftPMTests {
       ],
       sidebarState: sidebarState,
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-1",
+        selectedPaneContentID: "pane-1",
         lastFocusedTerminalLikePaneContentID: "pane-1",
         focusHistory: ["pane-1"]
       ),

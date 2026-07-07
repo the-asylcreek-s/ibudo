@@ -611,7 +611,7 @@ public final class WorkspaceTabStore {
       requestedCWD: context.requestedCWD,
       reportedCWD: context.reportedCWD,
       effectiveCWD: context.effectiveCWD,
-      isFocused: match.tab.id == selectedTabID
+      isSelected: match.tab.id == selectedTabID
         && match.tab.focusState.selectedPaneContentID == match.pane.id
     )
   }
@@ -870,7 +870,7 @@ public final class WorkspaceTabStore {
     )
     return .closed(
       closedPaneContentID: paneID,
-      focusedPaneContentID: tabs[index].focusState.selectedPaneContentID
+      selectedPaneContentID: tabs[index].focusState.selectedPaneContentID
     )
   }
 
@@ -889,7 +889,7 @@ public final class WorkspaceTabStore {
     }
     return .closed(
       closedPaneContentID: paneID,
-      focusedPaneContentID: tabs[index].focusState.selectedPaneContentID
+      selectedPaneContentID: tabs[index].focusState.selectedPaneContentID
     )
   }
 
@@ -1007,7 +1007,7 @@ public final class WorkspaceTabStore {
       layoutState: .initial(slotID: slotID, paneContentID: paneID, now: now),
       paneContents: [pane],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: paneID,
+        selectedPaneContentID: paneID,
         lastFocusedTerminalLikePaneContentID: paneID,
         focusHistory: [paneID]
       ),

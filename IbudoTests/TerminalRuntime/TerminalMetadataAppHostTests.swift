@@ -33,7 +33,10 @@ final class TerminalMetadataAppHostTests: XCTestCase {
     XCTAssertEqual(snapshot.reportedCWD, directory.path)
     XCTAssertEqual(snapshot.effectiveCWD, directory.path)
     XCTAssertEqual(snapshot.titleMetadata.programTitle, "zsh")
-    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, directory.path)
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
+    XCTAssertEqual(
+      runtime.currentActionContext().commandDeliveryTargetPane?.localCWD, directory.path)
+    XCTAssertEqual(runtime.currentActionContext().lastTerminalLikePane?.localCWD, directory.path)
     XCTAssertTrue(
       lines.lines.contains { $0.contains("\"name\":\"terminal.metadata.cwd_changed\"") })
   }

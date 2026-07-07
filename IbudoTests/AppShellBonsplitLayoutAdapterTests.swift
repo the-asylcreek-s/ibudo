@@ -1062,11 +1062,11 @@ private final class BonsplitSurfaceHarness {
         return .focused(paneID)
       },
       preflightClosePaneContent: { [weak self] paneID in
-        self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+        self?.closeResult ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
       },
       closePaneContent: { [weak self] paneID in
         self?.closedPaneContentIDs.append(paneID)
-        return self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+        return self?.closeResult ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
       },
       recordIgnoredFocusCallback: { [weak self] paneID, selectedSlotID in
         self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))

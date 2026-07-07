@@ -48,12 +48,12 @@ extension BonsplitWorkspaceTabSurface {
     }
 
     switch closePaneContent(paneContentID) {
-    case .closed(let closedPaneContentID, let focusedPaneContentID):
+    case .closed(let closedPaneContentID, let selectedPaneContentID):
       contentByID[closedPaneContentID] = nil
       tabIDMap = tabIDMap.filter { $0.value != closedPaneContentID }
-      if let focusedPaneContentID,
-        let focusedPaneID = paneID(for: focusedPaneContentID),
-        let focusedTabID = tabID(for: focusedPaneContentID)
+      if let selectedPaneContentID,
+        let focusedPaneID = paneID(for: selectedPaneContentID),
+        let focusedTabID = tabID(for: selectedPaneContentID)
       {
         if controller.selectedTab(inPane: focusedPaneID)?.id != focusedTabID {
           controller.selectTab(focusedTabID)
@@ -141,8 +141,8 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("pane_adjacent_target_missing")
     }
 
-    let focusedPaneContentID = selectedPaneContentID(for: targetPaneID)
-    guard let targetContentID = focusedPaneContentID else {
+    let selectedPaneContentID = selectedPaneContentID(for: targetPaneID)
+    guard let targetContentID = selectedPaneContentID else {
       return .unavailable("pane_not_found")
     }
     isApplyingProgrammaticFocus = true

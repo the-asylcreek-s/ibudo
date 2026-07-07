@@ -90,7 +90,7 @@ public enum ShellActionContextFormatter {
       "keymap: \(context.keymapState ?? "none")",
       "workspace: \(formatWorkspace(context.workspace))",
       "workspace_tab: \(context.workspaceTab?.title ?? "none")",
-      "focused_pane: \(context.compatibilityFocusedPane?.title ?? "none")",
+      "keyboard_owner_pane: \(context.keyboardOwnerPane?.title ?? "none")",
       "selected_pane: \(context.selectedOrCurrentPane?.title ?? "none")",
       "delivery_target_pane: \(context.commandDeliveryTargetPane?.title ?? "none")",
       "tmux: \(formatTmux(context))",

@@ -314,11 +314,13 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
 
     adapter.emitFocusChange("pane-1", focused: true)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-1")
   }
 
   func testPaneContentRendererAcceptsInjectedFilePreviewRenderer() throws {
@@ -357,7 +359,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       title: previewPane.effectiveTitle,
       kind: previewPane.kind,
       paneContent: previewPane,
-      isFocused: false
+      isKeyboardFocused: false
     )
     let terminalRequest = PaneContentRenderRequest(
       paneContentID: terminalPane.id,
@@ -365,7 +367,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       title: terminalPane.effectiveTitle,
       kind: terminalPane.kind,
       paneContent: terminalPane,
-      isFocused: true
+      isKeyboardFocused: true
     )
 
     assertRenderedContentDump(
@@ -900,7 +902,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 1"
           ),
-          isFocused: false
+          isKeyboardFocused: false
         ),
         PaneContentRenderRequest(
           paneContentID: secondPaneID,
@@ -913,7 +915,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 2"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         ),
       ])
 
@@ -973,7 +975,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-1",
+        selectedPaneContentID: "pane-1",
         lastFocusedTerminalLikePaneContentID: "pane-1"
       ),
       createdAt: now,
@@ -1023,7 +1025,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ),
       paneContents: panes,
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: panes.first?.id,
+        selectedPaneContentID: panes.first?.id,
         lastFocusedTerminalLikePaneContentID: panes.first?.id,
         focusHistory: panes.first.map { [$0.id] } ?? []
       ),

@@ -226,7 +226,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
       }
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
@@ -270,7 +270,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -315,7 +315,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let terminalPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
@@ -361,7 +361,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     let capturedTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let capturedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         identityHint(tabID: capturedTabID, paneID: capturedPaneID, observedAt: Date()),
@@ -408,7 +408,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     let capturedTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let capturedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertEqual(runtime.workspaceTabStore.createTab(), .created("tab-2"))
     XCTAssertEqual(runtime.workspaceTabStore.selectTab(capturedTabID), .selected(capturedTabID))
     XCTAssertTrue(
@@ -463,7 +463,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     }
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -605,7 +605,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
           fallbackTitle: "README.md"
         )
       ],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: paneID, focusHistory: [paneID]),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: paneID, focusHistory: [paneID]),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
@@ -686,7 +686,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
           fallbackTitle: "missing-image.png"
         )
       ],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: paneID, focusHistory: [paneID]),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: paneID, focusHistory: [paneID]),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )

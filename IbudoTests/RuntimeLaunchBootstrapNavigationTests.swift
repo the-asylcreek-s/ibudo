@@ -18,7 +18,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -29,7 +29,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertEqual(rpc.navigationRequests.map(\.kind), [.tryMove])
     XCTAssertEqual(rpc.navigationRequests.map(\.direction), [.right])
     let commands = await tmux.commandSnapshot()
@@ -43,7 +43,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     recordFreshSourceTmuxProvider(runtime, paneID: paneID, activePaneCurrentCommand: "nvim")
@@ -69,7 +69,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     recordStaleSourceTmuxProvider(runtime, paneID: paneID, activePaneCurrentCommand: "zsh")
@@ -94,7 +94,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -105,7 +105,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertEqual(rpc.navigationRequests.map(\.kind), [.tryMove])
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
@@ -126,7 +126,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -137,7 +137,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_left")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
@@ -154,7 +154,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove])
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -165,7 +165,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
@@ -182,7 +182,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -193,7 +193,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
@@ -210,7 +210,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove])
     XCTAssertNil(runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).tmuxPaneID)
 
@@ -236,7 +236,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let tmux = NavigationRecordingTmuxCommandRunner(outputs: .available())
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -246,7 +246,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
   }
@@ -257,7 +258,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.setClientPaneID("%7")
     await tmux.resetCommands()
@@ -268,7 +269,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_left")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
       commands.first?.argv.suffix(3),
@@ -283,7 +284,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -293,7 +294,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
   }
@@ -304,7 +306,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -314,7 +316,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
       commands.first?.argv.suffix(3),
@@ -330,7 +332,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -340,7 +342,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
       commands.first?.argv.suffix(3),
@@ -366,7 +368,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
     let sourcePaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: sourcePaneID, capabilities: [.tryMove], tmuxPaneID: "%9")
     try registerNvim(runtime, paneID: "pane-2", capabilities: [.focusEdge], tmuxPaneID: "%8")
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
@@ -379,7 +381,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
       commands.last?.argv.suffix(3),
@@ -398,7 +401,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
   func testTargetEntryNvimFocusUsesContextRefreshedAfterTmuxSelection() async throws {
     let (runtime, surface) = try makeRuntime()
     let sourcePaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let refreshedContext = targetEntryContext(
       runtime,
@@ -410,7 +413,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       moveNvimSplit: { _, _, _ in .toolEdge },
       moveTmuxPane: { _, _, _ in .toolEdge },
       focusNvimEdge: { _, _, context in
-        nvimFocusInstanceIDs.append(context.focusedPane?.resolvedTerminalContext?.nvim.instanceID)
+        nvimFocusInstanceIDs.append(
+          context.keyboardOwnerPane?.resolvedTerminalContext?.nvim.instanceID)
         return .toolEdge
       },
       selectTmuxEdgePane: { _, _ in .handledMovement },
@@ -458,7 +462,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(
       commands.last?.argv.suffix(3),
@@ -537,7 +542,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let tmux = NavigationRecordingTmuxCommandRunner(outputs: .available())
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let sourcePaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: sourcePaneID)
     recordAmbiguousTargetTmuxProvider(runtime, paneID: "pane-2")
     await tmux.resetCommands()
@@ -548,7 +553,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
   }
@@ -561,7 +567,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
@@ -571,7 +577,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedNvimRPC)
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
@@ -587,7 +593,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(
       runtime,
       paneID: paneID,
@@ -603,7 +609,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertUnavailableNavigation(result, diagnosticCode: .rejectedStaleRequest)
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
@@ -620,7 +626,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
@@ -638,7 +644,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       context: context
     )
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertUnavailableNavigation(result, diagnosticCode: .rejectedSourceMismatch)
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
@@ -656,7 +662,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -667,7 +673,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let elapsed = Date().timeIntervalSince(startedAt)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
     XCTAssertLessThan(elapsed, 2)
     let commands = await tmux.selectPaneCommands()
@@ -685,7 +691,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.resetCommands()
 
@@ -694,7 +700,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
     XCTAssertTrue(
       traces.lines.contains {
@@ -709,7 +715,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.setRefreshCommandDelay(5)
     await tmux.resetCommands()
@@ -721,7 +727,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let elapsed = Date().timeIntervalSince(startedAt)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, paneID)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
     XCTAssertLessThan(elapsed, 2)
     let commands = await tmux.selectPaneCommands()
@@ -742,7 +748,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertTrue(
       traces.lines.contains {
         $0.contains(ToolPaneNavigationDiagnosticCase.unavailableEndpoint.rawValue)
@@ -769,7 +776,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let rootPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     _ = surface.performSplitRight(targetPaneContentID: "pane-1")
     _ = surface.performFocus(paneContentID: rootPaneID)
     return (runtime, surface)
@@ -1123,7 +1130,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       )
     )
     var targetContext = context
-    targetContext.focusedPane = PaneActionContext(
+    targetContext.keyboardOwnerPane = PaneActionContext(
       id: paneID,
       index: 1,
       kind: .terminal,

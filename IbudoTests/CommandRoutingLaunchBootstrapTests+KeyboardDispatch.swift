@@ -1306,26 +1306,32 @@ extension CommandRoutingLaunchBootstrapTests {
       selectedRange: NSRange(location: 0, length: 0),
       replacementRange: NSRange(location: NSNotFound, length: 0)
     )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .filePreview,
+      title: "Preview"
+    )
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
       modalState: "test.modal",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: .filePreview,
-        title: "Preview"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-2")
     )
 
     AppShellRouteContextProvider.isCommandPaletteOpen = { true }
     AppShellRouteContextProvider.isComposerFocused = { false }
+    let previousFocusTransitionCoordinator = AppShellRouteContextProvider.focusTransitionCoordinator
+    AppShellRouteContextProvider.focusTransitionCoordinator = nil
     AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
       recordedAttributes = attributes
     }
     defer {
       AppShellRouteContextProvider.isCommandPaletteOpen = { false }
       AppShellRouteContextProvider.isComposerFocused = { false }
+      AppShellRouteContextProvider.focusTransitionCoordinator = previousFocusTransitionCoordinator
       AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
     }
 
@@ -1366,14 +1372,17 @@ extension CommandRoutingLaunchBootstrapTests {
 
   func testRouteContextUsesNativeInputOwnerWhilePreservingSelectedTerminalContext() throws {
     let firstResponder = MarkedNativeInputResponder()
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: .terminal,
-        title: "Terminal"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
     var recordedAttributes: [String: RuntimeTraceAttributeValue]?
@@ -1395,7 +1404,9 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertFalse(context.terminalFocused)
     XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertTrue(context.nativeTextInputFocused)
-    XCTAssertEqual(context.actionContext.focusedPane?.id, "pane-1")
+    XCTAssertNil(context.actionContext.keyboardOwnerPane)
+    XCTAssertEqual(context.actionContext.selectedPane?.id, "pane-1")
+    XCTAssertEqual(context.actionContext.deliveryTargetPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.lastTerminalLikePane?.id, "pane-1")
 
     let attributes = try XCTUnwrap(recordedAttributes)

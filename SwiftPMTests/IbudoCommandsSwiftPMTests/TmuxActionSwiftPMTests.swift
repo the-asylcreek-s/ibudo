@@ -179,7 +179,7 @@ struct TmuxActionSwiftPMTests {
         payload: ["tmux_pane_id": .string("%1"), "pane_id": .string("ssh-pane")]
       ),
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(
+        deliveryTargetPane: PaneActionContext(
           id: "ssh-pane",
           index: 0,
           kind: .sshTerminal,
@@ -284,7 +284,7 @@ struct TmuxActionSwiftPMTests {
     expectEqual(recorder.selectPaneRequests, [
       TmuxSelectPaneRequest(tmuxPaneID: "%4", paneID: "terminal-1")
     ])
-    expectEqual(recorder.contexts.map(\.focusedPane?.id.rawValue), ["terminal-1", "terminal-1", "terminal-1"])
+    expectEqual(recorder.contexts.map(\.commandDeliveryTargetPane?.id.rawValue), ["terminal-1", "terminal-1", "terminal-1"])
   }
 
   @Test
@@ -299,7 +299,7 @@ struct TmuxActionSwiftPMTests {
     _ = handlers.selectWindow(
       ActionRequest(id: "tool.tmux.select_window", payload: ["tmux_window_id": .string("@1")]),
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(
+        deliveryTargetPane: PaneActionContext(
           id: "preview",
           index: 0,
           kind: .filePreview,
@@ -351,7 +351,7 @@ struct TmuxActionSwiftPMTests {
     tmuxCapabilities: [TmuxTerminalContextSwitchCapability] = [.selectSession, .selectWindow, .selectPane]
   ) -> ActionContextSnapshot {
     ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      deliveryTargetPane: PaneActionContext(
         id: paneID,
         index: 0,
         kind: .terminal,

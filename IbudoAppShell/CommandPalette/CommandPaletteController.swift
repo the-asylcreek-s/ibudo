@@ -412,7 +412,7 @@ public final class CommandPaletteController {
     capturedOwner: RuntimeTraceAttributeValue,
     restoredOwner: RuntimeTraceAttributeValue
   ) -> [String: RuntimeTraceAttributeValue] {
-    let focusedPane = focusedPane(for: currentOwner, context: context)
+    let keyboardOwnerPane = keyboardOwnerPane(for: currentOwner, context: context)
     return [
       "focus.reason": .string(reason),
       "focus.owner.current": currentOwner,
@@ -422,8 +422,8 @@ public final class CommandPaletteController {
       "appkit.first_responder.class": .null,
       "appkit.first_responder.is_text_input": .null,
       "appkit.first_responder.has_marked_text": .null,
-      "pane.focused.id": stringOrNull(focusedPane?.id.rawValue),
-      "pane.focused.kind": stringOrNull(focusedPane?.kind.rawValue),
+      "pane.focused.id": stringOrNull(keyboardOwnerPane?.id.rawValue),
+      "pane.focused.kind": stringOrNull(keyboardOwnerPane?.kind.rawValue),
       "pane.selected.id": stringOrNull(context.selectedPane?.id.rawValue),
       "pane.selected.kind": stringOrNull(context.selectedPane?.kind.rawValue),
       "pane.delivery_target.id": stringOrNull(context.deliveryTargetPane?.id.rawValue),
@@ -440,10 +440,10 @@ public final class CommandPaletteController {
   }
 
   private func focusOwner(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
-    if context.compatibilityFocusedPane?.kind.isTerminalLike == true {
+    if context.keyboardOwnerPane?.kind.isTerminalLike == true {
       return .string("terminal")
     }
-    if context.compatibilityFocusedPane != nil {
+    if context.keyboardOwnerPane != nil {
       return .string("pane")
     }
     if context.modalState != nil {
@@ -452,13 +452,13 @@ public final class CommandPaletteController {
     return .null
   }
 
-  private func focusedPane(
+  private func keyboardOwnerPane(
     for currentOwner: RuntimeTraceAttributeValue,
     context: ActionContextSnapshot
   ) -> PaneActionContext? {
     switch currentOwner {
     case .string("terminal"), .string("pane"):
-      context.compatibilityFocusedPane
+      context.keyboardOwnerPane
     default:
       nil
     }

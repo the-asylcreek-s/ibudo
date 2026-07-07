@@ -138,6 +138,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
     let store = CommandRoutingMonitorStore()
     var createdMonitor: FakeCommandRoutingMonitor?
 
+    let pane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     CommandRoutingLaunchBootstrap.install(
       runtime: runtime,
       monitorStore: store,
@@ -146,8 +147,9 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
           activeContexts: [.terminalPane, .workspaceTab, .workspace],
           terminalFocused: true,
           actionContext: ActionContextSnapshot(
-            focusedPane: PaneActionContext(
-              id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+            keyboardOwnerPane: pane,
+            selectedPane: pane,
+            deliveryTargetPane: pane
           )
         )
       },
@@ -170,8 +172,9 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       .dispatch(
         ActionRequest(id: "terminal.clear"),
         ActionContextSnapshot(
-          focusedPane: PaneActionContext(
-            id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+          keyboardOwnerPane: pane,
+          selectedPane: pane,
+          deliveryTargetPane: pane
         )
       )
     )
@@ -320,6 +323,7 @@ final class CommandRoutingLaunchBootstrapRouteTests: XCTestCase {
       routeContext: { _ in
         ShortcutRouteContext(
           activeContexts: [.terminalPane, .gitPanel, .workspaceTab, .workspace],
+          terminalFocused: true,
           actionContext: ActionContextSnapshot()
         )
       },

@@ -229,7 +229,8 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
       || context.paneKeyboardFocused != pendingRouteContext.paneKeyboardFocused
       || context.terminalFocused != pendingRouteContext.terminalFocused
       || context.actionContext.focusedWindowID != pendingRouteContext.actionContext.focusedWindowID
-      || context.actionContext.focusedPane != pendingRouteContext.actionContext.focusedPane
+      || context.actionContext.keyboardOwnerPane
+        != pendingRouteContext.actionContext.keyboardOwnerPane
     {
       return .focusChanged
     }

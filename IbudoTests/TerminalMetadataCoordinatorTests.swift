@@ -478,7 +478,8 @@ final class TerminalMetadataCoordinatorTests: XCTestCase {
       named: "terminal.metadata.notification"
     )
     let attributes = try XCTUnwrap(notificationTrace["attributes"] as? [String: Any])
-    XCTAssertEqual(attributes["terminal_focused"] as? String, "false")
+    XCTAssertNil(attributes["terminal_focused"])
+    XCTAssertEqual(attributes["terminal_selected"] as? String, "false")
   }
 
   func testHiddenWorkspaceCWDAndShellIntegrationMetadataUpdateOwnerStore() throws {
@@ -627,7 +628,7 @@ private final class TerminalMetadataCoordinatorHarness {
       fallbackTitle: "Tab 1",
       layoutState: .initial(slotID: "slot-1", paneContentID: "pane-1", now: now),
       paneContents: [pane],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1"),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1"),
       createdAt: now,
       updatedAt: now
     )

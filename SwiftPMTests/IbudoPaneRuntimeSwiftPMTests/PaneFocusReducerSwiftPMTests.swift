@@ -14,26 +14,26 @@ struct PaneFocusReducerSwiftPMTests {
     let result = PaneFocusReducer.focus("pane-1", in: panes, state: &focus)
 
     expectEqual(result, .focused("pane-1"))
-    expectEqual(focus.focusedPaneContentID, "pane-1")
+    expectEqual(focus.selectedPaneContentID, "pane-1")
     expectEqual(focus.selectedPaneContentID, "pane-1")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-1")
     expectEqual(focus.focusHistory, ["pane-1"])
   }
 
   @Test func testSelectedPaneContentIDAliasesCompatibilityFocusedPaneStorage() {
-    var focus = WorkspaceTabFocusState(focusedPaneContentID: "pane-1")
+    var focus = WorkspaceTabFocusState(selectedPaneContentID: "pane-1")
 
     expectEqual(focus.selectedPaneContentID, "pane-1")
 
     focus.selectedPaneContentID = "pane-2"
 
-    expectEqual(focus.focusedPaneContentID, "pane-2")
+    expectEqual(focus.selectedPaneContentID, "pane-2")
     expectEqual(focus.selectedPaneContentID, "pane-2")
   }
 
   @Test func testFocusingNonTerminalKeepsLastTerminalLikePane() {
     var focus = WorkspaceTabFocusState(
-      focusedPaneContentID: "pane-1",
+      selectedPaneContentID: "pane-1",
       lastFocusedTerminalLikePaneContentID: "pane-1",
       focusHistory: ["pane-1"]
     )
@@ -46,14 +46,14 @@ struct PaneFocusReducerSwiftPMTests {
     let result = PaneFocusReducer.focus("pane-2", in: panes, state: &focus)
 
     expectEqual(result, .focused("pane-2"))
-    expectEqual(focus.focusedPaneContentID, "pane-2")
+    expectEqual(focus.selectedPaneContentID, "pane-2")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-1")
     expectEqual(focus.focusHistory, ["pane-2", "pane-1"])
   }
 
   @Test func testFocusingFilePreviewKeepsLastTerminalLikePane() throws {
     var focus = WorkspaceTabFocusState(
-      focusedPaneContentID: "pane-terminal",
+      selectedPaneContentID: "pane-terminal",
       lastFocusedTerminalLikePaneContentID: "pane-terminal",
       focusHistory: ["pane-terminal"]
     )
@@ -78,7 +78,7 @@ struct PaneFocusReducerSwiftPMTests {
     let result = PaneFocusReducer.focus("pane-preview", in: panes, state: &focus)
 
     expectEqual(result, .focused("pane-preview"))
-    expectEqual(focus.focusedPaneContentID, "pane-preview")
+    expectEqual(focus.selectedPaneContentID, "pane-preview")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-terminal")
     expectEqual(focus.focusHistory, ["pane-preview", "pane-terminal"])
   }
@@ -106,7 +106,7 @@ struct PaneFocusReducerSwiftPMTests {
 
   @Test func testPruneRestoresValidFocusedPaneAndTerminalLikePane() {
     var focus = WorkspaceTabFocusState(
-      focusedPaneContentID: "pane-3",
+      selectedPaneContentID: "pane-3",
       lastFocusedTerminalLikePaneContentID: "pane-2",
       focusHistory: ["pane-3", "pane-2", "pane-1"]
     )
@@ -119,14 +119,14 @@ struct PaneFocusReducerSwiftPMTests {
     let result = PaneFocusReducer.prune(in: panes, state: &focus)
 
     expectEqual(result, .restored("pane-1"))
-    expectEqual(focus.focusedPaneContentID, "pane-1")
+    expectEqual(focus.selectedPaneContentID, "pane-1")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-1")
     expectEqual(focus.focusHistory, ["pane-1"])
   }
 
   @Test func testPruneClearsTerminalLikePaneWhenHistoryHasNoTerminalLikeSurvivor() {
     var focus = WorkspaceTabFocusState(
-      focusedPaneContentID: "pane-browser",
+      selectedPaneContentID: "pane-browser",
       lastFocusedTerminalLikePaneContentID: "pane-closed",
       focusHistory: ["pane-browser", "pane-closed"]
     )
@@ -140,7 +140,7 @@ struct PaneFocusReducerSwiftPMTests {
     let result = PaneFocusReducer.prune(in: panes, state: &focus)
 
     expectEqual(result, .unchanged("pane-browser"))
-    expectEqual(focus.focusedPaneContentID, "pane-browser")
+    expectEqual(focus.selectedPaneContentID, "pane-browser")
     #expect(focus.lastFocusedTerminalLikePaneContentID == nil)
     expectEqual(focus.focusHistory, ["pane-browser"])
   }

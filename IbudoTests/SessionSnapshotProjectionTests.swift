@@ -102,7 +102,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         "workspaceTabID",
         "generatedTitle",
         "lastProgramTitle",
-        "focusedPaneContentID",
+        "selectedPaneContentID",
         "lastFocusedTerminalLikePaneContentID",
         "focusHistory",
         "sidebarState",
@@ -269,7 +269,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         slotRecords: [WorkspaceTabStore.slot(id: "slot-ssh", contentIDs: ["pane-ssh"])]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-ssh",
+        selectedPaneContentID: "pane-ssh",
         lastFocusedTerminalLikePaneContentID: "pane-ssh",
         focusHistory: ["pane-ssh"]
       )
@@ -326,7 +326,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         slotRecords: [WorkspaceTabStore.slot(id: "slot-preview", contentIDs: ["pane-preview"])]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-preview",
+        selectedPaneContentID: "pane-preview",
         lastFocusedTerminalLikePaneContentID: nil,
         focusHistory: ["pane-preview"]
       )
@@ -377,7 +377,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         slotRecords: [WorkspaceTabStore.slot(id: "slot-preview", contentIDs: ["pane-preview"])]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-preview",
+        selectedPaneContentID: "pane-preview",
         lastFocusedTerminalLikePaneContentID: nil,
         focusHistory: ["pane-preview"]
       )
@@ -420,7 +420,7 @@ final class SessionSnapshotProjectionTests: XCTestCase {
         slotRecords: [WorkspaceTabStore.slot(id: "slot-local", contentIDs: ["pane-local"])]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-local",
+        selectedPaneContentID: "pane-local",
         lastFocusedTerminalLikePaneContentID: "pane-local",
         focusHistory: ["pane-local"]
       )
@@ -528,7 +528,7 @@ extension WorkspaceTabStore {
         ]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-layout-first",
+        selectedPaneContentID: "pane-layout-first",
         lastFocusedTerminalLikePaneContentID: "pane-layout-first",
         focusHistory: ["pane-layout-first", "pane-layout-second"]
       )
@@ -561,7 +561,7 @@ extension WorkspaceTabStore {
         slotRecords: [slot(id: "slot-a", contentIDs: ["pane-a"])]
       ),
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-a",
+        selectedPaneContentID: "pane-a",
         lastFocusedTerminalLikePaneContentID: "pane-a",
         focusHistory: ["pane-a"]
       )
@@ -577,7 +577,7 @@ extension WorkspaceTabStore {
     ),
     composerState: ComposerTabState = ComposerTabState(),
     focusState: WorkspaceTabFocusState = WorkspaceTabFocusState(
-      focusedPaneContentID: "pane-a",
+      selectedPaneContentID: "pane-a",
       lastFocusedTerminalLikePaneContentID: "pane-a",
       focusHistory: ["pane-a"]
     ),

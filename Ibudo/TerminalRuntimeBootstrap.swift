@@ -315,7 +315,7 @@ public final class TerminalRuntimeBootstrap {
             registry: registry,
             repairCoordinator: hostRepairCoordinator,
             paneContentID: request.paneContentID,
-            isFocused: request.isFocused
+            isFocused: request.isKeyboardFocused
           ))
       },
       renderFilePreview: renderFilePreview,
@@ -718,7 +718,7 @@ final class TerminalHostRepairCoordinator {
   func repairVisibleHosts(_ requests: [PaneContentRenderRequest]) {
     pruneContainers()
     for request in requests where request.kind.isTerminalLike {
-      container(for: request.paneContentID)?.repairHost(isFocused: request.isFocused)
+      container(for: request.paneContentID)?.repairHost(isFocused: request.isKeyboardFocused)
     }
   }
 

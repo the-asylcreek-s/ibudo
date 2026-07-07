@@ -170,7 +170,7 @@ struct TmuxRootSearchSourceSwiftPMTests {
     let rows = TmuxRootSearchSource().rows(
       context: RootSearchContext(
         capturedActionContext: ActionContextSnapshot(
-          focusedPane: PaneActionContext(
+          deliveryTargetPane: PaneActionContext(
             id: "focused-terminal",
             index: 0,
             kind: .terminal,
@@ -252,7 +252,7 @@ struct TmuxRootSearchSourceSwiftPMTests {
 
   private static func context(tmux: TmuxTerminalContextProviderSnapshot) -> ActionContextSnapshot {
     ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      deliveryTargetPane: PaneActionContext(
         id: "terminal-1",
         index: 0,
         kind: .terminal,

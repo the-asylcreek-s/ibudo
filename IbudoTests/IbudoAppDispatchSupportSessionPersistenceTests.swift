@@ -319,8 +319,10 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     let selectedContext = harness.runtime.currentActionContext(focusedWindowID: "window-1")
     let request = ActionRequest(id: "terminal.clear")
 
-    XCTAssertEqual(hiddenContext.focusedPane?.kind, .terminal)
-    XCTAssertEqual(selectedContext.focusedPane?.kind, .browser)
+    XCTAssertNil(hiddenContext.keyboardOwnerPane)
+    XCTAssertNil(selectedContext.keyboardOwnerPane)
+    XCTAssertEqual(hiddenContext.commandDeliveryTargetPane?.kind, .terminal)
+    XCTAssertEqual(selectedContext.commandDeliveryTargetPane?.kind, .browser)
     XCTAssertEqual(
       harness.runtime.actionDispatcher.availability(request, context: selectedContext),
       .unavailable(

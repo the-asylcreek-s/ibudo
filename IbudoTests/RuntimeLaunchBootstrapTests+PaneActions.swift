@@ -281,7 +281,8 @@ extension RuntimeLaunchBootstrapTests {
           diagnosticCode: ToolPaneNavigationDiagnosticCase.unhandledOuterEdge.rawValue
         ))
     )
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-1")
   }
 
   func testPaneMoveRightPreservesPaneContentIDs() throws {

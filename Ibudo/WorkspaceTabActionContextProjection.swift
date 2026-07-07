@@ -111,7 +111,7 @@ extension WorkspaceTabStore {
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: selectedWorkspaceTabContext(),
-      focusedPane: paneContext,
+      keyboardOwnerPane: nil,
       selectedPane: paneContext,
       deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(
@@ -140,7 +140,7 @@ extension WorkspaceTabStore {
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: workspaceTabContext(for: tabID),
-      focusedPane: paneContext,
+      keyboardOwnerPane: nil,
       selectedPane: paneContext,
       deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(

@@ -17,7 +17,7 @@ public enum PaneContentClosePolicyResult: Equatable, Sendable {
 }
 
 public enum PaneContentCloseResult: Equatable, Sendable {
-  case closed(closedPaneContentID: PaneContentID, focusedPaneContentID: PaneContentID?)
+  case closed(closedPaneContentID: PaneContentID, selectedPaneContentID: PaneContentID?)
   case lastPaneRejected
   case paneNotFound(PaneContentID)
   case tabNotFound(WorkspaceTabID)

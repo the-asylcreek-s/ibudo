@@ -9,7 +9,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
   public var title: String
   public var kind: PaneKind
   public var paneContent: PaneContentRecord
-  public var isFocused: Bool
+  public var isKeyboardFocused: Bool
 
   public init(
     paneContentID: PaneContentID,
@@ -17,18 +17,14 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     title: String,
     kind: PaneKind,
     paneContent: PaneContentRecord,
-    isFocused: Bool
+    isKeyboardFocused: Bool
   ) {
     self.paneContentID = paneContentID
     self.displayIndex = displayIndex
     self.title = title
     self.kind = kind
     self.paneContent = paneContent
-    self.isFocused = isFocused
-  }
-
-  public var isKeyboardFocused: Bool {
-    isFocused
+    self.isKeyboardFocused = isKeyboardFocused
   }
 }
 

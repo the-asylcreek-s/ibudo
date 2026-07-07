@@ -71,7 +71,7 @@ struct InputSendKeyActionSwiftPMTests {
       registry: try ActionRegistry.builtIns(inputActions: Self.handlers(recorder: recorder))
     )
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .terminal,
@@ -86,7 +86,7 @@ struct InputSendKeyActionSwiftPMTests {
 
     expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
     expectEqual(recorder.requests.map(\.key.normalized), ["ctrl-l"])
-    expectEqual(recorder.contexts.map(\.focusedPane?.id.rawValue), ["pane-1"])
+    expectEqual(recorder.contexts.map(\.keyboardOwnerPane?.id.rawValue), ["pane-1"])
   }
 
   @Test

@@ -991,13 +991,16 @@ struct LocalControlEndpoint {
     context: ActionContextSnapshot
   ) -> [String: LocalControlJSONValue] {
     let resolvedTerminalContext =
-      context.compatibilityFocusedPane?.resolvedTerminalContext
+      context.keyboardOwnerPane?.resolvedTerminalContext
       ?? context.lastTerminalLikePane?.resolvedTerminalContext
     return [
       "context_generation": .number(Double(identity.contextGeneration)),
       "selected_workspace": context.workspace.map(workspaceBody) ?? .null,
       "selected_tab": context.workspaceTab.map(tabBody) ?? .null,
-      "focused_pane": context.compatibilityFocusedPane.map(paneBody) ?? .null,
+      "keyboard_owner_pane": context.keyboardOwnerPane.map(paneBody) ?? .null,
+      "selected_pane": context.selectedOrCurrentPane.map(paneBody) ?? .null,
+      "delivery_target_pane": context.commandDeliveryTargetPane.map(paneBody) ?? .null,
+      "focused_pane": context.keyboardOwnerPane.map(paneBody) ?? .null,
       "resolved_terminal_context": resolvedTerminalContext.map(terminalContextBody) ?? .null,
     ]
   }

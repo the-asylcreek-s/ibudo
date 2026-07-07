@@ -18,7 +18,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(snapshot.capturedOwner, .terminal)
-    XCTAssertEqual(snapshot.focusedPane?.kind, .terminal)
+    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .terminal)
   }
 
   func testCapturingNonTerminalPaneRecordsPaneOwnership() {
@@ -64,8 +64,10 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     )
 
     XCTAssertEqual(snapshot.capturedOwner, .nativeTextInput)
-    XCTAssertNil(snapshot.focusedPane)
-    XCTAssertEqual(snapshot.actionContext.focusedPane?.id, "pane-1")
+    XCTAssertNil(snapshot.keyboardOwnerPane)
+    XCTAssertNil(snapshot.actionContext.keyboardOwnerPane)
+    XCTAssertEqual(snapshot.actionContext.selectedPane?.id, "pane-1")
+    XCTAssertEqual(snapshot.actionContext.deliveryTargetPane?.id, "pane-1")
   }
 
   func testSyncFocusPresentationClearsPaneWhenNativeInputOwnsFocus() {
@@ -210,7 +212,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     let actionContext = ActionContextSnapshot(
       focusedWindowID: "window-1",
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .terminal,
@@ -256,7 +258,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     )
     let context = Self.context(
       tabID: "tab-restore",
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "terminal-pane",
         index: 0,
         kind: .terminal,
@@ -362,7 +364,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     )
     let context = Self.context(
       tabID: "tab-1",
-      focusedPane: nil,
+      keyboardOwnerPane: nil,
       selectedPane: PaneActionContext(
         id: "selected-pane",
         index: 1,
@@ -415,7 +417,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     )
     let context = Self.context(
       tabID: "tab-1",
-      focusedPane: nil,
+      keyboardOwnerPane: nil,
       selectedPane: nil,
       deliveryTargetPane: PaneActionContext(
         id: "terminal-pane",
@@ -474,21 +476,24 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
   }
 
   private static func context(focusedPaneKind kind: PaneKind) -> ActionContextSnapshot {
-    context(
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: kind,
+      title: "Pane"
+    )
+    return context(
       tabID: "tab-1",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: kind,
-        title: "Pane"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
   }
 
   private static func context(
     tabID: WorkspaceTabID,
-    focusedPane: PaneActionContext?,
+    keyboardOwnerPane: PaneActionContext?,
     selectedPane: PaneActionContext? = nil,
     deliveryTargetPane: PaneActionContext? = nil,
     lastTerminalLikePane: TerminalLikeActionContext? = nil
@@ -496,7 +501,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     ActionContextSnapshot(
       focusedWindowID: "window-1",
       workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Tab"),
-      focusedPane: focusedPane,
+      keyboardOwnerPane: keyboardOwnerPane,
       selectedPane: selectedPane,
       deliveryTargetPane: deliveryTargetPane,
       lastTerminalLikePane: lastTerminalLikePane

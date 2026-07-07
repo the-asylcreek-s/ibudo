@@ -38,7 +38,7 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     #expect(pane.sshTerminalContext?.hostIntent.requestedPort == 2222)
     #expect(pane.fallbackTitle == "ssh build-box")
     #expect(tab.layoutState.slotRecords.flatMap(\.contentIDs).contains(paneID))
-    #expect(tab.focusState.focusedPaneContentID == paneID)
+    #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == paneID)
   }
 }

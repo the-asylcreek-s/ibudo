@@ -574,7 +574,7 @@ struct WorkspaceStoreSwiftPMTests {
     expectEqual(store.workspaces[0].tabStore.selectedTabID, "tab-1")
     expectEqual(store.workspaces[1].tabStore.selectedTabID, "tab-9")
     #expect(store.workspaces[0].tabStore !== store.workspaces[1].tabStore)
-    expectEqual(store.workspaces[1].tabStore.selectedTab?.focusState.focusedPaneContentID, "pane-9")
+    expectEqual(store.workspaces[1].tabStore.selectedTab?.focusState.selectedPaneContentID, "pane-9")
     expectEqual(store.workspaces[1].tabStore.selectedTab?.sidebarState.activeMode, .ports)
     expectEqual(store.workspaces[1].tabStore.selectedTab?.sidebarState.isVisible, false)
   }
@@ -1082,7 +1082,7 @@ private func restoredTab(
     ],
     sidebarState: sidebar,
     focusState: WorkspaceTabFocusState(
-      focusedPaneContentID: focusPaneID ?? paneID,
+      selectedPaneContentID: focusPaneID ?? paneID,
       lastFocusedTerminalLikePaneContentID: focusPaneID ?? paneID,
       focusHistory: [focusPaneID ?? paneID]
     ),

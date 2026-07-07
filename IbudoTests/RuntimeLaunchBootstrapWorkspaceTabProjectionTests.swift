@@ -151,7 +151,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     let basePaneID = try XCTUnwrap(baseSurface.controller.focusedPaneId)
     let baseTabID = try XCTUnwrap(baseSurface.controller.selectedTab(inPane: basePaneID)?.id)
     XCTAssertTrue(baseSurface.controller.isInteractive)
-    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, true)
+    XCTAssertEqual(
+      baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, true)
 
     XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
     let featureSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
@@ -161,7 +162,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertFalse(baseSurface === featureSurface)
     XCTAssertFalse(baseSurface.controller.isInteractive)
     XCTAssertTrue(featureSurface.controller.isInteractive)
-    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, false)
+    XCTAssertEqual(
+      baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, false)
 
     XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
     let selectedBaseSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
@@ -298,8 +300,9 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       }
     )
 
+    XCTAssertNil(projection.actionContext().keyboardOwnerPane)
     XCTAssertEqual(
-      projection.actionContext().focusedPane?.localCWD,
+      projection.actionContext().selectedPane?.localCWD,
       runtime.workspaceTabStore
         .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
 
@@ -314,10 +317,11 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       for: "pane-1"
     )
 
-    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, "/nvim")
-    XCTAssertEqual(projection.actionContext().focusedPane?.localCWD, "/nvim")
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
+    XCTAssertEqual(runtime.currentActionContext().selectedPane?.localCWD, "/nvim")
+    XCTAssertEqual(projection.actionContext().selectedPane?.localCWD, "/nvim")
     XCTAssertEqual(
-      projection.actionContext().focusedPane?.resolvedTerminalContext?.providerGeneration,
+      projection.actionContext().selectedPane?.resolvedTerminalContext?.providerGeneration,
       runtime.terminalContextProviderSnapshot().generation
     )
   }

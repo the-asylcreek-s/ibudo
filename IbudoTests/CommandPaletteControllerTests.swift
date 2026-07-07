@@ -38,14 +38,17 @@ final class CommandPaletteControllerTests: XCTestCase {
       focusCoordinator: focusCoordinator,
       recordUsage: { _ in }
     )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
     let context = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: .terminal,
-        title: "Terminal"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
 
@@ -71,14 +74,17 @@ final class CommandPaletteControllerTests: XCTestCase {
       focusCoordinator: focusCoordinator,
       recordUsage: { _ in }
     )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
     let context = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: .terminal,
-        title: "Terminal"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
 
@@ -132,7 +138,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     )
     let context = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .filePreview,
@@ -158,14 +164,17 @@ final class CommandPaletteControllerTests: XCTestCase {
       focusTraceRecorder: recorder,
       recordUsage: { _ in }
     )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
     let context = ActionContextSnapshot(
       focusedWindowID: "window-1",
-      focusedPane: PaneActionContext(
-        id: "pane-1",
-        index: 0,
-        kind: .terminal,
-        title: "Terminal"
-      ),
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
 
