@@ -135,7 +135,7 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertTrue(context.composerFocused)
   }
 
-  func testTerminalTextInputFirstResponderDoesNotReportNativeInputFocus() throws {
+  func testNativeTextInputFirstResponderSuppressesTerminalFocus() throws {
     let firstResponder = TerminalTextInputResponder()
     let event = try keyDown(characters: ",", keyCode: 43, modifiers: .control)
 
@@ -151,11 +151,11 @@ final class AppShortcutMonitorTests: XCTestCase {
       focusedWindowID: nil
     )
 
-    XCTAssertTrue(context.terminalFocused)
-    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertFalse(context.terminalFocused)
+    XCTAssertTrue(context.nativeTextInputFocused)
   }
 
-  func testRouteContextDiagnosticsDoNotFlagPaletteTextInputAsPlatformDisagreement() throws {
+  func testRouteContextDiagnosticsDoNotReportPaneFocusWhilePaletteOwnsFocus() throws {
     let firstResponder = TerminalTextInputResponder()
     let event = try keyDown(characters: "x", keyCode: 7)
     let actionContext = ActionContextSnapshot(
@@ -186,18 +186,19 @@ final class AppShortcutMonitorTests: XCTestCase {
     )
 
     XCTAssertTrue(context.commandPaletteOpen)
-    XCTAssertTrue(context.terminalFocused)
+    XCTAssertFalse(context.terminalFocused)
     XCTAssertFalse(context.nativeTextInputFocused)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["focus.owner.current"], .string("command_palette"))
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
-    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
+    XCTAssertEqual(attributes["pane.focused.id"], .null)
     XCTAssertEqual(attributes["diagnostic.code"], .null)
   }
 
-  func testRouteContextDiagnosticsFlagTerminalNativeInputOutsidePalette() throws {
+  func testRouteContextDiagnosticsTreatNativeTextInputAsFocusOwnerOutsidePalette() throws {
     let firstResponder = TerminalTextInputResponder()
     let event = try keyDown(characters: "x", keyCode: 7)
     let actionContext = ActionContextSnapshot(
@@ -224,20 +225,19 @@ final class AppShortcutMonitorTests: XCTestCase {
     )
 
     XCTAssertFalse(context.commandPaletteOpen)
-    XCTAssertTrue(context.terminalFocused)
-    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertFalse(context.terminalFocused)
+    XCTAssertTrue(context.nativeTextInputFocused)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(false))
-    XCTAssertEqual(attributes["route.terminal_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
-    XCTAssertEqual(
-      attributes["diagnostic.code"],
-      .string("focus_route_platform_disagreement")
-    )
+    XCTAssertEqual(attributes["pane.focused.id"], .null)
+    XCTAssertEqual(attributes["diagnostic.code"], .null)
   }
 
-  func testTerminalTextInputFirstResponderStartsAndAdvancesLeaderRouting() throws {
+  func testNativeTextInputFirstResponderBlocksTerminalLeaderRouting() throws {
     let firstResponder = TerminalTextInputResponder()
     let actionID = ActionID("pane.focus_right")
     let registry = try ActionRegistry(descriptors: [
@@ -285,9 +285,8 @@ final class AppShortcutMonitorTests: XCTestCase {
       session: &session
     )
 
-    XCTAssertEqual(leaderResult.decision, .handled(.leader))
-    XCTAssertEqual(
-      followUpResult.decision, .dispatch(ActionRequest(id: actionID), terminalActionContext()))
+    XCTAssertEqual(leaderResult.decision, .nativeInputPassthrough)
+    XCTAssertEqual(followUpResult.decision, .nativeInputPassthrough)
   }
 
   private func keyDown(

@@ -9,13 +9,15 @@ import XCTest
 
 @MainActor
 final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
-  func testInitialSurfaceCleansWelcomeTabAndMapsOnePane() {
+  func testInitialSurfaceCleansWelcomeTabAndMapsOnePane() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
+    let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
     XCTAssertEqual(surface.ibudoPaneCount, 1)
     XCTAssertEqual(surface.mappedTabCount, 1)
     XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(surface.controller.selectedTab(inPane: focusedPaneID)?.kind, "terminal")
   }
 
   func testSurfaceUsesClearBonsplitLocalBackdrops() {

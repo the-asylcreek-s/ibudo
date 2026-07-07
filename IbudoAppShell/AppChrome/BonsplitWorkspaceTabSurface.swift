@@ -151,6 +151,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     let tabID = controller.createTab(
       title: initialPaneContent.effectiveTitle,
       icon: Self.tabIconName(for: initialPaneContent),
+      kind: Self.tabKindName(for: initialPaneContent),
       inPane: controller.focusedPaneId
     )
     for defaultTabID in defaultTabIDs {
@@ -187,6 +188,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     default:
       "terminal"
     }
+  }
+
+  public static func tabKindName(for paneContent: PaneContentRecord) -> String {
+    paneContent.kind.rawValue
   }
 
   public func placeholderItem(for tabID: TabID) -> PanePlaceholderItem? {
@@ -287,6 +292,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(
       tabID,
       title: paneContent.effectiveTitle,
+      kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil
     )
   }
