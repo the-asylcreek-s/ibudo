@@ -14,7 +14,13 @@ extension RuntimeLaunchBootstrapTests {
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.split_right"),
+      ActionRequest(
+        id: "pane.split_right",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
       context: context
     )
 

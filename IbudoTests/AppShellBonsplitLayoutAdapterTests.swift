@@ -542,15 +542,22 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
   }
 
   func testBonsplitFocusCallbackFocusesSelectedPaneContent() {
-    let harness = BonsplitSurfaceHarness()
+    let recorder = ActionDispatchRecorder()
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
     let firstPane = surface.controller.focusedPaneId!
     surface.splitRight(from: firstPane)
+    let focusedCountBefore = harness.focusedPaneContentIDs.count
+    let requestCountBefore = recorder.requests.count
     surface.controller.focusPane(firstPane)
-    surface.splitTabBar(surface.controller, didFocusPane: firstPane)
 
-    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-1")
+    XCTAssertEqual(recorder.requests.count, requestCountBefore + 1)
+    let request = recorder.requests[requestCountBefore]
+    XCTAssertEqual(request.id, "pane.focus")
+    XCTAssertEqual(request.payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(request.payload["pane_id"], .string("pane-1"))
+    XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
   }
 
   func testBonsplitPaneCloseClosesSelectedPaneContentThroughStorePath() {

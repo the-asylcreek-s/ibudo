@@ -471,7 +471,7 @@ public final class WorkspaceTabStore {
       $0.kind == .filePreview
         && $0.filePreviewContext?.location.matchesSameLocalFile(context.location) == true
     }) {
-      switch focusPaneContent(existingPane.id, in: targetTabID, now: now) {
+      switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:
         return .focusedExisting(existingPane.id)
       case .tabNotFound(let tabID):
@@ -712,7 +712,7 @@ public final class WorkspaceTabStore {
   }
 
   @discardableResult
-  public func focusPaneContent(
+  public func selectPaneContent(
     _ paneID: PaneContentID,
     in tabID: WorkspaceTabID,
     now: Date = Date()
@@ -747,6 +747,15 @@ public final class WorkspaceTabStore {
       )
     }
     return result
+  }
+
+  @discardableResult
+  public func focusPaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneFocusResult {
+    selectPaneContent(paneID, in: tabID, now: now)
   }
 
   public func recordIgnoredPaneFocusCallback(

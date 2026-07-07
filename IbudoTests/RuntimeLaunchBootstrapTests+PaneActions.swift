@@ -52,6 +52,37 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.count, 2)
   }
 
+  func testPaneSplitRightClaimsCreatedPaneKeyboardOwnershipThroughCoordinator() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "pane.split_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let createdPaneID = PaneContentID("pane-2")
+    let createdBonsplitPaneID = try XCTUnwrap(surface.paneID(for: createdPaneID))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, createdBonsplitPaneID)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      createdPaneID
+    )
+  }
+
   func testPaneCloseLastPaneReturnsUnavailable() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -260,6 +291,19 @@ extension RuntimeLaunchBootstrapTests {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     let firstPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     surface.controller.focusPane(firstPaneID)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string("tab-1"),
+            "pane_id": .string("pane-1"),
+          ]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
 
     let availability = runtime.actionDispatcher.availability(
@@ -269,7 +313,13 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(availability, .available)
 
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.focus_left"),
+      ActionRequest(
+        id: "pane.focus_left",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
       context: context
     )
 
@@ -285,13 +335,111 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-1")
   }
 
+  func testPaneFocusClaimsCoordinatorKeyboardOwnershipAndPresentation() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let targetPaneID = PaneContentID("pane-2")
+    let targetBonsplitPaneID = try XCTUnwrap(surface.paneID(for: targetPaneID))
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string(targetPaneID.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, targetBonsplitPaneID)
+    XCTAssertEqual(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id, targetPaneID)
+  }
+
+  func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-2")
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
+  }
+
+  func testWorkspaceTabSelectFocusesPaneUsingSelectedTabContext() throws {
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let tabOneSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let tabOneBonsplitPaneID = try XCTUnwrap(tabOneSurface.paneID(for: "pane-1"))
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let staleContext = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertEqual(staleContext.workspaceTab?.id, "tab-2")
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: staleContext
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTabID, "tab-1")
+    XCTAssertEqual(tabOneSurface.controller.keyboardFocusedPaneId, tabOneBonsplitPaneID)
+  }
+
   func testPaneMoveRightPreservesPaneContentIDs() throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     let firstPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     surface.controller.focusPane(firstPaneID)
 
     let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(id: "pane.move_right"),
+      ActionRequest(
+        id: "pane.move_right",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
@@ -299,6 +447,31 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(
       Set(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id) ?? []),
       Set(["pane-1", "pane-2"])
+    )
+  }
+
+  func testPaneMoveRightClaimsMovedPaneKeyboardOwnershipThroughCoordinator() throws {
+    let (runtime, surface) = try Self.runtimeWithSplitSurface()
+    let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    surface.controller.focusPane(firstPaneID)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.move_right",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let movedBonsplitPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.move_right")))
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, movedBonsplitPaneID)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-1"
     )
   }
 

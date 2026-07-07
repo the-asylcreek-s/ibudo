@@ -18,7 +18,7 @@ struct ToolPaneNavigationBroker {
     (PaneContentID, ToolPaneNavigationDirection, ActionContextSnapshot) ->
       ToolPaneNavigationResult
   let selectTmuxEdgePane: (PaneContentID, ToolPaneNavigationDirection) -> ToolPaneNavigationResult
-  let focusRuntimeTerminal: (WorkspaceTabID, PaneContentID) -> Void
+  let focusIbudoPane: (WorkspaceTabID, PaneContentID, ActionContextSnapshot) -> ActionDispatchResult
   let targetEntryContext: (WorkspaceTabID, String?) -> ActionContextSnapshot?
   let traceRecorder: ToolPaneNavigationTraceRecorder
 
@@ -82,26 +82,28 @@ struct ToolPaneNavigationBroker {
         ))
     }
 
-    switch surface.performFocusAdjacent(direction: direction, from: paneID) {
-    case .succeeded:
-      guard
-        let selectedPaneID = store.tabs.first(where: { $0.id == tabID })?
-          .focusState
-          .selectedPaneContentID
-      else {
-        return .succeeded(ActionDispatchReceipt(actionID: actionID))
+    switch surface.focusAdjacentTarget(direction: direction, from: paneID) {
+    case .succeeded(let targetPaneID):
+      switch focusIbudoPane(tabID, targetPaneID, context) {
+      case .succeeded:
+        break
+      case .unavailable(let unavailable):
+        return .unavailable(unavailable)
+      case .requiresConfirmation(let prompt):
+        return .requiresConfirmation(prompt)
+      case .failed(let failure):
+        return .failed(failure)
       }
-      focusRuntimeTerminal(tabID, selectedPaneID)
       traceRecorder.record(
         .handledIbudoPane,
         workspaceID: context.workspace?.id,
         workspaceTabID: tabID,
-        paneID: selectedPaneID,
+        paneID: targetPaneID,
         direction: toolDirection,
         result: .handledMovement
       )
       enterTargetPane(
-        paneID: selectedPaneID,
+        paneID: targetPaneID,
         incomingEdge: toolDirection.opposite,
         context: targetEntryContext(tabID, context.focusedWindowID) ?? context
       )

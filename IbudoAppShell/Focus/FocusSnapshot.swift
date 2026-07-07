@@ -16,9 +16,13 @@ public enum FocusTransitionReason: String, Sendable {
   case commandPaletteOpened = "command_palette_opened"
   case commandPaletteClosed = "command_palette_closed"
   case commandPaletteActionCompleted = "command_palette_action_completed"
+  case paneFocusAction = "pane_focus_action"
+  case bonsplitUserFocus = "bonsplit_user_focus"
   case rightSidebarClosed = "right_sidebar_closed"
   case routeContext = "route_context"
 }
+
+protocol PaneOwnedTextInputResponder: AnyObject {}
 
 @MainActor
 public final class FocusSnapshot {

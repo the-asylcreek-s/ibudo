@@ -12,6 +12,9 @@ import IbudoTerminalRuntime
 extension PaneActionHandlers {
   static func dispatchSplitRight(
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -27,8 +30,21 @@ extension PaneActionHandlers {
         reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
     }
 
+    let previousPaneIDs = paneContentIDs(in: tabID, store: store)
     switch surface.performSplitRight(targetPaneContentID: paneID) {
     case .succeeded:
+      if let claimPaneKeyboardFocus,
+        let focusPaneID = createdPaneContentID(
+          in: tabID,
+          previousPaneIDs: previousPaneIDs,
+          store: store
+        )
+      {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, focusPaneID, context, .paneFocusAction),
+          actionID: "pane.split_right"
+        )
+      }
       return succeeded("pane.split_right")
     case .rejected(let code):
       return .unavailable(
@@ -43,6 +59,9 @@ extension PaneActionHandlers {
 
   static func dispatchSplitDown(
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -58,8 +77,21 @@ extension PaneActionHandlers {
         reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
     }
 
+    let previousPaneIDs = paneContentIDs(in: tabID, store: store)
     switch surface.performSplitDown(targetPaneContentID: paneID) {
     case .succeeded:
+      if let claimPaneKeyboardFocus,
+        let focusPaneID = createdPaneContentID(
+          in: tabID,
+          previousPaneIDs: previousPaneIDs,
+          store: store
+        )
+      {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, focusPaneID, context, .paneFocusAction),
+          actionID: "pane.split_down"
+        )
+      }
       return succeeded("pane.split_down")
     case .rejected(let code):
       return .unavailable(
@@ -74,6 +106,7 @@ extension PaneActionHandlers {
 
   static func dispatchClose(
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
@@ -82,6 +115,8 @@ extension PaneActionHandlers {
     confirmation: ActionDispatchConfirmation,
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -168,16 +203,33 @@ extension PaneActionHandlers {
         terminalRuntimeRegistry?.destroy(paneID)
       }
       onPaneClosed?(paneID)
-      focusCurrentRuntimeTerminalIfNeeded(
-        tabID: tabID,
-        store: store,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
-      )
-      focusCurrentRuntimeTerminalAfterCloseSettles(
-        tabID: tabID,
-        store: store,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
-      )
+      if let claimPaneKeyboardFocus {
+        let claimResult = claimCurrentPaneKeyboardFocusIfNeeded(
+          tabID: tabID,
+          context: context,
+          store: store,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+        claimCurrentPaneKeyboardFocusAfterCloseSettles(
+          tabID: tabID,
+          context: context,
+          store: store,
+          isPaneKeyboardFocused: isPaneKeyboardFocused,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+        return remapSuccessfulPaneFocusClaim(claimResult, actionID: "pane.close")
+      } else {
+        focusCurrentRuntimeTerminalIfNeeded(
+          tabID: tabID,
+          store: store,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        )
+        focusCurrentRuntimeTerminalAfterCloseSettles(
+          tabID: tabID,
+          store: store,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        )
+      }
       return succeeded("pane.close")
     case .rejected(let code):
       if shouldDestroyTerminalAfterClose {
@@ -345,6 +397,37 @@ extension PaneActionHandlers {
     store.tabs.first { $0.id == tabID }
   }
 
+  private static func paneContentIDs(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> Set<PaneContentID> {
+    Set(store.tabs.first { $0.id == tabID }?.paneContents.map(\.id) ?? [])
+  }
+
+  private static func createdPaneContentID(
+    in tabID: WorkspaceTabID,
+    previousPaneIDs: Set<PaneContentID>,
+    store: WorkspaceTabStore
+  ) -> PaneContentID? {
+    store.tabs
+      .first { $0.id == tabID }?
+      .paneContents
+      .map(\.id)
+      .first { !previousPaneIDs.contains($0) }
+  }
+
+  private static func remapSuccessfulPaneFocusClaim(
+    _ result: ActionDispatchResult,
+    actionID: ActionID
+  ) -> ActionDispatchResult {
+    switch result {
+    case .succeeded:
+      return succeeded(actionID)
+    case .unavailable, .requiresConfirmation, .failed:
+      return result
+    }
+  }
+
   private static func focusRuntimeTerminalIfNeeded(
     paneID: PaneContentID,
     tabID: WorkspaceTabID,
@@ -380,6 +463,53 @@ extension PaneActionHandlers {
       store: store,
       terminalRuntimeRegistry: terminalRuntimeRegistry
     )
+  }
+
+  private static func currentSelectedPaneID(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> PaneContentID? {
+    store.tabs
+      .first(where: { $0.id == tabID })?
+      .focusState
+      .selectedPaneContentID
+  }
+
+  private static func claimCurrentPaneKeyboardFocusIfNeeded(
+    tabID: WorkspaceTabID,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer
+  ) -> ActionDispatchResult {
+    guard let paneID = currentSelectedPaneID(in: tabID, store: store) else {
+      return succeeded("pane.focus")
+    }
+    return claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction)
+  }
+
+  private static func claimCurrentPaneKeyboardFocusAfterCloseSettles(
+    tabID: WorkspaceTabID,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?,
+    claimPaneKeyboardFocus: @escaping PaneKeyboardFocusClaimer
+  ) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard let paneID = currentSelectedPaneID(in: tabID, store: store) else {
+          return
+        }
+        if isPaneKeyboardFocused?(tabID, paneID, context) == true {
+          return
+        }
+        _ = claimCurrentPaneKeyboardFocusIfNeeded(
+          tabID: tabID,
+          context: context,
+          store: store,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+      }
+    }
   }
 
   private static func focusCurrentRuntimeTerminalAfterCloseSettles(
@@ -530,6 +660,8 @@ extension PaneActionHandlers {
   static func dispatchMoveAdjacent(
     direction: NavigationDirection,
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -547,6 +679,12 @@ extension PaneActionHandlers {
 
     switch surface.performMove(direction: direction, paneContentID: paneID) {
     case .succeeded:
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction),
+          actionID: adjacentActionID(for: "pane.move", direction: direction)
+        )
+      }
       return succeeded(adjacentActionID(for: "pane.move", direction: direction))
     case .rejected(let code):
       return paneUnavailable(reason: "Move adjacent pane was rejected.", diagnosticCode: code)
@@ -558,8 +696,10 @@ extension PaneActionHandlers {
   static func dispatchReorderInSlot(
     request: ActionRequest,
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -581,6 +721,12 @@ extension PaneActionHandlers {
 
     switch surface.performReorderInSlot(paneContentID: paneID, targetIndex: targetIndex) {
     case .succeeded:
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction),
+          actionID: "pane.reorder_in_slot"
+        )
+      }
       focusRuntimeTerminalIfNeeded(
         paneID: paneID,
         tabID: tabID,
@@ -598,8 +744,10 @@ extension PaneActionHandlers {
   static func dispatchMoveToSlot(
     request: ActionRequest,
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -629,6 +777,12 @@ extension PaneActionHandlers {
       targetIndex: targetIndex
     ) {
     case .succeeded:
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction),
+          actionID: "pane.move_to_slot"
+        )
+      }
       focusRuntimeTerminalIfNeeded(
         paneID: paneID,
         tabID: tabID,
@@ -646,8 +800,10 @@ extension PaneActionHandlers {
   static func dispatchSplitWithPane(
     request: ActionRequest,
     target: PaneActionTarget,
+    context: ActionContextSnapshot,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> ActionDispatchResult {
     guard let tabID = target.tabID else {
@@ -681,6 +837,12 @@ extension PaneActionHandlers {
       edge: edge
     ) {
     case .succeeded:
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction),
+          actionID: "pane.split_with_pane"
+        )
+      }
       focusRuntimeTerminalIfNeeded(
         paneID: paneID,
         tabID: tabID,

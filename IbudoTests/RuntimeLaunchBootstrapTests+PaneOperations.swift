@@ -126,8 +126,16 @@ extension RuntimeLaunchBootstrapTests {
       "pane-2"
     )
     XCTAssertEqual(reorderAdapter.focusedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(
+      reorderRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-2"
+    )
+    XCTAssertEqual(
+      reorderSurface.controller.keyboardFocusedPaneId,
+      reorderSurface.paneID(for: "pane-2")
+    )
 
-    let (moveToSlotRuntime, _, moveToSlotAdapter) =
+    let (moveToSlotRuntime, moveToSlotSurface, moveToSlotAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
     let moveToSlotPrepareCallCount = moveToSlotAdapter.prepareCallCount
     let moveToSlotResult = moveToSlotRuntime.actionDispatcher.dispatch(
@@ -162,8 +170,16 @@ extension RuntimeLaunchBootstrapTests {
       "pane-1"
     )
     XCTAssertEqual(moveToSlotAdapter.focusedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(
+      moveToSlotRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-1"
+    )
+    XCTAssertEqual(
+      moveToSlotSurface.controller.keyboardFocusedPaneId,
+      moveToSlotSurface.paneID(for: "pane-1")
+    )
 
-    let (splitWithPaneRuntime, _, splitWithPaneAdapter) =
+    let (splitWithPaneRuntime, splitWithPaneSurface, splitWithPaneAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
     let splitWithPanePrepareCallCount = splitWithPaneAdapter.prepareCallCount
     let splitWithPaneResult = splitWithPaneRuntime.actionDispatcher.dispatch(
@@ -204,6 +220,14 @@ extension RuntimeLaunchBootstrapTests {
       "pane-2"
     )
     XCTAssertEqual(splitWithPaneAdapter.focusedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(
+      splitWithPaneRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-2"
+    )
+    XCTAssertEqual(
+      splitWithPaneSurface.controller.keyboardFocusedPaneId,
+      splitWithPaneSurface.paneID(for: "pane-2")
+    )
   }
 
   func testPaneFocusInSlotDispatchFocusesSecondSameSlotTerminalPane() throws {
@@ -428,6 +452,10 @@ extension RuntimeLaunchBootstrapTests {
     let sshPane = try XCTUnwrap(targetTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(
+      runtime.actionContext(tabID: targetTabID, focusedWindowID: "window-1")?.keyboardOwnerPane?.id,
+      sshPane.id
+    )
   }
 
   func testSSHNewPaneDispatchCreatesAndPreparesWithoutRegisteredSurface() throws {
@@ -463,6 +491,10 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
     XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      sshPane.id
+    )
   }
 
   func testSSHNewPaneLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {

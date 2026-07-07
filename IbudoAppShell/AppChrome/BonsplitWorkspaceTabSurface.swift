@@ -19,6 +19,12 @@ public enum PaneSurfaceOperationResult: Equatable, Sendable {
   case rejected(String)
 }
 
+public enum PaneSurfaceTargetResult: Equatable, Sendable {
+  case succeeded(PaneContentID)
+  case unavailable(String)
+  case rejected(String)
+}
+
 public typealias ActionConfirmationRequester =
   @MainActor (ActionConfirmationPrompt, ActionRequest) -> Bool
 
@@ -69,6 +75,17 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return
     }
     controller.keyboardFocusedPaneId = paneID(for: paneContentID)
+  }
+
+  public func isKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID) -> Bool {
+    guard
+      let paneID = paneID(for: paneContentID),
+      let tabID = tabID(for: paneContentID)
+    else {
+      return false
+    }
+    return controller.keyboardFocusedPaneId == paneID
+      && controller.selectedTab(inPane: paneID)?.id == tabID
   }
 
   public init(

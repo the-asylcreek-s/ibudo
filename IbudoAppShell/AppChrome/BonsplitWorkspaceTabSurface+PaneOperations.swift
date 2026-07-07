@@ -113,6 +113,20 @@ extension BonsplitWorkspaceTabSurface {
     index: Int,
     from paneContentID: PaneContentID
   ) -> PaneSurfaceOperationResult {
+    switch focusInSlotTarget(index: index, from: paneContentID) {
+    case .succeeded(let targetPaneContentID):
+      return performFocus(paneContentID: targetPaneContentID)
+    case .rejected(let code):
+      return .rejected(code)
+    case .unavailable(let code):
+      return .unavailable(code)
+    }
+  }
+
+  public func focusInSlotTarget(
+    index: Int,
+    from paneContentID: PaneContentID
+  ) -> PaneSurfaceTargetResult {
     guard let sourcePaneID = paneID(for: paneContentID) else {
       return .unavailable("pane_not_found")
     }
@@ -127,13 +141,27 @@ extension BonsplitWorkspaceTabSurface {
       return .unavailable("pane_tab_not_found")
     }
 
-    return performFocus(paneContentID: targetPaneContentID)
+    return .succeeded(targetPaneContentID)
   }
 
   public func performFocusAdjacent(
     direction: NavigationDirection,
     from paneContentID: PaneContentID
   ) -> PaneSurfaceOperationResult {
+    switch focusAdjacentTarget(direction: direction, from: paneContentID) {
+    case .succeeded(let targetContentID):
+      return performFocus(paneContentID: targetContentID)
+    case .rejected(let code):
+      return .rejected(code)
+    case .unavailable(let code):
+      return .unavailable(code)
+    }
+  }
+
+  public func focusAdjacentTarget(
+    direction: NavigationDirection,
+    from paneContentID: PaneContentID
+  ) -> PaneSurfaceTargetResult {
     guard let sourcePaneID = paneID(for: paneContentID) else {
       return .unavailable("pane_not_found")
     }
@@ -145,22 +173,7 @@ extension BonsplitWorkspaceTabSurface {
     guard let targetContentID = selectedPaneContentID else {
       return .unavailable("pane_not_found")
     }
-    isApplyingProgrammaticFocus = true
-    controller.focusPane(targetPaneID)
-    isApplyingProgrammaticFocus = false
-    switch focusPaneContent(targetContentID) {
-    case .focused, .unchanged:
-      switch reconcile() {
-      case .rejected:
-        return .rejected("pane_operation_rejected")
-      case .applied:
-        return .succeeded
-      case .tabNotFound:
-        return .unavailable("workspace_tab_not_found")
-      }
-    default:
-      return .unavailable("pane_not_found")
-    }
+    return .succeeded(targetContentID)
   }
 
   public func performAppendPaneContent(_ paneContent: PaneContentRecord)

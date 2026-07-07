@@ -134,13 +134,19 @@ public final class FocusTransitionCoordinator {
     updateFocusPresentation(owner: owner, actionContext: actionContext)
   }
 
+  @discardableResult
   public func focusPane(
     _ paneID: PaneContentID,
     context: ActionContextSnapshot,
     reason: FocusTransitionReason
-  ) {
-    let result = dispatchPaneFocus(paneID, context)
+  ) -> ActionDispatchResult {
     let restoredOwner = paneOwner(for: paneID, in: context)
+    updateFocusPresentation(
+      paneID: paneID,
+      owner: restoredOwner,
+      actionContext: context
+    )
+    let result = dispatchPaneFocus(paneID, context)
     updateFocusPresentation(
       paneID: result.succeeded ? paneID : nil,
       owner: result.succeeded ? restoredOwner : .none,
@@ -171,6 +177,7 @@ public final class FocusTransitionCoordinator {
       ),
       status: result.succeeded ? .succeeded : .failed
     )
+    return result
   }
 
   public func routeContext(
@@ -229,6 +236,11 @@ public final class FocusTransitionCoordinator {
       guard let paneID = snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot) else {
         return (false, .none, nil, "pane_restore_missing")
       }
+      updateFocusPresentation(
+        paneID: paneID,
+        owner: snapshot.capturedOwner,
+        actionContext: snapshot.actionContext
+      )
       let result = dispatchPaneFocus(paneID, snapshot.actionContext)
       return (
         result.succeeded,
@@ -285,8 +297,13 @@ public final class FocusTransitionCoordinator {
     guard let paneID = fallbackPaneID(for: snapshot) else {
       return (false, .none, nil, diagnosticCode)
     }
-    let result = dispatchPaneFocus(paneID, snapshot.actionContext)
     let restoredOwner = paneOwner(for: paneID, in: snapshot.actionContext)
+    updateFocusPresentation(
+      paneID: paneID,
+      owner: restoredOwner,
+      actionContext: snapshot.actionContext
+    )
+    let result = dispatchPaneFocus(paneID, snapshot.actionContext)
     return (
       result.succeeded,
       result.succeeded ? restoredOwner : .none,
@@ -486,6 +503,9 @@ public final class FocusTransitionCoordinator {
 
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {
     guard responder is NSTextInputClient else {
+      return false
+    }
+    if responder is PaneOwnedTextInputResponder {
       return false
     }
     return responder.map { String(describing: type(of: $0)) } != "IbudoGhosttyTerminalView"

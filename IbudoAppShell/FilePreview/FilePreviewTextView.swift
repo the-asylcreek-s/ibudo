@@ -207,7 +207,7 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     scrollView.autohidesScrollers = false
     scrollView.contentView.postsBoundsChangedNotifications = true
 
-    let textView = NSTextView(frame: .zero)
+    let textView = FilePreviewTextContentView(frame: .zero)
     configure(textView)
     scrollView.documentView = textView
 
@@ -371,6 +371,8 @@ public struct FilePreviewTextHost: NSViewRepresentable {
     scrollView.reflectScrolledClipView(scrollView.contentView)
   }
 }
+
+private final class FilePreviewTextContentView: NSTextView, PaneOwnedTextInputResponder {}
 
 public final class FilePreviewTextContainerView: NSView {
   public let gutterView: FilePreviewLineNumberGutterView

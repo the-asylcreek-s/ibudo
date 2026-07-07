@@ -575,7 +575,20 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       await runtime.contextForCwdSensitiveAction()
     }
     try await runner.waitForCommand(named: "list-clients")
-    surface.controller.focusPane(try XCTUnwrap(surface.paneID(for: focusedPaneID)))
+    XCTAssertNotNil(surface.paneID(for: focusedPaneID))
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string(tabID.rawValue),
+            "pane_id": .string(focusedPaneID.rawValue),
+          ]
+        ),
+        context: runtime.actionContext(tabID: tabID) ?? runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
     await runner.setCommandDelay(nanoseconds: 0)
 
     let context = await task.value

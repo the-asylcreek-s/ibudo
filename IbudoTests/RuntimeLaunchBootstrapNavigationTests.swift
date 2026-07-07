@@ -418,7 +418,9 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
         return .toolEdge
       },
       selectTmuxEdgePane: { _, _ in .handledMovement },
-      focusRuntimeTerminal: { _, _ in },
+      focusIbudoPane: { _, _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right"))
+      },
       targetEntryContext: { _, _ in refreshedContext },
       traceRecorder: ToolPaneNavigationTraceRecorder(
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in })

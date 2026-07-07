@@ -161,15 +161,18 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     let result = PaneActionHandlers.dispatchClose(
       target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
       store: runtime.workspaceTabStore,
       terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
       confirmation: .none,
+      claimPaneKeyboardFocus: nil,
+      isPaneKeyboardFocused: nil,
       surfaceForTab: runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
     )
 
     XCTAssertEqual(
       result,
-      .unavailable(
+      ActionDispatchResult.unavailable(
         ActionUnavailable(
           reason: "Cannot close the last pane.",
           diagnosticCode: "last_pane_rejected"
@@ -756,7 +759,10 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       bootstrap: bootstrap,
       bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry(),
       lastPaneExitPolicy: .newTerminal,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in })
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      focusPane: { paneID, _ in
+        registry.focus(paneID)
+      }
     )
 
     router.handleExit(paneContentID: "pane-1", status: .exited(code: 0))

@@ -468,9 +468,20 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    surface.controller.focusPane(rootPaneID)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string("tab-1"),
+            "pane_id": .string("pane-1"),
+          ]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
   }
 
   private static func stackSelectedTab(_ runtime: IbudoRuntime) throws {

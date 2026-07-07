@@ -516,7 +516,7 @@ public final class WorkspaceTabActionContextProjection {
           .first(where: { $0.id == tab.id })?
           .focusState
           .selectedPaneContentID
-        let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
+        let result = workspaceTabStore.selectPaneContent(paneID, in: tab.id)
         if case .focused = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
           onSessionFocusChanged?(previouslyFocusedPaneID)

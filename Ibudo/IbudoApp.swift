@@ -137,20 +137,11 @@ struct IbudoApp: App {
                 "pane_id": .string(paneContentID.rawValue),
               ]
             )
-            let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
             initializedRuntime.recordCurrentLocalControlFocusObservation()
-            let result = initializedRuntime.commandRoutingRuntime
-              .dispatchSuppressingActionMediatedObservations(request) {
-                RuntimeLaunchBootstrap.dispatchWithTrace(
-                  request,
-                  context: context,
-                  runtime: initializedRuntime.commandRoutingRuntime,
-                  source: "terminal_focus",
-                  confirmation: .none,
-                  tracing: appActionTraceContext(
-                    runtime: initializedRuntime, recorder: lifecycleRecorder)
-                )
-              }
+            let result = initializedRuntime.focusObservedTerminalPane(
+              paneContentID,
+              focusedWindowID: "main-window"
+            )
             observeRuntimePostDispatch(
               runtime: initializedRuntime,
               request: request,
@@ -241,9 +232,10 @@ struct IbudoApp: App {
   var body: some Scene {
     WindowGroup {
       let currentActionContext = {
-        workspaceTabActionContextProjection?.actionContext(
-          focusedWindowID: "main-window"
-        ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
+        runtime?.currentActionContext(focusedWindowID: "main-window")
+          ?? workspaceTabActionContextProjection?.actionContext(
+            focusedWindowID: "main-window"
+          )
           ?? ActionContextSnapshot()
       }
       let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {

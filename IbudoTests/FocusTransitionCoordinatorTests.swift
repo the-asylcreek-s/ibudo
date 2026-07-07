@@ -33,6 +33,28 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(snapshot.capturedOwner, .pane)
   }
 
+  func testCapturingFilePreviewTextViewKeepsPaneOwnership() throws {
+    let window = NSWindow()
+    let container = FilePreviewTextHost.makeContainer(
+      content: FilePreviewTextContent(text: "Preview text")
+    )
+    let textView = try XCTUnwrap(container.scrollView.documentView as? NSTextView)
+    window.contentView = container
+    XCTAssertTrue(window.makeFirstResponder(textView))
+    let coordinator = FocusTransitionCoordinator()
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .filePreview),
+      reason: .commandPaletteOpened
+    )
+
+    XCTAssertEqual(snapshot.capturedOwner, .pane)
+    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .filePreview)
+    XCTAssertTrue(snapshot.firstResponderIsTextInput)
+    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
+  }
+
   func testCapturingNativeTextInputRecordsNativePlatformOwnership() {
     let window = NSWindow()
     let textField = NSTextView()
@@ -147,6 +169,37 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     coordinator.restore(snapshot, reason: .commandPaletteClosed)
 
     XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+  }
+
+  func testFocusPaneUpdatesPresentationBeforeDispatchingPaneFocus() {
+    var events: [String] = []
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-2")
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        events.append("dispatch:\(paneID.rawValue)")
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { paneID, _ in
+        events.append("present:\(paneID?.rawValue ?? "nil")")
+      }
+    )
+
+    let result = coordinator.focusPane("pane-2", context: context, reason: .paneFocusAction)
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(events.prefix(2), ["present:pane-2", "dispatch:pane-2"])
   }
 
   func testRestoreComposerOwnershipUsesComposerFocusRequester() {

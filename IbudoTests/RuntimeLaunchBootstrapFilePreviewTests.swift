@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -8,6 +7,8 @@ import IbudoPaneRuntime
 import IbudoStorage
 import Observation
 import XCTest
+
+@testable import IbudoAppShell
 
 @MainActor
 final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
@@ -202,6 +203,83 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.last?.filePreviewContext?.location.path,
       fileURL.path)
+  }
+
+  func testPaneFocusActionClaimsFilePreviewKeyboardOwnership() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("readme.txt")
+    try "Preview".write(to: fileURL, atomically: true, encoding: .utf8)
+    var observedActions: [ActionID] = []
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      postDispatchObserver: { request, _ in observedActions.append(request.id) },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: directory.path,
+      localFilePreviewChooser: { _ in
+        .selected(try! LocalFileLocation(path: fileURL.path))
+      }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    let chooseResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_preview.choose_local_file"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    XCTAssertEqual(
+      chooseResult,
+      .succeeded(ActionDispatchReceipt(actionID: "file_preview.choose_local_file"))
+    )
+    let dispatchedOpen = await waitUntil { observedActions == ["file_preview.open"] }
+    XCTAssertTrue(dispatchedOpen)
+    let previewPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
+    )
+
+    let terminalFocusResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("pane-1"),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    XCTAssertEqual(
+      terminalFocusResult,
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
+
+    let previewFocusResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string(previewPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      previewFocusResult,
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, surface.paneID(for: previewPane.id))
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      previewPane.id
+    )
   }
 
   func testChooseLocalFileUsesResolverDerivedLastTerminalCWD() async throws {
@@ -756,6 +834,74 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     XCTAssertTrue(removed)
     XCTAssertNil(runtime.filePreviewRuntimeStore.model(for: pane.id))
     XCTAssertTrue(model.isClosed)
+  }
+
+  func testClosingPreviewPaneClaimsTerminalSurvivorKeyboardOwnershipThroughCoordinator()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fileURL = directory.appendingPathComponent("survivor-focus.txt")
+    try "Survivor".write(to: fileURL, atomically: true, encoding: .utf8)
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(
+        renderFilePreview: runtime.filePreviewPaneContentRenderer()
+      ),
+      onPaneContentClosed: { _ in
+        Task { @MainActor in
+          await runtime.reconcileFilePreviewRuntimes()
+        }
+      }
+    )
+    let surface: BonsplitWorkspaceTabSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "file_preview.open"))
+    )
+    await runtime.reconcileFilePreviewRuntimes()
+    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.id)
+    let previewPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == PaneKind.filePreview }
+    )
+    let terminalPane = PaneContentID("pane-1")
+    let terminalBonsplitPaneID = try XCTUnwrap(surface.paneID(for: terminalPane))
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.close",
+        payload: [
+          "workspace_tab_id": .string(tabID.rawValue),
+          "pane_id": .string(previewPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(
+      result,
+      ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+    )
+    XCTAssertEqual(adapter.focusedPaneContentIDs.last, terminalPane)
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, terminalBonsplitPaneID)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      terminalPane
+    )
   }
 
   func testClosingSolePreviewPaneClosesTabAndRemovesRuntimeModel() async throws {

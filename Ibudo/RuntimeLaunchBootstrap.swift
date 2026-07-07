@@ -66,6 +66,35 @@ private final class LocalControlEndpointEnvironmentReference {
   var endpoint: LocalControlEndpointLifecycle?
 }
 
+@MainActor
+final class PaneKeyboardFocusState {
+  private var owner: (tabID: WorkspaceTabID, paneID: PaneContentID)?
+
+  func claim(paneID: PaneContentID, tabID: WorkspaceTabID) {
+    owner = (tabID, paneID)
+  }
+
+  func clear() {
+    owner = nil
+  }
+
+  func paneID(in tabID: WorkspaceTabID) -> PaneContentID? {
+    guard owner?.tabID == tabID else {
+      return nil
+    }
+    return owner?.paneID
+  }
+}
+
+@MainActor
+private final class FocusTabActionContextProvider {
+  var lookup: @MainActor (WorkspaceTabID, String?) -> ActionContextSnapshot? = { _, _ in nil }
+
+  func context(tabID: WorkspaceTabID, focusedWindowID: String?) -> ActionContextSnapshot? {
+    lookup(tabID, focusedWindowID)
+  }
+}
+
 enum WorkspaceDeletionRuntimeResult: Equatable {
   case deleted(WorkspaceID, selectedWorkspaceID: WorkspaceID)
   case protectedDefault(WorkspaceID)
@@ -154,6 +183,7 @@ final class IbudoRuntime {
   let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
   let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
   private var terminalContextProviderStore: TerminalContextProviderStore
+  private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let tmuxIdentityRegistry: TmuxIdentityRegistry
   private let tmuxContextProvider: TmuxContextProvider
   private var scheduledTmuxRefreshPaneIDs = Set<PaneContentID>()
@@ -201,6 +231,7 @@ final class IbudoRuntime {
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
     terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore(),
+    paneKeyboardFocusState: PaneKeyboardFocusState,
     tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
     tmuxContextProvider: TmuxContextProvider = TmuxContextProvider()
   ) {
@@ -233,6 +264,7 @@ final class IbudoRuntime {
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
     self.terminalContextProviderStore = terminalContextProviderStore
+    self.paneKeyboardFocusState = paneKeyboardFocusState
     self.tmuxIdentityRegistry = tmuxIdentityRegistry
     self.tmuxContextProvider = tmuxContextProvider
   }
@@ -277,10 +309,91 @@ final class IbudoRuntime {
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    let context = actionContextWithPaneKeyboardOwner(
+      workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    )
     recordTerminalContextTrace(in: context)
     scheduleTmuxContextRefreshIfNeeded(in: context)
     return context
+  }
+
+  func actionContext(
+    tabID: WorkspaceTabID,
+    focusedWindowID: String? = nil
+  ) -> ActionContextSnapshot? {
+    workspaceRuntimeAccess.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+      .map(actionContextWithPaneKeyboardOwner)
+  }
+
+  func focusPaneKeyboardOwner(
+    _ paneID: PaneContentID,
+    tabID explicitTabID: WorkspaceTabID? = nil,
+    context: ActionContextSnapshot,
+    reason: FocusTransitionReason
+  ) -> ActionDispatchResult {
+    guard
+      let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID ?? context.workspaceTab?.id
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane focus target is no longer available.",
+          diagnosticCode: "pane_focus_target_missing"
+        ))
+    }
+
+    var focusContext =
+      actionContext(tabID: tabID, focusedWindowID: context.focusedWindowID)
+      ?? context
+    guard let paneContext = refreshedPaneContext(paneID: paneID, tabID: tabID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Pane focus target is no longer available.",
+          diagnosticCode: "pane_focus_target_missing"
+        ))
+    }
+    focusContext.keyboardOwnerPane = paneContext
+    focusContext.selectedPane = paneContext
+    focusContext.deliveryTargetPane = paneContext
+    focusContext.lastTerminalLikePane =
+      refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
+      ?? focusContext.lastTerminalLikePane
+
+    return focusTransitionCoordinator.focusPane(
+      paneID,
+      context: focusContext,
+      reason: reason
+    )
+  }
+
+  func focusObservedTerminalPane(
+    _ paneID: PaneContentID,
+    focusedWindowID: String?
+  ) -> ActionDispatchResult {
+    focusPaneKeyboardOwner(
+      paneID,
+      context: currentActionContext(focusedWindowID: focusedWindowID),
+      reason: .paneFocusAction
+    )
+  }
+
+  func paneHasKeyboardFocus(
+    _ paneID: PaneContentID,
+    tabID: WorkspaceTabID,
+    context: ActionContextSnapshot
+  ) -> Bool {
+    let focusContext =
+      actionContext(tabID: tabID, focusedWindowID: context.focusedWindowID)
+      ?? context
+    guard focusContext.keyboardOwnerPane?.id == paneID else {
+      return false
+    }
+    if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID) {
+      guard surface.isKeyboardFocusedPaneContentID(paneID) else { return false }
+    }
+    if focusContext.keyboardOwnerPane?.kind.isTerminalLike == true {
+      return terminalRuntimeRegistry.focusedPaneID == paneID
+    }
+    return true
   }
 
   func contextForCwdSensitiveAction(
@@ -401,6 +514,24 @@ final class IbudoRuntime {
       selectedPanelItemID: refreshed.selectedPanelItemID,
       repo: refreshed.repo
     )
+  }
+
+  private func actionContextWithPaneKeyboardOwner(
+    _ context: ActionContextSnapshot
+  ) -> ActionContextSnapshot {
+    guard
+      let tabID = context.workspaceTab?.id,
+      let paneID = paneKeyboardFocusState.paneID(in: tabID)
+    else {
+      return context
+    }
+    guard let keyboardOwnerPane = refreshedPaneContext(paneID: paneID, tabID: tabID) else {
+      paneKeyboardFocusState.clear()
+      return context
+    }
+    var updated = context
+    updated.keyboardOwnerPane = keyboardOwnerPane
+    return updated
   }
 
   private func refreshedPaneContext(
@@ -923,11 +1054,23 @@ final class IbudoRuntime {
         self?.selectTmuxEdgePaneForBroker(paneID: paneID, incomingEdge: incomingEdge)
           ?? .unavailableEndpoint
       },
-      focusRuntimeTerminal: { [weak self] _, paneID in
-        self?.terminalRuntimeRegistry.focus(paneID)
+      focusIbudoPane: { [weak self] tabID, paneID, context in
+        guard let self else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Pane focus runtime is unavailable.",
+              diagnosticCode: "missing_focus_transition_coordinator"
+            ))
+        }
+        return self.focusPaneKeyboardOwner(
+          paneID,
+          tabID: tabID,
+          context: context,
+          reason: .paneFocusAction
+        )
       },
       targetEntryContext: { [weak self] tabID, focusedWindowID in
-        self?.workspaceRuntimeAccess.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+        self?.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
       },
       traceRecorder: ToolPaneNavigationTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
     )
@@ -2441,7 +2584,12 @@ enum RuntimeLaunchBootstrap {
               switch surface.performAppendPaneContent(paneContent) {
               case .succeeded:
                 terminalRuntimeBootstrap.prepare(paneContent, in: targetTabID)
-                terminalRuntimeRegistry.focus(paneContent.id)
+                _ = runtimeBox.runtime?.focusPaneKeyboardOwner(
+                  paneContent.id,
+                  tabID: targetTabID,
+                  context: context,
+                  reason: .paneFocusAction
+                )
                 return .succeeded
               case .unavailable(let reason):
                 return .unavailable(
@@ -2461,7 +2609,12 @@ enum RuntimeLaunchBootstrap {
                 let paneContent = tab.paneContents.first(where: { $0.id == paneContentID })
               {
                 terminalRuntimeBootstrap.prepare(paneContent, in: tab.id)
-                terminalRuntimeRegistry.focus(paneContentID)
+                _ = runtimeBox.runtime?.focusPaneKeyboardOwner(
+                  paneContentID,
+                  tabID: targetTabID,
+                  context: context,
+                  reason: .paneFocusAction
+                )
               }
               return .succeeded
             case .tabNotFound:
@@ -2542,7 +2695,8 @@ enum RuntimeLaunchBootstrap {
           let store =
             workspaceTabStoreForContext(context) ?? resolvedWorkspaceStore().selectedTabStore
           let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
-          let context = FilePreviewPaneContext(location: location)
+          let actionContext = context
+          let previewContext = FilePreviewPaneContext(location: location)
           let result: WorkspaceTabLocalFilePreviewCreateResult
           if let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: targetTabID) {
             if let existing = store.tabs.first(where: { $0.id == targetTabID })?.paneContents.first(
@@ -2551,14 +2705,9 @@ enum RuntimeLaunchBootstrap {
                   && $0.filePreviewContext?.location.matchesSameLocalFile(location) == true
               })
             {
-              switch surface.performFocus(paneContentID: existing.id) {
-              case .succeeded:
-                result = .focusedExisting(existing.id)
-              case .unavailable(let reason), .rejected(let reason):
-                result = .layoutRejected(reason)
-              }
+              result = .focusedExisting(existing.id)
             } else if let paneContent = store.reserveLocalFilePreviewPaneContent(
-              context: context,
+              context: previewContext,
               in: targetTabID
             ) {
               switch surface.performAppendPaneContent(paneContent) {
@@ -2571,7 +2720,21 @@ enum RuntimeLaunchBootstrap {
               result = .tabNotFound(targetTabID)
             }
           } else {
-            result = store.createOrFocusLocalFilePreviewPane(context: context, in: targetTabID)
+            result = store.createOrFocusLocalFilePreviewPane(
+              context: previewContext,
+              in: targetTabID
+            )
+          }
+          switch result {
+          case .created(let paneID), .focusedExisting(let paneID):
+            _ = runtimeBox.runtime?.focusPaneKeyboardOwner(
+              paneID,
+              tabID: targetTabID,
+              context: actionContext,
+              reason: .paneFocusAction
+            )
+          case .invalidContext, .tabNotFound, .layoutRejected:
+            break
           }
           return handleFilePreviewCreateResult(
             result,
@@ -2677,6 +2840,7 @@ enum RuntimeLaunchBootstrap {
           }
         }
       )
+      let focusTabActionContextProvider = FocusTabActionContextProvider()
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
         workspaceActions: .runtimeBacked {
@@ -2687,6 +2851,21 @@ enum RuntimeLaunchBootstrap {
           storeProviderForContext: workspaceTabStoreForContext,
           terminalRuntimeBootstrap: terminalRuntimeBootstrap,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
+          focusPaneKeyboardOwner: { tabID, paneID, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Focus transition coordinator is unavailable.",
+                  diagnosticCode: "missing_focus_transition_coordinator"
+                ))
+            }
+            return runtime.focusPaneKeyboardOwner(
+              paneID,
+              tabID: tabID,
+              context: context,
+              reason: .paneFocusAction
+            )
+          },
           onTabClosed: { _, terminalPaneIDs in
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
@@ -2708,6 +2887,28 @@ enum RuntimeLaunchBootstrap {
           },
           navigationBroker: {
             runtimeBox.runtime?.toolPaneNavigationBroker()
+          },
+          claimPaneKeyboardFocus: { tabID, paneID, context, reason in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Pane focus runtime is unavailable.",
+                  diagnosticCode: "missing_focus_transition_coordinator"
+                ))
+            }
+            return runtime.focusPaneKeyboardOwner(
+              paneID,
+              tabID: tabID,
+              context: context,
+              reason: reason
+            )
+          },
+          isPaneKeyboardFocused: { tabID, paneID, context in
+            runtimeBox.runtime?.paneHasKeyboardFocus(
+              paneID,
+              tabID: tabID,
+              context: context
+            ) == true
           },
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
@@ -2854,6 +3055,7 @@ enum RuntimeLaunchBootstrap {
       workspaceStore = workspaceLaunchState.workspaceStore
       let activeWorkspaceStore = resolvedWorkspaceStore()
       let workspaceTabStore = activeWorkspaceStore.selectedTabStore
+      let paneKeyboardFocusState = PaneKeyboardFocusState()
       let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
         workspaceStore: activeWorkspaceStore,
         bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
@@ -2862,6 +3064,10 @@ enum RuntimeLaunchBootstrap {
             ?? TerminalContextProviderStore().snapshot()
         }
       )
+      focusTabActionContextProvider.lookup = { tabID, focusedWindowID in
+        runtimeBox.runtime?.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+          ?? workspaceRuntimeAccess.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+      }
       let terminalMetadataCoordinator = TerminalMetadataCoordinator(
         workspaceTabStore: workspaceTabStore,
         terminalRuntimeRegistry: terminalRuntimeRegistry,
@@ -2951,7 +3157,18 @@ enum RuntimeLaunchBootstrap {
         selectedWorkspaceTabStoreProvider: {
           resolvedWorkspaceStore().selectedTabStore
         },
-        workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver
+        workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
+        focusPane: { paneID, tabID in
+          guard let runtime = runtimeBox.runtime else {
+            return
+          }
+          _ = runtime.focusPaneKeyboardOwner(
+            paneID,
+            tabID: tabID,
+            context: runtime.currentActionContext(focusedWindowID: nil),
+            reason: .paneFocusAction
+          )
+        }
       )
       terminalRuntimeRegistry.bindProcessExitHandler {
         [weak terminalExitRouter] paneContentID, report in
@@ -3113,6 +3330,34 @@ enum RuntimeLaunchBootstrap {
         dispatchPaneFocus: { paneID, context in
           let tabID =
             context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          let store = workspaceTabStoreForContext(context) ?? workspaceRuntimeAccess.selectedTabStore
+          if bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID) == nil {
+            guard
+              let tab = store.tabs.first(where: { $0.id == tabID }),
+              let pane = tab.paneContents.first(where: { $0.id == paneID })
+            else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Pane focus target is no longer available.",
+                  diagnosticCode: "pane_focus_target_missing"
+                ))
+            }
+            _ = store.selectPaneContent(paneID, in: tabID)
+            if pane.kind.isTerminalLike {
+              terminalRuntimeRegistry.focus(paneID)
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+          }
+          if
+            let tab = store.tabs.first(where: { $0.id == tabID }),
+            tab.focusState.selectedPaneContentID == paneID,
+            let pane = tab.paneContents.first(where: { $0.id == paneID })
+          {
+            if pane.kind.isTerminalLike {
+              terminalRuntimeRegistry.focus(paneID)
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+          }
           let request = ActionRequest(
             id: "pane.focus",
             payload: [
@@ -3120,13 +3365,13 @@ enum RuntimeLaunchBootstrap {
               "pane_id": .string(paneID.rawValue),
             ]
           )
-          let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
-            request
-          ) {
-            actionDispatcher.dispatch(request, context: context)
-          }
-          effectivePostDispatchObserver(request, result)
-          return result
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          return PaneActionHandlers.dispatchFocus(
+            target: target,
+            store: store,
+            terminalRuntimeRegistry: terminalRuntimeRegistry,
+            surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
+          )
         },
         terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
         isCommandPaletteOpen: { controllerBox.controller?.isOpen == true },
@@ -3135,6 +3380,11 @@ enum RuntimeLaunchBootstrap {
         focusPresentationUpdater: { paneID, context in
           let tabID =
             context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          if let paneID {
+            paneKeyboardFocusState.claim(paneID: paneID, tabID: tabID)
+          } else {
+            paneKeyboardFocusState.clear()
+          }
           bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
             .setKeyboardFocusedPaneContentID(paneID)
         }
@@ -3192,6 +3442,7 @@ enum RuntimeLaunchBootstrap {
         workspaceTabMutationObserver: effectiveWorkspaceTabMutationObserver,
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver,
         terminalContextProviderStore: TerminalContextProviderStore(),
+        paneKeyboardFocusState: paneKeyboardFocusState,
         tmuxIdentityRegistry: tmuxIdentityRegistry,
         tmuxContextProvider: tmuxContextProvider
       )
