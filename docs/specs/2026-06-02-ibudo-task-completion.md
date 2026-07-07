@@ -96,7 +96,7 @@ Status values:
 | `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
 | `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Not started |  |
 | `git-changes.05` | Changes Pane | Git and Changes | Not started |  |
-| `ports.01` | Local Port Detection Service | Ports | Not started |  |
+| `ports.01` | Local Port Detection Service | Ports | Complete | `docs/specs/2026-07-07-ibudo-ports-01-design.md`; `docs/plans/2026-07-07-ibudo-ports-01.md`; `docs/specs/2026-07-07-ibudo-ports-01-completion.md` |
 | `snippets.02` | Snippets Panel And Palette Source | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-02-design.md`; `docs/plans/2026-06-28-ibudo-snippets-02.md`; `docs/specs/2026-06-28-ibudo-snippets-02-completion.md` |
 | `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
 

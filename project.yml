@@ -369,6 +369,7 @@ targets:
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNavigationTests.swift
+          - RuntimeLaunchBootstrapPortsTests.swift
           - RuntimeLaunchBootstrapTmuxTests.swift
           - RuntimeLaunchBootstrapTests+CommandPalette.swift
           - RuntimeLaunchBootstrapSnippetsTests.swift
@@ -455,6 +456,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNavigationTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapPortsTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTmuxTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+CommandPalette.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+PaneActions.swift
@@ -501,6 +503,7 @@ targets:
       - target: IbudoCommands
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
+      - target: IbudoServices
       - target: IbudoTerminalRuntime
       - package: GRDB
         product: GRDB

@@ -5,6 +5,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 @_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import SwiftUI
@@ -145,6 +146,7 @@ final class IbudoRuntime {
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let localControlEndpoint: LocalControlEndpointLifecycle?
+  let localPortDiscoveryStore: LocalPortDiscoveryStore
   let commandUsageStore: CommandUsageStore
   let commandPaletteController: CommandPaletteController
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
@@ -191,6 +193,7 @@ final class IbudoRuntime {
     actionDispatcher: ActionDispatcher,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
     localControlEndpoint: LocalControlEndpointLifecycle?,
+    localPortDiscoveryStore: LocalPortDiscoveryStore,
     commandUsageStore: CommandUsageStore,
     commandPaletteController: CommandPaletteController,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
@@ -222,6 +225,7 @@ final class IbudoRuntime {
     self.actionDispatcher = actionDispatcher
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.localControlEndpoint = localControlEndpoint
+    self.localPortDiscoveryStore = localPortDiscoveryStore
     self.commandUsageStore = commandUsageStore
     self.commandPaletteController = commandPaletteController
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
@@ -319,11 +323,66 @@ final class IbudoRuntime {
     return refreshedContext
   }
 
+  func refreshLocalPorts(
+    reason: LocalPortRefreshReason = .manual,
+    focusedWindowID: String? = nil,
+    force: Bool = false
+  ) async -> LocalPortRefreshOutcome {
+    let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
+    return await localPortDiscoveryStore.refresh(
+      reason: reason,
+      context: localPortRequestContext(from: context),
+      force: force
+    )
+  }
+
   func needsCwdSensitiveActionPreflight(for context: ActionContextSnapshot) -> Bool {
     guard let target = tmuxRefreshTarget(in: context) else {
       return false
     }
     return canRefreshTmuxContext(for: target)
+  }
+
+  private func localPortRequestContext(
+    from context: ActionContextSnapshot
+  ) -> LocalPortRequestContext {
+    let terminalContext =
+      context.focusedPane?.resolvedTerminalContext
+      ?? context.lastTerminalLikePane?.resolvedTerminalContext
+    let sshContext = terminalContext.flatMap {
+      sshTerminalContext(for: $0.paneContentID, in: context.workspaceTab?.id)
+    }
+    return LocalPortRequestContext(
+      workspaceID: context.workspace?.id,
+      workspaceTabID: context.workspaceTab?.id,
+      paneContentID: terminalContext?.paneContentID,
+      localCWD: terminalContext?.localCWD,
+      remoteContextState: Self.localPortRemoteContext(from: terminalContext, sshContext: sshContext)
+    )
+  }
+
+  private func sshTerminalContext(
+    for paneID: PaneContentID,
+    in tabID: WorkspaceTabID?
+  ) -> SSHTerminalPaneContext? {
+    let store = tabID.flatMap { tabStore(containing: $0) } ?? selectedWorkspaceTabStore
+    let tab = tabID.flatMap { id in store.tabs.first { $0.id == id } } ?? store.selectedTab
+    return tab?.paneContents.first { $0.id == paneID }?.sshTerminalContext
+  }
+
+  private static func localPortRemoteContext(
+    from terminalContext: ResolvedTerminalContextSnapshot?,
+    sshContext: SSHTerminalPaneContext?
+  ) -> LocalPortRemoteContextState? {
+    guard let remoteCWD = terminalContext?.remoteCWD else {
+      return nil
+    }
+    return LocalPortRemoteContextState(
+      requestedRemoteCWD: remoteCWD.trust == .requested ? remoteCWD : nil,
+      reportedRemoteCWD: remoteCWD.trust == .reported ? remoteCWD : nil,
+      connectionState: sshContext?.connectionState ?? .idle,
+      capabilityState: sshContext?.remoteCapabilityState ?? .notStarted
+    )
   }
 
   func needsTmuxPaletteDispatchContextPreflight(
@@ -2205,10 +2264,16 @@ enum RuntimeLaunchBootstrap {
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
+    localPortScanner: any LocalPortScanning = LocalPortScanner(),
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
     let runtimeTraceRecorder = runtimeTraceRecorder ?? defaultRuntimeTraceRecorder()
+    let localPortDiscoveryStore = LocalPortDiscoveryStore(
+      scanner: localPortScanner,
+      traceRecorder: AsyncServiceTraceRecorder(traceRecorder: runtimeTraceRecorder),
+      diagnostics: LocalPortDiagnostics(traceRecorder: runtimeTraceRecorder)
+    )
     let tmuxContextProvider = TmuxContextProvider(runner: tmuxCommandRunner)
     let runtimeSpan = runtimeTraceRecorder.startSpan(name: "startup.runtime", category: .startup)
 
@@ -3123,6 +3188,7 @@ enum RuntimeLaunchBootstrap {
         actionDispatcher: actionDispatcher,
         localControlRuntimeIdentity: localControlRuntimeIdentity,
         localControlEndpoint: localControlEndpoint,
+        localPortDiscoveryStore: localPortDiscoveryStore,
         commandUsageStore: usageStore,
         commandPaletteController: controller,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
