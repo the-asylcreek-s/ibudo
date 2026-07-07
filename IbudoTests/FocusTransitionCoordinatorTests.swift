@@ -171,6 +171,242 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(focusedPaneIDs, ["pane-1"])
   }
 
+  func testFinishingRestorableFocusClaimRestoresCapturedFocusWhenNoLaterClaimOccurred() {
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteClosed)
+
+    XCTAssertEqual(handle.capturedOwner, .terminal)
+    XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+  }
+
+  func testRestorableFocusClaimRecordsBeganAndFinishedTraces() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      traceRecorder: recorder
+    )
+
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteClosed)
+
+    let beganAttributes = try sink.attributes(named: "focus.transition.restore_claim_began")
+    XCTAssertEqual(beganAttributes["focus.restoration.id"] as? Double, 0)
+    XCTAssertEqual(beganAttributes["focus.owner.claiming"] as? String, "command_palette")
+    XCTAssertEqual(beganAttributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertEqual(beganAttributes["focus.revision.capture"] as? Double, 0)
+
+    let finishedAttributes = try sink.attributes(named: "focus.transition.restore_claim_finished")
+    XCTAssertEqual(finishedAttributes["focus.restoration.id"] as? Double, 0)
+    XCTAssertEqual(finishedAttributes["focus.revision.capture"] as? Double, 0)
+    XCTAssertEqual(finishedAttributes["focus.revision.current"] as? Double, 0)
+    XCTAssertEqual(finishedAttributes["focus.owner.claiming"] as? String, "command_palette")
+    XCTAssertEqual(finishedAttributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertNil(finishedAttributes["diagnostic.code"] as? String)
+  }
+
+  func testFinishingRestorableFocusClaimSkipsRestoreAfterSuccessfulPaneFocusClaim() {
+    var focusedPaneIDs: [PaneContentID] = []
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal 2"
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    let targetContext = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
+    )
+
+    _ = coordinator.focusPane(targetPane.id, context: targetContext, reason: .paneFocusAction)
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
+
+    XCTAssertEqual(focusedPaneIDs, ["pane-2"])
+  }
+
+  func testSuccessfulPaneFocusClaimRecordsExplicitClaimTrace() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal 2"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      traceRecorder: recorder
+    )
+
+    _ = coordinator.focusPane(targetPane.id, context: context, reason: .paneFocusAction)
+
+    let attributes = try sink.attributes(named: "focus.transition.explicit_claim")
+    XCTAssertEqual(attributes["focus.revision.previous"] as? Double, 0)
+    XCTAssertEqual(attributes["focus.revision.current"] as? Double, 1)
+    XCTAssertEqual(attributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-2")
+    XCTAssertEqual(attributes["focus.reason"] as? String, "pane_focus_action")
+  }
+
+  func testFailedPaneFocusClaimDoesNotSupersedeRestorableFocusClaim() {
+    var focusedPaneIDs: [PaneContentID] = []
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal 2"
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return paneID == targetPane.id
+          ? .unavailable(
+            ActionUnavailable(
+              reason: "Target pane unavailable.",
+              diagnosticCode: "target_pane_unavailable"
+            ))
+          : .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    let targetContext = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
+    )
+
+    _ = coordinator.focusPane(targetPane.id, context: targetContext, reason: .paneFocusAction)
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
+
+    XCTAssertEqual(focusedPaneIDs, ["pane-2", "pane-1"])
+  }
+
+  func testCancelledRestorableFocusClaimRecordsTrace() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let coordinator = FocusTransitionCoordinator(traceRecorder: recorder)
+
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    coordinator.cancelRestorableFocusClaim(handle, reason: .commandPaletteOpened)
+
+    let attributes = try sink.attributes(named: "focus.transition.restore_claim_cancelled")
+    XCTAssertEqual(attributes["focus.restoration.id"] as? Double, 0)
+    XCTAssertEqual(attributes["focus.owner.claiming"] as? String, "command_palette")
+    XCTAssertEqual(attributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertEqual(attributes["focus.reason"] as? String, "command_palette_opened")
+  }
+
+  func testSupersededRestorableFocusClaimRecordsDiagnostic() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal 2"
+    )
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      traceRecorder: recorder
+    )
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    let targetContext = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
+    )
+
+    _ = coordinator.focusPane(targetPane.id, context: targetContext, reason: .paneFocusAction)
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
+
+    let finishedRecord = try sink.record(
+      named: "focus.transition.restore_claim_finished",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(finishedRecord.status, "cancelled")
+
+    let appliedRecord = try sink.record(
+      named: "focus.transition.restore_applied",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(appliedRecord.status, "cancelled")
+
+    let appliedAttributes = try sink.attributes(
+      named: "focus.transition.restore_applied",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(appliedAttributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, nil)
+    XCTAssertEqual(appliedAttributes["diagnostic.code"] as? String, "focus_restore_superseded")
+  }
+
   func testFocusPaneUpdatesPresentationBeforeDispatchingPaneFocus() {
     var events: [String] = []
     let targetPane = PaneActionContext(
@@ -603,10 +839,34 @@ private final class FocusTransitionTraceLineSink: @unchecked Sendable {
   }
 
   func attributes(named name: String) throws -> [String: Any] {
+    try attributes(named: name, diagnosticCode: nil)
+  }
+
+  func attributes(named name: String, diagnosticCode: String?) throws -> [String: Any] {
+    try record(named: name, diagnosticCode: diagnosticCode).attributes
+  }
+
+  func record(named name: String, diagnosticCode: String?) throws -> (
+    status: String?,
+    attributes: [String: Any]
+  ) {
     let entries = try lines.map { line in
       try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
-    let entry = try XCTUnwrap(entries.first { $0["name"] as? String == name })
-    return try XCTUnwrap(entry["attributes"] as? [String: Any])
+    let entry = try XCTUnwrap(
+      entries.first {
+        guard $0["name"] as? String == name else {
+          return false
+        }
+        guard let diagnosticCode else {
+          return true
+        }
+        let attributes = $0["attributes"] as? [String: Any]
+        return attributes?["diagnostic.code"] as? String == diagnosticCode
+      })
+    return (
+      entry["status"] as? String,
+      try XCTUnwrap(entry["attributes"] as? [String: Any])
+    )
   }
 }

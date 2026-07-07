@@ -23,6 +23,16 @@ public enum FocusTransitionReason: String, Sendable {
   case sessionRestore = "session_restore"
 }
 
+public struct FocusRestorationHandle: Sendable, Equatable {
+  public let capturedOwner: FocusTransitionOwner
+  let id: Int
+
+  init(id: Int, capturedOwner: FocusTransitionOwner) {
+    self.id = id
+    self.capturedOwner = capturedOwner
+  }
+}
+
 protocol PaneOwnedTextInputResponder: AnyObject {}
 protocol ComposerOwnedTextInputResponder: AnyObject {}
 

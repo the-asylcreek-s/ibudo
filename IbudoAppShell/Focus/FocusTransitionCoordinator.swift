@@ -19,6 +19,9 @@ public final class FocusTransitionCoordinator {
   private let traceRecorder: FocusTransitionTraceRecorder?
   private let restoreStarted: RestoreStarted
   private let focusPresentationUpdater: FocusPresentationUpdater
+  private var focusRevision = 0
+  private var nextRestorationID = 0
+  private var activeRestorations: [Int: FocusRestorationState] = [:]
 
   public init(
     dispatchPaneFocus: @escaping PaneFocusDispatcher = { _, _ in
@@ -44,6 +47,101 @@ public final class FocusTransitionCoordinator {
     self.traceRecorder = traceRecorder
     self.restoreStarted = restoreStarted
     self.focusPresentationUpdater = focusPresentationUpdater
+  }
+
+  public func beginRestorableFocusClaim(
+    owner: FocusTransitionOwner,
+    window: NSWindow?,
+    actionContext: ActionContextSnapshot,
+    reason: FocusTransitionReason
+  ) -> FocusRestorationHandle {
+    let snapshot = captureCurrentFocus(
+      window: window,
+      actionContext: actionContext,
+      reason: reason
+    )
+    let id = nextRestorationID
+    nextRestorationID += 1
+    activeRestorations[id] = FocusRestorationState(
+      snapshot: snapshot,
+      claimingOwner: owner,
+      captureRevision: focusRevision
+    )
+    traceRecorder?.recordRestoreClaimBegan(
+      attributes: restorationAttributes(
+        for: snapshot,
+        restorationID: id,
+        claimingOwner: owner,
+        captureRevision: focusRevision,
+        reason: reason
+      )
+    )
+    return FocusRestorationHandle(id: id, capturedOwner: snapshot.capturedOwner)
+  }
+
+  public func finishRestorableFocusClaim(
+    _ handle: FocusRestorationHandle,
+    reason: FocusTransitionReason
+  ) {
+    guard let state = activeRestorations.removeValue(forKey: handle.id) else {
+      return
+    }
+    guard state.captureRevision == focusRevision else {
+      traceRecorder?.recordRestoreClaimFinished(
+        attributes: restorationAttributes(
+          for: state.snapshot,
+          restorationID: handle.id,
+          claimingOwner: state.claimingOwner,
+          captureRevision: state.captureRevision,
+          currentRevision: focusRevision,
+          reason: reason,
+          diagnosticCode: "focus_restore_superseded"
+        ),
+        status: .cancelled
+      )
+      traceRecorder?.recordRestoreApplied(
+        attributes: attributes(
+          for: state.snapshot,
+          reason: reason,
+          currentOwner: state.claimingOwner,
+          restoredOwner: FocusTransitionOwner.none,
+          appliedRestore: (owner: .none, paneID: nil),
+          diagnosticCode: "focus_restore_superseded"
+        ),
+        status: .cancelled
+      )
+      return
+    }
+    traceRecorder?.recordRestoreClaimFinished(
+      attributes: restorationAttributes(
+        for: state.snapshot,
+        restorationID: handle.id,
+        claimingOwner: state.claimingOwner,
+        captureRevision: state.captureRevision,
+        currentRevision: focusRevision,
+        reason: reason
+      )
+    )
+    restore(state.snapshot, reason: reason)
+  }
+
+  public func cancelRestorableFocusClaim(
+    _ handle: FocusRestorationHandle,
+    reason: FocusTransitionReason
+  ) {
+    guard let state = activeRestorations.removeValue(forKey: handle.id) else {
+      return
+    }
+    traceRecorder?.recordRestoreClaimCancelled(
+      attributes: restorationAttributes(
+        for: state.snapshot,
+        restorationID: handle.id,
+        claimingOwner: state.claimingOwner,
+        captureRevision: state.captureRevision,
+        currentRevision: focusRevision,
+        reason: reason
+      )
+    )
   }
 
   public func captureCurrentFocus(
@@ -148,7 +246,11 @@ public final class FocusTransitionCoordinator {
       owner: restoredOwner,
       actionContext: context
     )
+    let previousFocusRevision = focusRevision
     let result = dispatchPaneFocus(paneID, context)
+    if result.succeeded {
+      focusRevision += 1
+    }
     updateFocusPresentation(
       paneID: result.succeeded ? paneID : nil,
       owner: result.succeeded ? restoredOwner : .none,
@@ -179,6 +281,20 @@ public final class FocusTransitionCoordinator {
       ),
       status: result.succeeded ? .succeeded : .failed
     )
+    if result.succeeded {
+      traceRecorder?.recordExplicitClaim(
+        attributes: attributes(
+          for: snapshot,
+          reason: reason,
+          currentOwner: FocusTransitionOwner.none,
+          restoredOwner: restoredOwner,
+          appliedRestore: (owner: restoredOwner, paneID: paneID)
+        ).merging([
+          "focus.revision.previous": .number(Double(previousFocusRevision)),
+          "focus.revision.current": .number(Double(focusRevision)),
+        ]) { _, new in new }
+      )
+    }
     return result
   }
 
@@ -484,6 +600,28 @@ public final class FocusTransitionCoordinator {
     ]
   }
 
+  private func restorationAttributes(
+    for snapshot: FocusSnapshot,
+    restorationID: Int,
+    claimingOwner: FocusTransitionOwner,
+    captureRevision: Int,
+    currentRevision: Int? = nil,
+    reason: FocusTransitionReason,
+    diagnosticCode: String? = nil
+  ) -> [String: RuntimeTraceAttributeValue] {
+    attributes(
+      for: snapshot,
+      reason: reason,
+      currentOwner: claimingOwner,
+      diagnosticCode: diagnosticCode
+    ).merging([
+      "focus.restoration.id": .number(Double(restorationID)),
+      "focus.owner.claiming": ownerAttribute(claimingOwner),
+      "focus.revision.capture": .number(Double(captureRevision)),
+      "focus.revision.current": currentRevision.map { .number(Double($0)) } ?? .null,
+    ]) { _, new in new }
+  }
+
   private func paneKind(
     for paneID: PaneContentID?,
     restoredOwner: FocusTransitionOwner,
@@ -528,6 +666,12 @@ public final class FocusTransitionCoordinator {
 
   private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
     value.map(RuntimeTraceAttributeValue.string) ?? .null
+  }
+
+  private struct FocusRestorationState {
+    let snapshot: FocusSnapshot
+    let claimingOwner: FocusTransitionOwner
+    let captureRevision: Int
   }
 
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {

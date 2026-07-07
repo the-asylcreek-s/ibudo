@@ -1221,7 +1221,8 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
   attributes["composer.draft.length"] = draftBody.map { .number(Double($0.count)) } ?? .null
   attributes["composer.draft.is_empty"] = draftBody.map { .bool($0.isEmpty) } ?? .null
   attributes["composer.did_focus"] = didFocus.map(RuntimeTraceAttributeValue.bool) ?? .null
-  attributes["composer.is_focused_binding"] = isFocused.map(RuntimeTraceAttributeValue.bool) ?? .null
+  attributes["composer.is_focused_binding"] =
+    isFocused.map(RuntimeTraceAttributeValue.bool) ?? .null
   attributes["composer.is_visible"] = isVisible.map(RuntimeTraceAttributeValue.bool) ?? .null
   attributes["appkit.first_responder.before.class"] =
     firstResponderBefore.map { .string(String(describing: type(of: $0))) } ?? .null

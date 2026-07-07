@@ -1,3 +1,4 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -98,6 +99,8 @@ final class CommandPaletteControllerTests: XCTestCase {
       entries.map { $0["name"] as? String },
       [
         "focus.transition.capture",
+        "focus.transition.restore_claim_began",
+        "focus.transition.restore_claim_finished",
         "focus.transition.restore_requested",
         "focus.transition.restore_applied",
       ])
@@ -108,12 +111,20 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(captureAttributes["window.id"] as? String, "window-1")
     XCTAssertEqual(captureAttributes["pane.focused.id"] as? String, "pane-1")
 
-    let restoreAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
+    let claimBeganAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
+    XCTAssertEqual(claimBeganAttributes["focus.owner.claiming"] as? String, "command_palette")
+    XCTAssertEqual(claimBeganAttributes["focus.owner.captured"] as? String, "terminal")
+
+    let claimFinishedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
+    XCTAssertEqual(claimFinishedAttributes["focus.owner.claiming"] as? String, "command_palette")
+    XCTAssertEqual(claimFinishedAttributes["focus.owner.captured"] as? String, "terminal")
+
+    let restoreAttributes = try XCTUnwrap(entries[3]["attributes"] as? [String: Any])
     XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
     XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
     XCTAssertEqual(restoreAttributes["focus.owner.restored"] as? String, "terminal")
 
-    let appliedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
+    let appliedAttributes = try XCTUnwrap(entries[4]["attributes"] as? [String: Any])
     XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
     XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
   }
@@ -251,6 +262,73 @@ final class CommandPaletteControllerTests: XCTestCase {
     controller.runSelected()
 
     XCTAssertFalse(controller.isOpen)
+  }
+
+  func testSuccessfulDispatchThatFocusesPaneDoesNotRestoreCapturedComposerFocus() {
+    let window = TrackingCommandPaletteWindow()
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+    let composer = CommandPaletteComposerOwnedTextView(
+      frame: NSRect(x: 0, y: 0, width: 120, height: 40)
+    )
+    let targetResponder = CommandPaletteFocusableView(
+      frame: NSRect(x: 140, y: 0, width: 120, height: 40)
+    )
+    contentView.addSubview(composer)
+    contentView.addSubview(targetResponder)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(composer))
+    let targetPane = PaneActionContext(
+      id: "pane-2",
+      index: 1,
+      kind: .terminal,
+      title: "Terminal 2"
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      selectedPane: targetPane,
+      deliveryTargetPane: targetPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: targetPane.id)
+    )
+    var controller: CommandPaletteController!
+    var coordinator: FocusTransitionCoordinator!
+    coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        guard paneID == targetPane.id else {
+          XCTFail("Stale focus restore should not refocus the captured pane.")
+          return .failed(
+            ActionDispatchFailure(
+              message: "Unexpected pane focus.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: "pane.focus",
+                domain: .system,
+                severity: .error,
+                recovery: .needsUserAction,
+                message: "Unexpected pane focus.",
+                diagnosticCode: "unexpected_pane_focus"
+              )
+            ))
+        }
+        XCTAssertTrue(window.makeFirstResponder(targetResponder))
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    controller = CommandPaletteController(
+      searchRows: { _ in
+        [RootSearchSection(title: "Results", rows: [Self.row(actionID: "composer.send")])]
+      },
+      dispatch: { _, context in
+        coordinator.focusPane(targetPane.id, context: context, reason: .paneFocusAction)
+      },
+      focusCoordinator: coordinator,
+      currentFocusWindow: { window },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: context)
+    controller.runSelected()
+
+    XCTAssertFalse(controller.isOpen)
+    XCTAssertTrue(window.firstResponder === targetResponder)
   }
 
   func testUnavailableSelectedActionDoesNotRestoreFocusWhilePaletteReopens() {
@@ -1114,5 +1192,17 @@ private final class CommandPaletteTraceLineSink: @unchecked Sendable {
 
   func enqueue(_ line: String) {
     lines.append(line)
+  }
+}
+
+private final class TrackingCommandPaletteWindow: NSWindow {}
+
+private final class CommandPaletteComposerOwnedTextView: NSTextView,
+  ComposerOwnedTextInputResponder
+{}
+
+private final class CommandPaletteFocusableView: NSView {
+  override var acceptsFirstResponder: Bool {
+    true
   }
 }
