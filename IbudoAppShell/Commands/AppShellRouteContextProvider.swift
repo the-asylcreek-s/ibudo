@@ -144,7 +144,9 @@ public enum AppShellRouteContextProvider {
       "focus.owner.captured": .null,
       "focus.owner.restored": .null,
       "window.id": stringOrNull(focusedWindowID),
-      "appkit.first_responder.class": firstResponder.map { .string(String(describing: type(of: $0))) }
+      "appkit.first_responder.class": firstResponder.map {
+        .string(String(describing: type(of: $0)))
+      }
         ?? .null,
       "appkit.first_responder.is_text_input": .bool(firstResponder is NSTextInputClient),
       "appkit.first_responder.is_native_text_input": .bool(firstResponderIsNativeTextInput),

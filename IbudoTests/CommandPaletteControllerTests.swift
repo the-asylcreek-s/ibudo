@@ -28,7 +28,7 @@ final class CommandPaletteControllerTests: XCTestCase {
     let focusCoordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
       isCommandPaletteOpen: { controller?.isOpen == true },
-      focusPresentationUpdater: { paneID in
+      focusPresentationUpdater: { paneID, _ in
         presentedPaneIDs.append(paneID?.rawValue)
       }
     )
@@ -88,11 +88,13 @@ final class CommandPaletteControllerTests: XCTestCase {
     let entries = try sink.lines.map { line in
       try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
     }
-    XCTAssertEqual(entries.map { $0["name"] as? String }, [
-      "focus.transition.capture",
-      "focus.transition.restore_requested",
-      "focus.transition.restore_applied",
-    ])
+    XCTAssertEqual(
+      entries.map { $0["name"] as? String },
+      [
+        "focus.transition.capture",
+        "focus.transition.restore_requested",
+        "focus.transition.restore_applied",
+      ])
 
     let captureAttributes = try XCTUnwrap(entries[0]["attributes"] as? [String: Any])
     XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
@@ -108,6 +110,41 @@ final class CommandPaletteControllerTests: XCTestCase {
     let appliedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
     XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
     XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+  }
+
+  func testCloseWithCapturedSnapshotDelegatesRestoreOnceAndSkipsLegacyRestore() {
+    var restoreReasons: [FocusTransitionReason] = []
+    var legacyRestoreCount = 0
+    let focusCoordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      restoreStarted: { _, reason in
+        restoreReasons.append(reason)
+      }
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      restoreFocus: { _ in legacyRestoreCount += 1 },
+      focusCoordinator: focusCoordinator,
+      recordUsage: { _ in }
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      focusedPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .filePreview,
+        title: "Preview"
+      )
+    )
+
+    controller.open(context: context)
+    controller.close()
+
+    XCTAssertEqual(restoreReasons, [.commandPaletteClosed])
+    XCTAssertEqual(legacyRestoreCount, 0)
   }
 
   func testLegacyRestoreDiagnosticsDoNotReportPaneFocusedWhilePaletteOwnsFocus() throws {

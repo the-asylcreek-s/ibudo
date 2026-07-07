@@ -1350,7 +1350,8 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(attributes["route.modal_active"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.has_marked_text"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
-    XCTAssertEqual(attributes["appkit.first_responder.class"], .string("MarkedNativeInputResponder"))
+    XCTAssertEqual(
+      attributes["appkit.first_responder.class"], .string("MarkedNativeInputResponder"))
     XCTAssertEqual(attributes["pane.focused.id"], .null)
     XCTAssertEqual(attributes["pane.focused.kind"], .null)
     XCTAssertEqual(attributes["pane.selected.id"], .string("pane-1"))

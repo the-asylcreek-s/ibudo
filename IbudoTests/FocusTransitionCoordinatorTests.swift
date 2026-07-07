@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import XCTest
 
 @testable import IbudoAppShell
@@ -74,7 +75,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     _ = window.makeFirstResponder(textField)
     var presentedPaneIDs: [PaneContentID?] = []
     let coordinator = FocusTransitionCoordinator(
-      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
     )
 
     coordinator.syncFocusPresentation(
@@ -88,7 +89,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
   func testSyncFocusPresentationShowsPaneWhenPaneOwnsFocus() {
     var presentedPaneIDs: [PaneContentID?] = []
     let coordinator = FocusTransitionCoordinator(
-      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
     )
 
     coordinator.syncFocusPresentation(
@@ -198,7 +199,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
         focusedPaneIDs.append(paneID)
         return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
       },
-      focusPresentationUpdater: { presentedPaneIDs.append($0) }
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
     )
     let deliveryTargetPane = PaneActionContext(
       id: "pane-2",
@@ -234,6 +235,215 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(presentedPaneIDs.last ?? nil, "pane-2")
   }
 
+  func testRestoreTerminalPaneRecordsTerminalOwnerAndUpdatesPresentationWithSnapshotContext()
+    throws
+  {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    var focusedPaneIDs: [PaneContentID] = []
+    var presentationUpdates: [(PaneContentID?, WorkspaceTabID?)] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder,
+      focusPresentationUpdater: { paneID, context in
+        presentationUpdates.append((paneID, context.workspaceTab?.id))
+      }
+    )
+    let context = Self.context(
+      tabID: "tab-restore",
+      focusedPane: PaneActionContext(
+        id: "terminal-pane",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: nil,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    XCTAssertEqual(focusedPaneIDs, ["terminal-pane"])
+    XCTAssertEqual(presentationUpdates.last?.0, "terminal-pane")
+    XCTAssertEqual(presentationUpdates.last?.1, "tab-restore")
+    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "terminal-pane")
+  }
+
+  func testRestoreNonTerminalPaneRecordsPaneOwner() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: nil,
+      actionContext: Self.context(focusedPaneKind: .filePreview),
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
+  }
+
+  func testRestoreValidNativeTextInputRecordsNativeOwnerAndClearsPanePresentation() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let window = TrackingWindow()
+    let textField = NSTextView()
+    window.contentView = textField
+    _ = window.makeFirstResponder(textField)
+    var presentationUpdates: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      traceRecorder: recorder,
+      focusPresentationUpdater: { paneID, _ in presentationUpdates.append(paneID) }
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .terminal),
+      reason: .commandPaletteOpened
+    )
+    _ = window.makeFirstResponder(nil)
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    let lastPresentationUpdate = try XCTUnwrap(presentationUpdates.last)
+    XCTAssertNil(lastPresentationUpdate)
+    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "native_text_input")
+    XCTAssertNil(appliedAttributes["pane.focused.id"] as? String)
+    XCTAssertEqual(appliedAttributes["route.native_text_input_focused"] as? Bool, true)
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
+  }
+
+  func testRejectedNativeTextInputRestoreFallsBackToSelectedPaneAndRecordsReason()
+    throws
+  {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let window = RejectingRestoreWindow()
+    let textField = NSTextView()
+    window.contentView = textField
+    _ = window.makeFirstResponder(textField)
+    window.rejectNonNilResponders = true
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      focusedPane: nil,
+      selectedPane: PaneActionContext(
+        id: "selected-pane",
+        index: 1,
+        kind: .filePreview,
+        title: "Preview"
+      ),
+      deliveryTargetPane: nil,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    XCTAssertEqual(focusedPaneIDs, ["selected-pane"])
+    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
+    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "selected-pane")
+    XCTAssertEqual(appliedAttributes["pane.focused.kind"] as? String, "filePreview")
+    XCTAssertEqual(appliedAttributes["route.native_text_input_focused"] as? Bool, false)
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
+    XCTAssertEqual(
+      appliedAttributes["diagnostic.code"] as? String,
+      "native_text_input_restore_rejected"
+    )
+  }
+
+  func testStaleNativeTextInputRestoreFallsBackToTerminalPaneAndRecordsAppliedRoute()
+    throws
+  {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let window = TrackingWindow()
+    let textField = NSTextView()
+    window.contentView = textField
+    _ = window.makeFirstResponder(textField)
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      focusedPane: nil,
+      selectedPane: nil,
+      deliveryTargetPane: PaneActionContext(
+        id: "terminal-pane",
+        index: 0,
+        kind: .terminal,
+        title: "Terminal"
+      ),
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+    textField.removeFromSuperview()
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    XCTAssertEqual(focusedPaneIDs, ["terminal-pane"])
+    let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "terminal-pane")
+    XCTAssertEqual(appliedAttributes["pane.focused.kind"] as? String, "terminal")
+    XCTAssertEqual(appliedAttributes["route.native_text_input_focused"] as? Bool, false)
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, true)
+    XCTAssertEqual(
+      appliedAttributes["diagnostic.code"] as? String,
+      "native_text_input_restore_stale_responder"
+    )
+  }
+
   func testPaletteCloseUsesCoordinatorRestoreInsteadOfDirectTerminalRestore() {
     var restoredReasons: [FocusTransitionReason] = []
     var directTerminalRestoreCount = 0
@@ -261,9 +471,8 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
   }
 
   private static func context(focusedPaneKind kind: PaneKind) -> ActionContextSnapshot {
-    ActionContextSnapshot(
-      focusedWindowID: "window-1",
-      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+    context(
+      tabID: "tab-1",
       focusedPane: PaneActionContext(
         id: "pane-1",
         index: 0,
@@ -273,13 +482,58 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
       lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
     )
   }
+
+  private static func context(
+    tabID: WorkspaceTabID,
+    focusedPane: PaneActionContext?,
+    selectedPane: PaneActionContext? = nil,
+    deliveryTargetPane: PaneActionContext? = nil,
+    lastTerminalLikePane: TerminalLikeActionContext? = nil
+  ) -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Tab"),
+      focusedPane: focusedPane,
+      selectedPane: selectedPane,
+      deliveryTargetPane: deliveryTargetPane,
+      lastTerminalLikePane: lastTerminalLikePane
+    )
+  }
 }
 
-private final class TrackingWindow: NSWindow {
+private class TrackingWindow: NSWindow {
   var requestedResponders: [NSResponder?] = []
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     requestedResponders.append(responder)
     return super.makeFirstResponder(responder)
+  }
+}
+
+private final class RejectingRestoreWindow: TrackingWindow {
+  var rejectNonNilResponders = false
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    if rejectNonNilResponders, responder != nil {
+      requestedResponders.append(responder)
+      return false
+    }
+    return super.makeFirstResponder(responder)
+  }
+}
+
+private final class FocusTransitionTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
+  }
+
+  func attributes(named name: String) throws -> [String: Any] {
+    let entries = try lines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+    let entry = try XCTUnwrap(entries.first { $0["name"] as? String == name })
+    return try XCTUnwrap(entry["attributes"] as? [String: Any])
   }
 }

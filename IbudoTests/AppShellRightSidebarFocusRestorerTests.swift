@@ -79,17 +79,127 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     XCTAssertTrue(coordinatorRequests.isEmpty)
   }
 
+  func testCloseRestoresDeliveryTargetWhenFocusedPaneIsNil() {
+    var coordinatorRequests: [(PaneContentID, ActionContextSnapshot)] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, context in
+        coordinatorRequests.append((paneID, context))
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let restorer = AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: coordinator,
+      dispatchWorkspaceTabAction: { _ in
+        XCTFail("Unexpected fallback dispatch")
+        return .unavailable(
+          ActionUnavailable(reason: "unexpected", diagnosticCode: "unexpected_dispatch")
+        )
+      }
+    )
+
+    restorer.restorePaneFocusAfterSidebarClose(
+      openedContext: Self.context(
+        tabID: "tab-1",
+        focusedPane: nil,
+        selectedPaneID: "selected-pane",
+        deliveryTargetPaneID: "delivery-pane",
+        lastTerminalLikePaneID: "terminal-pane"
+      ),
+      currentContext: Self.context(tabID: "tab-1", paneID: "current-pane")
+    )
+
+    XCTAssertEqual(coordinatorRequests.map(\.0.rawValue), ["delivery-pane"])
+    XCTAssertEqual(coordinatorRequests.first?.1.workspaceTab?.id.rawValue, "tab-1")
+  }
+
+  func testCloseRestoresSelectedPaneWhenFocusedAndDeliveryTargetsAreNil() {
+    var coordinatorRequests: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        coordinatorRequests.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let restorer = AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: coordinator,
+      dispatchWorkspaceTabAction: { _ in
+        XCTFail("Unexpected fallback dispatch")
+        return .unavailable(
+          ActionUnavailable(reason: "unexpected", diagnosticCode: "unexpected_dispatch")
+        )
+      }
+    )
+
+    restorer.restorePaneFocusAfterSidebarClose(
+      openedContext: Self.context(
+        tabID: "tab-1",
+        focusedPane: nil,
+        selectedPaneID: "selected-pane",
+        deliveryTargetPaneID: nil,
+        lastTerminalLikePaneID: "terminal-pane"
+      ),
+      currentContext: Self.context(tabID: "tab-1", paneID: "current-pane")
+    )
+
+    XCTAssertEqual(coordinatorRequests.map(\.rawValue), ["selected-pane"])
+  }
+
+  func testCloseFallbackDispatchUsesBestOpenedPaneTargetWithoutCoordinator() {
+    var fallbackRequests: [ActionRequest] = []
+    let restorer = AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: nil,
+      dispatchWorkspaceTabAction: { request in
+        fallbackRequests.append(request)
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
+
+    restorer.restorePaneFocusAfterSidebarClose(
+      openedContext: Self.context(
+        tabID: "tab-1",
+        focusedPane: nil,
+        selectedPaneID: "selected-pane",
+        deliveryTargetPaneID: "delivery-pane",
+        lastTerminalLikePaneID: "terminal-pane"
+      ),
+      currentContext: Self.context(tabID: "tab-1", paneID: "current-pane")
+    )
+
+    XCTAssertEqual(fallbackRequests.map(\.id), ["pane.focus"])
+    XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("delivery-pane"))
+  }
+
   private static func context(tabID: WorkspaceTabID, paneID: PaneContentID)
     -> ActionContextSnapshot
   {
-    ActionContextSnapshot(
-      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Tab"),
+    context(
+      tabID: tabID,
       focusedPane: PaneActionContext(
         id: paneID,
         index: 0,
         kind: .terminal,
         title: "Pane"
       )
+    )
+  }
+
+  private static func context(
+    tabID: WorkspaceTabID,
+    focusedPane: PaneActionContext?,
+    selectedPaneID: PaneContentID? = nil,
+    deliveryTargetPaneID: PaneContentID? = nil,
+    lastTerminalLikePaneID: PaneContentID? = nil
+  ) -> ActionContextSnapshot {
+    ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Tab"),
+      focusedPane: focusedPane,
+      selectedPane: selectedPaneID.map {
+        PaneActionContext(id: $0, index: 1, kind: .filePreview, title: "Selected")
+      },
+      deliveryTargetPane: deliveryTargetPaneID.map {
+        PaneActionContext(id: $0, index: 2, kind: .filePreview, title: "Delivery")
+      },
+      lastTerminalLikePane: lastTerminalLikePaneID.map { TerminalLikeActionContext(id: $0) }
     )
   }
 }

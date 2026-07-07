@@ -425,58 +425,128 @@ Add `FocusTransitionCoordinator` with:
 
 Initially delegate to existing mechanisms. Keep behavior mostly unchanged.
 
-### Phase 3: Singular Focus Semantics
+### Phase 3: Singular Focus Semantics And Pane Anchors
 
-Make focus classification the source of truth for pane visual focus and route
-focus flags.
+Make the coordinator's owner classification the source of truth for keyboard
+focus, pane red-bar presentation, and route focus flags.
 
-- When AppKit first responder is a non-pane input, focus owner is non-pane.
-- When focus owner is non-pane, every pane red bar is cleared.
-- `terminalFocused` is true only when the singular focus owner is a
-  terminal-like pane.
-- The selected/current pane and command delivery target remain intact as
-  separate context.
-- Every non-pane focus owner must pass through the same generic path; the model
-  must not be built around one sidebar, input, or pane type.
+Phase 3 establishes these invariants:
 
-### Phase 4: Palette And Sidebar Restore
+- A focus-capable window has one current focus owner.
+- A pane may render the red focus bar only when that pane is the current focus
+  owner.
+- When AppKit first responder is a native input or other non-pane owner, every
+  pane red bar is cleared.
+- `terminalFocused` is true only when the current focus owner is a terminal-like
+  pane.
+- Selected/current pane and command delivery target remain intact as separate
+  context; they do not imply keyboard focus.
+- Route-context focus booleans are synthesized from the coordinator owner, not
+  from selected/current pane state.
+- Every non-pane owner passes through the same generic classification path; the
+  model is not built around snippets, terminals, or any one sidebar.
+- Bonsplit pane focus presentation is fed explicitly from keyboard focus state,
+  not inferred from pane selection.
+- Non-terminal panes that have no intrinsic text responder still get a real
+  responder anchor before requesting focus, so clicking a file/preview pane body
+  can make that pane the true focus owner.
+- Terminal panes continue to use terminal runtime focus after pane focus has
+  been claimed; terminal focus must not bypass pane ownership.
+- Pane-kind metadata must be available at the focus boundary so terminal panes
+  and non-terminal panes choose the correct anchor path.
 
-Move command-palette restore and right-sidebar restore through the coordinator
-without reintroducing direct terminal focus.
+Phase 3 also codifies that a pane body, pane handle, native input, palette,
+composer, or future tool surface cannot "pretend" to have focus. If it presents
+focus, it must be the coordinator's current owner.
 
-Terminal-like restore must go through pane focus first, then terminal runtime.
-Restoring a sidebar/native-input owner requires a registered focus anchor; until
-then, invalid or unregistered owners should no-op with diagnostics.
+### Phase 4: Restore Closure And Stale Owner Hardening
 
-### Phase 5: Route Context Synthesis
+Harden command-palette and right-sidebar close restore now that visual focus is
+coordinator-owned.
 
-Move `AppShellRouteContextProvider` ownership derivation behind the coordinator.
+Phase 4 should not reintroduce direct terminal focus or selected-pane-derived
+red bars. It should close the remaining restore gaps:
 
-The pure router may receive the same data shape at first, but focus-derived
-booleans must come from `FocusOwner`, not selected/current pane. Target-derived
-fields must be named and populated separately.
+- Capture the owner that existed before the transient surface opened.
+- Restore through the coordinator for pane, terminal-like pane, native input,
+  and registered non-pane owners.
+- Route terminal-like restore through pane focus first, then terminal runtime.
+- Restore non-terminal panes through their responder anchor.
+- Restore native-input or tool-surface owners only when a valid registered
+  anchor still exists.
+- If a captured native input or tool-surface owner is stale, fall back to the
+  last legitimate pane target in this order: explicit delivery target, selected
+  pane, compatibility focused-pane fact when it still denotes a valid pane, then
+  last terminal-like pane.
+- If no valid owner or fallback exists, no-op with diagnostics instead of
+  manufacturing focus.
+- Keep command-palette close and right-sidebar close on the same restore
+  semantics.
+- Scope focus-presentation updates to the affected tab/window so delayed restore
+  work cannot clear or reapply red bars in the wrong context.
 
-### Phase 6: Pane Focus Entrypoints And Naming
+### Phase 5: Context Naming And Target Audit
 
-Move `pane.focus`, `pane.focus_in_slot`, adjacent focus, and Bonsplit
-user-focus callbacks through the coordinator. Preserve the existing store and
-Bonsplit behavior.
+Audit the APIs and route fields that still contain overloaded "focus" language.
 
-During this phase, audit and rename or document suspect APIs:
+Phase 5 starts after route focus booleans are already coordinator-derived. Its
+job is to remove ambiguity from the remaining contracts:
 
-- `WorkspaceTabFocusState.focusedPaneContentID`
-- `ActionContextSnapshot.focusedPane`
-- `pane.focus.*`
-- route fields such as `terminalFocused`
-- renderer inputs that currently mean selected/current pane
+- Classify each use of `WorkspaceTabFocusState.focusedPaneContentID`,
+  `ActionContextSnapshot.focusedPane`, `pane.focus.*`, renderer focused-pane
+  inputs, and route fields such as `terminalFocused`.
+- Keep fields that mean keyboard focus tied to `FocusOwner`.
+- Rename, split, or document fields that actually mean selected/current pane,
+  action target, delivery target, or last terminal-like target.
+- Preserve compatibility wrappers only when needed by the existing router, and
+  make their source explicit.
+- Keep `input.send_key` active-owner based; it must not silently redirect to the
+  last terminal-like target when another owner has focus.
+- Keep command delivery facts available for commands that intentionally target a
+  selected pane while keyboard focus is elsewhere.
 
-Each use must be classified as keyboard focus, selected/current pane, action
-target, or delivery target.
+Each remaining use must be classified as keyboard focus, selected/current pane,
+action target, delivery target, restore target, or historical fallback.
 
-### Phase 7: Composer UI Integration
+### Phase 6: Remaining Pane Focus Entrypoints
 
-When composer UI lands, register composer as a focus owner. Keep delivery target
-resolution separate and covered by tests.
+Move any remaining direct pane-focus entrypoints through coordinator-owned
+commands while preserving existing store and Bonsplit behavior.
+
+This phase covers:
+
+- `pane.focus`
+- `pane.focus_in_slot`
+- adjacent focus movement
+- Bonsplit user-focus callbacks
+- pane creation, removal, and replacement flows that currently write selected
+  pane or focused pane state directly
+- any direct terminal runtime focus calls that are not preceded by coordinator
+  pane ownership
+
+The outcome should be that pane selection, operation target, Bonsplit
+presentation, AppKit first responder, terminal runtime focus, route context, and
+diagnostics are all updated from the same coordinator path.
+
+### Phase 7: Future Focus Surface Registration
+
+Register composer UI and any future focus-capable surfaces with the coordinator.
+
+Every new focus-capable surface must define:
+
+- stable owner identity
+- focus claim path
+- optional restore anchor
+- route policy while it owns focus
+- delivery-target policy when it sends commands elsewhere
+- diagnostics attributes that identify the owner without relying on AppKit
+  private field-editor class names
+
+Composer UI focus must not change composer delivery target policy. Other future
+surfaces, such as browser address fields, inspector inputs, sidebar tools, and
+embedded editors, follow the same rule: if the surface owns keyboard focus, no
+pane may render the focus bar; if it cannot own keyboard focus, it must use a
+non-focus affordance.
 
 ## Testing
 
@@ -484,16 +554,22 @@ Focused tests should cover:
 
 - Snippets sidebar filter input owns AppKit first responder and no pane renders
   the red focus bar.
+- Native text inputs outside snippets use the same generic non-pane focus path.
 - A selected terminal pane does not make `terminalFocused` true while another
   surface owns keyboard focus.
 - A selected/action pane remains available for commands while pane keyboard
   focus is false.
+- Clicking a non-terminal pane body claims a real responder anchor and keeps the
+  pane red bar stable.
+- Clicking a non-terminal pane handle and body converge on the same focus owner.
 - Generic non-pane focus owners clear pane visual focus, not only snippets
   filter or terminal cases.
 - Palette opens from terminal pane and restores the same terminal pane.
 - Palette opens from non-terminal pane and restores that pane.
-- Palette opens from composer/native input and restores the captured owner when
-  still valid.
+- Palette opens from composer/native input and restores the captured owner only
+  when still valid.
+- Palette or sidebar close falls back to the last legitimate pane target when a
+  captured native input or tool-surface owner is stale.
 - Palette restore does not bypass pane focus synchronization.
 - Right-sidebar close and palette close share the same restore semantics.
 - `ShortcutRouteContext` reports command palette ownership while palette is open.
@@ -512,6 +588,8 @@ routing tests. Use runtime evidence before broad Xcode suites.
 - AppKit first responder can be nil or a field editor, not the user-visible
   view. Classification needs careful diagnostics.
 - Native text inputs do not have stable restore identity yet.
+- Text-only or preview panes can lack an intrinsic first responder; they need a
+  pane-level anchor or they cannot legitimately own focus.
 - Programmatic Bonsplit focus can suppress callbacks; tests must assert final
   Bonsplit, store, focus owner, terminal runtime, and route-context state.
 - Composer UI work could accidentally conflate UI focus with delivery target.
@@ -520,18 +598,23 @@ routing tests. Use runtime evidence before broad Xcode suites.
   focus behavior.
 - Clearing pane red bars when a non-pane surface owns focus may expose places
   that used the red bar as a generic "current pane" affordance.
+- Restore fallback can focus the wrong pane if captured owner, selected pane,
+  delivery target, and historical owner are not recorded with tab/window scope.
 
 ## Acceptance Criteria
 
 - There is one explicit coordinator for transient focus restoration.
 - There is at most one keyboard focus owner per focus-capable window.
 - Pane red bar is rendered only for the pane that owns keyboard focus.
+- Non-terminal panes without text input can still become the real focus owner
+  through a pane-level responder anchor.
 - When a native input or other non-pane surface owns keyboard focus, no pane
   visually claims focus.
 - Selected/current pane and delivery target survive as separate concepts from
   keyboard focus.
 - `terminalFocused` is not derived from selected/current pane alone.
-- Palette and right-sidebar restoration use the same path.
+- Palette and right-sidebar restoration use the same coordinator path and do not
+  bypass pane ownership.
 - Route context is synthesized from one focus-owner classification path.
 - Selected/current pane state remains in `WorkspaceTabStore` unless explicitly
   renamed or split.

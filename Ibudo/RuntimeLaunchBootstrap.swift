@@ -3109,7 +3109,8 @@ enum RuntimeLaunchBootstrap {
       }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
-          let tabID = context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
           let request = ActionRequest(
             id: "pane.focus",
             payload: [
@@ -3129,8 +3130,9 @@ enum RuntimeLaunchBootstrap {
         isCommandPaletteOpen: { controllerBox.controller?.isOpen == true },
         isComposerFocused: { AppShellRouteContextProvider.isComposerFocused() },
         traceRecorder: focusTraceRecorder,
-        focusPresentationUpdater: { paneID in
-          let tabID = workspaceRuntimeAccess.selectedTabStore.selectedTabID
+        focusPresentationUpdater: { paneID, context in
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
           bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
             .setKeyboardFocusedPaneContentID(paneID)
         }
