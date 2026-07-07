@@ -3013,6 +3013,23 @@ enum RuntimeLaunchBootstrap {
               refreshingCommandPaletteContext: true
             )
           },
+          claimComposerFocus: { tabID, context, reason in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Focus transition coordinator is unavailable.",
+                  diagnosticCode: "missing_focus_transition_coordinator"
+                ))
+            }
+            return runtime.focusTransitionCoordinator.claimFocusOwner(
+              .composer,
+              context: runtime.actionContext(
+                tabID: tabID,
+                focusedWindowID: context.focusedWindowID
+              ) ?? context,
+              reason: reason
+            )
+          },
           focusPaneKeyboardOwner: { tabID, paneID, context, reason in
             guard let runtime = runtimeBox.runtime else {
               return .unavailable(

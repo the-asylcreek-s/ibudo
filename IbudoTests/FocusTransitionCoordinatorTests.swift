@@ -259,6 +259,49 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(focusedPaneIDs, ["pane-2"])
   }
 
+  func testExplicitComposerClaimSupersedesRestorableFocusClaimAndClearsPanePresentation() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    var focusedPaneIDs: [PaneContentID] = []
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder,
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+    let context = Self.context(focusedPaneKind: .terminal)
+    let handle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.claimFocusOwner(.composer, context: context, reason: .composerAction)
+    coordinator.finishRestorableFocusClaim(handle, reason: .commandPaletteActionCompleted)
+
+    XCTAssertEqual(focusedPaneIDs, [])
+    XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", nil)
+
+    let explicitClaim = try sink.attributes(named: "focus.transition.explicit_claim")
+    XCTAssertEqual(explicitClaim["focus.owner.restored"] as? String, "composer")
+    XCTAssertEqual(explicitClaim["route.composer_focused"] as? Bool, true)
+    XCTAssertEqual(explicitClaim["pane.focused.id"] as? String, nil)
+    XCTAssertEqual(explicitClaim["focus.revision.previous"] as? Double, 0)
+    XCTAssertEqual(explicitClaim["focus.revision.current"] as? Double, 1)
+
+    let supersededRestore = try sink.record(
+      named: "focus.transition.restore_applied",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(supersededRestore.status, "cancelled")
+  }
+
   func testSuccessfulPaneFocusClaimRecordsExplicitClaimTrace() throws {
     let sink = FocusTransitionTraceLineSink()
     let recorder = FocusTransitionTraceRecorder(

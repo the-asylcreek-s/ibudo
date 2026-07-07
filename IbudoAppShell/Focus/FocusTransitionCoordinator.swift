@@ -235,6 +235,49 @@ public final class FocusTransitionCoordinator {
   }
 
   @discardableResult
+  public func claimFocusOwner(
+    _ owner: FocusTransitionOwner,
+    context: ActionContextSnapshot,
+    reason: FocusTransitionReason
+  ) -> ActionDispatchResult {
+    guard owner == .composer || owner == .nativeTextInput || owner == .modal || owner == .none
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Explicit focus owner claim requires a non-pane owner.",
+          diagnosticCode: "invalid_focus_owner_claim"
+        ))
+    }
+    let previousFocusRevision = focusRevision
+    focusRevision += 1
+    updateFocusPresentation(owner: owner, actionContext: context)
+    let snapshot = FocusSnapshot(
+      window: nil,
+      windowID: context.focusedWindowID,
+      capturedOwner: focusOwner(for: context),
+      actionContext: context,
+      terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID(),
+      firstResponder: nil,
+      firstResponderIsNativeTextInput: false,
+      firstResponderHasMarkedText: false,
+      modalActive: context.modalState != nil
+    )
+    traceRecorder?.recordExplicitClaim(
+      attributes: attributes(
+        for: snapshot,
+        reason: reason,
+        currentOwner: FocusTransitionOwner.none,
+        restoredOwner: owner,
+        appliedRestore: (owner: owner, paneID: nil)
+      ).merging([
+        "focus.revision.previous": .number(Double(previousFocusRevision)),
+        "focus.revision.current": .number(Double(focusRevision)),
+      ]) { _, new in new }
+    )
+    return .succeeded(ActionDispatchReceipt(actionID: "focus.claim"))
+  }
+
+  @discardableResult
   public func focusPane(
     _ paneID: PaneContentID,
     context: ActionContextSnapshot,

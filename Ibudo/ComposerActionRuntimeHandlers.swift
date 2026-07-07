@@ -15,6 +15,12 @@ extension ComposerActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry,
     runtimeTraceRecorder: RuntimeTraceRecorder,
     refreshActionProjection: @escaping @MainActor () -> Void,
+    claimComposerFocus:
+      @escaping @MainActor (
+        WorkspaceTabID,
+        ActionContextSnapshot,
+        FocusTransitionReason
+      ) -> ActionDispatchResult,
     focusPaneKeyboardOwner:
       @escaping @MainActor (
         WorkspaceTabID,
@@ -92,7 +98,7 @@ extension ComposerActionHandlers {
           return delivery
         }
       },
-      onToggleOpened: { state in
+      onToggleOpened: { state, context in
         mainActorResult(fallback: ()) {
           guard let store = storeProviderForTabID(state.workspaceTabID),
             var presentation = store.tabs.first(where: { $0.id == state.workspaceTabID })?
@@ -100,6 +106,7 @@ extension ComposerActionHandlers {
           else {
             return
           }
+          _ = claimComposerFocus(state.workspaceTabID, context, .composerAction)
           presentation.focusRequestNonce += 1
           if case .updated = store.updateComposerPresentation(
             presentation,
