@@ -486,7 +486,7 @@ final class IbudoRuntime {
     from context: ActionContextSnapshot
   ) -> LocalPortRequestContext {
     let terminalContext =
-      context.focusedPane?.resolvedTerminalContext
+      context.keyboardOwnerPane?.resolvedTerminalContext
       ?? context.lastTerminalLikePane?.resolvedTerminalContext
     let sshContext = terminalContext.flatMap {
       sshTerminalContext(for: $0.paneContentID, in: context.workspaceTab?.id)
