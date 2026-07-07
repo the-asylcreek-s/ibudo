@@ -161,6 +161,16 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     request.workspaceTabActionContextProjection?.refresh()
     return result
   }
+  let recordComposerFocusTrace:
+    @MainActor @Sendable ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void = {
+      attributes, status in
+      let span = request.runtime.runtimeTraceRecorder.startSpan(
+        name: "focus.transition.composer_responder",
+        category: .diagnostics,
+        attributes: attributes
+      )
+      span.finish(status: status)
+    }
   child.title = workspaceTabWindowTitle(
     from: currentActionContext(),
     fallback: request.parentWindow.title
@@ -172,6 +182,7 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       composerProjection: composerProjection,
       updateComposerDraft: updateComposerDraft,
       dispatchComposerAction: dispatchComposerAction,
+      recordComposerFocusTrace: recordComposerFocusTrace,
       currentBonsplitSurface: { _ in
         request.workspaceTabActionContextProjection?.bonsplitSurface(for: request.workspaceTabID)
       },

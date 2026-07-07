@@ -9,6 +9,7 @@ struct AppShellView: View {
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
+  private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
@@ -49,6 +50,7 @@ struct AppShellView: View {
         )
       )
     }
+    self.recordComposerFocusTrace = { _, _ in }
     self.currentActionContext = { ActionContextSnapshot() }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
@@ -102,6 +104,7 @@ struct AppShellView: View {
         )
       )
     },
+    recordComposerFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in },
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
@@ -154,6 +157,7 @@ struct AppShellView: View {
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.dispatchComposerAction = dispatchComposerAction
+    self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -275,6 +279,7 @@ struct AppShellView: View {
         currentBonsplitSurface: currentBonsplitSurface,
         updateComposerDraft: updateComposerDraft,
         dispatchComposerAction: dispatchComposerAction,
+        recordComposerFocusTrace: recordComposerFocusTrace,
         consumedFocusRequests: $consumedComposerFocusRequests
       )
 
@@ -480,6 +485,7 @@ struct CenterShellView: View {
   let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   let updateComposerDraft: (String) -> Void
   let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
+  let recordComposerFocusTrace: ComposerFocusTraceRecorder
   @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
 
   private var visibleComposerModel: AppShellComposerModel? {
@@ -502,6 +508,7 @@ struct CenterShellView: View {
           model: visibleComposerModel,
           updateDraftBody: updateComposerDraft,
           dispatchAction: dispatchComposerAction,
+          recordFocusTrace: recordComposerFocusTrace,
           consumedFocusRequests: $consumedFocusRequests
         )
         .frame(height: visibleComposerModel.drawerHeight)

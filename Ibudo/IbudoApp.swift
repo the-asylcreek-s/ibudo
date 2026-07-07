@@ -354,6 +354,19 @@ struct IbudoApp: App {
         workspaceTabActionContextProjection?.refresh()
         return result
       }
+      let recordComposerFocusTrace:
+        @MainActor @Sendable ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void = {
+          attributes, status in
+          guard let runtime else {
+            return
+          }
+          let span = runtime.runtimeTraceRecorder.startSpan(
+            name: "focus.transition.composer_responder",
+            category: .diagnostics,
+            attributes: attributes
+          )
+          span.finish(status: status)
+        }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
         guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
           return RightSidebarPresentationState()
@@ -499,6 +512,7 @@ struct IbudoApp: App {
         composerProjection: composerProjection,
         updateComposerDraft: updateComposerDraft,
         dispatchComposerAction: dispatchComposerAction,
+        recordComposerFocusTrace: recordComposerFocusTrace,
         currentBonsplitSurface: { _ in
           workspaceTabActionContextProjection?.selectedBonsplitSurface()
         },

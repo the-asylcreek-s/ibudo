@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import SwiftUI
 
@@ -18,6 +19,7 @@ public struct MainWindowView: View {
   private let composerProjection: () -> WorkspaceTabComposerProjection?
   private let updateComposerDraft: (String) -> Void
   private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
+  private let recordComposerFocusTrace: ComposerFocusTraceRecorder
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
@@ -49,6 +51,7 @@ public struct MainWindowView: View {
         )
       )
     },
+    recordComposerFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in },
     currentBonsplitSurface: @escaping (NSWindow?) -> BonsplitWorkspaceTabSurface? = { _ in nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
@@ -98,6 +101,7 @@ public struct MainWindowView: View {
     self.composerProjection = composerProjection
     self.updateComposerDraft = updateComposerDraft
     self.dispatchComposerAction = dispatchComposerAction
+    self.recordComposerFocusTrace = recordComposerFocusTrace
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -125,6 +129,7 @@ public struct MainWindowView: View {
           composerProjection: composerProjection,
           updateComposerDraft: updateComposerDraft,
           dispatchComposerAction: dispatchComposerAction,
+          recordComposerFocusTrace: recordComposerFocusTrace,
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,

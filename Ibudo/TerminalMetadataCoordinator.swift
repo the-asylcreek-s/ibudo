@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IbudoCore
 import IbudoPaneRuntime
@@ -321,11 +322,22 @@ final class TerminalMetadataCoordinator {
     if let exitCode = report.exitCode {
       attributes["terminal_command_exit_code"] = String(exitCode)
     }
+    attributes.merge(appKitFocusMetadata(prefix: "before")) { _, new in new }
     recordTrace(
       "terminal.metadata.command_finished",
       paneContentID: paneContentID,
       metadataAttributes: attributes
     )
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        return
+      }
+      recordTrace(
+        "terminal.metadata.command_finished.focus_after",
+        paneContentID: paneContentID,
+        metadataAttributes: appKitFocusMetadata(prefix: "after")
+      )
+    }
   }
 
   private func handleShellIntegrationStatus(
@@ -388,6 +400,21 @@ final class TerminalMetadataCoordinator {
         metadataAttributes: attributes
       )
     )
+  }
+
+  private func appKitFocusMetadata(prefix: String) -> [String: String] {
+    let window = NSApp.keyWindow ?? NSApp.mainWindow
+    let responder = window?.firstResponder
+    let responderClass = responder.map { String(describing: type(of: $0)) }
+    return [
+      "\(prefix).window.id": window.map { String($0.windowNumber) } ?? "null",
+      "\(prefix).appkit.first_responder.class": responderClass ?? "null",
+      "\(prefix).appkit.first_responder.is_text_input": String(responder is NSTextInputClient),
+      "\(prefix).appkit.first_responder.is_composer": String(
+        responderClass == "ComposerDraftNSTextView"),
+      "\(prefix).appkit.first_responder.is_terminal": String(
+        responderClass == "IbudoGhosttyTerminalView"),
+    ]
   }
 
   private func recordNotificationActivity(

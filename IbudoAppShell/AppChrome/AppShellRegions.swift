@@ -1,7 +1,11 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
+
+public typealias ComposerFocusTraceRecorder =
+  @MainActor @Sendable ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void
 
 struct RegionLabel: View {
   let title: String
@@ -542,6 +546,7 @@ struct ComposerDrawerView: View {
   let model: AppShellComposerModel
   let updateDraftBody: (String) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
+  let recordFocusTrace: ComposerFocusTraceRecorder
   @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
   @State private var inputFocused = false
   @State private var pendingFocusRequest: ComposerFocusRequestKey?
@@ -591,11 +596,14 @@ struct ComposerDrawerView: View {
 
       VStack(spacing: 8) {
         ComposerDraftTextEditor(
+          workspaceTabID: model.workspaceTabID,
           text: draftBinding,
           isFocused: $inputFocused,
           pendingFocusRequest: $pendingFocusRequest,
+          consumedFocusRequests: $consumedFocusRequests,
           onFocusRequestCompleted: confirmFocusRequest,
-          dispatchAction: dispatchAction
+          dispatchAction: dispatchAction,
+          recordFocusTrace: recordFocusTrace
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
@@ -644,9 +652,20 @@ struct ComposerDrawerView: View {
       isVisible: model.isVisible,
       nonce: model.focusRequestNonce,
       consumedRequests: $consumedFocusRequests,
-      pendingFocusRequest: $pendingFocusRequest
+      pendingFocusRequest: $pendingFocusRequest,
+      recordFocusTrace: recordFocusTrace
     )
     .onDisappear {
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "drawer_disappear",
+          workspaceTabID: model.workspaceTabID,
+          nonce: model.focusRequestNonce,
+          draftBody: model.draftBody,
+          isFocused: inputFocused
+        ),
+        .succeeded
+      )
       inputFocused = false
       pendingFocusRequest = nil
     }
@@ -676,7 +695,20 @@ struct ComposerDrawerView: View {
       nonce: request.nonce,
       didFocus: didFocus
     ) {
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "focus_request_confirmed",
+          workspaceTabID: request.workspaceTabID,
+          nonce: request.nonce,
+          draftBody: model.draftBody,
+          didFocus: didFocus,
+          isFocused: inputFocused
+        ),
+        .succeeded
+      )
       consumedFocusRequests = gate.consumedRequests
+    }
+    if didFocus, pendingFocusRequest == request {
       pendingFocusRequest = nil
     }
   }
@@ -688,7 +720,8 @@ extension View {
     isVisible: Bool,
     nonce: Int,
     consumedRequests: Binding<Set<ComposerFocusRequestKey>>,
-    pendingFocusRequest: Binding<ComposerFocusRequestKey?>
+    pendingFocusRequest: Binding<ComposerFocusRequestKey?>,
+    recordFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in }
   ) -> some View {
     task(id: ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)) {
       let gate = ComposerFocusRequestGate(consumedRequests: consumedRequests.wrappedValue)
@@ -699,9 +732,29 @@ extension View {
           nonce: nonce
         )
       else {
+        await MainActor.run {
+          recordFocusTrace(
+            composerFocusAttributes(
+              phase: "focus_request_skipped",
+              workspaceTabID: workspaceTabID,
+              nonce: nonce,
+              isVisible: isVisible
+            ),
+            .succeeded
+          )
+        }
         return
       }
       await MainActor.run {
+        recordFocusTrace(
+          composerFocusAttributes(
+            phase: "focus_request_pending_set",
+            workspaceTabID: workspaceTabID,
+            nonce: nonce,
+            isVisible: isVisible
+          ),
+          .succeeded
+        )
         pendingFocusRequest.wrappedValue = ComposerFocusRequestKey(
           workspaceTabID: workspaceTabID,
           nonce: nonce
@@ -750,19 +803,25 @@ struct ComposerFocusRequestGate {
 }
 
 struct ComposerDraftTextEditor: NSViewRepresentable {
+  let workspaceTabID: WorkspaceTabID
   @Binding var text: String
   @Binding var isFocused: Bool
   @Binding var pendingFocusRequest: ComposerFocusRequestKey?
+  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
   let onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
+  let recordFocusTrace: ComposerFocusTraceRecorder
 
   func makeCoordinator() -> Coordinator {
     Coordinator(
+      workspaceTabID: workspaceTabID,
       text: $text,
       isFocused: $isFocused,
       pendingFocusRequest: $pendingFocusRequest,
+      consumedFocusRequests: $consumedFocusRequests,
       onFocusRequestCompleted: onFocusRequestCompleted,
-      dispatchAction: dispatchAction
+      dispatchAction: dispatchAction,
+      recordFocusTrace: recordFocusTrace
     )
   }
 
@@ -801,6 +860,8 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     textView.string = text
     textView.placeholder = "Write anything here. Submit to paste to focused pane"
     textView.dispatchAction = dispatchAction
+    textView.workspaceTabID = workspaceTabID
+    textView.recordFocusTrace = recordFocusTrace
     textView.onWindowAttached = { [weak coordinator = context.coordinator, weak textView] in
       guard let coordinator, let textView else {
         return
@@ -820,13 +881,18 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     context.coordinator.text = $text
     context.coordinator.isFocused = $isFocused
     context.coordinator.pendingFocusRequest = $pendingFocusRequest
+    context.coordinator.consumedFocusRequests = $consumedFocusRequests
     context.coordinator.onFocusRequestCompleted = onFocusRequestCompleted
     context.coordinator.dispatchAction = dispatchAction
+    context.coordinator.workspaceTabID = workspaceTabID
+    context.coordinator.recordFocusTrace = recordFocusTrace
     textView.font = IbudoTheme.uiFont(size: 13)
     textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
     textView.insertionPointColor = IbudoTheme.nsForeground
     textView.placeholder = "Write anything here. Submit to paste to focused pane"
     textView.dispatchAction = dispatchAction
+    textView.workspaceTabID = workspaceTabID
+    textView.recordFocusTrace = recordFocusTrace
     textView.onWindowAttached = { [weak coordinator = context.coordinator, weak textView] in
       guard let coordinator, let textView else {
         return
@@ -840,26 +906,37 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     context.coordinator.requestPendingFocus(from: textView)
   }
 
-  final class Coordinator: NSObject, NSTextViewDelegate {
+  @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+    var workspaceTabID: WorkspaceTabID
     var text: Binding<String>
     var isFocused: Binding<Bool>
     var pendingFocusRequest: Binding<ComposerFocusRequestKey?>
+    var consumedFocusRequests: Binding<Set<ComposerFocusRequestKey>>
     var onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
     var dispatchAction: (ActionRequest) -> ActionDispatchResult
+    var recordFocusTrace: ComposerFocusTraceRecorder
+    var lastDraftWasEmpty: Bool?
     weak var textView: NSTextView?
 
     init(
+      workspaceTabID: WorkspaceTabID,
       text: Binding<String>,
       isFocused: Binding<Bool>,
       pendingFocusRequest: Binding<ComposerFocusRequestKey?>,
+      consumedFocusRequests: Binding<Set<ComposerFocusRequestKey>>,
       onFocusRequestCompleted: @escaping (ComposerFocusRequestKey, Bool) -> Void,
-      dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult
+      dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult,
+      recordFocusTrace: @escaping ComposerFocusTraceRecorder
     ) {
+      self.workspaceTabID = workspaceTabID
       self.text = text
       self.isFocused = isFocused
       self.pendingFocusRequest = pendingFocusRequest
+      self.consumedFocusRequests = consumedFocusRequests
       self.onFocusRequestCompleted = onFocusRequestCompleted
       self.dispatchAction = dispatchAction
+      self.recordFocusTrace = recordFocusTrace
+      self.lastDraftWasEmpty = text.wrappedValue.isEmpty
     }
 
     @MainActor func requestPendingFocus(from textView: NSTextView) {
@@ -869,7 +946,49 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       guard let window = textView.window else {
         return
       }
-      if window.firstResponder === textView || window.makeFirstResponder(textView) {
+      if consumedFocusRequests.wrappedValue.contains(request) {
+        pendingFocusRequest.wrappedValue = nil
+        recordFocusTrace(
+          composerFocusAttributes(
+            phase: "consumed_pending_focus_cleared",
+            workspaceTabID: request.workspaceTabID,
+            nonce: request.nonce,
+            draftBody: textView.string,
+            window: window,
+            firstResponderAfter: window.firstResponder
+          ),
+          .succeeded
+        )
+        return
+      }
+      let before = window.firstResponder
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "pending_focus_attempt",
+          workspaceTabID: request.workspaceTabID,
+          nonce: request.nonce,
+          draftBody: textView.string,
+          window: window,
+          firstResponderBefore: before
+        ),
+        .succeeded
+      )
+      let didFocus = window.firstResponder === textView || window.makeFirstResponder(textView)
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "pending_focus_result",
+          workspaceTabID: request.workspaceTabID,
+          nonce: request.nonce,
+          draftBody: textView.string,
+          window: window,
+          firstResponderBefore: before,
+          firstResponderAfter: window.firstResponder,
+          didFocus: didFocus
+        ),
+        didFocus ? .succeeded : .failed
+      )
+      if didFocus {
+        pendingFocusRequest.wrappedValue = nil
         isFocused.wrappedValue = true
         onFocusRequestCompleted(request, true)
       }
@@ -881,14 +1000,54 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       }
       text.wrappedValue = textView.string
       textView.needsDisplay = true
+      let draftIsEmpty = textView.string.isEmpty
+      defer {
+        lastDraftWasEmpty = draftIsEmpty
+      }
+      guard lastDraftWasEmpty != draftIsEmpty else {
+        return
+      }
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "draft_empty_state_changed",
+          workspaceTabID: workspaceTabID,
+          draftBody: textView.string,
+          window: textView.window,
+          firstResponderAfter: textView.window?.firstResponder,
+          isFocused: isFocused.wrappedValue
+        ),
+        .succeeded
+      )
     }
 
     func textDidBeginEditing(_ notification: Notification) {
       isFocused.wrappedValue = true
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "text_did_begin_editing",
+          workspaceTabID: workspaceTabID,
+          draftBody: (notification.object as? NSTextView)?.string,
+          window: (notification.object as? NSTextView)?.window,
+          firstResponderAfter: (notification.object as? NSTextView)?.window?.firstResponder,
+          isFocused: true
+        ),
+        .succeeded
+      )
     }
 
     func textDidEndEditing(_ notification: Notification) {
       isFocused.wrappedValue = false
+      recordFocusTrace(
+        composerFocusAttributes(
+          phase: "text_did_end_editing",
+          workspaceTabID: workspaceTabID,
+          draftBody: (notification.object as? NSTextView)?.string,
+          window: (notification.object as? NSTextView)?.window,
+          firstResponderAfter: (notification.object as? NSTextView)?.window?.firstResponder,
+          isFocused: false
+        ),
+        .succeeded
+      )
     }
   }
 }
@@ -932,13 +1091,42 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
       )
     )
   }
+  var workspaceTabID: WorkspaceTabID?
+  var recordFocusTrace: ComposerFocusTraceRecorder = { _, _ in }
   var onWindowAttached: (() -> Void)?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil {
+      recordTextViewFocusTrace(phase: "view_attached_to_window", status: .succeeded)
       onWindowAttached?()
+    } else {
+      recordTextViewFocusTrace(phase: "view_detached_from_window", status: .succeeded)
     }
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let before = window?.firstResponder
+    let result = super.becomeFirstResponder()
+    recordTextViewFocusTrace(
+      phase: "become_first_responder",
+      firstResponderBefore: before,
+      firstResponderAfter: window?.firstResponder,
+      status: result ? .succeeded : .failed
+    )
+    return result
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let before = window?.firstResponder
+    let result = super.resignFirstResponder()
+    recordTextViewFocusTrace(
+      phase: "resign_first_responder",
+      firstResponderBefore: before,
+      firstResponderAfter: window?.firstResponder,
+      status: result ? .succeeded : .failed
+    )
+    return result
   }
 
   override func keyDown(with event: NSEvent) {
@@ -954,6 +1142,30 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
     case .native:
       super.keyDown(with: event)
     }
+  }
+
+  private func recordTextViewFocusTrace(
+    phase: String,
+    firstResponderBefore: NSResponder? = nil,
+    firstResponderAfter: NSResponder? = nil,
+    status: RuntimeTraceStatus
+  ) {
+    guard let workspaceTabID else {
+      return
+    }
+    recordFocusTrace(
+      composerFocusAttributes(
+        phase: phase,
+        workspaceTabID: workspaceTabID,
+        draftBody: string,
+        window: window,
+        firstResponderBefore: firstResponderBefore,
+        firstResponderAfter: firstResponderAfter,
+        didFocus: window?.firstResponder === self,
+        isFocused: window?.firstResponder === self
+      ),
+      status
+    )
   }
 
   private func disableAutomaticTextChanges() {
@@ -987,6 +1199,37 @@ final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder
       ]
     )
   }
+}
+
+@MainActor func composerFocusAttributes(
+  phase: String,
+  workspaceTabID: WorkspaceTabID,
+  nonce: Int? = nil,
+  draftBody: String? = nil,
+  window: NSWindow? = nil,
+  firstResponderBefore: NSResponder? = nil,
+  firstResponderAfter: NSResponder? = nil,
+  didFocus: Bool? = nil,
+  isFocused: Bool? = nil,
+  isVisible: Bool? = nil
+) -> [String: RuntimeTraceAttributeValue] {
+  var attributes: [String: RuntimeTraceAttributeValue] = [
+    "focus.phase": .string(phase),
+    "focus.owner.requested": .string("composer"),
+    "composer.workspace_tab.id": .string(workspaceTabID.rawValue),
+    "window.id": window.map { .string(String($0.windowNumber)) } ?? .null,
+  ]
+  attributes["composer.focus_request.nonce"] = nonce.map { .number(Double($0)) } ?? .null
+  attributes["composer.draft.length"] = draftBody.map { .number(Double($0.count)) } ?? .null
+  attributes["composer.draft.is_empty"] = draftBody.map { .bool($0.isEmpty) } ?? .null
+  attributes["composer.did_focus"] = didFocus.map(RuntimeTraceAttributeValue.bool) ?? .null
+  attributes["composer.is_focused_binding"] = isFocused.map(RuntimeTraceAttributeValue.bool) ?? .null
+  attributes["composer.is_visible"] = isVisible.map(RuntimeTraceAttributeValue.bool) ?? .null
+  attributes["appkit.first_responder.before.class"] =
+    firstResponderBefore.map { .string(String(describing: type(of: $0))) } ?? .null
+  attributes["appkit.first_responder.after.class"] =
+    firstResponderAfter.map { .string(String(describing: type(of: $0))) } ?? .null
+  return attributes
 }
 
 enum ComposerDraftTextKeyAction: Equatable {
