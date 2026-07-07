@@ -45,6 +45,18 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.selectedPanelItemID = selectedPanelItemID
     self.repo = repo
   }
+
+  public var compatibilityFocusedPane: PaneActionContext? {
+    focusedPane
+  }
+
+  public var selectedOrCurrentPane: PaneActionContext? {
+    selectedPane
+  }
+
+  public var commandDeliveryTargetPane: PaneActionContext? {
+    deliveryTargetPane
+  }
 }
 
 public struct WorkspaceActionContext: Equatable, Sendable {

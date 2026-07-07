@@ -226,6 +226,7 @@ final class CommandRoutingLeaderRoutingState: @unchecked Sendable {
       return .activeContextsChanged
     }
     if context.composerFocused != pendingRouteContext.composerFocused
+      || context.paneKeyboardFocused != pendingRouteContext.paneKeyboardFocused
       || context.terminalFocused != pendingRouteContext.terminalFocused
       || context.actionContext.focusedWindowID != pendingRouteContext.actionContext.focusedWindowID
       || context.actionContext.focusedPane != pendingRouteContext.actionContext.focusedPane
@@ -591,6 +592,7 @@ enum CommandRoutingLaunchBootstrap {
       composerFocused: routeContext.composerFocused,
       nativeTextInputFocused: routeContext.nativeTextInputFocused,
       firstResponderHasMarkedText: routeContext.firstResponderHasMarkedText,
+      paneKeyboardFocused: routeContext.paneKeyboardFocused,
       terminalFocused: routeContext.terminalFocused,
       actionContext: actionContext
     )

@@ -216,8 +216,10 @@ public struct TmuxActionHandlers: Sendable {
   ) throws -> TmuxResolvedPaneContext {
     let target: TmuxResolvedPaneContext
     if let requestedPaneID = try optionalPaneID(from: request) {
-      if let focusedPane = context.focusedPane, focusedPane.id == requestedPaneID {
-        target = try validate(focusedPane)
+      if let deliveryTargetPane = context.commandDeliveryTargetPane,
+        deliveryTargetPane.id == requestedPaneID
+      {
+        target = try validate(deliveryTargetPane)
       } else if let lastTerminalLikePane = context.lastTerminalLikePane,
         lastTerminalLikePane.id == requestedPaneID
       {
@@ -248,15 +250,17 @@ public struct TmuxActionHandlers: Sendable {
   private static func defaultPaneContext(from context: ActionContextSnapshot) throws
     -> TmuxResolvedPaneContext
   {
-    if let focusedPane = context.focusedPane, focusedPane.kind == .terminal {
-      return try validate(focusedPane)
+    if let deliveryTargetPane = context.commandDeliveryTargetPane,
+      deliveryTargetPane.kind == .terminal
+    {
+      return try validate(deliveryTargetPane)
     }
 
     if let lastTerminalLikePane = context.lastTerminalLikePane {
       return try validate(lastTerminalLikePane)
     }
 
-    if context.focusedPane?.kind == .sshTerminal {
+    if context.commandDeliveryTargetPane?.kind == .sshTerminal {
       throw TmuxActionPayloadError.unsupportedPaneKind
     }
 

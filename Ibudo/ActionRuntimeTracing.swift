@@ -223,7 +223,7 @@ private func operationTraceAttributes(
     attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
   }
 
-  if let paneID = target?.paneID ?? context.focusedPane?.id {
+  if let paneID = target?.paneID ?? context.commandDeliveryTargetPane?.id {
     attributes["pane.id"] = .string(paneID.rawValue)
     attributes["pane_content.id"] = .string(paneID.rawValue)
   }
@@ -253,5 +253,5 @@ private func paneKind(
   if target?.paneIDWasRequested == true {
     return nil
   }
-  return context.focusedPane?.kind
+  return context.commandDeliveryTargetPane?.kind
 }

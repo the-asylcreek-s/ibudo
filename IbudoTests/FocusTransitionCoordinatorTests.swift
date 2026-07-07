@@ -304,6 +304,8 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(focusedPaneIDs, ["pane-1"])
     let appliedAttributes = try sink.attributes(named: "focus.transition.restore_applied")
     XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
+    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, true)
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
   }
 
   func testRestoreValidNativeTextInputRecordsNativeOwnerAndClearsPanePresentation() throws {
@@ -384,6 +386,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "selected-pane")
     XCTAssertEqual(appliedAttributes["pane.focused.kind"] as? String, "filePreview")
     XCTAssertEqual(appliedAttributes["route.native_text_input_focused"] as? Bool, false)
+    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, true)
     XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
     XCTAssertEqual(
       appliedAttributes["diagnostic.code"] as? String,

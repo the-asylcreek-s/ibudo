@@ -287,29 +287,29 @@ enum ActivityLaunchRecorder {
     for context: ActionContextSnapshot,
     actionID: ActionID? = nil
   ) -> ActivityEventContext {
-    let focusedPane = context.focusedPane
+    let targetPane = context.commandDeliveryTargetPane
     let workspaceTab = context.workspaceTab
     let usesTabScope = actionID?.rawValue.hasPrefix("workspace_tab.") == true
 
     let scopeType =
-      !usesTabScope && focusedPane != nil
+      !usesTabScope && targetPane != nil
       ? ActivityEventScopeType.pane
       : (workspaceTab != nil ? .tab : .app)
     let scopeID =
       !usesTabScope
-      ? focusedPane?.id.rawValue ?? workspaceTab?.id.rawValue
+      ? targetPane?.id.rawValue ?? workspaceTab?.id.rawValue
       : workspaceTab?.id.rawValue
 
     return ActivityEventContext(
       workspaceID: nil,
       workspaceTabID: workspaceTab?.id,
-      paneID: focusedPane?.id,
-      paneIndexAtCreation: focusedPane?.index,
-      paneKind: focusedPane?.kind,
-      paneTitle: focusedPane?.title,
-      cwd: focusedPane?.localCWD ?? context.lastTerminalLikePane?.localCWD,
+      paneID: targetPane?.id,
+      paneIndexAtCreation: targetPane?.index,
+      paneKind: targetPane?.kind,
+      paneTitle: targetPane?.title,
+      cwd: targetPane?.localCWD ?? context.lastTerminalLikePane?.localCWD,
       repoPath: context.repo?.root,
-      remoteContext: focusedPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD,
+      remoteContext: targetPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD,
       scopeType: scopeType,
       scopeID: scopeID
     )

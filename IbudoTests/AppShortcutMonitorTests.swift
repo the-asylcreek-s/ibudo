@@ -88,7 +88,25 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertEqual(context.actionContext.activePanelMode, .git)
     XCTAssertEqual(context.actionContext.selectedPanelItemID, "file-1")
     XCTAssertEqual(context.activeContexts, [.terminalPane, .gitPanel, .workspaceTab, .workspace])
+    XCTAssertTrue(context.paneKeyboardFocused)
     XCTAssertTrue(context.terminalFocused)
+  }
+
+  func testRouteContextReportsFocusedNonTerminalPaneOwner() throws {
+    let event = try keyDown(characters: "p", keyCode: 35, modifiers: .command)
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: {
+        ActionContextSnapshot(
+          focusedPane: PaneActionContext(
+            id: "pane-1", index: 0, kind: .filePreview, title: "Preview")
+        )
+      })
+
+    XCTAssertEqual(context.activeContexts, [.filePreviewPane, .workspaceTab, .workspace])
+    XCTAssertTrue(context.paneKeyboardFocused)
+    XCTAssertFalse(context.terminalFocused)
   }
 
   func testRouteContextReportsModalFromActionContext() throws {
@@ -186,12 +204,14 @@ final class AppShortcutMonitorTests: XCTestCase {
     )
 
     XCTAssertTrue(context.commandPaletteOpen)
+    XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertFalse(context.terminalFocused)
     XCTAssertFalse(context.nativeTextInputFocused)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["focus.owner.current"], .string("command_palette"))
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
     XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
     XCTAssertEqual(attributes["pane.focused.id"], .null)
@@ -225,11 +245,13 @@ final class AppShortcutMonitorTests: XCTestCase {
     )
 
     XCTAssertFalse(context.commandPaletteOpen)
+    XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertFalse(context.terminalFocused)
     XCTAssertTrue(context.nativeTextInputFocused)
 
     let attributes = try XCTUnwrap(recordedAttributes)
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(false))
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
     XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
     XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))

@@ -199,6 +199,7 @@ public final class FocusTransitionCoordinator {
       composerFocused: isComposerFocused(),
       nativeTextInputFocused: owner == .nativeTextInput,
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
+      paneKeyboardFocused: owner == .terminal || owner == .pane,
       terminalFocused: owner == .terminal,
       actionContext: actionContext
     )
@@ -294,7 +295,7 @@ public final class FocusTransitionCoordinator {
   private func fallbackPaneID(for snapshot: FocusSnapshot) -> PaneContentID? {
     snapshot.actionContext.deliveryTargetPane?.id
       ?? snapshot.actionContext.selectedPane?.id
-      ?? snapshot.actionContext.focusedPane?.id
+      ?? snapshot.actionContext.compatibilityFocusedPane?.id
       ?? snapshot.lastTerminalLikePaneID
   }
 
@@ -307,8 +308,8 @@ public final class FocusTransitionCoordinator {
       ? context.deliveryTargetPane?.kind
       : context.selectedPane?.id == paneID
         ? context.selectedPane?.kind
-        : context.focusedPane?.id == paneID
-          ? context.focusedPane?.kind
+        : context.compatibilityFocusedPane?.id == paneID
+          ? context.compatibilityFocusedPane?.kind
           : nil
     if paneKind?.isTerminalLike == true || context.lastTerminalLikePane?.id == paneID {
       return .terminal
@@ -321,7 +322,7 @@ public final class FocusTransitionCoordinator {
     actionContext: ActionContextSnapshot
   ) {
     updateFocusPresentation(
-      paneID: actionContext.focusedPane?.id,
+      paneID: actionContext.compatibilityFocusedPane?.id,
       owner: owner,
       actionContext: actionContext
     )
@@ -364,10 +365,10 @@ public final class FocusTransitionCoordinator {
     for context: ActionContextSnapshot,
     modalActive: Bool? = nil
   ) -> FocusTransitionOwner {
-    if context.focusedPane?.kind.isTerminalLike == true {
+    if context.compatibilityFocusedPane?.kind.isTerminalLike == true {
       return .terminal
     }
-    if context.focusedPane != nil {
+    if context.compatibilityFocusedPane != nil {
       return .pane
     }
     if modalActive ?? (context.modalState != nil) {
@@ -395,6 +396,9 @@ public final class FocusTransitionCoordinator {
     let routeTerminalFocused =
       appliedRestore.map { $0.owner == .terminal }
       ?? (snapshot.capturedOwner == .terminal)
+    let routePaneKeyboardFocused =
+      appliedRestore.map { $0.owner == .terminal || $0.owner == .pane }
+      ?? (snapshot.capturedOwner == .terminal || snapshot.capturedOwner == .pane)
 
     return [
       "focus.reason": .string(reason.rawValue),
@@ -424,6 +428,7 @@ public final class FocusTransitionCoordinator {
       "route.command_palette_open": .bool(isCommandPaletteOpen()),
       "route.composer_focused": .bool(isComposerFocused()),
       "route.native_text_input_focused": .bool(routeNativeTextInputFocused),
+      "route.pane_keyboard_focused": .bool(routePaneKeyboardFocused),
       "route.terminal_focused": .bool(routeTerminalFocused),
       "route.modal_active": .bool(snapshot.modalActive),
       "diagnostic.code": stringOrNull(diagnosticCode),
@@ -444,8 +449,8 @@ public final class FocusTransitionCoordinator {
     if context.selectedPane?.id == paneID {
       return context.selectedPane?.kind
     }
-    if context.focusedPane?.id == paneID {
-      return context.focusedPane?.kind
+    if context.compatibilityFocusedPane?.id == paneID {
+      return context.compatibilityFocusedPane?.kind
     }
     if restoredOwner == .terminal {
       return .terminal

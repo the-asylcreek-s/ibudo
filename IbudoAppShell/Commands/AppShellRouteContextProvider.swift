@@ -93,7 +93,13 @@ public enum AppShellRouteContextProvider {
       && !isComposerFocused()
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
-      && actionContext.focusedPane?.kind.isTerminalLike == true
+      && actionContext.compatibilityFocusedPane?.kind.isTerminalLike == true
+    let paneKeyboardFocused =
+      !isCommandPaletteOpen()
+      && !isComposerFocused()
+      && modalState == .inactive
+      && !firstResponderIsNativeTextInput
+      && actionContext.compatibilityFocusedPane != nil
     let nativeTextInputFocused =
       !isCommandPaletteOpen()
       && !isComposerFocused()
@@ -106,6 +112,7 @@ public enum AppShellRouteContextProvider {
       composerFocused: isComposerFocused(),
       nativeTextInputFocused: nativeTextInputFocused,
       firstResponderHasMarkedText: firstResponderHasMarkedText,
+      paneKeyboardFocused: paneKeyboardFocused,
       terminalFocused: terminalFocused,
       actionContext: actionContext
     )
@@ -151,8 +158,8 @@ public enum AppShellRouteContextProvider {
       "appkit.first_responder.is_text_input": .bool(firstResponder is NSTextInputClient),
       "appkit.first_responder.is_native_text_input": .bool(firstResponderIsNativeTextInput),
       "appkit.first_responder.has_marked_text": .bool(context.firstResponderHasMarkedText),
-      "pane.focused.id": stringOrNull(focusedPane(for: context)?.id.rawValue),
-      "pane.focused.kind": stringOrNull(focusedPane(for: context)?.kind.rawValue),
+      "pane.focused.id": stringOrNull(routeKeyboardOwnerPane(for: context)?.id.rawValue),
+      "pane.focused.kind": stringOrNull(routeKeyboardOwnerPane(for: context)?.kind.rawValue),
       "pane.selected.id": stringOrNull(context.actionContext.selectedPane?.id.rawValue),
       "pane.selected.kind": stringOrNull(context.actionContext.selectedPane?.kind.rawValue),
       "pane.delivery_target.id": stringOrNull(
@@ -168,6 +175,7 @@ public enum AppShellRouteContextProvider {
       "route.command_palette_open": .bool(context.commandPaletteOpen),
       "route.composer_focused": .bool(context.composerFocused),
       "route.native_text_input_focused": .bool(context.nativeTextInputFocused),
+      "route.pane_keyboard_focused": .bool(context.paneKeyboardFocused),
       "route.terminal_focused": .bool(context.terminalFocused),
       "route.modal_active": .bool(context.modalState == .active),
       "diagnostic.code": .null,
@@ -178,15 +186,13 @@ public enum AppShellRouteContextProvider {
     return attributes
   }
 
-  private static func focusedPane(for context: ShortcutRouteContext) -> PaneActionContext? {
-    if context.commandPaletteOpen
-      || context.composerFocused
-      || context.nativeTextInputFocused
-      || context.modalState == .active
-    {
+  private static func routeKeyboardOwnerPane(for context: ShortcutRouteContext)
+    -> PaneActionContext?
+  {
+    if !context.paneKeyboardFocused {
       return nil
     }
-    return context.actionContext.focusedPane
+    return context.actionContext.compatibilityFocusedPane
   }
 
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {
@@ -210,6 +216,9 @@ public enum AppShellRouteContextProvider {
     }
     if context.terminalFocused {
       return .string("terminal")
+    }
+    if context.paneKeyboardFocused {
+      return .string("pane")
     }
     if context.modalState == .active {
       return .string("modal")

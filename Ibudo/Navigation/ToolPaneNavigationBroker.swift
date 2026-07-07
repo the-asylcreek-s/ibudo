@@ -85,23 +85,23 @@ struct ToolPaneNavigationBroker {
     switch surface.performFocusAdjacent(direction: direction, from: paneID) {
     case .succeeded:
       guard
-        let focusedPaneID = store.tabs.first(where: { $0.id == tabID })?
+        let selectedPaneID = store.tabs.first(where: { $0.id == tabID })?
           .focusState
-          .focusedPaneContentID
+          .selectedPaneContentID
       else {
         return .succeeded(ActionDispatchReceipt(actionID: actionID))
       }
-      focusRuntimeTerminal(tabID, focusedPaneID)
+      focusRuntimeTerminal(tabID, selectedPaneID)
       traceRecorder.record(
         .handledIbudoPane,
         workspaceID: context.workspace?.id,
         workspaceTabID: tabID,
-        paneID: focusedPaneID,
+        paneID: selectedPaneID,
         direction: toolDirection,
         result: .handledMovement
       )
       enterTargetPane(
-        paneID: focusedPaneID,
+        paneID: selectedPaneID,
         incomingEdge: toolDirection.opposite,
         context: targetEntryContext(tabID, context.focusedWindowID) ?? context
       )

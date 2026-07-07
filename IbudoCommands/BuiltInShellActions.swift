@@ -90,7 +90,9 @@ public enum ShellActionContextFormatter {
       "keymap: \(context.keymapState ?? "none")",
       "workspace: \(formatWorkspace(context.workspace))",
       "workspace_tab: \(context.workspaceTab?.title ?? "none")",
-      "focused_pane: \(context.focusedPane?.title ?? "none")",
+      "focused_pane: \(context.compatibilityFocusedPane?.title ?? "none")",
+      "selected_pane: \(context.selectedOrCurrentPane?.title ?? "none")",
+      "delivery_target_pane: \(context.commandDeliveryTargetPane?.title ?? "none")",
       "tmux: \(formatTmux(context))",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
       "selected_panel_item: \(context.selectedPanelItemID ?? "none")",
@@ -140,7 +142,7 @@ public enum ShellActionContextFormatter {
   private static func tmuxProvider(
     from context: ActionContextSnapshot
   ) -> TmuxTerminalContextProviderSnapshot? {
-    if let resolved = context.focusedPane?.resolvedTerminalContext {
+    if let resolved = context.commandDeliveryTargetPane?.resolvedTerminalContext {
       return resolved.tmux
     }
     return context.lastTerminalLikePane?.resolvedTerminalContext?.tmux

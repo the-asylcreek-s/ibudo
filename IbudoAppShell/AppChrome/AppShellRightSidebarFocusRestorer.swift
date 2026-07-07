@@ -42,7 +42,7 @@ struct AppShellRightSidebarFocusRestorer {
   private func restoreTargetPaneID(in context: ActionContextSnapshot) -> PaneContentID? {
     context.deliveryTargetPane?.id
       ?? context.selectedPane?.id
-      ?? context.focusedPane?.id
+      ?? context.compatibilityFocusedPane?.id
       ?? context.lastTerminalLikePane?.id
   }
 }

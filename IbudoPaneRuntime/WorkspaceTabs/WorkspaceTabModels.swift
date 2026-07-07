@@ -21,7 +21,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
 
   public var actionContextTitle: String {
     userTitleOverride
-      ?? paneContents.first { $0.id == focusState.focusedPaneContentID }?.effectiveTitle
+      ?? paneContents.first { $0.id == focusState.selectedPaneContentID }?.effectiveTitle
       ?? fallbackTitle
   }
 
@@ -202,6 +202,15 @@ public struct WorkspaceTabFocusState: Equatable, Sendable {
     self.focusedPaneContentID = focusedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
     self.focusHistory = focusHistory
+  }
+
+  public var selectedPaneContentID: PaneContentID? {
+    get {
+      focusedPaneContentID
+    }
+    set {
+      focusedPaneContentID = newValue
+    }
   }
 }
 

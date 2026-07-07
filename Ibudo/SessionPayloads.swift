@@ -186,9 +186,9 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       workspaceID: workspaceID,
       workspaceTabID: tab.id.rawValue,
       generatedTitle: tab.fallbackTitle,
-      lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.focusedPaneContentID }?
+      lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.selectedPaneContentID }?
         .terminalContext?.titleMetadata.programTitle,
-      focusedPaneContentID: tab.focusState.focusedPaneContentID?.rawValue,
+      focusedPaneContentID: tab.focusState.selectedPaneContentID?.rawValue,
       lastFocusedTerminalLikePaneContentID: tab.focusState.lastFocusedTerminalLikePaneContentID?
         .rawValue,
       focusHistory: tab.focusState.focusHistory.map(\.rawValue),

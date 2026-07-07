@@ -1338,6 +1338,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
 
     XCTAssertTrue(context.commandPaletteOpen)
+    XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertFalse(context.terminalFocused)
     XCTAssertFalse(context.nativeTextInputFocused)
     XCTAssertTrue(context.firstResponderHasMarkedText)
@@ -1346,6 +1347,7 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(attributes["route.command_palette_open"], .bool(true))
     XCTAssertEqual(attributes["route.composer_focused"], .bool(false))
     XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
     XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
     XCTAssertEqual(attributes["route.modal_active"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.has_marked_text"], .bool(true))
@@ -1391,6 +1393,7 @@ extension CommandRoutingLaunchBootstrapTests {
     )
 
     XCTAssertFalse(context.terminalFocused)
+    XCTAssertFalse(context.paneKeyboardFocused)
     XCTAssertTrue(context.nativeTextInputFocused)
     XCTAssertEqual(context.actionContext.focusedPane?.id, "pane-1")
     XCTAssertEqual(context.actionContext.lastTerminalLikePane?.id, "pane-1")
@@ -1399,6 +1402,7 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
     XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(true))
     XCTAssertEqual(attributes["route.terminal_focused"], .bool(false))
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(false))
     XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(true))
     XCTAssertEqual(attributes["pane.focused.id"], .null)
     XCTAssertEqual(attributes["pane.focused.kind"], .null)

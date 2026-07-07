@@ -369,7 +369,7 @@ extension PaneActionHandlers {
       let paneID = store.tabs
         .first(where: { $0.id == tabID })?
         .focusState
-        .focusedPaneContentID
+        .selectedPaneContentID
     else {
       return
     }

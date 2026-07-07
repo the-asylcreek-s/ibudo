@@ -102,7 +102,7 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = selectedTab
-    let paneContext = focusedPaneContext(
+    let paneContext = selectedOrCurrentPaneContext(
       for: tab,
       workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
       terminalContextProviders: terminalContextProviders
@@ -131,7 +131,7 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = tabs.first { $0.id == tabID }
-    let paneContext = focusedPaneContext(
+    let paneContext = selectedOrCurrentPaneContext(
       for: tab,
       workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
       terminalContextProviders: terminalContextProviders
@@ -200,14 +200,14 @@ extension WorkspaceStore {
   }
 }
 
-private func focusedPaneContext(
+private func selectedOrCurrentPaneContext(
   for tab: WorkspaceTabRecord?,
   workspaceID: WorkspaceID,
   terminalContextProviders: TerminalContextProviderStoreSnapshot
 ) -> PaneActionContext? {
   guard
     let tab,
-    let paneID = tab.focusState.focusedPaneContentID,
+    let paneID = tab.focusState.selectedPaneContentID,
     let pane = tab.paneContents.first(where: { $0.id == paneID })
   else {
     return nil
@@ -515,7 +515,7 @@ public final class WorkspaceTabActionContextProjection {
         let previouslyFocusedPaneID = workspaceTabStore.tabs
           .first(where: { $0.id == tab.id })?
           .focusState
-          .focusedPaneContentID
+          .selectedPaneContentID
         let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
         if case .focused = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()

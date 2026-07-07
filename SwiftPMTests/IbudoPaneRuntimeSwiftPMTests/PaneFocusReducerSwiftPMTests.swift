@@ -15,8 +15,20 @@ struct PaneFocusReducerSwiftPMTests {
 
     expectEqual(result, .focused("pane-1"))
     expectEqual(focus.focusedPaneContentID, "pane-1")
+    expectEqual(focus.selectedPaneContentID, "pane-1")
     expectEqual(focus.lastFocusedTerminalLikePaneContentID, "pane-1")
     expectEqual(focus.focusHistory, ["pane-1"])
+  }
+
+  @Test func testSelectedPaneContentIDAliasesCompatibilityFocusedPaneStorage() {
+    var focus = WorkspaceTabFocusState(focusedPaneContentID: "pane-1")
+
+    expectEqual(focus.selectedPaneContentID, "pane-1")
+
+    focus.selectedPaneContentID = "pane-2"
+
+    expectEqual(focus.focusedPaneContentID, "pane-2")
+    expectEqual(focus.selectedPaneContentID, "pane-2")
   }
 
   @Test func testFocusingNonTerminalKeepsLastTerminalLikePane() {

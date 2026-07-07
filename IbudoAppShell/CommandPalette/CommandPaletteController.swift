@@ -440,10 +440,10 @@ public final class CommandPaletteController {
   }
 
   private func focusOwner(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
-    if context.focusedPane?.kind.isTerminalLike == true {
+    if context.compatibilityFocusedPane?.kind.isTerminalLike == true {
       return .string("terminal")
     }
-    if context.focusedPane != nil {
+    if context.compatibilityFocusedPane != nil {
       return .string("pane")
     }
     if context.modalState != nil {
@@ -458,7 +458,7 @@ public final class CommandPaletteController {
   ) -> PaneActionContext? {
     switch currentOwner {
     case .string("terminal"), .string("pane"):
-      context.focusedPane
+      context.compatibilityFocusedPane
     default:
       nil
     }

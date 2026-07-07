@@ -130,7 +130,7 @@ extension WorkspaceTabActionHandlers {
     guard
       let registry,
       let tab = store.tabs.first(where: { $0.id == tabID }),
-      let paneID = tab.focusState.focusedPaneContentID,
+      let paneID = tab.focusState.selectedPaneContentID,
       tab.paneContents.first(where: { $0.id == paneID })?.kind.isTerminalLike == true
     else {
       return

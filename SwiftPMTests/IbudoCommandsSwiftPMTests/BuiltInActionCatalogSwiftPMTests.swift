@@ -310,6 +310,32 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
+  func terminalClearFallsBackToCommandDeliveryTargetPane() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let context = ActionContextSnapshot(
+      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
+      selectedPane: PaneActionContext(id: "pane-1", index: 0, kind: .filePreview, title: "Preview"),
+      deliveryTargetPane: PaneActionContext(
+        id: "pane-2",
+        index: 1,
+        kind: .terminal,
+        title: "Terminal"
+      )
+    )
+
+    let result = dispatcher.dispatch(ActionRequest(id: "terminal.clear"), context: context)
+
+    expectEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "Terminal runtime is not available yet.",
+          diagnosticCode: "missing_terminal_runtime"
+        ))
+    )
+  }
+
+  @Test
   func terminalClearIsRuntimeUnavailableWithFocusedSSHTerminalPane() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let context = ActionContextSnapshot(

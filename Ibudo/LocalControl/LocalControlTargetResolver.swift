@@ -61,12 +61,15 @@ struct LocalControlTargetResolver {
       terminalContextProviders: providers
     )
     if let pane {
-      context.focusedPane = paneContext(
+      let resolvedPaneContext = paneContext(
         for: pane.record,
         workspaceID: workspace.record.id,
         workspaceTabID: tab.record.id,
         providers: providers
       )
+      context.focusedPane = resolvedPaneContext
+      context.selectedPane = resolvedPaneContext
+      context.deliveryTargetPane = resolvedPaneContext
       context.lastTerminalLikePane =
         pane.record.kind.isTerminalLike
         ? terminalLikeContext(
@@ -82,7 +85,7 @@ struct LocalControlTargetResolver {
       workspaceTabID: tab.record.id,
       tabStore: workspace.record.tabStore,
       paneID: pane?.record.id,
-      focusedPaneIDAtResolution: tab.record.focusState.focusedPaneContentID,
+      focusedPaneIDAtResolution: tab.record.focusState.selectedPaneContentID,
       actionContext: context,
       canonicalTargetHandles: canonicalHandles(
         workspaceID: workspace.record.id,
@@ -217,7 +220,7 @@ struct LocalControlTargetResolver {
       guard defaultToFocusedPane else {
         return nil
       }
-      guard let paneID = tab.focusState.focusedPaneContentID,
+      guard let paneID = tab.focusState.selectedPaneContentID,
         let pane = tab.paneContents.first(where: { $0.id == paneID })
       else {
         throw LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
@@ -227,7 +230,7 @@ struct LocalControlTargetResolver {
     if let selector = try? LocalControlSelector.parse(raw) {
       switch selector {
       case .paneFocused:
-        guard let paneID = tab.focusState.focusedPaneContentID,
+        guard let paneID = tab.focusState.selectedPaneContentID,
           let pane = tab.paneContents.first(where: { $0.id == paneID })
         else {
           throw LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
@@ -485,7 +488,7 @@ struct LocalControlTargetResolver {
     if workspaceStore.selectedWorkspaceID == origin.workspaceID,
       let workspace = workspaceStore.workspaces.first(where: { $0.id == origin.workspaceID }),
       workspace.tabStore.selectedTabID == origin.workspaceTabID,
-      workspace.tabStore.selectedTab?.focusState.focusedPaneContentID == paneID
+      workspace.tabStore.selectedTab?.focusState.selectedPaneContentID == paneID
     {
       return
     }

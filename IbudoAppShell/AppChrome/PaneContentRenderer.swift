@@ -26,6 +26,10 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     self.paneContent = paneContent
     self.isFocused = isFocused
   }
+
+  public var isKeyboardFocused: Bool {
+    isFocused
+  }
 }
 
 @MainActor

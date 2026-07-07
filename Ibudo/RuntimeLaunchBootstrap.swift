@@ -771,8 +771,10 @@ final class IbudoRuntime {
   private func tmuxRefreshTarget(in context: ActionContextSnapshot) -> (
     id: PaneContentID, kind: PaneKind
   )? {
-    if let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike {
-      return (focusedPane.id, focusedPane.kind)
+    if let deliveryTargetPane = context.commandDeliveryTargetPane,
+      deliveryTargetPane.kind.isTerminalLike
+    {
+      return (deliveryTargetPane.id, deliveryTargetPane.kind)
     }
     guard
       let lastTerminalLikePane = context.lastTerminalLikePane,
@@ -1737,7 +1739,7 @@ final class IbudoRuntime {
     _ paneID: PaneContentID,
     in context: ActionContextSnapshot
   ) -> Bool {
-    context.focusedPane?.id == paneID || context.lastTerminalLikePane?.id == paneID
+    context.commandDeliveryTargetPane?.id == paneID || context.lastTerminalLikePane?.id == paneID
   }
 
   private func tmuxSelectionFailure(
@@ -1876,7 +1878,7 @@ final class IbudoRuntime {
     let recorder = TerminalContextTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
     var recordedPaneIDs = Set<PaneContentID>()
     for resolvedContext in [
-      context.focusedPane?.resolvedTerminalContext,
+      context.commandDeliveryTargetPane?.resolvedTerminalContext,
       context.lastTerminalLikePane?.resolvedTerminalContext,
     ].compactMap({ $0 }) where recordedPaneIDs.insert(resolvedContext.paneContentID).inserted {
       recorder.record(resolvedContext)
@@ -3707,8 +3709,8 @@ enum RuntimeLaunchBootstrap {
     for paneID: PaneContentID,
     context: ActionContextSnapshot
   ) -> PaneKind? {
-    if context.focusedPane?.id == paneID {
-      return context.focusedPane?.kind
+    if context.commandDeliveryTargetPane?.id == paneID {
+      return context.commandDeliveryTargetPane?.kind
     }
     if context.lastTerminalLikePane?.id == paneID {
       return .terminal
@@ -3757,8 +3759,10 @@ enum RuntimeLaunchBootstrap {
   private static func nvimContextTargetPaneID(
     context: ActionContextSnapshot
   ) -> PaneContentID? {
-    if let focusedPane = context.focusedPane, focusedPane.kind.isTerminalLike {
-      return focusedPane.id
+    if let deliveryTargetPane = context.commandDeliveryTargetPane,
+      deliveryTargetPane.kind.isTerminalLike
+    {
+      return deliveryTargetPane.id
     }
     return context.lastTerminalLikePane?.id
   }
@@ -3783,8 +3787,8 @@ enum RuntimeLaunchBootstrap {
     for paneID: PaneContentID,
     context: ActionContextSnapshot
   ) -> String? {
-    if context.focusedPane?.id == paneID {
-      return context.focusedPane?.resolvedTerminalContext?.nvim.instanceID
+    if context.commandDeliveryTargetPane?.id == paneID {
+      return context.commandDeliveryTargetPane?.resolvedTerminalContext?.nvim.instanceID
     }
     if context.lastTerminalLikePane?.id == paneID {
       return context.lastTerminalLikePane?.resolvedTerminalContext?.nvim.instanceID
@@ -3796,8 +3800,8 @@ enum RuntimeLaunchBootstrap {
     for paneID: PaneContentID,
     context: ActionContextSnapshot
   ) -> TmuxTerminalContextProviderSnapshot? {
-    if context.focusedPane?.id == paneID {
-      return context.focusedPane?.resolvedTerminalContext?.tmux
+    if context.commandDeliveryTargetPane?.id == paneID {
+      return context.commandDeliveryTargetPane?.resolvedTerminalContext?.tmux
     }
     if context.lastTerminalLikePane?.id == paneID {
       return context.lastTerminalLikePane?.resolvedTerminalContext?.tmux
@@ -4805,7 +4809,7 @@ enum RuntimeLaunchBootstrap {
       attributes["context.workspace_tab_id"] = .string(workspaceTabID.rawValue)
     }
 
-    if let paneID = context.focusedPane?.id {
+    if let paneID = context.commandDeliveryTargetPane?.id {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 
@@ -4833,7 +4837,7 @@ enum RuntimeLaunchBootstrap {
       attributes["context.workspace_tab_id"] = .string(workspaceTabID.rawValue)
     }
 
-    if let paneID = context.focusedPane?.id {
+    if let paneID = context.commandDeliveryTargetPane?.id {
       attributes["context.pane_id"] = .string(paneID.rawValue)
     }
 

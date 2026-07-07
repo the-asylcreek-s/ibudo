@@ -331,13 +331,13 @@ final class TerminalExitRouter {
 
   private func focusSelectedTerminal(in tabID: WorkspaceTabID, store: WorkspaceTabStore) {
     guard let tab = store.tabs.first(where: { $0.id == tabID }),
-      let focusedPaneContentID = tab.focusState.focusedPaneContentID,
-      tab.paneContents.first(where: { $0.id == focusedPaneContentID })?.kind.isTerminalLike == true
+      let selectedPaneContentID = tab.focusState.selectedPaneContentID,
+      tab.paneContents.first(where: { $0.id == selectedPaneContentID })?.kind.isTerminalLike == true
     else {
       return
     }
 
-    registry.focus(focusedPaneContentID)
+    registry.focus(selectedPaneContentID)
   }
 
   private func focusSelectedTerminalAfterCloseSettles(

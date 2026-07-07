@@ -925,17 +925,17 @@ extension IbudoApp {
     if let tabID = context.workspaceTab?.id {
       payload["workspace_tab_id"] = .string(tabID.rawValue)
     }
-    if let paneID = context.focusedPane?.id {
+    if let paneID = context.selectedOrCurrentPane?.id {
       payload["pane_id"] = .string(paneID.rawValue)
     }
     if actionID == "pane.rename" {
-      payload["title"] = .string(context.focusedPane?.title ?? "")
+      payload["title"] = .string(context.selectedOrCurrentPane?.title ?? "")
     }
     return ActionRequest(id: actionID, payload: payload)
   }
 
   fileprivate func paneRenameRequest(context: ActionContextSnapshot) -> ActionRequest? {
-    guard let pane = context.focusedPane else {
+    guard let pane = context.selectedOrCurrentPane else {
       return nil
     }
     let alert = NSAlert()

@@ -79,6 +79,7 @@ final class PaneContentRendererTests: XCTestCase {
         )
       ]
     )
+    XCTAssertEqual(requests.first?.isKeyboardFocused, true)
   }
 
   func testSelectedTerminalRenderRequestIsNotFocusedWithoutPaneKeyboardOwner() throws {
