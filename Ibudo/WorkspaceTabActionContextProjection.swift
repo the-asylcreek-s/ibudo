@@ -286,6 +286,7 @@ public final class WorkspaceTabActionContextProjection {
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneContentRenderer: PaneContentRenderer?
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+  private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
   private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
@@ -298,6 +299,7 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
@@ -332,6 +334,7 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
@@ -352,6 +355,7 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
@@ -384,6 +388,7 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
@@ -467,6 +472,7 @@ public final class WorkspaceTabActionContextProjection {
   public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
     if let surface = bonsplitSurfaceRegistry.surface(for: tabID) {
       surface.setActive(tabID == selectedTabStore().selectedTabID)
+      replayPaneKeyboardOwner(on: surface, for: tabID)
       return surface
     }
     let workspaceTabStore = tabStoreForTab(tabID) ?? selectedTabStore()
@@ -563,7 +569,18 @@ public final class WorkspaceTabActionContextProjection {
     )
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
+    replayPaneKeyboardOwner(on: surface, for: tabID)
     return surface
+  }
+
+  private func replayPaneKeyboardOwner(
+    on surface: BonsplitWorkspaceTabSurface,
+    for tabID: WorkspaceTabID
+  ) {
+    guard let paneKeyboardOwner else {
+      return
+    }
+    surface.setKeyboardFocusedPaneContentID(paneKeyboardOwner(tabID))
   }
 
   public func refresh() {

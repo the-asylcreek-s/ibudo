@@ -142,7 +142,8 @@ extension RuntimeLaunchBootstrapTests {
       } else {
         context = runtime.currentActionContext()
       }
-      return runtime.actionDispatcher.dispatch(request, context: context, confirmation: confirmation)
+      return runtime.actionDispatcher.dispatch(
+        request, context: context, confirmation: confirmation)
     }
   }
 

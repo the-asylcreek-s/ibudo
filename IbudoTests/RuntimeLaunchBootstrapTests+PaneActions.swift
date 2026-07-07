@@ -353,7 +353,8 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     XCTAssertEqual(surface.controller.keyboardFocusedPaneId, targetBonsplitPaneID)
-    XCTAssertEqual(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id, targetPaneID)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id, targetPaneID)
   }
 
   func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() throws {

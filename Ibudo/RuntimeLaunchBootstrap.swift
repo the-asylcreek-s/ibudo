@@ -285,6 +285,10 @@ final class IbudoRuntime {
     workspaceRuntimeAccess.paneOwner(for: paneContentID)
   }
 
+  func paneKeyboardOwner(in tabID: WorkspaceTabID) -> PaneContentID? {
+    paneKeyboardFocusState.paneID(in: tabID)
+  }
+
   func openSnippetEditor(_ snippet: Snippet, sendIntent: @MainActor @Sendable (Snippet) -> Void) {
     ensureSelectedSnippetsSidebarVisible()
     sendIntent(snippet)
@@ -332,7 +336,8 @@ final class IbudoRuntime {
     reason: FocusTransitionReason
   ) -> ActionDispatchResult {
     guard
-      let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID ?? context.workspaceTab?.id
+      let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID
+        ?? context.workspaceTab?.id
     else {
       return .unavailable(
         ActionUnavailable(
@@ -3330,7 +3335,8 @@ enum RuntimeLaunchBootstrap {
         dispatchPaneFocus: { paneID, context in
           let tabID =
             context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
-          let store = workspaceTabStoreForContext(context) ?? workspaceRuntimeAccess.selectedTabStore
+          let store =
+            workspaceTabStoreForContext(context) ?? workspaceRuntimeAccess.selectedTabStore
           if bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID) == nil {
             guard
               let tab = store.tabs.first(where: { $0.id == tabID }),
@@ -3348,8 +3354,7 @@ enum RuntimeLaunchBootstrap {
             }
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
-          if
-            let tab = store.tabs.first(where: { $0.id == tabID }),
+          if let tab = store.tabs.first(where: { $0.id == tabID }),
             tab.focusState.selectedPaneContentID == paneID,
             let pane = tab.paneContents.first(where: { $0.id == paneID })
           {

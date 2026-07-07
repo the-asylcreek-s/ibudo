@@ -151,6 +151,7 @@ struct IbudoApp: App {
           }
         ),
         terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
+        paneKeyboardOwner: initializedRuntime.paneKeyboardOwner(in:),
         confirmAction: { prompt, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },

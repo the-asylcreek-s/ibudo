@@ -107,6 +107,28 @@ final class PaneContentRendererTests: XCTestCase {
     )
   }
 
+  func testMultiTerminalRenderRequestsOnlyMarkKeyboardOwnerFocused() throws {
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+
+    let firstTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let secondTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    let secondPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+
+    surface.setKeyboardFocusedPaneContentID("pane-2")
+
+    XCTAssertEqual(
+      surface.renderRequest(for: firstTabID, in: firstPaneID)?.isKeyboardFocused,
+      false
+    )
+    XCTAssertEqual(
+      surface.renderRequest(for: secondTabID, in: secondPaneID)?.isKeyboardFocused,
+      true
+    )
+  }
+
   func testDefaultRendererKeepsNonTerminalPlaceholderMetadata() throws {
     let surface = PaneContentRendererHarness(kind: .browser, fallbackTitle: "Browser").makeSurface()
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)

@@ -490,6 +490,53 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 
     XCTAssertGreaterThanOrEqual(projectionInvalidationCount, 2)
   }
+
+  func testBonsplitSurfaceCreationAppliesCurrentPaneKeyboardOwner() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { tabID in tabID == "tab-1" ? "pane-2" : nil }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let focusedPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, focusedPaneID)
+  }
+
+  func testBonsplitSurfaceCreationDoesNotInferSelectedPaneAsKeyboardOwner() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { _ in nil }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+  }
+
+  func testBonsplitSurfaceCreationScopesKeyboardOwnerToRequestedTab() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    XCTAssertEqual(store.createTab(), .created("tab-2"))
+    XCTAssertEqual(store.selectTab("tab-1"), .selected("tab-1"))
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { tabID in tabID == "tab-2" ? "pane-2" : nil }
+    )
+
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+  }
 }
 
 @MainActor

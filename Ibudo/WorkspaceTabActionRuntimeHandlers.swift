@@ -10,7 +10,7 @@ typealias WorkspaceTabClosedHandler =
   @MainActor @Sendable (WorkspaceTabID, [PaneContentID]) -> Void
 typealias WorkspaceTabPaneFocusHandler =
   @MainActor @Sendable (WorkspaceTabID, PaneContentID, ActionContextSnapshot) ->
-    ActionDispatchResult
+  ActionDispatchResult
 
 @MainActor
 extension WorkspaceTabActionHandlers {
@@ -41,7 +41,8 @@ extension WorkspaceTabActionHandlers {
       create: createHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        focusPaneKeyboardOwner: focusPaneKeyboardOwner
       ),
       select: selectHandler(
         storeProvider,
@@ -66,7 +67,8 @@ extension WorkspaceTabActionHandlers {
   private static func createHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) -> ActionHandler {
     { _, context, _ in
       guard Thread.isMainThread else {
@@ -86,6 +88,12 @@ extension WorkspaceTabActionHandlers {
           for paneContent in tab.paneContents {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
+          focusCurrentTerminal(
+            in: tabID,
+            store: store,
+            context: context,
+            focusPaneKeyboardOwner: focusPaneKeyboardOwner
+          )
         }
         return succeeded("workspace_tab.create")
       }

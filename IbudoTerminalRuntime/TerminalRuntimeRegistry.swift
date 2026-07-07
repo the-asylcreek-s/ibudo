@@ -331,6 +331,19 @@ public final class TerminalRuntimeRegistry {
     blurFocusedPaneContent(paneContentID)
   }
 
+  public func presentInactive(_ paneContentID: PaneContentID) {
+    guard isLive(paneContentID) else {
+      return
+    }
+    guard focusedPaneContentID != paneContentID else {
+      blurFocusedPaneContent(paneContentID)
+      return
+    }
+
+    adapter.blur(paneContentID)
+    record("terminal.lifecycle.blur", paneContentID: paneContentID)
+  }
+
   public func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {
     guard isLive(paneContentID) else {
       return

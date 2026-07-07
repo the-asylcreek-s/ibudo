@@ -12,7 +12,7 @@ private typealias PaneActionSurfaceLookup =
   @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
 typealias PaneKeyboardFocusClaimer =
   @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot, FocusTransitionReason) ->
-    ActionDispatchResult
+  ActionDispatchResult
 typealias PaneKeyboardFocusStatusChecker =
   @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot) -> Bool
 typealias PaneClosedHandler =
@@ -386,7 +386,8 @@ extension PaneActionHandlers {
               return .failed(failure)
             }
           case .rejected(let code):
-            return paneUnavailable(reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
+            return paneUnavailable(
+              reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
           case .unavailable(let code):
             return paneUnavailable(reason: "No adjacent pane is available.", diagnosticCode: code)
           }
@@ -439,7 +440,8 @@ extension PaneActionHandlers {
                 diagnosticCode: code
               ))
           case .unavailable(let code):
-            return paneUnavailable(reason: "Focus pane in slot is unavailable.", diagnosticCode: code)
+            return paneUnavailable(
+              reason: "Focus pane in slot is unavailable.", diagnosticCode: code)
           }
         }
         return dispatchFocusInSlot(
