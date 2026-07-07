@@ -1,0 +1,450 @@
+import Foundation
+
+public enum GitRepositoryPath {
+  public static func canonicalRoot(_ repoRoot: String) -> String {
+    URL(fileURLWithPath: repoRoot).resolvingSymlinksInPath().standardizedFileURL.path
+  }
+}
+
+public struct GitRepositoryID: Sendable, Codable, Equatable, Hashable {
+  public let root: String
+
+  public init(root: String) {
+    self.root = GitRepositoryPath.canonicalRoot(root)
+  }
+}
+
+public struct GitRequestID: Sendable, Codable, Equatable, Hashable {
+  public let rawValue: String
+
+  public init(_ rawValue: String) {
+    self.rawValue = rawValue
+  }
+}
+
+public struct GitOperationID: Sendable, Codable, Equatable, Hashable {
+  public let rawValue: String
+
+  public init(_ rawValue: String) {
+    self.rawValue = rawValue
+  }
+}
+
+public enum GitStatusBucket: String, Sendable, Codable, CaseIterable {
+  case staged
+  case unstaged
+  case untracked
+  case conflicted
+  case renamed
+  case deleted
+  case ignored
+  case partiallyStaged = "partially_staged"
+}
+
+public enum GitFileStatus: String, Sendable, Codable, CaseIterable {
+  case added
+  case modified
+  case deleted
+  case renamed
+  case copied
+  case untracked
+  case ignored
+  case conflicted
+}
+
+public enum GitFileChangeState: String, Sendable, Codable, CaseIterable {
+  case none
+  case added
+  case modified
+  case deleted
+  case renamed
+  case copied
+  case untracked
+  case ignored
+  case conflicted
+}
+
+public enum GitFileConflictKind: String, Sendable, Codable, CaseIterable {
+  case bothAdded = "both_added"
+  case bothDeleted = "both_deleted"
+  case bothModified = "both_modified"
+  case deletedByUs = "deleted_by_us"
+  case deletedByThem = "deleted_by_them"
+  case addedByUs = "added_by_us"
+  case addedByThem = "added_by_them"
+}
+
+public struct GitFileConflict: Sendable, Codable, Equatable {
+  public let kind: GitFileConflictKind
+  public let oursPath: String?
+  public let theirsPath: String?
+
+  public init(kind: GitFileConflictKind, oursPath: String? = nil, theirsPath: String? = nil) {
+    self.kind = kind
+    self.oursPath = oursPath
+    self.theirsPath = theirsPath
+  }
+}
+
+public enum GitOperationFamily: String, Sendable, Codable, CaseIterable {
+  case refresh
+  case status
+  case diff
+  case stage
+  case unstage
+  case discard
+  case commit
+  case branch
+  case history
+  case stash
+  case remote
+}
+
+public enum GitRepositoryAvailabilityState: String, Sendable, Codable, CaseIterable {
+  case available
+  case unavailable
+  case stale
+}
+
+public enum GitAvailabilityReason: String, Sendable, Codable, CaseIterable {
+  case gitUnavailable = "git_unavailable"
+  case pathNotAbsolute = "path_not_absolute"
+  case pathMissing = "path_missing"
+  case notARepository = "not_a_repository"
+  case repoUnavailable = "repo_unavailable"
+  case remoteGitUnavailable = "remote_git_unavailable"
+  case operationBusy = "operation_busy"
+}
+
+public enum GitRetrySuitability: String, Sendable, Codable, CaseIterable {
+  case retryable
+  case notRetryable = "not_retryable"
+  case retryAfterUserAction = "retry_after_user_action"
+}
+
+public enum GitErrorCode: String, Sendable, Codable, CaseIterable {
+  case gitUnavailable = "git_unavailable"
+  case pathNotAbsolute = "path_not_absolute"
+  case pathMissing = "path_missing"
+  case notARepository = "not_a_repository"
+  case repoUnavailable = "repo_unavailable"
+  case commandFailed = "command_failed"
+  case parseFailed = "parse_failed"
+  case timeout
+  case cancelled
+  case staleResult = "stale_result"
+  case remoteGitUnavailable = "remote_git_unavailable"
+  case operationBusy = "operation_busy"
+}
+
+public struct GitRefreshRequest: Sendable, Codable, Equatable {
+  public let repoRoot: String
+  public let requestID: GitRequestID
+  public let refreshGeneration: Int
+  public let operationID: GitOperationID?
+  public let workspaceID: WorkspaceID?
+  public let workspaceTabID: WorkspaceTabID?
+  public let paneContentID: PaneContentID?
+  public let panelMode: String?
+  public let diffSource: String?
+
+  public init(
+    repoRoot: String,
+    requestID: GitRequestID,
+    refreshGeneration: Int,
+    operationID: GitOperationID? = nil,
+    workspaceID: WorkspaceID? = nil,
+    workspaceTabID: WorkspaceTabID? = nil,
+    paneContentID: PaneContentID? = nil,
+    panelMode: String? = nil,
+    diffSource: String? = nil
+  ) {
+    self.repoRoot = GitRepositoryPath.canonicalRoot(repoRoot)
+    self.requestID = requestID
+    self.refreshGeneration = refreshGeneration
+    self.operationID = operationID
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
+    self.paneContentID = paneContentID
+    self.panelMode = panelMode
+    self.diffSource = diffSource
+  }
+}
+
+public struct GitChangedFile: Sendable, Codable, Equatable {
+  public let path: String
+  public let oldPath: String?
+  public let status: GitFileStatus
+  public let stagedState: GitFileChangeState
+  public let unstagedState: GitFileChangeState
+  public let bucket: GitStatusBucket
+  public let conflict: GitFileConflict?
+  public let additions: Int?
+  public let deletions: Int?
+
+  public var partiallyStaged: Bool {
+    bucket == .partiallyStaged
+  }
+
+  public init(
+    path: String,
+    oldPath: String? = nil,
+    status: GitFileStatus = .modified,
+    stagedState: GitFileChangeState = .none,
+    unstagedState: GitFileChangeState = .modified,
+    bucket: GitStatusBucket = .unstaged,
+    conflict: GitFileConflict? = nil,
+    additions: Int? = nil,
+    deletions: Int? = nil
+  ) {
+    self.path = path
+    self.oldPath = oldPath
+    self.status = status
+    self.stagedState = stagedState
+    self.unstagedState = unstagedState
+    self.bucket = bucket
+    self.conflict = conflict
+    self.additions = additions
+    self.deletions = deletions
+  }
+}
+
+public struct GitBranchSnapshot: Sendable, Codable, Equatable {
+  public let currentName: String?
+  public let upstreamName: String?
+  public let aheadCount: Int
+  public let behindCount: Int
+  public let isDetached: Bool
+  public let detachedHeadOID: String?
+
+  public init(
+    currentName: String? = nil,
+    upstreamName: String? = nil,
+    aheadCount: Int = 0,
+    behindCount: Int = 0,
+    isDetached: Bool = false,
+    detachedHeadOID: String? = nil
+  ) {
+    self.currentName = currentName
+    self.upstreamName = upstreamName
+    self.aheadCount = aheadCount
+    self.behindCount = behindCount
+    self.isDetached = isDetached
+    self.detachedHeadOID = detachedHeadOID
+  }
+}
+
+public struct GitWorkingTreeSnapshot: Sendable, Codable, Equatable {
+  public let statusBuckets: [GitStatusBucket]
+  public let changedFiles: [GitChangedFile]
+
+  public var hasChanges: Bool {
+    !statusBuckets.isEmpty || !changedFiles.isEmpty
+  }
+
+  public var hasStagedChanges: Bool {
+    statusBuckets.contains(.staged)
+      || statusBuckets.contains(.partiallyStaged)
+      || changedFiles.contains { $0.stagedState != .none || $0.partiallyStaged }
+  }
+
+  public var hasUnstagedChanges: Bool {
+    statusBuckets.contains(.unstaged)
+      || statusBuckets.contains(.partiallyStaged)
+      || changedFiles.contains { $0.unstagedState != .none || $0.partiallyStaged }
+  }
+
+  public var hasUntrackedChanges: Bool {
+    statusBuckets.contains(.untracked)
+      || changedFiles.contains { $0.status == .untracked || $0.unstagedState == .untracked }
+  }
+
+  public var hasConflicts: Bool {
+    statusBuckets.contains(.conflicted)
+      || changedFiles.contains {
+        $0.status == .conflicted || $0.stagedState == .conflicted
+          || $0.unstagedState == .conflicted || $0.conflict != nil
+      }
+  }
+
+  public init(statusBuckets: [GitStatusBucket] = [], changedFiles: [GitChangedFile] = []) {
+    self.statusBuckets = statusBuckets
+    self.changedFiles = changedFiles
+  }
+}
+
+public struct GitHistoryEntry: Sendable, Codable, Equatable {
+  public let hash: String
+  public let parents: [String]
+  public let shortHash: String?
+  public let authorName: String
+  public let authorEmail: String?
+  public let authoredAt: Date?
+  public let subject: String
+
+  public var commitHash: String { hash }
+  public var summary: String { subject }
+  public var committedAt: Date? { authoredAt }
+
+  public init(
+    hash: String,
+    parents: [String] = [],
+    shortHash: String? = nil,
+    authorName: String,
+    authorEmail: String? = nil,
+    authoredAt: Date? = nil,
+    subject: String
+  ) {
+    self.hash = hash
+    self.parents = parents
+    self.shortHash = shortHash
+    self.authorName = authorName
+    self.authorEmail = authorEmail
+    self.authoredAt = authoredAt
+    self.subject = subject
+  }
+}
+
+public struct GitStashEntry: Sendable, Codable, Equatable {
+  public let ref: String
+  public let index: Int
+  public let hash: String?
+  public let subject: String
+  public let branchName: String?
+  public let createdAt: Date?
+
+  public var identifier: String { ref }
+  public var message: String { subject }
+
+  public init(
+    ref: String,
+    index: Int,
+    hash: String? = nil,
+    subject: String,
+    branchName: String? = nil,
+    createdAt: Date? = nil
+  ) {
+    self.ref = ref
+    self.index = index
+    self.hash = hash
+    self.subject = subject
+    self.branchName = branchName
+    self.createdAt = createdAt
+  }
+}
+
+public struct GitCacheFreshness: Sendable, Codable, Equatable {
+  public let updatedAt: Date
+  public let staleAfter: TimeInterval
+
+  public init(updatedAt: Date, staleAfter: TimeInterval) {
+    self.updatedAt = updatedAt
+    self.staleAfter = staleAfter
+  }
+
+  public func isStale(at date: Date) -> Bool {
+    date.timeIntervalSince(updatedAt) > staleAfter
+  }
+}
+
+public struct GitPendingOperation: Sendable, Codable, Equatable {
+  public let id: GitOperationID
+  public let family: GitOperationFamily
+  public let requestID: GitRequestID?
+  public let repoRoot: String?
+  public let startedAt: Date?
+  public let retrySuitability: GitRetrySuitability
+
+  public init(
+    id: GitOperationID,
+    family: GitOperationFamily,
+    requestID: GitRequestID? = nil,
+    repoRoot: String? = nil,
+    startedAt: Date? = nil,
+    retrySuitability: GitRetrySuitability = .retryable
+  ) {
+    self.id = id
+    self.family = family
+    self.requestID = requestID
+    self.repoRoot = repoRoot.map(GitRepositoryPath.canonicalRoot)
+    self.startedAt = startedAt
+    self.retrySuitability = retrySuitability
+  }
+}
+
+public struct GitRepositoryAvailability: Sendable, Codable, Equatable {
+  public let state: GitRepositoryAvailabilityState
+  public let reason: GitAvailabilityReason?
+
+  public init(state: GitRepositoryAvailabilityState, reason: GitAvailabilityReason? = nil) {
+    self.state = state
+    self.reason = reason
+  }
+}
+
+public struct GitRepositorySnapshot: Sendable, Codable, Equatable {
+  public let repositoryID: GitRepositoryID
+  public let displayName: String
+  public let branch: GitBranchSnapshot
+  public let workingTree: GitWorkingTreeSnapshot
+  public let recentHistory: [GitHistoryEntry]
+  public let stashes: [GitStashEntry]
+  public let availability: GitRepositoryAvailability
+  public let cacheFreshness: GitCacheFreshness?
+  public let pendingOperations: [GitPendingOperation]
+
+  public init(
+    repositoryID: GitRepositoryID,
+    displayName: String,
+    branch: GitBranchSnapshot = GitBranchSnapshot(),
+    workingTree: GitWorkingTreeSnapshot = GitWorkingTreeSnapshot(),
+    recentHistory: [GitHistoryEntry] = [],
+    stashes: [GitStashEntry] = [],
+    availability: GitRepositoryAvailability = GitRepositoryAvailability(state: .unavailable),
+    cacheFreshness: GitCacheFreshness? = nil,
+    pendingOperations: [GitPendingOperation] = []
+  ) {
+    self.repositoryID = repositoryID
+    self.displayName = displayName
+    self.branch = branch
+    self.workingTree = workingTree
+    self.recentHistory = recentHistory
+    self.stashes = stashes
+    self.availability = availability
+    self.cacheFreshness = cacheFreshness
+    self.pendingOperations = pendingOperations
+  }
+}
+
+public struct GitContractError: Error, Sendable, Codable, Equatable {
+  public static let maxMessageLength = 240
+
+  public let code: GitErrorCode
+  public let repoRoot: String?
+  public let originalPath: String?
+  public let operationFamily: GitOperationFamily?
+  public let diagnosticCode: String
+  public let retrySuitability: GitRetrySuitability
+  public let message: String
+  public let redactedCommandSummary: String?
+
+  public init(
+    code: GitErrorCode,
+    repoRoot: String? = nil,
+    originalPath: String? = nil,
+    operationFamily: GitOperationFamily? = nil,
+    diagnosticCode: String,
+    retrySuitability: GitRetrySuitability,
+    message: String,
+    redactedCommandSummary: String? = nil
+  ) {
+    self.code = code
+    self.repoRoot = repoRoot
+    self.originalPath = originalPath
+    self.operationFamily = operationFamily
+    self.diagnosticCode = diagnosticCode
+    self.retrySuitability = retrySuitability
+    self.message = String(message.prefix(Self.maxMessageLength))
+    self.redactedCommandSummary = redactedCommandSummary
+  }
+}

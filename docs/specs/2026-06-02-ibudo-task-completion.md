@@ -75,7 +75,7 @@ Status values:
 | `browser.01` | Browser Pane Policy | Browser | Complete | Accepted spec: `docs/specs/2026-07-06-ibudo-browser-01-design.md`. This spec serves as the completion document. |
 | `browser.02` | Basic Browser Pane | Browser | Not started |  |
 | `snippets.01` | Snippet Store And Model | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-01-design.md`; `docs/plans/2026-06-27-ibudo-snippets-01.md`; `docs/specs/2026-06-27-ibudo-snippets-01-completion.md` |
-| `git-changes.01` | Git Service Foundation | Git and Changes | Not started |  |
+| `git-changes.01` | Git Service Foundation | Git and Changes | Complete | `docs/specs/2026-07-06-ibudo-git-changes-01-design.md`; `docs/plans/2026-07-06-ibudo-git-changes-01.md`; `docs/specs/2026-07-06-ibudo-git-changes-01-completion.md` |
 
 ## Layer 5: Context-Aware Services
 

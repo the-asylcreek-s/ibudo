@@ -122,4 +122,26 @@ struct ModuleBoundariesSwiftPMTests {
     #expect(terminalRuntime?.forbiddenDependencies.contains(.swiftUI) == true)
     #expect(terminalRuntime?.forbiddenDependencies.contains(.sqlite) == true)
   }
+
+  @Test
+  func servicesBoundaryAllowsDiagnosticsButNoRuntimeStorageOrUI() {
+    let services = ModuleBoundaryDescriptor.futureModules.first { $0.id == .services }
+
+    #expect(services?.allowedDependencies == [.core, .diagnostics])
+    #expect(
+      services?.forbiddenDependencies
+        == [
+          .appShell,
+          .commands,
+          .storage,
+          .paneRuntime,
+          .terminalRuntime,
+          .swiftUI,
+          .appKit,
+          .webKit,
+          .sqlite,
+          .libghostty,
+        ]
+    )
+  }
 }

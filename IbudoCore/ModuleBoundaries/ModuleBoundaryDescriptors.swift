@@ -98,8 +98,11 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
     ),
     ModuleBoundaryDescriptor(
       id: .services,
-      allowedDependencies: [.core],
-      forbiddenDependencies: [.appShell, .swiftUI, .appKit, .webKit]
+      allowedDependencies: [.core, .diagnostics],
+      forbiddenDependencies: [
+        .appShell, .commands, .storage, .paneRuntime, .terminalRuntime, .swiftUI, .appKit,
+        .webKit, .sqlite, .libghostty,
+      ]
     ),
     ModuleBoundaryDescriptor(
       id: .browserRuntime,

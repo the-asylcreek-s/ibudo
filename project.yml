@@ -119,6 +119,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoServices
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -185,6 +186,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoServices
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -323,6 +325,23 @@ targets:
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false
+  IbudoServices:
+    type: library.static
+    platform: macOS
+    sources:
+      - IbudoServices
+    settings:
+      groups:
+        - static_library_settings
+      base:
+        PRODUCT_NAME: IbudoServices
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - target: IbudoCore
+      - target: IbudoDiagnostics
   IbudoUnitTests:
     type: bundle.unit-test
     platform: macOS

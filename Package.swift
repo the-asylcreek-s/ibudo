@@ -26,6 +26,9 @@ let package = Package(
     .library(
       name: "IbudoTerminalRuntime",
       targets: ["IbudoTerminalRuntime"]),
+    .library(
+      name: "IbudoServices",
+      targets: ["IbudoServices"]),
   ],
   dependencies: [
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
@@ -61,6 +64,10 @@ let package = Package(
         .product(name: "GhosttyTerminal", package: "libghostty-spm"),
       ],
       path: "IbudoTerminalRuntime"),
+    .target(
+      name: "IbudoServices",
+      dependencies: ["IbudoCore", "IbudoDiagnostics"],
+      path: "IbudoServices"),
     .testTarget(
       name: "IbudoCoreSwiftPMTests",
       dependencies: ["IbudoCore"],
@@ -93,5 +100,9 @@ let package = Package(
       name: "IbudoTerminalRuntimeSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoTerminalRuntime"],
       path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
+    .testTarget(
+      name: "IbudoServicesSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoServices"],
+      path: "SwiftPMTests/IbudoServicesSwiftPMTests"),
   ]
 )

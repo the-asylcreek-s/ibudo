@@ -1,0 +1,341 @@
+import Foundation
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import Testing
+
+@Suite("GitRepositoryRefreshServiceSwiftPMTests")
+struct GitRepositoryRefreshServiceSwiftPMTests {
+  @Test
+  func refreshReadsRealRepositoryIntoStoreSnapshot() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "stashed\n")
+    try repo.git(["stash", "push", "-m", "service stash"])
+    try repo.write("tracked.txt", "modified\n")
+    try repo.write("untracked.txt", "new\n")
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store)
+
+    let outcome = await service.refresh(repoRoot: repo.root.path)
+
+    let snapshot = try #require(outcome.snapshot)
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(outcome.error == nil)
+    #expect(snapshot.repositoryID.root == repo.canonicalRoot)
+    #expect(snapshot.branch.currentName == "main")
+    #expect(snapshot.workingTree.hasUnstagedChanges)
+    #expect(snapshot.workingTree.hasUntrackedChanges)
+    #expect(snapshot.workingTree.changedFiles.contains { $0.path == "tracked.txt" && $0.bucket == .unstaged })
+    #expect(snapshot.workingTree.changedFiles.contains { $0.path == "untracked.txt" && $0.bucket == .untracked })
+    #expect(snapshot.recentHistory.count == 1)
+    #expect(snapshot.recentHistory.first?.subject == "Initial commit")
+    #expect(snapshot.stashes.count == 1)
+    #expect(snapshot.stashes.first?.subject.contains("service stash") == true)
+    #expect(snapshot.cacheFreshness != nil)
+    #expect(snapshot.pendingOperations.isEmpty)
+    #expect(model.currentSnapshot == snapshot)
+    #expect(model.lastKnownGoodSnapshot == snapshot)
+    #expect(model.lastError == nil)
+    #expect(model.pendingRefreshes.isEmpty)
+    #expect(model.repoRoot == repo.canonicalRoot)
+  }
+
+  @Test
+  func refreshReadsInitializedRepositoryWithNoCommitsAsAvailableEmptyHistory() async throws {
+    let repo = try RefreshTemporaryGitRepository(commitInitial: false)
+    defer { try? repo.remove() }
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: SynchronousGitCommandRunner()
+    )
+
+    let outcome = await service.refresh(repoRoot: repo.root.path)
+
+    let snapshot = try #require(outcome.snapshot)
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(outcome.error == nil)
+    #expect(snapshot.repositoryID.root == repo.canonicalRoot)
+    #expect(snapshot.availability == GitRepositoryAvailability(state: .available))
+    #expect(snapshot.branch.currentName == "main")
+    #expect(snapshot.workingTree == GitWorkingTreeSnapshot())
+    #expect(snapshot.recentHistory.isEmpty)
+    #expect(snapshot.stashes.isEmpty)
+    #expect(snapshot.cacheFreshness != nil)
+    #expect(model.currentSnapshot == snapshot)
+    #expect(model.lastKnownGoodSnapshot == snapshot)
+    #expect(model.lastError == nil)
+  }
+
+  @Test
+  func refreshAfterRepositoryPathDisappearsMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store)
+    let goodOutcome = await service.refresh(repoRoot: repo.root.path)
+    let goodSnapshot = try #require(goodOutcome.snapshot)
+    try repo.remove()
+
+    let missingOutcome = await service.refresh(repoRoot: repo.root.path)
+
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(missingOutcome.error?.code == .pathMissing)
+    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .pathMissing))
+    #expect(model.lastKnownGoodSnapshot == goodSnapshot)
+    #expect(model.currentSnapshot != goodSnapshot)
+    #expect(model.lastError == missingOutcome.error)
+  }
+
+  @Test
+  func refreshAfterGitDirectoryIsRemovedMarksCurrentSnapshotUnavailableAndPreservesLastKnownGood() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store)
+    let goodOutcome = await service.refresh(repoRoot: repo.root.path)
+    let goodSnapshot = try #require(goodOutcome.snapshot)
+    try FileManager.default.removeItem(at: repo.root.appendingPathComponent(".git"))
+
+    let nonRepoOutcome = await service.refresh(repoRoot: repo.root.path)
+
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(nonRepoOutcome.error?.code == .notARepository)
+    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
+    #expect(model.lastKnownGoodSnapshot == goodSnapshot)
+    #expect(model.currentSnapshot != goodSnapshot)
+    #expect(model.lastError == nonRepoOutcome.error)
+  }
+
+  @Test
+  func failingRefreshCommandRecordsGitExternalOperationTrace() async throws {
+    let sink = RefreshTraceLineSink()
+    let repoRoot = "/Users/example/projects/private-token/repo"
+    let commandSummary = "git -C \(repoRoot) status -- Authorization: Bearer command-secret api_token=command-token"
+    let runner = FixedGitCommandRunner(
+      result: GitCommandResult(
+        stdout: Data(),
+        stderr: Data("fatal: token=stderr-token \(String(repeating: "x", count: 900))".utf8),
+        exitCode: 128,
+        commandSummary: commandSummary,
+        stderrPreview: "fatal: token=stderr-token \(String(repeating: "x", count: 900))"
+      )
+    )
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: runner,
+      diagnostics: GitDiagnostics(traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue))
+    )
+
+    _ = await service.refresh(repoRoot: repoRoot)
+
+    let attributes = try Self.attributes(from: sink)
+    let message = try #require(attributes["failure.message"] as? String)
+    let summary = try #require(attributes["git.command_summary"] as? String)
+    #expect(attributes["operation.category"] as? String == "git")
+    #expect(attributes["operation.scope_id"] as? String == "repo")
+    #expect(attributes["git.operation_family"] as? String == "status")
+    #expect(message.count <= GitContractError.maxMessageLength)
+    #expect(summary.count <= GitCommandResult.maxPreviewLength)
+    #expect(summary == "git status repo=repo")
+    #expect(summary.contains(repoRoot) == false)
+    #expect(message.contains("stderr-token") == false)
+    #expect(summary.contains("command-secret") == false)
+    #expect(summary.contains("command-token") == false)
+  }
+
+  @Test
+  func refreshFailureCompletesStoreWithStructuredGitError() async throws {
+    let directory = try RefreshTemporaryDirectory()
+    defer { try? directory.remove() }
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store)
+
+    let outcome = await service.refresh(repoRoot: directory.url.path)
+
+    let model = try #require(await store.model(for: directory.url.path))
+    #expect(outcome.snapshot?.repositoryID.root == directory.canonicalPath)
+    #expect(outcome.error?.code == .notARepository)
+    #expect(outcome.error?.repoRoot == directory.canonicalPath)
+    #expect(outcome.error?.operationFamily == .status)
+    #expect(outcome.error?.redactedCommandSummary == "git status repo=\(directory.url.lastPathComponent)")
+    #expect(model.currentSnapshot.availability == GitRepositoryAvailability(state: .unavailable, reason: .notARepository))
+    #expect(model.lastKnownGoodSnapshot == nil)
+    #expect(model.lastError == outcome.error)
+    #expect(model.pendingRefreshes.isEmpty)
+  }
+
+  private static func attributes(from sink: RefreshTraceLineSink) throws -> [String: Any] {
+    let line = try #require(sink.lines.first)
+    let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    return try #require(object["attributes"] as? [String: Any])
+  }
+}
+
+private struct RefreshTemporaryDirectory {
+  let url: URL
+  let canonicalPath: String
+
+  init() throws {
+    url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-git-refresh-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    canonicalPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+  }
+
+  func remove() throws {
+    try FileManager.default.removeItem(at: url)
+  }
+}
+
+private struct RefreshTemporaryGitRepository {
+  let root: URL
+  let canonicalRoot: String
+
+  init(commitInitial: Bool = true) throws {
+    let directory = try RefreshTemporaryDirectory()
+    root = directory.url
+    canonicalRoot = directory.canonicalPath
+    do {
+      try git(["init"])
+      try git(["checkout", "-b", "main"])
+      try git(["config", "user.name", "Ibudo Test"])
+      try git(["config", "user.email", "ibudo@example.com"])
+      if commitInitial {
+        try write("tracked.txt", "initial\n")
+        try git(["add", "tracked.txt"])
+        try git(["commit", "-m", "Initial commit"])
+      }
+    } catch {
+      try? remove()
+      throw error
+    }
+  }
+
+  func write(_ path: String, _ body: String) throws {
+    let url = root.appendingPathComponent(path)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+    try Data(body.utf8).write(to: url)
+  }
+
+  func git(_ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["git", "-C", root.path] + arguments
+    let stdout = Pipe()
+    let stderr = Pipe()
+    process.standardOutput = stdout
+    process.standardError = stderr
+    try process.run()
+    process.waitUntilExit()
+    if process.terminationStatus != 0 {
+      let message = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+      throw RefreshGitTestFailure(description: message)
+    }
+  }
+
+  func remove() throws {
+    try FileManager.default.removeItem(at: root)
+  }
+}
+
+private struct RefreshGitTestFailure: Error, CustomStringConvertible {
+  let description: String
+}
+
+private actor FixedGitCommandRunner: GitCommandRunning {
+  private let result: GitCommandResult
+
+  init(result: GitCommandResult) {
+    self.result = result
+  }
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    result
+  }
+}
+
+private struct SynchronousGitCommandRunner: GitCommandRunning {
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["git", "-C", request.repoRoot] + request.arguments
+    process.environment = Self.environment(overrides: request.environmentOverrides)
+    let stdout = Pipe()
+    let stderr = Pipe()
+    process.standardOutput = stdout
+    process.standardError = stderr
+
+    do {
+      try process.run()
+    } catch {
+      return GitCommandResult(
+        stdout: Data(),
+        stderr: Data("git process failed to start".utf8),
+        exitCode: 127,
+        commandSummary: Self.commandSummary(for: request),
+        stderrPreview: "git process failed to start"
+      )
+    }
+
+    process.waitUntilExit()
+    let stdoutData = stdout.fileHandleForReading.readDataToEndOfFile()
+    let stderrData = stderr.fileHandleForReading.readDataToEndOfFile()
+    let boundedStdout = Self.bound(stdoutData, limit: request.stdoutLimit)
+    let boundedStderr = Self.bound(stderrData, limit: request.stderrLimit)
+
+    return GitCommandResult(
+      stdout: boundedStdout.data,
+      stderr: boundedStderr.data,
+      exitCode: process.terminationStatus,
+      commandSummary: Self.commandSummary(for: request),
+      stdoutTruncated: boundedStdout.truncated,
+      stderrTruncated: boundedStderr.truncated,
+      stdoutPreview: Self.preview(boundedStdout.data),
+      stderrPreview: Self.preview(boundedStderr.data)
+    )
+  }
+
+  private static func environment(overrides: [String: String]) -> [String: String] {
+    var environment = ProcessInfo.processInfo.environment
+    environment.merge(overrides) { _, override in override }
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_PAGER"] = "cat"
+    environment["PAGER"] = "cat"
+    environment["NO_COLOR"] = "1"
+    environment.removeValue(forKey: "GIT_EXTERNAL_DIFF")
+    return environment
+  }
+
+  private static func commandSummary(for request: GitCommandRequest) -> String {
+    GitDiagnosticText.commandSummary(
+      repoRoot: request.repoRoot,
+      arguments: request.arguments,
+      secrets: Array(request.environmentOverrides.values)
+    )
+  }
+
+  private static func preview(_ data: Data) -> String {
+    GitDiagnosticText.commandPreview(String(data: data, encoding: .utf8) ?? "")
+  }
+
+  private static func bound(_ data: Data, limit: Int) -> (data: Data, truncated: Bool) {
+    guard data.count > limit else {
+      return (data, false)
+    }
+    return (Data(data.prefix(limit)), true)
+  }
+}
+
+private final class RefreshTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
+  }
+}

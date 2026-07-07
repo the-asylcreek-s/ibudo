@@ -1,0 +1,488 @@
+import Foundation
+import IbudoCore
+import Darwin
+
+public struct GitCommandRequest: Sendable, Equatable {
+  public let repoRoot: String
+  public let arguments: [String]
+  public let environmentOverrides: [String: String]
+  public let timeout: TimeInterval
+  public let requestID: GitRequestID
+  public let stdoutLimit: Int
+  public let stderrLimit: Int
+
+  public init(
+    repoRoot: String,
+    arguments: [String],
+    environmentOverrides: [String: String] = [:],
+    timeout: TimeInterval,
+    requestID: GitRequestID,
+    stdoutLimit: Int = 1_048_576,
+    stderrLimit: Int = 65_536
+  ) {
+    self.repoRoot = repoRoot
+    self.arguments = arguments
+    self.environmentOverrides = environmentOverrides
+    self.timeout = timeout
+    self.requestID = requestID
+    self.stdoutLimit = stdoutLimit
+    self.stderrLimit = stderrLimit
+  }
+}
+
+public struct GitCommandResult: Sendable, Equatable {
+  public static let maxPreviewLength = 512
+
+  public let stdout: Data
+  public let stderr: Data
+  public let exitCode: Int32
+  public let commandSummary: String
+  public let stdoutTruncated: Bool
+  public let stderrTruncated: Bool
+  public let timedOut: Bool
+  public let cancelled: Bool
+  public let stdoutPreview: String
+  public let stderrPreview: String
+
+  public var succeeded: Bool {
+    exitCode == 0 && timedOut == false && cancelled == false
+  }
+
+  public init(
+    stdout: Data,
+    stderr: Data,
+    exitCode: Int32,
+    commandSummary: String,
+    stdoutTruncated: Bool = false,
+    stderrTruncated: Bool = false,
+    timedOut: Bool = false,
+    cancelled: Bool = false,
+    stdoutPreview: String = "",
+    stderrPreview: String = ""
+  ) {
+    self.stdout = stdout
+    self.stderr = stderr
+    self.exitCode = exitCode
+    self.commandSummary = commandSummary
+    self.stdoutTruncated = stdoutTruncated
+    self.stderrTruncated = stderrTruncated
+    self.timedOut = timedOut
+    self.cancelled = cancelled
+    self.stdoutPreview = stdoutPreview
+    self.stderrPreview = stderrPreview
+  }
+
+  public static func succeeded(
+    stdout: Data,
+    stderr: Data,
+    redactedSecrets: [String] = []
+  ) -> GitCommandResult {
+    GitCommandResult(
+      stdout: stdout,
+      stderr: stderr,
+      exitCode: 0,
+      commandSummary: "git",
+      stdoutPreview: Self.preview(stdout, secrets: redactedSecrets),
+      stderrPreview: Self.preview(stderr, secrets: redactedSecrets)
+    )
+  }
+
+  public static func failed(
+    exitCode: Int32,
+    stdout: Data,
+    stderr: Data,
+    redactedSecrets: [String] = []
+  ) -> GitCommandResult {
+    GitCommandResult(
+      stdout: stdout,
+      stderr: stderr,
+      exitCode: exitCode,
+      commandSummary: "git",
+      stdoutPreview: Self.preview(stdout, secrets: redactedSecrets),
+      stderrPreview: Self.preview(stderr, secrets: redactedSecrets)
+    )
+  }
+
+  fileprivate static func preview(_ data: Data, secrets: [String]) -> String {
+    let string = String(data: data, encoding: .utf8) ?? ""
+    return redact(string, secrets: secrets, maxLength: maxPreviewLength)
+  }
+
+  fileprivate static func redact(_ string: String, secrets: [String], maxLength: Int) -> String {
+    GitDiagnosticText.commandText(string, secrets: secrets, maxLength: maxLength)
+  }
+}
+
+public protocol GitCommandRunning: Sendable {
+  func run(_ request: GitCommandRequest) async -> GitCommandResult
+}
+
+public struct GitProcessInvocation: Sendable, Equatable {
+  public let executableURL: URL
+  public let arguments: [String]
+  public let environment: [String: String]
+  public let timeout: TimeInterval
+  public let terminationGraceInterval: TimeInterval
+  public let stdoutLimit: Int
+  public let stderrLimit: Int
+
+  public init(
+    executableURL: URL,
+    arguments: [String],
+    environment: [String: String],
+    timeout: TimeInterval,
+    terminationGraceInterval: TimeInterval = 0.5,
+    stdoutLimit: Int,
+    stderrLimit: Int
+  ) {
+    self.executableURL = executableURL
+    self.arguments = arguments
+    self.environment = environment
+    self.timeout = timeout
+    self.terminationGraceInterval = terminationGraceInterval
+    self.stdoutLimit = stdoutLimit
+    self.stderrLimit = stderrLimit
+  }
+}
+
+public struct GitProcessExecutionResult: Sendable, Equatable {
+  public let stdout: Data
+  public let stderr: Data
+  public let exitCode: Int32
+  public let timedOut: Bool
+  public let cancelled: Bool
+  public let stdoutTruncated: Bool
+  public let stderrTruncated: Bool
+
+  public init(
+    stdout: Data,
+    stderr: Data,
+    exitCode: Int32,
+    timedOut: Bool,
+    cancelled: Bool = false,
+    stdoutTruncated: Bool = false,
+    stderrTruncated: Bool = false
+  ) {
+    self.stdout = stdout
+    self.stderr = stderr
+    self.exitCode = exitCode
+    self.timedOut = timedOut
+    self.cancelled = cancelled
+    self.stdoutTruncated = stdoutTruncated
+    self.stderrTruncated = stderrTruncated
+  }
+}
+
+public protocol GitProcessExecuting: Sendable {
+  func run(_ invocation: GitProcessInvocation) async -> GitProcessExecutionResult
+}
+
+public final class GitProcessCommandRunner: GitCommandRunning, @unchecked Sendable {
+  private let processExecutor: GitProcessExecuting
+  private let gitExecutableURL: URL
+
+  public init(
+    processExecutor: GitProcessExecuting = GitFoundationProcessExecutor(),
+    gitExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/git")
+  ) {
+    self.processExecutor = processExecutor
+    self.gitExecutableURL = gitExecutableURL
+  }
+
+  public func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    let arguments = Self.machineReadableArguments(for: request)
+    let environment = Self.machineReadableEnvironment(overrides: request.environmentOverrides)
+    let invocation = GitProcessInvocation(
+      executableURL: gitExecutableURL,
+      arguments: arguments,
+      environment: environment,
+      timeout: request.timeout,
+      stdoutLimit: request.stdoutLimit,
+      stderrLimit: request.stderrLimit
+    )
+    let processResult = await processExecutor.run(invocation)
+    let boundedStdout = Self.bound(processResult.stdout, limit: request.stdoutLimit)
+    let boundedStderr = Self.bound(processResult.stderr, limit: request.stderrLimit)
+    let secrets = Array(request.environmentOverrides.values)
+    let commandSummary = Self.commandSummary(request: request, secrets: secrets)
+
+    return GitCommandResult(
+      stdout: boundedStdout.data,
+      stderr: boundedStderr.data,
+      exitCode: processResult.exitCode,
+      commandSummary: commandSummary,
+      stdoutTruncated: processResult.stdoutTruncated || boundedStdout.truncated,
+      stderrTruncated: processResult.stderrTruncated || boundedStderr.truncated,
+      timedOut: processResult.timedOut,
+      cancelled: processResult.cancelled,
+      stdoutPreview: Self.preview(boundedStdout.data, secrets: secrets),
+      stderrPreview: Self.preview(boundedStderr.data, secrets: secrets)
+    )
+  }
+
+  private static func machineReadableArguments(for request: GitCommandRequest) -> [String] {
+    ["-C", request.repoRoot, "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
+      "diff.external="] + request.arguments
+  }
+
+  private static func machineReadableEnvironment(overrides: [String: String]) -> [String: String] {
+    var environment = ProcessInfo.processInfo.environment
+    environment.merge(overrides) { _, override in override }
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_PAGER"] = "cat"
+    environment["PAGER"] = "cat"
+    environment["NO_COLOR"] = "1"
+    environment.removeValue(forKey: "GIT_EXTERNAL_DIFF")
+    Self.gitRepositoryScopeEnvironmentKeys.forEach { environment.removeValue(forKey: $0) }
+    return environment
+  }
+
+  private static func commandSummary(request: GitCommandRequest, secrets: [String]) -> String {
+    GitDiagnosticText.commandSummary(
+      repoRoot: request.repoRoot,
+      arguments: request.arguments,
+      secrets: secrets
+    )
+  }
+
+  private static func preview(_ data: Data, secrets: [String]) -> String {
+    GitCommandResult.preview(data, secrets: secrets)
+  }
+
+  private static func bound(_ data: Data, limit: Int) -> (data: Data, truncated: Bool) {
+    guard data.count > limit else {
+      return (data, false)
+    }
+    return (data.prefix(limit), true)
+  }
+
+  private static let gitRepositoryScopeEnvironmentKeys: Set<String> = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+  ]
+}
+
+public final class GitFoundationProcessExecutor: GitProcessExecuting, @unchecked Sendable {
+  public init() {}
+
+  public func run(_ invocation: GitProcessInvocation) async -> GitProcessExecutionResult {
+    let processBox = GitProcessBox()
+    return await withTaskCancellationHandler {
+      await Task.detached(priority: .utility) {
+        Self.runProcess(invocation, processBox: processBox)
+      }.value
+    } onCancel: {
+      processBox.terminate()
+    }
+  }
+
+  private static func runProcess(
+    _ invocation: GitProcessInvocation,
+    processBox: GitProcessBox
+  ) -> GitProcessExecutionResult {
+    guard FileManager.default.isExecutableFile(atPath: invocation.executableURL.path) else {
+      return GitProcessExecutionResult(
+        stdout: Data(),
+        stderr: Data("git executable is unavailable".utf8),
+        exitCode: 127,
+        timedOut: false
+      )
+    }
+
+    let process = Process()
+    process.executableURL = invocation.executableURL
+    process.arguments = invocation.arguments
+    process.environment = invocation.environment
+    let stdoutPipe = Pipe()
+    let stderrPipe = Pipe()
+    process.standardOutput = stdoutPipe
+    process.standardError = stderrPipe
+    let stdoutCollector = GitBoundedOutputCollector(limit: invocation.stdoutLimit)
+    let stderrCollector = GitBoundedOutputCollector(limit: invocation.stderrLimit)
+    let outputDrains = GitOutputDrains(
+      stdout: stdoutPipe.fileHandleForReading,
+      stderr: stderrPipe.fileHandleForReading,
+      stdoutCollector: stdoutCollector,
+      stderrCollector: stderrCollector
+    )
+
+    do {
+      try process.run()
+      processBox.set(process)
+      outputDrains.start()
+    } catch {
+      return GitProcessExecutionResult(
+        stdout: Data(),
+        stderr: Data("git process failed to start".utf8),
+        exitCode: 127,
+        timedOut: false
+      )
+    }
+
+    let deadline = Date().addingTimeInterval(invocation.timeout)
+    while process.isRunning && Date() < deadline && processBox.cancelled == false {
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+
+    if process.isRunning {
+      terminate(process, graceInterval: invocation.terminationGraceInterval)
+      let output = outputDrains.finish()
+      return GitProcessExecutionResult(
+        stdout: output.stdout.data,
+        stderr: output.stderr.data,
+        exitCode: process.terminationStatus,
+        timedOut: processBox.cancelled == false,
+        cancelled: processBox.cancelled,
+        stdoutTruncated: output.stdout.truncated,
+        stderrTruncated: output.stderr.truncated
+      )
+    }
+
+    let output = outputDrains.finish()
+    return GitProcessExecutionResult(
+      stdout: output.stdout.data,
+      stderr: output.stderr.data,
+      exitCode: process.terminationStatus,
+      timedOut: false,
+      cancelled: processBox.cancelled,
+      stdoutTruncated: output.stdout.truncated,
+      stderrTruncated: output.stderr.truncated
+    )
+  }
+
+  private static func terminate(_ process: Process, graceInterval: TimeInterval) {
+    process.terminate()
+    waitForExit(process, until: Date().addingTimeInterval(graceInterval))
+    if process.isRunning {
+      kill(process.processIdentifier, SIGKILL)
+      waitForExit(process, until: Date().addingTimeInterval(1))
+    }
+  }
+
+  private static func waitForExit(_ process: Process, until deadline: Date) {
+    while process.isRunning && Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+  }
+}
+
+private final class GitProcessBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var process: Process?
+  private var wasCancelled = false
+
+  var cancelled: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return wasCancelled
+  }
+
+  func set(_ process: Process) {
+    lock.lock()
+    let shouldTerminate = wasCancelled
+    self.process = process
+    lock.unlock()
+    if shouldTerminate {
+      process.terminate()
+    }
+  }
+
+  func terminate() {
+    lock.lock()
+    wasCancelled = true
+    let process = process
+    lock.unlock()
+    process?.terminate()
+  }
+}
+
+private final class GitBoundedOutputCollector: @unchecked Sendable {
+  private let limit: Int
+  private let lock = NSLock()
+  private var data = Data()
+  private var isTruncated = false
+
+  init(limit: Int) {
+    self.limit = max(0, limit)
+  }
+
+  func append(_ chunk: Data) {
+    guard chunk.isEmpty == false else {
+      return
+    }
+
+    lock.lock()
+    defer { lock.unlock() }
+
+    let remaining = limit - data.count
+    if remaining > 0 {
+      data.append(chunk.prefix(remaining))
+    }
+    if chunk.count > max(remaining, 0) {
+      isTruncated = true
+    }
+  }
+
+  func snapshot() -> (data: Data, truncated: Bool) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (data, isTruncated)
+  }
+}
+
+private final class GitOutputDrains: @unchecked Sendable {
+  private let stdout: FileHandle
+  private let stderr: FileHandle
+  private let stdoutCollector: GitBoundedOutputCollector
+  private let stderrCollector: GitBoundedOutputCollector
+  private let group = DispatchGroup()
+  private let queue = DispatchQueue(label: "ibudo.git.output-drain", attributes: .concurrent)
+
+  init(
+    stdout: FileHandle,
+    stderr: FileHandle,
+    stdoutCollector: GitBoundedOutputCollector,
+    stderrCollector: GitBoundedOutputCollector
+  ) {
+    self.stdout = stdout
+    self.stderr = stderr
+    self.stdoutCollector = stdoutCollector
+    self.stderrCollector = stderrCollector
+  }
+
+  func start() {
+    drain(stdout, into: stdoutCollector)
+    drain(stderr, into: stderrCollector)
+  }
+
+  func finish() -> (stdout: (data: Data, truncated: Bool), stderr: (data: Data, truncated: Bool)) {
+    _ = group.wait(timeout: .now() + 1)
+    return (stdoutCollector.snapshot(), stderrCollector.snapshot())
+  }
+
+  private func drain(_ handle: FileHandle, into collector: GitBoundedOutputCollector) {
+    group.enter()
+    queue.async {
+      while true {
+        let chunk = handle.readData(ofLength: 8_192)
+        if chunk.isEmpty {
+          break
+        }
+        collector.append(chunk)
+      }
+      self.group.leave()
+    }
+  }
+}
+
+extension StringProtocol {
+  fileprivate func prefixString(_ maxLength: Int) -> String {
+    String(prefix(maxLength))
+  }
+}

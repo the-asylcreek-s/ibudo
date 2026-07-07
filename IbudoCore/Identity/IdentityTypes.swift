@@ -1,6 +1,7 @@
 import Foundation
 
-public struct WorkspaceID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral {
+public struct WorkspaceID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral, Codable
+{
   public let rawValue: String
 
   public init(rawValue: String) {
@@ -16,7 +17,9 @@ public struct WorkspaceID: Hashable, Sendable, RawRepresentable, ExpressibleBySt
   }
 }
 
-public struct WorkspaceTabID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral {
+public struct WorkspaceTabID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral,
+  Codable
+{
   public let rawValue: String
 
   public init(rawValue: String) {
@@ -32,7 +35,8 @@ public struct WorkspaceTabID: Hashable, Sendable, RawRepresentable, ExpressibleB
   }
 }
 
-public struct PaneSlotID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral {
+public struct PaneSlotID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral, Codable
+{
   public let rawValue: String
 
   public init(rawValue: String) {
@@ -48,7 +52,9 @@ public struct PaneSlotID: Hashable, Sendable, RawRepresentable, ExpressibleByStr
   }
 }
 
-public struct PaneContentID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral {
+public struct PaneContentID: Hashable, Sendable, RawRepresentable, ExpressibleByStringLiteral,
+  Codable
+{
   public let rawValue: String
 
   public init(rawValue: String) {
