@@ -1,5 +1,6 @@
 import AppKit
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
 
 public struct CommandPaletteShortcut: Equatable, Sendable {
@@ -20,6 +21,12 @@ public struct CommandPaletteShortcut: Equatable, Sendable {
 
 public enum CommandPaletteShortcuts {
   public static let actions = CommandPaletteShortcut("cmd-k")
+}
+
+public enum CommandPaletteFocusDiagnostics {
+  @MainActor
+  public static var recordFirstResponderRequest:
+    ([String: RuntimeTraceAttributeValue], RuntimeTraceStatus) -> Void = { _, _ in }
 }
 
 public struct CommandPaletteSearchField: NSViewRepresentable {
@@ -273,6 +280,16 @@ class CommandPaletteFocusableNSTextField: NSTextField {
       let focusAccepted =
         onlyIfInitial && window.firstResponder === self.currentEditor()
         || window.makeFirstResponder(self)
+      CommandPaletteFocusDiagnostics.recordFirstResponderRequest(
+        self.firstResponderRequestAttributes(
+          onlyIfInitial: onlyIfInitial,
+          attemptsRemaining: attemptsRemaining,
+          accepted: focusAccepted,
+          actualFirstResponder: window.firstResponder,
+          window: window
+        ),
+        focusAccepted ? .succeeded : .failed
+      )
       if focusAccepted {
         if onlyIfInitial {
           self.requestedInitialFocus = true
@@ -281,6 +298,45 @@ class CommandPaletteFocusableNSTextField: NSTextField {
         self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
       }
     }
+  }
+
+  private func firstResponderRequestAttributes(
+    onlyIfInitial: Bool,
+    attemptsRemaining: Int,
+    accepted: Bool,
+    actualFirstResponder: NSResponder?,
+    window: NSWindow
+  ) -> [String: RuntimeTraceAttributeValue] {
+    [
+      "focus.reason": .string(
+        onlyIfInitial ? "command_palette_initial_focus" : "command_palette_focus"
+      ),
+      "focus.owner.current": .string("command_palette"),
+      "focus.owner.captured": .null,
+      "focus.owner.restored": .null,
+      "window.id": .string(String(window.windowNumber)),
+      "appkit.first_responder.class": actualFirstResponder.map {
+        .string(String(describing: type(of: $0)))
+      } ?? .null,
+      "appkit.first_responder.is_text_input": .bool(actualFirstResponder is NSTextInputClient),
+      "appkit.first_responder.has_marked_text": .bool(
+        ShortcutEventAdapter.responderHasMarkedText(actualFirstResponder)
+      ),
+      "appkit.first_responder.target.class": .string(String(describing: type(of: self))),
+      "appkit.first_responder.target.is_text_input": .bool(true),
+      "appkit.first_responder.request.accepted": .bool(accepted),
+      "appkit.first_responder.attempts_remaining": .number(Double(attemptsRemaining)),
+      "pane.focused.id": .null,
+      "pane.focused.kind": .null,
+      "pane.last_terminal_like.id": .null,
+      "terminal_runtime.focused_pane.id": .null,
+      "route.command_palette_open": .bool(true),
+      "route.composer_focused": .null,
+      "route.native_text_input_focused": .null,
+      "route.terminal_focused": .null,
+      "route.modal_active": .null,
+      "diagnostic.code": .null,
+    ]
   }
 }
 

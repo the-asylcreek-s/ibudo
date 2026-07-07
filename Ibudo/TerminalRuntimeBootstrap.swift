@@ -315,7 +315,7 @@ public final class TerminalRuntimeBootstrap {
             registry: registry,
             repairCoordinator: hostRepairCoordinator,
             paneContentID: request.paneContentID,
-            isFocused: request.isFocused
+            isFocused: request.isKeyboardFocused
           ))
       },
       renderFilePreview: renderFilePreview,
@@ -718,7 +718,7 @@ final class TerminalHostRepairCoordinator {
   func repairVisibleHosts(_ requests: [PaneContentRenderRequest]) {
     pruneContainers()
     for request in requests where request.kind.isTerminalLike {
-      container(for: request.paneContentID)?.repairHost(isFocused: request.isFocused)
+      container(for: request.paneContentID)?.repairHost(isFocused: request.isKeyboardFocused)
     }
   }
 
@@ -747,6 +747,7 @@ final class TerminalHostContainerView: NSView {
   private var paneContentID: PaneContentID
   private var isFocused: Bool
   private var focusedPaneContentID: PaneContentID?
+  private var focusPresentation: TerminalHostFocusPresentation?
   private var hostedView: NSView?
   private var lastResize: TerminalHostResize?
 
@@ -767,7 +768,7 @@ final class TerminalHostContainerView: NSView {
     super.init(frame: .zero)
     repairCoordinator.register(self)
     installHost(for: paneContentID)
-    routeFocusIfNeeded()
+    routeFocusPresentationIfNeeded()
   }
 
   deinit {
@@ -783,37 +784,27 @@ final class TerminalHostContainerView: NSView {
 
   func update(paneContentID: PaneContentID, isFocused: Bool) {
     let paneChanged = paneContentID != self.paneContentID
-    let previouslyFocusedPaneContentID = focusedPaneContentID
-    if paneChanged || !isFocused {
-      routeBlurIfNeeded(previouslyFocusedPaneContentID)
-      focusedPaneContentID = nil
-    }
     self.isFocused = isFocused
 
     let needsHostInstall = paneChanged || !hostedViewIsAttached
     guard needsHostInstall else {
       applyHostedFrame()
       routeResizeIfNeeded()
-      routeFocusIfNeeded()
+      routeFocusPresentationIfNeeded()
       return
     }
 
     self.paneContentID = paneContentID
     installHost(for: paneContentID)
-    routeFocusIfNeeded()
+    routeFocusPresentationIfNeeded()
   }
 
   func repairHost(isFocused: Bool) {
-    let previouslyFocusedPaneContentID = focusedPaneContentID
-    if !isFocused {
-      routeBlurIfNeeded(previouslyFocusedPaneContentID)
-      focusedPaneContentID = nil
-    }
     self.isFocused = isFocused
     ensureHostedViewAttached()
     applyHostedFrame()
     routeResizeIfNeeded()
-    routeFocusIfNeeded()
+    routeFocusPresentationIfNeeded()
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -836,11 +827,13 @@ final class TerminalHostContainerView: NSView {
     routeResizeIfNeeded()
     guard window != nil else {
       focusedPaneContentID = nil
+      focusPresentation = nil
       return
     }
 
     focusedPaneContentID = nil
-    routeFocusIfNeeded()
+    focusPresentation = nil
+    routeFocusPresentationIfNeeded()
   }
 
   override func viewDidChangeBackingProperties() {
@@ -899,24 +892,31 @@ final class TerminalHostContainerView: NSView {
     registry.resize(paneContentID, to: resize.size, scale: resize.scale)
   }
 
-  private func routeFocusIfNeeded() {
-    guard isFocused else {
-      return
-    }
-    guard focusedPaneContentID != paneContentID else {
-      return
-    }
-
-    registry.focus(paneContentID)
-    focusedPaneContentID = paneContentID
-  }
-
-  private func routeBlurIfNeeded(_ paneContentID: PaneContentID?) {
-    guard let paneContentID else {
+  private func routeFocusPresentationIfNeeded() {
+    let desiredPresentation = TerminalHostFocusPresentation(
+      paneContentID: paneContentID,
+      isFocused: isFocused
+    )
+    guard focusPresentation != desiredPresentation else {
       return
     }
 
-    registry.blur(paneContentID)
+    if case .active(let previousPaneContentID) = focusPresentation,
+      case .inactive(let nextPaneContentID) = desiredPresentation,
+      previousPaneContentID != nextPaneContentID
+    {
+      registry.blur(previousPaneContentID)
+    }
+
+    switch desiredPresentation {
+    case .active(let paneContentID):
+      registry.focus(paneContentID)
+      focusedPaneContentID = paneContentID
+    case .inactive(let paneContentID):
+      registry.presentInactive(paneContentID)
+      focusedPaneContentID = nil
+    }
+    focusPresentation = desiredPresentation
   }
 }
 
@@ -924,6 +924,15 @@ private struct TerminalHostResize: Equatable {
   var paneContentID: PaneContentID
   var size: CGSize
   var scale: CGFloat
+}
+
+private enum TerminalHostFocusPresentation: Equatable {
+  case active(PaneContentID)
+  case inactive(PaneContentID)
+
+  init(paneContentID: PaneContentID, isFocused: Bool) {
+    self = isFocused ? .active(paneContentID) : .inactive(paneContentID)
+  }
 }
 
 private struct TerminalHostView: NSViewRepresentable {

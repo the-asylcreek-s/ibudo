@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import SwiftUI
 
 struct AppShellView: View {
@@ -15,6 +16,7 @@ struct AppShellView: View {
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
@@ -64,6 +66,7 @@ struct AppShellView: View {
         )
       )
     }
+    self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
     self.refreshSnippets = {}
@@ -113,6 +116,7 @@ struct AppShellView: View {
         )
       )
     },
+    focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
@@ -132,6 +136,7 @@ struct AppShellView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
+    self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
@@ -388,12 +393,11 @@ struct AppShellView: View {
       let openedContext = rightSidebarOpenedContext
       let currentContext = currentActionContext()
       rightSidebarOpenedContext = nil
-      if let openedContext,
-        let openedTabID = openedContext.workspaceTab?.id,
-        let currentTabID = currentContext.workspaceTab?.id,
-        openedTabID == currentTabID
-      {
-        restorePaneFocusAfterSidebarClose(openedContext)
+      if let openedContext {
+        rightSidebarFocusRestorer.restorePaneFocusAfterSidebarClose(
+          openedContext: openedContext,
+          currentContext: currentContext
+        )
       }
     }
 
@@ -401,23 +405,10 @@ struct AppShellView: View {
     onSidebarPresentationChanged()
   }
 
-  private func restorePaneFocusAfterSidebarClose(_ openedContext: ActionContextSnapshot) {
-    guard
-      let openedTabID = openedContext.workspaceTab?.id,
-      let openedFocusedPane = openedContext.focusedPane,
-      openedFocusedPane.kind.isTerminalLike
-    else {
-      return
-    }
-
-    _ = dispatchWorkspaceTabAction(
-      ActionRequest(
-        id: "pane.focus",
-        payload: [
-          "workspace_tab_id": .string(openedTabID.rawValue),
-          "pane_id": .string(openedFocusedPane.id.rawValue),
-        ]
-      )
+  private var rightSidebarFocusRestorer: AppShellRightSidebarFocusRestorer {
+    AppShellRightSidebarFocusRestorer(
+      focusTransitionCoordinator: focusTransitionCoordinator,
+      dispatchWorkspaceTabAction: dispatchWorkspaceTabAction
     )
   }
 

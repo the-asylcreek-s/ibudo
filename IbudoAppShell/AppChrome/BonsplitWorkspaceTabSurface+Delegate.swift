@@ -1,5 +1,7 @@
 import Bonsplit
 import Foundation
+import IbudoCommands
+import IbudoCore
 
 extension BonsplitWorkspaceTabSurface {
   public func splitTabBar(
@@ -23,8 +25,23 @@ extension BonsplitWorkspaceTabSurface {
     else {
       return
     }
-    focusPaneContent(for: pane)
-    _ = reconcile()
+    guard let paneContentID = selectedPaneContentID(for: pane) else {
+      recordIgnoredFocusCallback(nil, paneIDMap[pane])
+      return
+    }
+    let result = dispatchAction(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(workspaceTabID.rawValue),
+          "pane_id": .string(paneContentID.rawValue),
+        ]
+      ),
+      .none
+    )
+    if case .succeeded = result {
+      _ = reconcile()
+    }
   }
 
   public func splitTabBar(_ controller: BonsplitController, shouldClosePane pane: PaneID) -> Bool {

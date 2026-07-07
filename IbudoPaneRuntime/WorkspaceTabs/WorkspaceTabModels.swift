@@ -21,7 +21,7 @@ public struct WorkspaceTabRecord: Equatable, Sendable, Identifiable {
 
   public var actionContextTitle: String {
     userTitleOverride
-      ?? paneContents.first { $0.id == focusState.focusedPaneContentID }?.effectiveTitle
+      ?? paneContents.first { $0.id == focusState.selectedPaneContentID }?.effectiveTitle
       ?? fallbackTitle
   }
 
@@ -190,16 +190,16 @@ public struct RightSidebarTabState: Equatable, Sendable {
 }
 
 public struct WorkspaceTabFocusState: Equatable, Sendable {
-  public var focusedPaneContentID: PaneContentID?
+  public var selectedPaneContentID: PaneContentID?
   public var lastFocusedTerminalLikePaneContentID: PaneContentID?
   public var focusHistory: [PaneContentID]
 
   public init(
-    focusedPaneContentID: PaneContentID? = nil,
+    selectedPaneContentID: PaneContentID? = nil,
     lastFocusedTerminalLikePaneContentID: PaneContentID? = nil,
     focusHistory: [PaneContentID] = []
   ) {
-    self.focusedPaneContentID = focusedPaneContentID
+    self.selectedPaneContentID = selectedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
     self.focusHistory = focusHistory
   }
@@ -236,7 +236,7 @@ public struct TerminalPaneLocation: Equatable, Sendable {
   public var requestedCWD: String
   public var reportedCWD: String?
   public var effectiveCWD: String
-  public var isFocused: Bool
+  public var isSelected: Bool
 
   public init(
     workspaceTabID: WorkspaceTabID,
@@ -248,7 +248,7 @@ public struct TerminalPaneLocation: Equatable, Sendable {
     requestedCWD: String,
     reportedCWD: String?,
     effectiveCWD: String,
-    isFocused: Bool
+    isSelected: Bool
   ) {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
@@ -259,7 +259,7 @@ public struct TerminalPaneLocation: Equatable, Sendable {
     self.requestedCWD = requestedCWD
     self.reportedCWD = reportedCWD
     self.effectiveCWD = effectiveCWD
-    self.isFocused = isFocused
+    self.isSelected = isSelected
   }
 }
 

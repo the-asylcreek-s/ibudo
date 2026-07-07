@@ -291,7 +291,7 @@ final class TerminalMetadataCoordinator {
     var unreadCount =
       terminalRuntimeRegistry.debugSnapshot(for: paneContentID)?.notificationMetadata.unreadCount
       ?? unreadNotificationCounts[paneContentID, default: 0]
-    if location?.isFocused != true {
+    if location?.isSelected != true {
       unreadCount += 1
     }
     unreadNotificationCounts[paneContentID] = unreadCount
@@ -373,7 +373,7 @@ final class TerminalMetadataCoordinator {
     if let location {
       attributes["terminal_title_source"] = location.titleSource.rawValue
       attributes["terminal_has_user_title_override"] = String(location.hasUserTitleOverride)
-      attributes["terminal_focused"] = String(location.isFocused)
+      attributes["terminal_selected"] = String(location.isSelected)
     }
     traceRecorder?(
       TerminalRuntimeTraceEvent(
@@ -407,7 +407,7 @@ final class TerminalMetadataCoordinator {
         status: .succeeded,
         summary: summary,
         message: body.isEmpty ? nil : body,
-        attentionState: location?.isFocused == true ? .none : .unread,
+        attentionState: location?.isSelected == true ? .none : .unread,
         context: activityContext(from: location),
         metadata: [
           "terminal_notification_title": .string(title),
@@ -458,7 +458,7 @@ final class TerminalMetadataCoordinator {
       return nil
     }
     if !isSelected(ownerStore) {
-      location.isFocused = false
+      location.isSelected = false
     }
     return location
   }

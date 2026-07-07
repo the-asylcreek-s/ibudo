@@ -188,7 +188,13 @@ struct ActionRootSearchSourceSwiftPMTests {
     let rows = source.rows(
       context: RootSearchContext(
         capturedActionContext: ActionContextSnapshot(
-          focusedPane: PaneActionContext(
+          selectedPane: PaneActionContext(
+            id: "preview-1",
+            index: 0,
+            kind: .filePreview,
+            title: "README.md"
+          ),
+          deliveryTargetPane: PaneActionContext(
             id: "preview-1",
             index: 0,
             kind: .filePreview,
@@ -212,7 +218,13 @@ struct ActionRootSearchSourceSwiftPMTests {
     let rows = source.rows(
       context: RootSearchContext(
         capturedActionContext: ActionContextSnapshot(
-          focusedPane: PaneActionContext(
+          selectedPane: PaneActionContext(
+            id: "preview-1",
+            index: 0,
+            kind: .filePreview,
+            title: "README.md"
+          ),
+          deliveryTargetPane: PaneActionContext(
             id: "preview-1",
             index: 0,
             kind: .filePreview,

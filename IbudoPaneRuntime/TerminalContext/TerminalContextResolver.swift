@@ -9,7 +9,7 @@ public enum TerminalContextResolver {
     now: Date
   ) -> ResolvedTerminalContextSnapshot? {
     guard
-      let paneID = tab.focusState.focusedPaneContentID,
+      let paneID = tab.focusState.selectedPaneContentID,
       let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind.isTerminalLike })
     else {
       return nil

@@ -94,7 +94,7 @@ struct BuiltInShellActionsSwiftPMTests {
   func actionContextFormattingIncludesBoundedTmuxDiagnostics() {
     let longPath = "/repo/" + String(repeating: "x", count: 400)
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      deliveryTargetPane: PaneActionContext(
         id: "pane-1",
         index: 0,
         kind: .terminal,

@@ -861,7 +861,7 @@ public enum BuiltInActions {
   }
 
   private static let terminalClearAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard context.focusedPane?.kind.isTerminalLike == true else {
+    guard context.commandDeliveryTargetPane?.kind.isTerminalLike == true else {
       return .unavailable(
         ActionUnavailable(
           reason: "No focused terminal pane is available.",

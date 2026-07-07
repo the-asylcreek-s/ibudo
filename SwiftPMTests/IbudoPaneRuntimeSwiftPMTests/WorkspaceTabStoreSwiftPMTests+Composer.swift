@@ -110,7 +110,7 @@ extension WorkspaceTabStoreSwiftPMTests {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-1",
+        selectedPaneContentID: "pane-1",
         lastFocusedTerminalLikePaneContentID: "pane-1",
         focusHistory: ["pane-1"]
       ),
@@ -324,7 +324,7 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     let target = try #require(store.selectedTabComposerTargetAvailability.target)
 
-    expectEqual(store.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    expectEqual(store.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     expectEqual(target.paneContentID, "pane-1")
     expectEqual(target.paneKind, .terminal)
     expectEqual(target.localCWD, "/workspace")
@@ -349,7 +349,7 @@ extension WorkspaceTabStoreSwiftPMTests {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "browser-pane",
+        selectedPaneContentID: "browser-pane",
         focusHistory: ["browser-pane"]
       ),
       createdAt: Date(timeIntervalSince1970: 1),
@@ -391,7 +391,7 @@ extension WorkspaceTabStoreSwiftPMTests {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "browser-pane",
+        selectedPaneContentID: "browser-pane",
         lastFocusedTerminalLikePaneContentID: "closed-terminal",
         focusHistory: ["browser-pane", "closed-terminal"]
       ),
@@ -424,7 +424,7 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     expectEqual(
       store.closePaneContent("pane-2", in: "tab-1"),
-      .closed(closedPaneContentID: "pane-2", focusedPaneContentID: "pane-1")
+      .closed(closedPaneContentID: "pane-2", selectedPaneContentID: "pane-1")
     )
 
     let target = try #require(store.selectedTabComposerTargetAvailability.target)
@@ -452,7 +452,7 @@ extension WorkspaceTabStoreSwiftPMTests {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "terminal-pane",
+        selectedPaneContentID: "terminal-pane",
         lastFocusedTerminalLikePaneContentID: "terminal-pane",
         focusHistory: ["terminal-pane"]
       ),
@@ -477,7 +477,7 @@ extension WorkspaceTabStoreSwiftPMTests {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "browser-pane",
+        selectedPaneContentID: "browser-pane",
         lastFocusedTerminalLikePaneContentID: "terminal-pane",
         focusHistory: ["browser-pane", "terminal-pane"]
       ),

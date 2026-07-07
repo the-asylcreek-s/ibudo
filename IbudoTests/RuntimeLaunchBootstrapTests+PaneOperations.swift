@@ -122,12 +122,20 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(Self.contentIDs(in: "slot-1", runtime: reorderRuntime), ["pane-2", "pane-1"])
     XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: reorderRuntime), "pane-2")
     XCTAssertEqual(
-      reorderRuntime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      reorderRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-2"
     )
     XCTAssertEqual(reorderAdapter.focusedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(
+      reorderRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-2"
+    )
+    XCTAssertEqual(
+      reorderSurface.controller.keyboardFocusedPaneId,
+      reorderSurface.paneID(for: "pane-2")
+    )
 
-    let (moveToSlotRuntime, _, moveToSlotAdapter) =
+    let (moveToSlotRuntime, moveToSlotSurface, moveToSlotAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
     let moveToSlotPrepareCallCount = moveToSlotAdapter.prepareCallCount
     let moveToSlotResult = moveToSlotRuntime.actionDispatcher.dispatch(
@@ -158,12 +166,20 @@ extension RuntimeLaunchBootstrapTests {
     )
     XCTAssertEqual(Self.selectedContentID(in: "slot-2", runtime: moveToSlotRuntime), "pane-1")
     XCTAssertEqual(
-      moveToSlotRuntime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      moveToSlotRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-1"
     )
     XCTAssertEqual(moveToSlotAdapter.focusedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(
+      moveToSlotRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-1"
+    )
+    XCTAssertEqual(
+      moveToSlotSurface.controller.keyboardFocusedPaneId,
+      moveToSlotSurface.paneID(for: "pane-1")
+    )
 
-    let (splitWithPaneRuntime, _, splitWithPaneAdapter) =
+    let (splitWithPaneRuntime, splitWithPaneSurface, splitWithPaneAdapter) =
       try Self.runtimeWithSplitSurfaceAndTerminalAdapter()
     let splitWithPanePrepareCallCount = splitWithPaneAdapter.prepareCallCount
     let splitWithPaneResult = splitWithPaneRuntime.actionDispatcher.dispatch(
@@ -200,10 +216,18 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(Self.contentIDs(in: "slot-3", runtime: splitWithPaneRuntime), ["pane-2"])
     XCTAssertEqual(Self.selectedContentID(in: "slot-3", runtime: splitWithPaneRuntime), "pane-2")
     XCTAssertEqual(
-      splitWithPaneRuntime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      splitWithPaneRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-2"
     )
     XCTAssertEqual(splitWithPaneAdapter.focusedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(
+      splitWithPaneRuntime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      "pane-2"
+    )
+    XCTAssertEqual(
+      splitWithPaneSurface.controller.keyboardFocusedPaneId,
+      splitWithPaneSurface.paneID(for: "pane-2")
+    )
   }
 
   func testPaneFocusInSlotDispatchFocusesSecondSameSlotTerminalPane() throws {
@@ -225,7 +249,7 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_in_slot")))
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-2"
     )
     XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-2")
@@ -262,7 +286,7 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_in_slot")))
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-2"
     )
     XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-2")
@@ -315,7 +339,7 @@ extension RuntimeLaunchBootstrapTests {
         )
       }
       XCTAssertEqual(
-        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+        runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
         "pane-1"
       )
       XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-1")
@@ -348,7 +372,7 @@ extension RuntimeLaunchBootstrapTests {
         ))
     )
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       "pane-1"
     )
     XCTAssertEqual(Self.selectedContentID(in: "slot-1", runtime: runtime), "pane-1")
@@ -428,6 +452,10 @@ extension RuntimeLaunchBootstrapTests {
     let sshPane = try XCTUnwrap(targetTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
+    XCTAssertEqual(
+      runtime.actionContext(tabID: targetTabID, focusedWindowID: "window-1")?.keyboardOwnerPane?.id,
+      sshPane.id
+    )
   }
 
   func testSSHNewPaneDispatchCreatesAndPreparesWithoutRegisteredSurface() throws {
@@ -462,7 +490,11 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(adapter.sshPrepareRequests.map(\.paneContentID), [sshPane.id])
     XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, sshPane.id)
-    XCTAssertEqual(selectedTab.focusState.focusedPaneContentID, sshPane.id)
+    XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
+    XCTAssertEqual(
+      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
+      sshPane.id
+    )
   }
 
   func testSSHNewPaneLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
@@ -527,7 +559,7 @@ extension RuntimeLaunchBootstrapTests {
     let selectedTab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
     let sshPane = try XCTUnwrap(selectedTab.paneContents.first { $0.kind == .sshTerminal })
     XCTAssertEqual(sshPane.kind, .sshTerminal)
-    XCTAssertEqual(selectedTab.focusState.focusedPaneContentID, sshPane.id)
+    XCTAssertEqual(selectedTab.focusState.selectedPaneContentID, sshPane.id)
     XCTAssertEqual(
       runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state, .pendingSurface)
     XCTAssertTrue(adapter.hostManagedSSHStartRequests.isEmpty)

@@ -21,8 +21,8 @@ struct PaneActionTarget {
     let requestedPaneID = payloadString("pane_id", in: request).map(PaneContentID.init(rawValue:))
     return PaneActionTarget(
       tabID: requestedTabID ?? context.workspaceTab?.id ?? store.selectedTabID,
-      paneID: requestedPaneID ?? context.focusedPane?.id
-        ?? store.selectedTab?.focusState.focusedPaneContentID,
+      paneID: requestedPaneID ?? context.selectedOrCurrentPane?.id
+        ?? store.selectedTab?.focusState.selectedPaneContentID,
       paneIDWasRequested: requestedPaneID != nil
     )
   }
@@ -125,7 +125,7 @@ extension PaneActionHandlers {
             diagnosticCode: "pane_not_found"
           ))
       }
-    } else if let paneID = context.focusedPane?.id,
+    } else if let paneID = context.selectedOrCurrentPane?.id,
       !selectedTab.paneContents.contains(where: { $0.id == paneID })
     {
       return .unavailable(
@@ -291,7 +291,7 @@ extension PaneActionHandlers {
       return .unavailable(unavailable)
     }
     guard
-      let focusedPaneContentID = targetPaneID(
+      let targetPaneContentID = targetPaneID(
         request: request,
         context: context,
         store: store,
@@ -311,7 +311,7 @@ extension PaneActionHandlers {
           diagnosticCode: "pane_maximize_unavailable"
         ))
     }
-    guard selectedTab.paneContents.contains(where: { $0.id == focusedPaneContentID }) else {
+    guard selectedTab.paneContents.contains(where: { $0.id == targetPaneContentID }) else {
       return .unavailable(
         ActionUnavailable(
           reason: "Pane was not found.",
@@ -413,16 +413,18 @@ extension PaneActionHandlers {
       return nil
     }
 
-    if let paneID = context.focusedPane?.id, tab.paneContents.contains(where: { $0.id == paneID }) {
+    if let paneID = context.selectedOrCurrentPane?.id,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    {
       return paneID
     }
 
-    guard let focusedPaneContentID = tab.focusState.focusedPaneContentID,
-      tab.paneContents.contains(where: { $0.id == focusedPaneContentID })
+    guard let selectedPaneContentID = tab.focusState.selectedPaneContentID,
+      tab.paneContents.contains(where: { $0.id == selectedPaneContentID })
     else {
       return nil
     }
 
-    return focusedPaneContentID
+    return selectedPaneContentID
   }
 }

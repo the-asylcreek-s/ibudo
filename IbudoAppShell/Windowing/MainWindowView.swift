@@ -23,6 +23,7 @@ public struct MainWindowView: View {
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
   private let refreshSnippets: () -> Void
@@ -71,6 +72,7 @@ public struct MainWindowView: View {
         )
       )
     },
+    focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
@@ -87,6 +89,7 @@ public struct MainWindowView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
+    self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
@@ -110,6 +113,7 @@ public struct MainWindowView: View {
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
+          focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
           sshPickerIntentState: sshPickerIntentState,
           refreshSnippets: refreshSnippets,
@@ -126,13 +130,18 @@ public struct MainWindowView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .toolbar(removing: .title)
     .containerBackground(.clear, for: .window)
-    .background(
+    .background {
       WindowAccessor { window in
         resolvedWindow = MainWindowReference(window)
         workspaceTabLeadingInset = AppChromeStyle.workspaceTabLeadingInset(for: window)
         onWindowResolved(window)
       }
-    )
+      FocusPresentationSyncView(
+        window: resolvedWindow?.window,
+        actionContext: currentActionContext,
+        focusTransitionCoordinator: focusTransitionCoordinator
+      )
+    }
   }
 
   private func scheduleTitlebarTitleVisibilityRefresh() {

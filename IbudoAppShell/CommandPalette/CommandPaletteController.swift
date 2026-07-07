@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import Observation
 
 @MainActor
@@ -44,8 +46,12 @@ public final class CommandPaletteController {
   @ObservationIgnored private let confirmAction:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
+  @ObservationIgnored private let focusCoordinator: FocusTransitionCoordinator?
+  @ObservationIgnored private let currentFocusWindow: @MainActor () -> NSWindow?
+  @ObservationIgnored private let focusTraceRecorder: FocusTransitionTraceRecorder?
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
+  @ObservationIgnored private var openedFocusSnapshot: FocusSnapshot?
 
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
@@ -57,6 +63,9 @@ public final class CommandPaletteController {
         _, context in context
       },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
+    focusCoordinator: FocusTransitionCoordinator? = nil,
+    currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
+    focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
@@ -67,6 +76,9 @@ public final class CommandPaletteController {
     self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = { _, _, _ in false }
     self.restoreFocus = restoreFocus
+    self.focusCoordinator = focusCoordinator
+    self.currentFocusWindow = currentFocusWindow
+    self.focusTraceRecorder = focusTraceRecorder
     self.recordUsage = recordUsage
   }
 
@@ -87,6 +99,9 @@ public final class CommandPaletteController {
         ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
       ) -> Bool = { _, _, _ in false },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
+    focusCoordinator: FocusTransitionCoordinator? = nil,
+    currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
+    focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
@@ -95,6 +110,9 @@ public final class CommandPaletteController {
     self.dispatchContextPreflight = dispatchContextPreflight
     self.confirmAction = confirmAction
     self.restoreFocus = restoreFocus
+    self.focusCoordinator = focusCoordinator
+    self.currentFocusWindow = currentFocusWindow
+    self.focusTraceRecorder = focusTraceRecorder
     self.recordUsage = recordUsage
   }
 
@@ -104,7 +122,19 @@ public final class CommandPaletteController {
     }
     closeActionList()
     openedContext = context
+    openedFocusSnapshot = focusCoordinator?.captureCurrentFocus(
+      window: currentFocusWindow(),
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+    if openedFocusSnapshot == nil {
+      recordFocusCapture(context)
+    }
     isOpen = true
+    focusCoordinator?.syncFocusPresentation(
+      window: currentFocusWindow(),
+      actionContext: context
+    )
     query = ""
     selectedIndex = 0
     feedback = nil
@@ -117,15 +147,21 @@ public final class CommandPaletteController {
 
   private func close(restoringFocus: Bool) {
     let context = openedContext
+    let focusSnapshot = openedFocusSnapshot
     closeActionList()
     isOpen = false
     query = ""
     selectedIndex = 0
     openedContext = nil
+    openedFocusSnapshot = nil
     results = RootSearchResult(sections: [])
     feedback = nil
     if restoringFocus, let context {
-      restoreFocus(context)
+      restoreCapturedFocus(
+        context: context,
+        snapshot: focusSnapshot,
+        reason: .commandPaletteClosed
+      )
     }
   }
 
@@ -204,6 +240,7 @@ public final class CommandPaletteController {
     let preservedQuery = query
     let preservedSelectedIndex = selectedIndex
     let preservedResults = results
+    let preservedFocusSnapshot = openedFocusSnapshot
     let request = ActionRequest(
       id: actionID,
       payload: action.payload ?? [:]
@@ -214,6 +251,7 @@ public final class CommandPaletteController {
       dispatchAction(
         request,
         context: context,
+        focusSnapshot: preservedFocusSnapshot,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
         preservedResults: preservedResults
@@ -229,6 +267,7 @@ public final class CommandPaletteController {
       dispatchAction(
         request,
         context: context,
+        focusSnapshot: preservedFocusSnapshot,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
         preservedResults: preservedResults
@@ -239,6 +278,7 @@ public final class CommandPaletteController {
   private func dispatchAction(
     _ request: ActionRequest,
     context: ActionContextSnapshot,
+    focusSnapshot: FocusSnapshot?,
     preservedQuery: String,
     preservedSelectedIndex: Int,
     preservedResults: RootSearchResult
@@ -246,7 +286,11 @@ public final class CommandPaletteController {
     switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
       recordUsage(receipt.actionID)
-      restoreFocus(context)
+      restoreCapturedFocus(
+        context: context,
+        snapshot: focusSnapshot,
+        reason: .commandPaletteActionCompleted
+      )
     case .unavailable(let unavailable):
       restoreOpenState(
         context: context,
@@ -256,15 +300,27 @@ public final class CommandPaletteController {
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
       guard confirmAction(prompt, request, context) else {
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
         return
       }
       switch dispatch(request, context, .confirmed(prompt.id)) {
       case .succeeded(let receipt):
         recordUsage(receipt.actionID)
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
       case .failed, .unavailable, .requiresConfirmation:
-        restoreFocus(context)
+        restoreCapturedFocus(
+          context: context,
+          snapshot: focusSnapshot,
+          reason: .commandPaletteActionCompleted
+        )
       }
     case .failed(let failure):
       restoreOpenState(
@@ -309,6 +365,107 @@ public final class CommandPaletteController {
     actionListQuery = ""
     actionListSelectedIndex = 0
     actionListActions = []
+  }
+
+  private func recordFocusCapture(_ context: ActionContextSnapshot) {
+    focusTraceRecorder?.recordCapture(
+      attributes: focusTransitionAttributes(
+        reason: "command_palette_opened",
+        context: context,
+        currentOwner: focusOwner(for: context),
+        capturedOwner: focusOwner(for: context),
+        restoredOwner: .null
+      )
+    )
+  }
+
+  private func recordFocusRestoreRequested(_ context: ActionContextSnapshot, reason: String) {
+    focusTraceRecorder?.recordRestoreRequested(
+      attributes: focusTransitionAttributes(
+        reason: reason,
+        context: context,
+        currentOwner: .string("command_palette"),
+        capturedOwner: focusOwner(for: context),
+        restoredOwner: focusOwner(for: context)
+      )
+    )
+  }
+
+  private func restoreCapturedFocus(
+    context: ActionContextSnapshot,
+    snapshot: FocusSnapshot?,
+    reason: FocusTransitionReason
+  ) {
+    if let snapshot, let focusCoordinator {
+      focusCoordinator.restore(snapshot, reason: reason)
+      return
+    }
+
+    recordFocusRestoreRequested(context, reason: reason.rawValue)
+    restoreFocus(context)
+  }
+
+  private func focusTransitionAttributes(
+    reason: String,
+    context: ActionContextSnapshot,
+    currentOwner: RuntimeTraceAttributeValue,
+    capturedOwner: RuntimeTraceAttributeValue,
+    restoredOwner: RuntimeTraceAttributeValue
+  ) -> [String: RuntimeTraceAttributeValue] {
+    let keyboardOwnerPane = keyboardOwnerPane(for: currentOwner, context: context)
+    return [
+      "focus.reason": .string(reason),
+      "focus.owner.current": currentOwner,
+      "focus.owner.captured": capturedOwner,
+      "focus.owner.restored": restoredOwner,
+      "window.id": stringOrNull(context.focusedWindowID),
+      "appkit.first_responder.class": .null,
+      "appkit.first_responder.is_text_input": .null,
+      "appkit.first_responder.has_marked_text": .null,
+      "pane.focused.id": stringOrNull(keyboardOwnerPane?.id.rawValue),
+      "pane.focused.kind": stringOrNull(keyboardOwnerPane?.kind.rawValue),
+      "pane.selected.id": stringOrNull(context.selectedPane?.id.rawValue),
+      "pane.selected.kind": stringOrNull(context.selectedPane?.kind.rawValue),
+      "pane.delivery_target.id": stringOrNull(context.deliveryTargetPane?.id.rawValue),
+      "pane.delivery_target.kind": stringOrNull(context.deliveryTargetPane?.kind.rawValue),
+      "pane.last_terminal_like.id": stringOrNull(context.lastTerminalLikePane?.id.rawValue),
+      "terminal_runtime.focused_pane.id": .null,
+      "route.command_palette_open": .null,
+      "route.composer_focused": .null,
+      "route.native_text_input_focused": .null,
+      "route.terminal_focused": .null,
+      "route.modal_active": context.modalState == nil ? .bool(false) : .bool(true),
+      "diagnostic.code": .null,
+    ]
+  }
+
+  private func focusOwner(for context: ActionContextSnapshot) -> RuntimeTraceAttributeValue {
+    if context.keyboardOwnerPane?.kind.isTerminalLike == true {
+      return .string("terminal")
+    }
+    if context.keyboardOwnerPane != nil {
+      return .string("pane")
+    }
+    if context.modalState != nil {
+      return .string("modal")
+    }
+    return .null
+  }
+
+  private func keyboardOwnerPane(
+    for currentOwner: RuntimeTraceAttributeValue,
+    context: ActionContextSnapshot
+  ) -> PaneActionContext? {
+    switch currentOwner {
+    case .string("terminal"), .string("pane"):
+      context.keyboardOwnerPane
+    default:
+      nil
+    }
+  }
+
+  private func stringOrNull(_ value: String?) -> RuntimeTraceAttributeValue {
+    value.map(RuntimeTraceAttributeValue.string) ?? .null
   }
 
   public func dismissActionListFromOverlay() {

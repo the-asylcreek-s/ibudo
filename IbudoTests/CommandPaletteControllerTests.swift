@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import XCTest
 
 @testable import IbudoAppShell
@@ -19,6 +20,177 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "")
     XCTAssertEqual(controller.openedContext?.focusedWindowID, "window-1")
+  }
+
+  func testOpenClearsPaneFocusPresentationAfterCapturingPaneOwner() {
+    var presentedPaneIDs: [String?] = []
+    var controller: CommandPaletteController!
+    let focusCoordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "pane.focus")) },
+      isCommandPaletteOpen: { controller?.isOpen == true },
+      focusPresentationUpdater: { paneID, _ in
+        presentedPaneIDs.append(paneID?.rawValue)
+      }
+    )
+    controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      focusCoordinator: focusCoordinator,
+      recordUsage: { _ in }
+    )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+
+    controller.open(context: context)
+
+    XCTAssertEqual(presentedPaneIDs, ["pane-1", nil])
+  }
+
+  func testOpenAndCloseRecordFocusCaptureAndRestoreSpans() throws {
+    let sink = CommandPaletteTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let focusCoordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      traceRecorder: recorder
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      focusCoordinator: focusCoordinator,
+      recordUsage: { _ in }
+    )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+
+    controller.open(context: context)
+    controller.close()
+
+    let entries = try sink.lines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+    XCTAssertEqual(
+      entries.map { $0["name"] as? String },
+      [
+        "focus.transition.capture",
+        "focus.transition.restore_requested",
+        "focus.transition.restore_applied",
+      ])
+
+    let captureAttributes = try XCTUnwrap(entries[0]["attributes"] as? [String: Any])
+    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
+    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
+    XCTAssertEqual(captureAttributes["window.id"] as? String, "window-1")
+    XCTAssertEqual(captureAttributes["pane.focused.id"] as? String, "pane-1")
+
+    let restoreAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
+    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
+    XCTAssertEqual(restoreAttributes["focus.owner.restored"] as? String, "terminal")
+
+    let appliedAttributes = try XCTUnwrap(entries[2]["attributes"] as? [String: Any])
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+  }
+
+  func testCloseWithCapturedSnapshotDelegatesRestoreOnceAndSkipsLegacyRestore() {
+    var restoreReasons: [FocusTransitionReason] = []
+    var legacyRestoreCount = 0
+    let focusCoordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      restoreStarted: { _, reason in
+        restoreReasons.append(reason)
+      }
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      restoreFocus: { _ in legacyRestoreCount += 1 },
+      focusCoordinator: focusCoordinator,
+      recordUsage: { _ in }
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      keyboardOwnerPane: PaneActionContext(
+        id: "pane-1",
+        index: 0,
+        kind: .filePreview,
+        title: "Preview"
+      )
+    )
+
+    controller.open(context: context)
+    controller.close()
+
+    XCTAssertEqual(restoreReasons, [.commandPaletteClosed])
+    XCTAssertEqual(legacyRestoreCount, 0)
+  }
+
+  func testLegacyRestoreDiagnosticsDoNotReportPaneFocusedWhilePaletteOwnsFocus() throws {
+    let sink = CommandPaletteTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      focusTraceRecorder: recorder,
+      recordUsage: { _ in }
+    )
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal"
+    )
+    let context = ActionContextSnapshot(
+      focusedWindowID: "window-1",
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "pane-1")
+    )
+
+    controller.open(context: context)
+    controller.close()
+
+    let entries = try sink.lines.map { line in
+      try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+    let restoreAttributes = try XCTUnwrap(entries[1]["attributes"] as? [String: Any])
+
+    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
+    XCTAssertNil(restoreAttributes["pane.focused.id"] as? String)
+    XCTAssertNil(restoreAttributes["pane.focused.kind"] as? String)
+    XCTAssertEqual(restoreAttributes["pane.selected.id"] as? String, "pane-1")
+    XCTAssertEqual(restoreAttributes["pane.delivery_target.id"] as? String, "pane-1")
   }
 
   func testSearchUpdatesResultsAndSelection() {
@@ -918,5 +1090,13 @@ final class CommandPaletteControllerTests: XCTestCase {
         )
       ]
     )
+  }
+}
+
+private final class CommandPaletteTraceLineSink: @unchecked Sendable {
+  private(set) var lines: [String] = []
+
+  func enqueue(_ line: String) {
+    lines.append(line)
   }
 }

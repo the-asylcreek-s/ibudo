@@ -114,7 +114,7 @@ struct NvimActionSwiftPMTests {
     let recorder = Recorder()
     let handlers = NvimActionHandlers(
       availability: { _, context in
-        recorder.availabilityPaneIDs.append(context.focusedPane?.id)
+        recorder.availabilityPaneIDs.append(context.commandDeliveryTargetPane?.id)
         return .available
       },
       openFile: { _ in .succeeded(ActionDispatchReceipt(actionID: "tool.nvim.open_file")) },
@@ -125,7 +125,7 @@ struct NvimActionSwiftPMTests {
     let descriptor = NvimActionHandlers.descriptors(actions: handlers)
       .first { $0.id == "tool.nvim.open_file" }!
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+      deliveryTargetPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     )
 
     let availability = descriptor.availability(
@@ -145,7 +145,7 @@ struct NvimActionSwiftPMTests {
       openFileInIbudo: recorder.openFileInIbudoWithContext
     )
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+      deliveryTargetPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     )
 
     _ = handlers.openFile(
@@ -157,8 +157,8 @@ struct NvimActionSwiftPMTests {
       context
     )
 
-    #expect(recorder.openFileContexts.map(\.focusedPane?.id.rawValue) == ["pane-1"])
-    #expect(recorder.openInIbudoContexts.map(\.focusedPane?.id.rawValue) == ["pane-1"])
+    #expect(recorder.openFileContexts.map(\.commandDeliveryTargetPane?.id.rawValue) == ["pane-1"])
+    #expect(recorder.openInIbudoContexts.map(\.commandDeliveryTargetPane?.id.rawValue) == ["pane-1"])
   }
 
   @Test

@@ -7,6 +7,8 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
+@testable import IbudoAppShell
+
 @MainActor
 final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
   func testRestorePlanSeedsWorkspaceStoreWithoutOverwritingSavedRows() throws {
@@ -49,8 +51,68 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(harness.runtime.paneOwner(for: "pane-c")?.workspaceID.rawValue, "workspace-main")
     XCTAssertEqual(harness.runtime.currentActionContext().workspace?.id.rawValue, "workspace-main")
     XCTAssertEqual(harness.runtime.currentActionContext().workspaceTab?.id.rawValue, "tab-b")
-    XCTAssertEqual(harness.runtime.currentActionContext().focusedPane?.id.rawValue, "pane-c")
+    XCTAssertEqual(
+      harness.runtime.currentActionContext().keyboardOwnerPane?.id.rawValue, "pane-c")
+    XCTAssertEqual(harness.runtime.currentActionContext().selectedPane?.id.rawValue, "pane-c")
+    XCTAssertEqual(
+      harness.runtime.currentActionContext().commandDeliveryTargetPane?.id.rawValue, "pane-c")
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
+  }
+
+  func testRestoredSelectedFilePreviewPaneBecomesKeyboardOwnerAfterRuntimeLaunch() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    let context = harness.runtime.currentActionContext()
+
+    XCTAssertEqual(context.keyboardOwnerPane?.id, "pane-preview")
+    XCTAssertEqual(context.keyboardOwnerPane?.kind, .filePreview)
+    XCTAssertEqual(context.selectedPane?.id, "pane-preview")
+    XCTAssertEqual(context.deliveryTargetPane?.id, "pane-preview")
+    XCTAssertEqual(context.lastTerminalLikePane?.id, "pane-last-terminal")
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.focusedPaneID)
+    XCTAssertFalse(harness.adapter.focusedPaneIDs.contains("pane-last-terminal"))
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
+
+    let appliedAttributes = try harness.traceLines.attributes(
+      named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "session_restore")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "pane")
+    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "pane-preview")
+    XCTAssertEqual(appliedAttributes["pane.focused.kind"] as? String, "filePreview")
+    XCTAssertEqual(appliedAttributes["route.pane_keyboard_focused"] as? Bool, true)
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
+  }
+
+  func testRestoredSelectedFilePreviewPaneReplaysBonsplitVisualKeyboardFocus() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: harness.runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: harness.runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneKeyboardOwner: harness.runtime.paneKeyboardOwner(in:)
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let focusedPaneID = try XCTUnwrap(surface.paneID(for: "pane-preview"))
+
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, focusedPaneID)
+  }
+
+  func testRestoredSelectedTerminalPaneFocusesTerminalRuntime() throws {
+    let harness = try Self.harness(restoreOnStartup: .lastSession)
+
+    XCTAssertEqual(harness.runtime.currentActionContext().keyboardOwnerPane?.id, "pane-c")
+    XCTAssertEqual(harness.runtime.currentActionContext().keyboardOwnerPane?.kind, .terminal)
+    XCTAssertEqual(harness.runtime.terminalRuntimeRegistry.focusedPaneID, "pane-c")
+    XCTAssertEqual(harness.adapter.focusedPaneIDs, ["pane-c"])
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
+
+    let appliedAttributes = try harness.traceLines.attributes(
+      named: "focus.transition.restore_applied")
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "session_restore")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertEqual(appliedAttributes["pane.focused.id"] as? String, "pane-c")
+    XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, true)
   }
 
   func testInvalidRestoreSelectedWorkspaceFallsBackToFreshRuntimeAndRecordsFailure() throws {
@@ -413,7 +475,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
                 )
               ],
               focusState: WorkspaceTabFocusState(
-                focusedPaneContentID: recoveredPaneID,
+                selectedPaneContentID: recoveredPaneID,
                 lastFocusedTerminalLikePaneContentID: recoveredPaneID,
                 focusHistory: [recoveredPaneID]
               ),
@@ -799,6 +861,87 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
+  private static func multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal() throws
+    -> SessionRowSnapshot
+  {
+    let baseWorkspaceID = WorkspaceStore.defaultWorkspaceID
+    let restoredWorkspaceID = SessionRestoreFixture.workspaceID
+    let tabA = WorkspaceTabID("tab-a")
+    let tabB = WorkspaceTabID("tab-b")
+    let paneA = PaneContentID("pane-a")
+    let paneB = PaneContentID("pane-b")
+    let terminalPane = PaneContentID("pane-last-terminal")
+    let previewPane = PaneContentID("pane-preview")
+    let fileURL = URL(fileURLWithPath: "/Users/example/restored-preview.txt")
+
+    return try SessionRestoreFixture.rows(
+      selectedTabID: tabB,
+      selectedWorkspaceID: restoredWorkspaceID,
+      workspaceRows: [
+        SessionRestoreFixture.workspaceRow(
+          id: baseWorkspaceID,
+          position: 0,
+          name: "base",
+          isDefault: true,
+          selectedTabID: tabA
+        ),
+        SessionRestoreFixture.workspaceRow(
+          id: restoredWorkspaceID,
+          position: 1,
+          name: "Feature",
+          selectedTabID: tabB
+        ),
+      ],
+      tabs: [
+        SessionRestoreFixture.tabPayload(
+          id: tabA,
+          generatedTitle: "Base",
+          focusedPaneID: paneA,
+          lastFocusedTerminalLikePaneID: paneB,
+          focusHistory: [paneA, paneB]
+        ),
+        SessionRestoreFixture.tabPayload(
+          id: tabB,
+          generatedTitle: "Feature",
+          focusedPaneID: previewPane,
+          lastFocusedTerminalLikePaneID: terminalPane,
+          focusHistory: [previewPane, terminalPane]
+        ),
+      ],
+      tabWorkspaceIDs: [baseWorkspaceID, restoredWorkspaceID],
+      panes: [
+        SessionRestoreFixture.panePayload(id: paneA, tabID: tabA),
+        SessionRestoreFixture.panePayload(id: paneB, tabID: tabA),
+        SessionRestoreFixture.panePayload(id: terminalPane, tabID: tabB),
+        SessionRestoreFixture.panePayload(
+          id: previewPane,
+          tabID: tabB,
+          kind: .filePreview,
+          generatedTitle: fileURL.lastPathComponent,
+          terminalContext: nil,
+          filePreviewContext: FilePreviewPaneContext(
+            location: try LocalFileLocation(
+              path: fileURL.path,
+              rootPath: fileURL.deletingLastPathComponent().path
+            )
+          )
+        ),
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabA,
+          paneIDs: [paneA, paneB],
+          slotIDs: ["stable-slot-a", "stable-slot-b"]
+        ),
+        SessionRestoreFixture.layoutPayload(
+          tabID: tabB,
+          paneIDs: [previewPane, terminalPane],
+          slotIDs: ["stable-slot-preview", "stable-slot-terminal"]
+        ),
+      ]
+    )
+  }
+
   private static func multiWorkspaceRowsWithPaneC(
     _ paneCPayload: SessionPanePayloadV1,
     paneC: PaneContentID
@@ -969,6 +1112,16 @@ private func projectionDecoder() -> JSONDecoder {
   return decoder
 }
 
+extension TraceLineSink {
+  func attributes(named name: String) throws -> [String: Any] {
+    let record = try XCTUnwrap(records(named: name).first)
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
+    )
+    return try XCTUnwrap(object["attributes"] as? [String: Any])
+  }
+}
+
 @MainActor
 private struct SessionRestoreHarness {
   let runtime: IbudoRuntime
@@ -1002,6 +1155,7 @@ private final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapt
 {
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
+  private(set) var focusedPaneIDs: [PaneContentID] = []
   private var handles: Set<PaneContentID> = []
   private var environmentKeys: [PaneContentID: [String]] = [:]
   var failedPaneIDs = Set<PaneContentID>()
@@ -1046,7 +1200,9 @@ private final class RecordingSessionRestoreTerminalAdapter: TerminalRuntimeAdapt
     NSView()
   }
 
-  func focus(_ paneContentID: PaneContentID) {}
+  func focus(_ paneContentID: PaneContentID) {
+    focusedPaneIDs.append(paneContentID)
+  }
 
   func blur(_ paneContentID: PaneContentID) {}
 

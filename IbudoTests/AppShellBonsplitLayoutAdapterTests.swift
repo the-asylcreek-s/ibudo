@@ -9,13 +9,15 @@ import XCTest
 
 @MainActor
 final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
-  func testInitialSurfaceCleansWelcomeTabAndMapsOnePane() {
+  func testInitialSurfaceCleansWelcomeTabAndMapsOnePane() throws {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()
+    let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
     XCTAssertEqual(surface.ibudoPaneCount, 1)
     XCTAssertEqual(surface.mappedTabCount, 1)
     XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(surface.controller.selectedTab(inPane: focusedPaneID)?.kind, "terminal")
   }
 
   func testSurfaceUsesClearBonsplitLocalBackdrops() {
@@ -540,15 +542,22 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
   }
 
   func testBonsplitFocusCallbackFocusesSelectedPaneContent() {
-    let harness = BonsplitSurfaceHarness()
+    let recorder = ActionDispatchRecorder()
+    let harness = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch)
     let surface = harness.makeSurface()
 
     let firstPane = surface.controller.focusedPaneId!
     surface.splitRight(from: firstPane)
+    let focusedCountBefore = harness.focusedPaneContentIDs.count
+    let requestCountBefore = recorder.requests.count
     surface.controller.focusPane(firstPane)
-    surface.splitTabBar(surface.controller, didFocusPane: firstPane)
 
-    XCTAssertEqual(harness.focusedPaneContentIDs.last, "pane-1")
+    XCTAssertEqual(recorder.requests.count, requestCountBefore + 1)
+    let request = recorder.requests[requestCountBefore]
+    XCTAssertEqual(request.id, "pane.focus")
+    XCTAssertEqual(request.payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(request.payload["pane_id"], .string("pane-1"))
+    XCTAssertEqual(harness.focusedPaneContentIDs.count, focusedCountBefore)
   }
 
   func testBonsplitPaneCloseClosesSelectedPaneContentThroughStorePath() {
@@ -1060,11 +1069,11 @@ private final class BonsplitSurfaceHarness {
         return .focused(paneID)
       },
       preflightClosePaneContent: { [weak self] paneID in
-        self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+        self?.closeResult ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
       },
       closePaneContent: { [weak self] paneID in
         self?.closedPaneContentIDs.append(paneID)
-        return self?.closeResult ?? .closed(closedPaneContentID: paneID, focusedPaneContentID: nil)
+        return self?.closeResult ?? .closed(closedPaneContentID: paneID, selectedPaneContentID: nil)
       },
       recordIgnoredFocusCallback: { [weak self] paneID, selectedSlotID in
         self?.ignoredFocusCallbacks.append((paneID: paneID, diagnosticSlotID: selectedSlotID))

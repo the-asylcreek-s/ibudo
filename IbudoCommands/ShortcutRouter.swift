@@ -32,6 +32,7 @@ public struct ShortcutRouteContext: Equatable, Sendable {
   public let composerFocused: Bool
   public let nativeTextInputFocused: Bool
   public let firstResponderHasMarkedText: Bool
+  public let paneKeyboardFocused: Bool
   public let terminalFocused: Bool
   public let actionContext: ActionContextSnapshot
 
@@ -43,6 +44,7 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     composerFocused: Bool = false,
     nativeTextInputFocused: Bool = false,
     firstResponderHasMarkedText: Bool = false,
+    paneKeyboardFocused: Bool? = nil,
     terminalFocused: Bool = false,
     actionContext: ActionContextSnapshot
   ) {
@@ -53,6 +55,7 @@ public struct ShortcutRouteContext: Equatable, Sendable {
     self.composerFocused = composerFocused
     self.nativeTextInputFocused = nativeTextInputFocused
     self.firstResponderHasMarkedText = firstResponderHasMarkedText
+    self.paneKeyboardFocused = paneKeyboardFocused ?? terminalFocused
     self.terminalFocused = terminalFocused
     self.actionContext = actionContext
   }
@@ -164,7 +167,7 @@ public struct ShortcutRouter: Sendable {
     }
 
     let pendingState = LeaderPendingState(
-      activeContexts: context.activeContexts,
+      activeContexts: routableActiveContexts(for: context),
       enteredStrokes: []
     )
     session.setPending(pendingState)
@@ -269,7 +272,7 @@ public struct ShortcutRouter: Sendable {
       return .handled(.leader)
     }
 
-    if let binding = map.binding(for: event.shortcut, in: context.activeContexts) {
+    if let binding = map.binding(for: event.shortcut, in: routableActiveContexts(for: context)) {
       return .dispatch(binding.request, context.actionContext)
     }
 
@@ -398,7 +401,14 @@ public struct ShortcutRouter: Sendable {
     guard configuredLeader?.shortcut == event.shortcut else {
       return false
     }
-    return !activeLeaderSequences(in: context.activeContexts).isEmpty
+    return !activeLeaderSequences(in: routableActiveContexts(for: context)).isEmpty
+  }
+
+  private func routableActiveContexts(for context: ShortcutRouteContext) -> [KeymapContext] {
+    guard !context.paneKeyboardFocused else {
+      return context.activeContexts
+    }
+    return context.activeContexts.filter { !Self.paneKeymapContexts.contains($0) }
   }
 
   private func activeLeaderSequences(in contexts: [KeymapContext]) -> [LeaderSequence] {
@@ -428,6 +438,13 @@ public struct ShortcutRouter: Sendable {
   ]
 
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
+
+  private static let paneKeymapContexts: Set<KeymapContext> = [
+    .changesPane,
+    .filePreviewPane,
+    .sshPane,
+    .terminalPane,
+  ]
 
   private static let modalHandledShortcuts: Set<Shortcut> = [
     Shortcut(ShortcutKeyName.escape),

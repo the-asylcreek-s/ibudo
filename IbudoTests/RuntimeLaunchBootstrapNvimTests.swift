@@ -27,7 +27,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let terminalPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("last-terminal.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: terminalPaneID, directory: directory)
@@ -58,13 +58,15 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       return XCTFail("Expected workspace tab creation to succeed")
     }
     let targetTab = try XCTUnwrap(runtime.workspaceTabStore.tabs.first { $0.id == targetTabID })
-    let targetPaneID = try XCTUnwrap(targetTab.focusState.focusedPaneContentID)
+    let targetPaneID = try XCTUnwrap(targetTab.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("explicit-pane.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: targetPaneID, directory: directory)
     XCTAssertEqual(runtime.workspaceTabStore.selectTab(selectedTabID), .selected(selectedTabID))
     let context = runtime.currentActionContext()
-    XCTAssertNotEqual(context.focusedPane?.id, targetPaneID)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertNotEqual(context.selectedPane?.id, targetPaneID)
+    XCTAssertNotEqual(context.commandDeliveryTargetPane?.id, targetPaneID)
     XCTAssertNotEqual(context.lastTerminalLikePane?.id, targetPaneID)
     let stateBefore = Self.state(runtime)
 
@@ -90,7 +92,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -118,7 +120,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -148,7 +150,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("mismatch.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
@@ -195,7 +197,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     let fileURL = otherDirectory.appendingPathComponent("outside.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
@@ -217,7 +219,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     let fileURL = directory.appendingPathComponent("invalid-mode.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
@@ -242,7 +244,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -295,7 +297,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let sshPane = PaneContentRecord(
       id: paneID,
@@ -346,7 +348,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: .success(.handled))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -413,7 +415,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: .success(.handled))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     let unsupportedState = Self.state(runtime)
 
@@ -454,7 +456,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: .success(.handled))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -495,7 +497,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: .success(.handled))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -558,7 +560,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: .success(.handled))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -598,7 +600,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       observedActions.append(request)
     })
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -643,7 +645,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       observedActions.append(request)
     })
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
 
     let first = openFileInIbudo(runtime, path: requestedFile.path, sourceLabel: "path_under_cursor")
@@ -664,7 +666,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       1
     )
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, previewPane.id)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, previewPane.id)
   }
 
   func testOpenFileInIbudoPropagatesUnavailablePreviewRuntimeWithoutMutation() throws {
@@ -677,7 +679,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       observedActions.append(request)
     })
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     try registerRejectedPreviewSurface(runtime)
     let stateBefore = Self.state(runtime)
@@ -702,7 +704,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     }
     let addressedTab = try XCTUnwrap(
       runtime.workspaceTabStore.tabs.first { $0.id == addressedTabID })
-    let addressedPaneID = try XCTUnwrap(addressedTab.focusState.focusedPaneContentID)
+    let addressedPaneID = try XCTUnwrap(addressedTab.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: addressedPaneID, directory: directory)
     XCTAssertEqual(runtime.workspaceTabStore.selectTab(selectedTabID), .selected(selectedTabID))
     runtime.localControlRuntimeIdentity.recordContextMutation(from: runtime.workspaceStore)
@@ -757,7 +759,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     let outside = otherDirectory.appendingPathComponent("outside.swift")
     try "outside\n".write(to: outside, atomically: true, encoding: .utf8)
@@ -774,7 +776,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("missing-instance.swift")
     try "missing\n".write(to: fileURL, atomically: true, encoding: .utf8)
     runtime.recordNvimTerminalContextProvider(
@@ -799,7 +801,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -822,7 +824,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("preview-mismatch.swift")
     try "mismatch\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
@@ -857,7 +859,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let sshPane = PaneContentRecord(
       id: paneID,
@@ -886,7 +888,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try Self.runtime()
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
     let stateBefore = Self.state(runtime)
 
@@ -902,7 +904,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient()
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("\(mode.rawValue).swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
@@ -946,7 +948,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(result: .failure(failure))
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let fileURL = directory.appendingPathComponent("rpc-failure.swift")
     try "let value = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
     registerProvider(runtime: runtime, paneID: paneID, directory: directory)
@@ -978,7 +980,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
     let fakeRPC = RecordingNvimRPCClient(navigationResult: rpcResult)
     let runtime = try Self.runtime(fakeRPC: fakeRPC)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     registerProvider(
       runtime: runtime,
       paneID: paneID,
@@ -1126,7 +1128,7 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
   private static func state(_ runtime: IbudoRuntime) -> RuntimeNvimMutationState {
     let tab = runtime.workspaceTabStore.selectedTab
     return RuntimeNvimMutationState(
-      focusedPaneID: tab?.focusState.focusedPaneContentID,
+      focusedPaneID: tab?.focusState.selectedPaneContentID,
       paneKinds: tab?.paneContents.map(\.kind) ?? [],
       providerSnapshot: runtime.terminalContextProviderSnapshot()
     )

@@ -107,7 +107,7 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
           fallbackTitle: "README.md"
         )
       ],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1", focusHistory: ["pane-1"]),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1", focusHistory: ["pane-1"]),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )
@@ -171,7 +171,7 @@ final class FilePreviewRuntimeModelTests: XCTestCase {
           fallbackTitle: "README.md"
         )
       ],
-      focusState: WorkspaceTabFocusState(focusedPaneContentID: "pane-1", focusHistory: ["pane-1"]),
+      focusState: WorkspaceTabFocusState(selectedPaneContentID: "pane-1", focusHistory: ["pane-1"]),
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 1)
     )

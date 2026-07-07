@@ -102,15 +102,18 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = selectedTab
+    let paneContext = selectedOrCurrentPaneContext(
+      for: tab,
+      workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+      terminalContextProviders: terminalContextProviders
+    )
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: selectedWorkspaceTabContext(),
-      focusedPane: focusedPaneContext(
-        for: tab,
-        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
-        terminalContextProviders: terminalContextProviders
-      ),
+      keyboardOwnerPane: nil,
+      selectedPane: paneContext,
+      deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(
         for: tab,
         workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
@@ -128,15 +131,18 @@ extension WorkspaceTabStore {
       .snapshot()
   ) -> ActionContextSnapshot {
     let tab = tabs.first { $0.id == tabID }
+    let paneContext = selectedOrCurrentPaneContext(
+      for: tab,
+      workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
+      terminalContextProviders: terminalContextProviders
+    )
     return ActionContextSnapshot(
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       workspaceTab: workspaceTabContext(for: tabID),
-      focusedPane: focusedPaneContext(
-        for: tab,
-        workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
-        terminalContextProviders: terminalContextProviders
-      ),
+      keyboardOwnerPane: nil,
+      selectedPane: paneContext,
+      deliveryTargetPane: paneContext,
       lastTerminalLikePane: lastTerminalLikePaneContext(
         for: tab,
         workspaceID: workspace?.id ?? WorkspaceStore.defaultWorkspaceID,
@@ -194,14 +200,14 @@ extension WorkspaceStore {
   }
 }
 
-private func focusedPaneContext(
+private func selectedOrCurrentPaneContext(
   for tab: WorkspaceTabRecord?,
   workspaceID: WorkspaceID,
   terminalContextProviders: TerminalContextProviderStoreSnapshot
 ) -> PaneActionContext? {
   guard
     let tab,
-    let paneID = tab.focusState.focusedPaneContentID,
+    let paneID = tab.focusState.selectedPaneContentID,
     let pane = tab.paneContents.first(where: { $0.id == paneID })
   else {
     return nil
@@ -280,6 +286,7 @@ public final class WorkspaceTabActionContextProjection {
   private let bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneContentRenderer: PaneContentRenderer?
   private let terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+  private let paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)?
   private let confirmAction: ActionConfirmationRequester?
   private let onSessionLayoutChanged: (() -> Void)?
   private let onSessionFocusChanged: ((PaneContentID?) -> Void)?
@@ -292,6 +299,7 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
@@ -326,6 +334,7 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
@@ -346,6 +355,7 @@ public final class WorkspaceTabActionContextProjection {
       BonsplitWorkspaceTabSurfaceRegistry(),
     paneContentRenderer: PaneContentRenderer? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
+    paneKeyboardOwner: (@MainActor (WorkspaceTabID) -> PaneContentID?)? = nil,
     confirmAction: ActionConfirmationRequester? = nil,
     onSessionLayoutChanged: (() -> Void)? = nil,
     onSessionFocusChanged: (() -> Void)? = nil,
@@ -378,6 +388,7 @@ public final class WorkspaceTabActionContextProjection {
     self.bonsplitSurfaceRegistry = bonsplitSurfaceRegistry
     self.paneContentRenderer = paneContentRenderer
     self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.paneKeyboardOwner = paneKeyboardOwner
     self.confirmAction = confirmAction
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
@@ -461,6 +472,7 @@ public final class WorkspaceTabActionContextProjection {
   public func bonsplitSurface(for tabID: WorkspaceTabID) -> BonsplitWorkspaceTabSurface? {
     if let surface = bonsplitSurfaceRegistry.surface(for: tabID) {
       surface.setActive(tabID == selectedTabStore().selectedTabID)
+      replayPaneKeyboardOwner(on: surface, for: tabID)
       return surface
     }
     let workspaceTabStore = tabStoreForTab(tabID) ?? selectedTabStore()
@@ -509,8 +521,8 @@ public final class WorkspaceTabActionContextProjection {
         let previouslyFocusedPaneID = workspaceTabStore.tabs
           .first(where: { $0.id == tab.id })?
           .focusState
-          .focusedPaneContentID
-        let result = workspaceTabStore.focusPaneContent(paneID, in: tab.id)
+          .selectedPaneContentID
+        let result = workspaceTabStore.selectPaneContent(paneID, in: tab.id)
         if case .focused = result {
           bonsplitSurfaceRegistry?.refreshViewMenuAvailability()
           onSessionFocusChanged?(previouslyFocusedPaneID)
@@ -557,7 +569,18 @@ public final class WorkspaceTabActionContextProjection {
     )
     surface.setActive(tabID == selectedTabStore().selectedTabID)
     bonsplitSurfaceRegistry.register(surface, for: tabID)
+    replayPaneKeyboardOwner(on: surface, for: tabID)
     return surface
+  }
+
+  private func replayPaneKeyboardOwner(
+    on surface: BonsplitWorkspaceTabSurface,
+    for tabID: WorkspaceTabID
+  ) {
+    guard let paneKeyboardOwner else {
+      return
+    }
+    surface.setKeyboardFocusedPaneContentID(paneKeyboardOwner(tabID))
   }
 
   public func refresh() {

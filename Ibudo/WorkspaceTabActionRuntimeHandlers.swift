@@ -8,6 +8,9 @@ typealias WorkspaceTabStoreForActionContextProvider =
   @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
 typealias WorkspaceTabClosedHandler =
   @MainActor @Sendable (WorkspaceTabID, [PaneContentID]) -> Void
+typealias WorkspaceTabPaneFocusHandler =
+  @MainActor @Sendable (WorkspaceTabID, PaneContentID, ActionContextSnapshot) ->
+  ActionDispatchResult
 
 @MainActor
 extension WorkspaceTabActionHandlers {
@@ -21,6 +24,7 @@ extension WorkspaceTabActionHandlers {
       storeProvider: { store },
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
+      focusPaneKeyboardOwner: nil,
       onTabClosed: onTabClosed
     )
   }
@@ -30,18 +34,20 @@ extension WorkspaceTabActionHandlers {
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: createHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
-        terminalRuntimeBootstrap: terminalRuntimeBootstrap
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        focusPaneKeyboardOwner: focusPaneKeyboardOwner
       ),
       select: selectHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
-        terminalRuntimeRegistry: terminalRuntimeRegistry
+        focusPaneKeyboardOwner: focusPaneKeyboardOwner
       ),
       rename: renameHandler(storeProvider, storeProviderForContext: storeProviderForContext),
       close: closeHandler(
@@ -61,7 +67,8 @@ extension WorkspaceTabActionHandlers {
   private static func createHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap?,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) -> ActionHandler {
     { _, context, _ in
       guard Thread.isMainThread else {
@@ -81,6 +88,12 @@ extension WorkspaceTabActionHandlers {
           for paneContent in tab.paneContents {
             terminalRuntimeBootstrap?.prepare(paneContent, in: tab.id)
           }
+          focusCurrentTerminal(
+            in: tabID,
+            store: store,
+            context: context,
+            focusPaneKeyboardOwner: focusPaneKeyboardOwner
+          )
         }
         return succeeded("workspace_tab.create")
       }
@@ -90,7 +103,7 @@ extension WorkspaceTabActionHandlers {
   private static func selectHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) -> ActionHandler {
     { request, context, _ in
       guard Thread.isMainThread else {
@@ -113,7 +126,12 @@ extension WorkspaceTabActionHandlers {
         let tabID = WorkspaceTabID(id)
         switch store.selectTab(tabID) {
         case .selected:
-          focusCurrentTerminal(in: tabID, store: store, registry: terminalRuntimeRegistry)
+          focusCurrentTerminal(
+            in: tabID,
+            store: store,
+            context: context,
+            focusPaneKeyboardOwner: focusPaneKeyboardOwner
+          )
           return succeeded("workspace_tab.select")
         case .notFound:
           return workspaceTabNotFound()
@@ -125,18 +143,19 @@ extension WorkspaceTabActionHandlers {
   private static func focusCurrentTerminal(
     in tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
-    registry: TerminalRuntimeRegistry?
+    context: ActionContextSnapshot,
+    focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler?
   ) {
     guard
-      let registry,
+      let focusPaneKeyboardOwner,
       let tab = store.tabs.first(where: { $0.id == tabID }),
-      let paneID = tab.focusState.focusedPaneContentID,
+      let paneID = tab.focusState.selectedPaneContentID,
       tab.paneContents.first(where: { $0.id == paneID })?.kind.isTerminalLike == true
     else {
       return
     }
 
-    registry.focus(paneID)
+    _ = focusPaneKeyboardOwner(tabID, paneID, context)
   }
 
   private static func renameHandler(

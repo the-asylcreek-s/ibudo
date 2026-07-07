@@ -546,7 +546,7 @@ struct TerminalContextResolverSwiftPMTests {
 
   @Test func testFocusedAndLastTerminalLikeResolutionUseFocusState() {
     let tab = tabRecord(
-      focusedPaneContentID: "browser-pane",
+      selectedPaneContentID: "browser-pane",
       lastFocusedTerminalLikePaneContentID: "terminal-pane",
       panes: [
         terminalPane(id: "terminal-pane", requestedCWD: "/requested", reportedCWD: "/terminal"),
@@ -579,7 +579,7 @@ struct TerminalContextResolverSwiftPMTests {
 
   @Test func testRemovedPaneReturnsNilFromFocusResolvers() {
     let tab = tabRecord(
-      focusedPaneContentID: "missing-pane",
+      selectedPaneContentID: "missing-pane",
       lastFocusedTerminalLikePaneContentID: "missing-pane",
       panes: [terminalPane(id: "terminal-pane", requestedCWD: "/requested")]
     )
@@ -987,7 +987,7 @@ struct TerminalContextResolverSwiftPMTests {
   }
 
   private func tabRecord(
-    focusedPaneContentID: PaneContentID?,
+    selectedPaneContentID: PaneContentID?,
     lastFocusedTerminalLikePaneContentID: PaneContentID?,
     panes: [PaneContentRecord]
   ) -> WorkspaceTabRecord {
@@ -998,9 +998,10 @@ struct TerminalContextResolverSwiftPMTests {
       layoutState: .initial(slotID: "slot-1", paneContentID: panes[0].id, now: now),
       paneContents: panes,
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: focusedPaneContentID,
+        selectedPaneContentID: selectedPaneContentID,
         lastFocusedTerminalLikePaneContentID: lastFocusedTerminalLikePaneContentID,
-        focusHistory: [focusedPaneContentID, lastFocusedTerminalLikePaneContentID].compactMap(\.self)
+        focusHistory: [selectedPaneContentID, lastFocusedTerminalLikePaneContentID]
+          .compactMap(\.self)
       ),
       createdAt: now,
       updatedAt: now

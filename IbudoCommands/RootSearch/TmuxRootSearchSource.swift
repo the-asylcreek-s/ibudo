@@ -183,14 +183,14 @@ public struct TmuxRootSearchSource: Sendable {
   private static func resolvedTerminalPane(from context: ActionContextSnapshot)
     -> TmuxRootSearchPane?
   {
-    if let focusedPane = context.focusedPane,
-      focusedPane.kind == .terminal,
-      let resolved = focusedPane.resolvedTerminalContext,
+    if let deliveryTargetPane = context.commandDeliveryTargetPane,
+      deliveryTargetPane.kind == .terminal,
+      let resolved = deliveryTargetPane.resolvedTerminalContext,
       resolved.paneKind == .terminal,
-      resolved.paneContentID == focusedPane.id
+      resolved.paneContentID == deliveryTargetPane.id
     {
       return TmuxRootSearchPane(
-        paneID: focusedPane.id,
+        paneID: deliveryTargetPane.id,
         tmux: resolved.tmux
       )
     }

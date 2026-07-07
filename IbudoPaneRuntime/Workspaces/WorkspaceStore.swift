@@ -560,7 +560,7 @@ public final class WorkspaceStore {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: paneID,
+        selectedPaneContentID: paneID,
         lastFocusedTerminalLikePaneContentID: paneID,
         focusHistory: [paneID]
       ),

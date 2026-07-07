@@ -342,7 +342,7 @@ struct LocalControlEndpoint {
     case .success(let resolved):
       target = resolved
     }
-    guard target.actionContext.focusedPane?.kind == .terminal else {
+    guard target.actionContext.commandDeliveryTargetPane?.kind == .terminal else {
       return (
         failure(
           requestID: request.requestID,
@@ -625,7 +625,7 @@ struct LocalControlEndpoint {
     case .success(let resolved):
       target = resolved
     }
-    guard target.actionContext.focusedPane?.kind == .terminal else {
+    guard target.actionContext.commandDeliveryTargetPane?.kind == .terminal else {
       return (
         failure(
           requestID: request.requestID,
@@ -980,7 +980,7 @@ struct LocalControlEndpoint {
       return (["context_generation": .number(Double(identity.contextGeneration))], [:])
     case .success(let target):
       var handles = target.canonicalTargetHandles
-      if let paneID = target.actionContext.focusedPane?.id {
+      if let paneID = target.actionContext.commandDeliveryTargetPane?.id {
         handles["pane"] = "pane:\(paneID.rawValue)"
       }
       return (contextBody(context: target.actionContext), handles)
@@ -991,13 +991,16 @@ struct LocalControlEndpoint {
     context: ActionContextSnapshot
   ) -> [String: LocalControlJSONValue] {
     let resolvedTerminalContext =
-      context.focusedPane?.resolvedTerminalContext
+      context.keyboardOwnerPane?.resolvedTerminalContext
       ?? context.lastTerminalLikePane?.resolvedTerminalContext
     return [
       "context_generation": .number(Double(identity.contextGeneration)),
       "selected_workspace": context.workspace.map(workspaceBody) ?? .null,
       "selected_tab": context.workspaceTab.map(tabBody) ?? .null,
-      "focused_pane": context.focusedPane.map(paneBody) ?? .null,
+      "keyboard_owner_pane": context.keyboardOwnerPane.map(paneBody) ?? .null,
+      "selected_pane": context.selectedOrCurrentPane.map(paneBody) ?? .null,
+      "delivery_target_pane": context.commandDeliveryTargetPane.map(paneBody) ?? .null,
+      "focused_pane": context.keyboardOwnerPane.map(paneBody) ?? .null,
       "resolved_terminal_context": resolvedTerminalContext.map(terminalContextBody) ?? .null,
     ]
   }

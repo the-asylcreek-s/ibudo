@@ -3,6 +3,7 @@ import GhosttyTerminal
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoStorage
 import SwiftUI
@@ -136,20 +137,11 @@ struct IbudoApp: App {
                 "pane_id": .string(paneContentID.rawValue),
               ]
             )
-            let context = initializedRuntime.currentActionContext(focusedWindowID: "main-window")
             initializedRuntime.recordCurrentLocalControlFocusObservation()
-            let result = initializedRuntime.commandRoutingRuntime
-              .dispatchSuppressingActionMediatedObservations(request) {
-                RuntimeLaunchBootstrap.dispatchWithTrace(
-                  request,
-                  context: context,
-                  runtime: initializedRuntime.commandRoutingRuntime,
-                  source: "terminal_focus",
-                  confirmation: .none,
-                  tracing: appActionTraceContext(
-                    runtime: initializedRuntime, recorder: lifecycleRecorder)
-                )
-              }
+            let result = initializedRuntime.focusObservedTerminalPane(
+              paneContentID,
+              focusedWindowID: "main-window"
+            )
             observeRuntimePostDispatch(
               runtime: initializedRuntime,
               request: request,
@@ -159,6 +151,7 @@ struct IbudoApp: App {
           }
         ),
         terminalRuntimeBootstrap: initializedRuntime.terminalRuntimeBootstrap,
+        paneKeyboardOwner: initializedRuntime.paneKeyboardOwner(in:),
         confirmAction: { prompt, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
@@ -240,9 +233,10 @@ struct IbudoApp: App {
   var body: some Scene {
     WindowGroup {
       let currentActionContext = {
-        workspaceTabActionContextProjection?.actionContext(
-          focusedWindowID: "main-window"
-        ) ?? runtime?.currentActionContext(focusedWindowID: "main-window")
+        runtime?.currentActionContext(focusedWindowID: "main-window")
+          ?? workspaceTabActionContextProjection?.actionContext(
+            focusedWindowID: "main-window"
+          )
           ?? ActionContextSnapshot()
       }
       let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
@@ -474,6 +468,7 @@ struct IbudoApp: App {
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
+        focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
         refreshSnippets: { runtime?.refreshSnippets() },
@@ -923,17 +918,17 @@ extension IbudoApp {
     if let tabID = context.workspaceTab?.id {
       payload["workspace_tab_id"] = .string(tabID.rawValue)
     }
-    if let paneID = context.focusedPane?.id {
+    if let paneID = context.selectedOrCurrentPane?.id {
       payload["pane_id"] = .string(paneID.rawValue)
     }
     if actionID == "pane.rename" {
-      payload["title"] = .string(context.focusedPane?.title ?? "")
+      payload["title"] = .string(context.selectedOrCurrentPane?.title ?? "")
     }
     return ActionRequest(id: actionID, payload: payload)
   }
 
   fileprivate func paneRenameRequest(context: ActionContextSnapshot) -> ActionRequest? {
-    guard let pane = context.focusedPane else {
+    guard let pane = context.selectedOrCurrentPane else {
       return nil
     }
     let alert = NSAlert()

@@ -99,7 +99,15 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
 
     let result = runtime.commandRoutingRuntime.dispatcher.dispatch(
       ActionRequest(id: "command_palette.open"),
@@ -108,6 +116,57 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.close()
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
+  }
+
+  func testCommandPaletteFocusDiagnosticsUseRuntimeTraceRecorder() throws {
+    let database = try Self.migratedDatabase()
+    let lines = InMemoryTraceLineSink()
+    let adapter = RecordingPaletteFocusTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(lineSink: lines.enqueue),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    _ = try XCTUnwrap(projection.selectedBonsplitSurface())
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
+
+    _ = runtime.commandRoutingRuntime.dispatcher.dispatch(
+      ActionRequest(id: "command_palette.open"),
+      context: context
+    )
+    runtime.commandPaletteController.close()
+
+    let capture = try Self.parseTraceObject(from: lines.lines, named: "focus.transition.capture")
+    let captureAttributes = try XCTUnwrap(capture["attributes"] as? [String: Any])
+    XCTAssertEqual(captureAttributes["focus.reason"] as? String, "command_palette_opened")
+    XCTAssertEqual(captureAttributes["focus.owner.captured"] as? String, "terminal")
+
+    let restore = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "focus.transition.restore_requested"
+    )
+    let restoreAttributes = try XCTUnwrap(restore["attributes"] as? [String: Any])
+    XCTAssertEqual(restoreAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(restoreAttributes["focus.owner.current"] as? String, "command_palette")
+
+    let applied = try Self.parseTraceObject(
+      from: lines.lines,
+      named: "focus.transition.restore_applied"
+    )
+    let appliedAttributes = try XCTUnwrap(applied["attributes"] as? [String: Any])
+    XCTAssertEqual(appliedAttributes["focus.reason"] as? String, "command_palette_closed")
+    XCTAssertEqual(appliedAttributes["focus.owner.restored"] as? String, "terminal")
+    XCTAssertFalse(lines.lines.contains { $0.contains("focus_palette_restore_direct_terminal") })
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 

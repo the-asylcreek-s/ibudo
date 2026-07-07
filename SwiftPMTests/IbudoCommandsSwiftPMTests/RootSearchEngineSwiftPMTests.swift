@@ -301,7 +301,7 @@ struct RootSearchEngineSwiftPMTests {
       usage: [:],
       context: RootSearchContext(
         capturedActionContext: ActionContextSnapshot(
-          focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
+          deliveryTargetPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
         ),
         activeContexts: [.terminalPane, .workspace],
         paletteOpen: false

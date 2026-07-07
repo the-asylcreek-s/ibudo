@@ -151,7 +151,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     let basePaneID = try XCTUnwrap(baseSurface.controller.focusedPaneId)
     let baseTabID = try XCTUnwrap(baseSurface.controller.selectedTab(inPane: basePaneID)?.id)
     XCTAssertTrue(baseSurface.controller.isInteractive)
-    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, true)
+    XCTAssertEqual(
+      baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, true)
 
     XCTAssertEqual(runtime.createWorkspace(name: "Feature"), .created("workspace-1"))
     let featureSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
@@ -161,7 +162,8 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertFalse(baseSurface === featureSurface)
     XCTAssertFalse(baseSurface.controller.isInteractive)
     XCTAssertTrue(featureSurface.controller.isInteractive)
-    XCTAssertEqual(baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isFocused, false)
+    XCTAssertEqual(
+      baseSurface.renderRequest(for: baseTabID, in: basePaneID)?.isKeyboardFocused, false)
 
     XCTAssertEqual(runtime.selectWorkspace(WorkspaceStore.defaultWorkspaceID), .selected("base"))
     let selectedBaseSurface = try XCTUnwrap(projection.selectedBonsplitSurface())
@@ -298,8 +300,9 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       }
     )
 
+    XCTAssertNil(projection.actionContext().keyboardOwnerPane)
     XCTAssertEqual(
-      projection.actionContext().focusedPane?.localCWD,
+      projection.actionContext().selectedPane?.localCWD,
       runtime.workspaceTabStore
         .selectedTab?.paneContents.first?.terminalContext?.requestedCWD)
 
@@ -314,10 +317,11 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
       for: "pane-1"
     )
 
-    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, "/nvim")
-    XCTAssertEqual(projection.actionContext().focusedPane?.localCWD, "/nvim")
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
+    XCTAssertEqual(runtime.currentActionContext().selectedPane?.localCWD, "/nvim")
+    XCTAssertEqual(projection.actionContext().selectedPane?.localCWD, "/nvim")
     XCTAssertEqual(
-      projection.actionContext().focusedPane?.resolvedTerminalContext?.providerGeneration,
+      projection.actionContext().selectedPane?.resolvedTerminalContext?.providerGeneration,
       runtime.terminalContextProviderSnapshot().generation
     )
   }
@@ -485,6 +489,53 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertTrue(surface.splitTabBar(surface.controller, shouldClosePane: closingPaneID))
 
     XCTAssertGreaterThanOrEqual(projectionInvalidationCount, 2)
+  }
+
+  func testBonsplitSurfaceCreationAppliesCurrentPaneKeyboardOwner() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { tabID in tabID == "tab-1" ? "pane-2" : nil }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    let focusedPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+
+    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, focusedPaneID)
+  }
+
+  func testBonsplitSurfaceCreationDoesNotInferSelectedPaneAsKeyboardOwner() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    let placeholder = store.reservePlaceholderPaneIdentity()
+    _ = store.applyBonsplitLayoutSnapshot(
+      RuntimeLaunchBootstrapTests.twoPaneSnapshot(secondPaneID: placeholder.paneContent.id),
+      appendingPaneContent: placeholder.paneContent
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { _ in nil }
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+  }
+
+  func testBonsplitSurfaceCreationScopesKeyboardOwnerToRequestedTab() throws {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    XCTAssertEqual(store.createTab(), .created("tab-2"))
+    XCTAssertEqual(store.selectTab("tab-1"), .selected("tab-1"))
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: store,
+      paneKeyboardOwner: { tabID in tabID == "tab-2" ? "pane-2" : nil }
+    )
+
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
   }
 }
 

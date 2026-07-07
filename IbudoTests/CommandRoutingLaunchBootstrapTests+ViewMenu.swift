@@ -109,10 +109,12 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertGreaterThan(projection.viewMenuAvailabilityRevision, initialRevision)
   }
 
-  func testViewMenuPaneRequestIncludesFocusedPaneTarget() {
+  func testViewMenuPaneRequestIncludesSelectedPaneTarget() {
+    let pane = PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      selectedPane: pane,
+      deliveryTargetPane: pane
     )
     let request = IbudoApp.viewMenuActionRequest(for: "pane.close", context: context)
 
@@ -124,7 +126,7 @@ extension CommandRoutingLaunchBootstrapTests {
   func testViewMenuWorkspaceTabRequestHasNoPanePayload() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     )
 
     let request = IbudoApp.viewMenuActionRequest(for: "workspace_tab.next", context: context)
@@ -191,7 +193,7 @@ extension CommandRoutingLaunchBootstrapTests {
   func testNewTabMenuRequestHasNoPayload() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     )
 
     let request = IbudoApp.viewMenuActionRequest(
@@ -203,15 +205,17 @@ extension CommandRoutingLaunchBootstrapTests {
     XCTAssertTrue(request.payload.isEmpty)
   }
 
-  func testViewMenuPaneRenameRequestIncludesFocusedPaneTitleAndCanDispatch() throws {
+  func testViewMenuPaneRenameRequestIncludesSelectedPaneTitleAndCanDispatch() throws {
     let registry = try ActionRegistry.builtIns(
       paneActions: PaneActionHandlers(handler: { request, _, _ in
         .succeeded(ActionDispatchReceipt(actionID: request.id))
       })
     )
+    let pane = PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      selectedPane: pane,
+      deliveryTargetPane: pane
     )
 
     let request = IbudoApp.viewMenuActionRequest(for: "pane.rename", context: context)
@@ -239,7 +243,7 @@ extension CommandRoutingLaunchBootstrapTests {
     let request = ActionRequest(id: "pane.close")
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     )
     var observedResults: [ActionDispatchResult] = []
 
@@ -280,7 +284,7 @@ extension CommandRoutingLaunchBootstrapTests {
     let dispatcher = ActionDispatcher(registry: registry)
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-1", index: 1, kind: .terminal, title: "server")
+      keyboardOwnerPane: PaneActionContext(id: "pane-1", index: 1, kind: .terminal, title: "server")
     )
     let item = AppShellViewMenuDescriptor.Item(
       id: "workspace_tab.goto.2",
@@ -307,7 +311,7 @@ extension CommandRoutingLaunchBootstrapTests {
   func testViewMenuWorkspaceTabGotoRequestPreservesPayload() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "Tab 1"),
-      focusedPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
+      keyboardOwnerPane: PaneActionContext(id: "pane-2", index: 2, kind: .terminal, title: "server")
     )
     let item = AppShellViewMenuDescriptor.Item(
       id: "workspace_tab.goto.3",
@@ -523,6 +527,7 @@ extension CommandRoutingLaunchBootstrapTests {
         ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-left"), isTextInput: false),
         context: ShortcutRouteContext(
           activeContexts: [.terminalPane],
+          terminalFocused: true,
           actionContext: ActionContextSnapshot()
         )
       ),

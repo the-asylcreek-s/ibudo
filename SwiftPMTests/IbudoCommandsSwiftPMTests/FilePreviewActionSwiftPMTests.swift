@@ -191,7 +191,8 @@ struct FilePreviewActionSwiftPMTests {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder: recorder)
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
+      selectedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md"),
+      deliveryTargetPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
     )
 
     let result = handlers.refresh(ActionRequest(id: "file_preview.refresh"), context)
@@ -257,7 +258,7 @@ struct FilePreviewActionSwiftPMTests {
     let result = handlers.copySelection(
       ActionRequest(id: "file_preview.copy_selection"),
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(id: "terminal-1", index: 0, kind: .terminal, title: "Terminal")
+        deliveryTargetPane: PaneActionContext(id: "terminal-1", index: 0, kind: .terminal, title: "Terminal")
       )
     )
 
@@ -277,7 +278,8 @@ struct FilePreviewActionSwiftPMTests {
     )
     let handlers = Self.handlers(copySelection: { _ in .unavailable(unavailable) })
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
+      selectedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md"),
+      deliveryTargetPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
     )
 
     let result = handlers.copySelection(ActionRequest(id: "file_preview.copy_selection"), context)
@@ -300,7 +302,8 @@ struct FilePreviewActionSwiftPMTests {
         ))
     )
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
+      selectedPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md"),
+      deliveryTargetPane: PaneActionContext(id: "preview-1", index: 0, kind: .filePreview, title: "README.md")
     )
 
     let availability = dispatcher.availability(

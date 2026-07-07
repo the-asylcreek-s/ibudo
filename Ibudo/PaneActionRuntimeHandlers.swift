@@ -10,6 +10,11 @@ import IbudoTerminalRuntime
 
 private typealias PaneActionSurfaceLookup =
   @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+typealias PaneKeyboardFocusClaimer =
+  @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot, FocusTransitionReason) ->
+  ActionDispatchResult
+typealias PaneKeyboardFocusStatusChecker =
+  @MainActor (WorkspaceTabID, PaneContentID, ActionContextSnapshot) -> Bool
 typealias PaneClosedHandler =
   @MainActor @Sendable (PaneContentID) -> Void
 
@@ -21,6 +26,8 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
   let activityEventStore: ActivityEventStore?
   let lastPaneExitPolicy: TerminalLastPaneExitPolicy
   let surfaceForTab: PaneActionSurfaceLookup
+  let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+  let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
   let navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)?
   let onPaneClosed: PaneClosedHandler?
   let onTabClosed: WorkspaceTabClosedHandler?
@@ -41,6 +48,8 @@ private struct PaneActionRuntimeContext: @unchecked Sendable {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      claimPaneKeyboardFocus: claimPaneKeyboardFocus,
+      isPaneKeyboardFocused: isPaneKeyboardFocused,
       navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
@@ -59,6 +68,8 @@ extension PaneActionHandlers {
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
     navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     storeBacked(
@@ -70,6 +81,8 @@ extension PaneActionHandlers {
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed,
       navigationBroker: navigationBroker,
+      claimPaneKeyboardFocus: claimPaneKeyboardFocus,
+      isPaneKeyboardFocused: isPaneKeyboardFocused,
       surfaceForTab: surfaceForTab
     )
   }
@@ -84,6 +97,8 @@ extension PaneActionHandlers {
     onPaneClosed: PaneClosedHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil,
     navigationBroker: (@MainActor () -> ToolPaneNavigationBroker?)? = nil,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer? = nil,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker? = nil,
     surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   ) -> PaneActionHandlers {
     let runtime = PaneActionRuntimeContext(
@@ -94,6 +109,8 @@ extension PaneActionHandlers {
       activityEventStore: activityEventStore,
       lastPaneExitPolicy: lastPaneExitPolicy,
       surfaceForTab: surfaceForTab,
+      claimPaneKeyboardFocus: claimPaneKeyboardFocus,
+      isPaneKeyboardFocused: isPaneKeyboardFocused,
       navigationBroker: navigationBroker,
       onPaneClosed: onPaneClosed,
       onTabClosed: onTabClosed
@@ -274,8 +291,14 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_right",
       additionalAttributes: { _ in ["pane.direction": .string("right")] },
-      operation: { _, target, runtime, _, _ in
-        dispatchSplitRight(target: target, surfaceForTab: runtime.surfaceForTab)
+      operation: { _, target, runtime, context, _ in
+        dispatchSplitRight(
+          target: target,
+          context: context,
+          store: runtime.store(),
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
+          surfaceForTab: runtime.surfaceForTab
+        )
       }
     )
   }
@@ -285,17 +308,24 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_down",
       additionalAttributes: { _ in ["pane.direction": .string("down")] },
-      operation: { _, target, runtime, _, _ in
-        dispatchSplitDown(target: target, surfaceForTab: runtime.surfaceForTab)
+      operation: { _, target, runtime, context, _ in
+        dispatchSplitDown(
+          target: target,
+          context: context,
+          store: runtime.store(),
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
+          surfaceForTab: runtime.surfaceForTab
+        )
       }
     )
   }
 
   private static func closeHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
     tracedPaneHandler(runtime, spanName: "pane.operation.close") {
-      _, target, runtime, _, confirmation in
+      _, target, runtime, context, confirmation in
       dispatchClose(
         target: target,
+        context: context,
         store: runtime.store(),
         terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
         runtimeTraceRecorder: runtime.runtimeTraceRecorder,
@@ -304,14 +334,22 @@ extension PaneActionHandlers {
         confirmation: confirmation,
         onPaneClosed: runtime.onPaneClosed,
         onTabClosed: runtime.onTabClosed,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
+        isPaneKeyboardFocused: runtime.isPaneKeyboardFocused,
         surfaceForTab: runtime.surfaceForTab
       )
     }
   }
 
   private static func focusHandler(_ runtime: PaneActionRuntimeContext) -> ActionHandler {
-    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime, _, _ in
-      dispatchFocus(
+    tracedPaneHandler(runtime, spanName: "pane.operation.focus") { _, target, runtime, context, _ in
+      if let claimPaneKeyboardFocus = runtime.claimPaneKeyboardFocus,
+        let tabID = target.tabID,
+        let paneID = target.paneID
+      {
+        return claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction)
+      }
+      return dispatchFocus(
         target: target,
         store: runtime.store(),
         terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
@@ -329,7 +367,32 @@ extension PaneActionHandlers {
       spanName: "pane.operation.focus",
       direction: direction,
       operation: { direction, target, runtime, context in
-        dispatchFocusAdjacent(
+        if let claimPaneKeyboardFocus = runtime.claimPaneKeyboardFocus,
+          runtime.navigationBroker == nil,
+          let tabID = target.tabID,
+          let paneID = target.paneID,
+          let surface = runtime.surfaceForTab(tabID)
+        {
+          switch surface.focusAdjacentTarget(direction: direction, from: paneID) {
+          case .succeeded(let targetPaneID):
+            switch claimPaneKeyboardFocus(tabID, targetPaneID, context, .paneFocusAction) {
+            case .succeeded:
+              return succeeded(adjacentActionID(for: "pane.focus", direction: direction))
+            case .unavailable(let unavailable):
+              return .unavailable(unavailable)
+            case .requiresConfirmation(let prompt):
+              return .requiresConfirmation(prompt)
+            case .failed(let failure):
+              return .failed(failure)
+            }
+          case .rejected(let code):
+            return paneUnavailable(
+              reason: "Focus adjacent pane was rejected.", diagnosticCode: code)
+          case .unavailable(let code):
+            return paneUnavailable(reason: "No adjacent pane is available.", diagnosticCode: code)
+          }
+        }
+        return dispatchFocusAdjacent(
           direction: direction,
           target: target,
           context: context,
@@ -351,8 +414,37 @@ extension PaneActionHandlers {
           ["pane.slot_index": .number(Double($0))]
         } ?? [:]
       },
-      operation: { request, target, runtime, _, _ in
-        dispatchFocusInSlot(
+      operation: { request, target, runtime, context, _ in
+        if let claimPaneKeyboardFocus = runtime.claimPaneKeyboardFocus,
+          let index = focusInSlotIndex(in: request),
+          let tabID = target.tabID,
+          let paneID = target.paneID,
+          let surface = runtime.surfaceForTab(tabID)
+        {
+          switch surface.focusInSlotTarget(index: index, from: paneID) {
+          case .succeeded(let targetPaneID):
+            switch claimPaneKeyboardFocus(tabID, targetPaneID, context, .paneFocusAction) {
+            case .succeeded:
+              return succeeded("pane.focus_in_slot")
+            case .unavailable(let unavailable):
+              return .unavailable(unavailable)
+            case .requiresConfirmation(let prompt):
+              return .requiresConfirmation(prompt)
+            case .failed(let failure):
+              return .failed(failure)
+            }
+          case .rejected(let code):
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Focus pane in slot was rejected.",
+                diagnosticCode: code
+              ))
+          case .unavailable(let code):
+            return paneUnavailable(
+              reason: "Focus pane in slot is unavailable.", diagnosticCode: code)
+          }
+        }
+        return dispatchFocusInSlot(
           request: request,
           target: target,
           store: runtime.store(),
@@ -371,10 +463,12 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.move",
       direction: direction,
-      operation: { direction, target, runtime, _ in
+      operation: { direction, target, runtime, context in
         dispatchMoveAdjacent(
           direction: direction,
           target: target,
+          context: context,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -390,12 +484,14 @@ extension PaneActionHandlers {
           ["pane.target_index": .number(Double($0))]
         } ?? [:]
       },
-      operation: { request, target, runtime, _, _ in
+      operation: { request, target, runtime, context, _ in
         dispatchReorderInSlot(
           request: request,
           target: target,
+          context: context,
           store: runtime.store(),
           terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -407,12 +503,14 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.move_to_slot",
       additionalAttributes: moveToSlotTraceAttributes,
-      operation: { request, target, runtime, _, _ in
+      operation: { request, target, runtime, context, _ in
         dispatchMoveToSlot(
           request: request,
           target: target,
+          context: context,
           store: runtime.store(),
           terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
           surfaceForTab: runtime.surfaceForTab
         )
       }
@@ -424,12 +522,14 @@ extension PaneActionHandlers {
       runtime,
       spanName: "pane.operation.split_with_pane",
       additionalAttributes: splitWithPaneTraceAttributes,
-      operation: { request, target, runtime, _, _ in
+      operation: { request, target, runtime, context, _ in
         dispatchSplitWithPane(
           request: request,
           target: target,
+          context: context,
           store: runtime.store(),
           terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus,
           surfaceForTab: runtime.surfaceForTab
         )
       }

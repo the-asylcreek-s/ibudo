@@ -180,10 +180,13 @@ public struct FilePreviewActionHandlers: Sendable {
     if case .string(let paneID) = request.payload["pane_id"], !paneID.isEmpty {
       return FilePreviewPaneActionTarget(actionID: request.id, paneID: paneID)
     }
-    guard let focusedPane = context.focusedPane, focusedPane.kind == .filePreview else {
+    guard
+      let targetPane = context.commandDeliveryTargetPane ?? context.selectedOrCurrentPane,
+      targetPane.kind == .filePreview
+    else {
       return nil
     }
-    return FilePreviewPaneActionTarget(actionID: request.id, paneID: focusedPane.id.rawValue)
+    return FilePreviewPaneActionTarget(actionID: request.id, paneID: targetPane.id.rawValue)
   }
 
   private static func dispatch(

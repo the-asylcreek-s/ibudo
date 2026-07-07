@@ -8,6 +8,8 @@ import IbudoTerminalRuntime
 
 @MainActor
 final class TerminalExitRouter {
+  typealias PaneFocusHandler = @MainActor (PaneContentID, WorkspaceTabID) -> Void
+
   private let store: WorkspaceTabStore
   private let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
   private let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
@@ -18,6 +20,7 @@ final class TerminalExitRouter {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
   private let activityEventStore: ActivityEventStore?
   private let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
+  private let focusPane: PaneFocusHandler
 
   init(
     store: WorkspaceTabStore,
@@ -29,7 +32,8 @@ final class TerminalExitRouter {
     activityEventStore: ActivityEventStore? = nil,
     paneOwnerProvider: ((PaneContentID) -> WorkspaceRuntimeOwner?)? = nil,
     selectedWorkspaceTabStoreProvider: (() -> WorkspaceTabStore)? = nil,
-    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
+    focusPane: @escaping PaneFocusHandler
   ) {
     self.store = store
     self.paneOwnerProvider =
@@ -53,6 +57,7 @@ final class TerminalExitRouter {
     self.runtimeTraceRecorder = runtimeTraceRecorder
     self.activityEventStore = activityEventStore
     self.workspaceTabMutationObserver = workspaceTabMutationObserver
+    self.focusPane = focusPane
   }
 
   func handleExit(paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
@@ -270,7 +275,7 @@ final class TerminalExitRouter {
           traceSurfaceSyncFailed(
             exitContext, report: report, diagnosticCode: "missing_pane_surface")
         }
-        registry.focus(newPaneContentID)
+        focusPane(newPaneContentID, tab.id)
         bonsplitSurfaceRegistry.refreshViewMenuAvailability()
       }
       registry.processExited(exitContext.paneContentID, report: report)
@@ -331,13 +336,13 @@ final class TerminalExitRouter {
 
   private func focusSelectedTerminal(in tabID: WorkspaceTabID, store: WorkspaceTabStore) {
     guard let tab = store.tabs.first(where: { $0.id == tabID }),
-      let focusedPaneContentID = tab.focusState.focusedPaneContentID,
-      tab.paneContents.first(where: { $0.id == focusedPaneContentID })?.kind.isTerminalLike == true
+      let selectedPaneContentID = tab.focusState.selectedPaneContentID,
+      tab.paneContents.first(where: { $0.id == selectedPaneContentID })?.kind.isTerminalLike == true
     else {
       return
     }
 
-    registry.focus(focusedPaneContentID)
+    focusPane(selectedPaneContentID, tabID)
   }
 
   private func focusSelectedTerminalAfterCloseSettles(

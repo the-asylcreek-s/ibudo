@@ -148,12 +148,27 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
   var workspaceTabID: String
   var generatedTitle: String
   var lastProgramTitle: String?
-  var focusedPaneContentID: String?
+  var selectedPaneContentID: String?
   var lastFocusedTerminalLikePaneContentID: String?
   var focusHistory: [String]
   var sidebarState: SessionRightSidebarPayloadV1
   var createdAt: Date
   var updatedAt: Date
+
+  private enum CodingKeys: String, CodingKey {
+    case version
+    case workspaceID
+    case workspaceTabID
+    case generatedTitle
+    case lastProgramTitle
+    case selectedPaneContentID
+    case legacyFocusedPaneContentID = "focusedPaneContentID"
+    case lastFocusedTerminalLikePaneContentID
+    case focusHistory
+    case sidebarState
+    case createdAt
+    case updatedAt
+  }
 
   init(
     version: Int = 1,
@@ -161,7 +176,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     workspaceTabID: String,
     generatedTitle: String,
     lastProgramTitle: String?,
-    focusedPaneContentID: String?,
+    selectedPaneContentID: String?,
     lastFocusedTerminalLikePaneContentID: String?,
     focusHistory: [String],
     sidebarState: SessionRightSidebarPayloadV1,
@@ -173,7 +188,7 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
     self.workspaceTabID = workspaceTabID
     self.generatedTitle = generatedTitle
     self.lastProgramTitle = lastProgramTitle
-    self.focusedPaneContentID = focusedPaneContentID
+    self.selectedPaneContentID = selectedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
     self.focusHistory = focusHistory
     self.sidebarState = sidebarState
@@ -186,9 +201,9 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       workspaceID: workspaceID,
       workspaceTabID: tab.id.rawValue,
       generatedTitle: tab.fallbackTitle,
-      lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.focusedPaneContentID }?
+      lastProgramTitle: tab.paneContents.first { $0.id == tab.focusState.selectedPaneContentID }?
         .terminalContext?.titleMetadata.programTitle,
-      focusedPaneContentID: tab.focusState.focusedPaneContentID?.rawValue,
+      selectedPaneContentID: tab.focusState.selectedPaneContentID?.rawValue,
       lastFocusedTerminalLikePaneContentID: tab.focusState.lastFocusedTerminalLikePaneContentID?
         .rawValue,
       focusHistory: tab.focusState.focusHistory.map(\.rawValue),
@@ -196,6 +211,44 @@ struct SessionWorkspaceTabPayloadV1: Codable, Equatable {
       createdAt: tab.createdAt,
       updatedAt: tab.updatedAt
     )
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    version = try container.decode(Int.self, forKey: .version)
+    workspaceID = try container.decode(String.self, forKey: .workspaceID)
+    workspaceTabID = try container.decode(String.self, forKey: .workspaceTabID)
+    generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
+    selectedPaneContentID =
+      try container.decodeIfPresent(String.self, forKey: .selectedPaneContentID)
+      ?? container.decodeIfPresent(String.self, forKey: .legacyFocusedPaneContentID)
+    lastFocusedTerminalLikePaneContentID = try container.decodeIfPresent(
+      String.self,
+      forKey: .lastFocusedTerminalLikePaneContentID
+    )
+    focusHistory = try container.decode([String].self, forKey: .focusHistory)
+    sidebarState = try container.decode(SessionRightSidebarPayloadV1.self, forKey: .sidebarState)
+    createdAt = try container.decode(Date.self, forKey: .createdAt)
+    updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(version, forKey: .version)
+    try container.encode(workspaceID, forKey: .workspaceID)
+    try container.encode(workspaceTabID, forKey: .workspaceTabID)
+    try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
+    try container.encodeIfPresent(selectedPaneContentID, forKey: .selectedPaneContentID)
+    try container.encodeIfPresent(
+      lastFocusedTerminalLikePaneContentID,
+      forKey: .lastFocusedTerminalLikePaneContentID
+    )
+    try container.encode(focusHistory, forKey: .focusHistory)
+    try container.encode(sidebarState, forKey: .sidebarState)
+    try container.encode(createdAt, forKey: .createdAt)
+    try container.encode(updatedAt, forKey: .updatedAt)
   }
 }
 
@@ -205,12 +258,27 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
   var workspaceTabID: String
   var generatedTitle: String
   var lastProgramTitle: String?
-  var focusedPaneContentID: String?
+  var selectedPaneContentID: String?
   var lastFocusedTerminalLikePaneContentID: String?
   var focusHistory: [String]
   var sidebarState: SessionRightSidebarPayloadV1
   var createdAt: Date
   var updatedAt: Date
+
+  private enum CodingKeys: String, CodingKey {
+    case version
+    case workspaceID
+    case workspaceTabID
+    case generatedTitle
+    case lastProgramTitle
+    case selectedPaneContentID
+    case legacyFocusedPaneContentID = "focusedPaneContentID"
+    case lastFocusedTerminalLikePaneContentID
+    case focusHistory
+    case sidebarState
+    case createdAt
+    case updatedAt
+  }
 
   init(
     version: Int = 2,
@@ -218,7 +286,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     workspaceTabID: String,
     generatedTitle: String,
     lastProgramTitle: String?,
-    focusedPaneContentID: String?,
+    selectedPaneContentID: String?,
     lastFocusedTerminalLikePaneContentID: String?,
     focusHistory: [String],
     sidebarState: SessionRightSidebarPayloadV1,
@@ -230,7 +298,7 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
     self.workspaceTabID = workspaceTabID
     self.generatedTitle = generatedTitle
     self.lastProgramTitle = lastProgramTitle
-    self.focusedPaneContentID = focusedPaneContentID
+    self.selectedPaneContentID = selectedPaneContentID
     self.lastFocusedTerminalLikePaneContentID = lastFocusedTerminalLikePaneContentID
     self.focusHistory = focusHistory
     self.sidebarState = sidebarState
@@ -244,13 +312,51 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
       workspaceTabID: payload.workspaceTabID,
       generatedTitle: payload.generatedTitle,
       lastProgramTitle: payload.lastProgramTitle,
-      focusedPaneContentID: payload.focusedPaneContentID,
+      selectedPaneContentID: payload.selectedPaneContentID,
       lastFocusedTerminalLikePaneContentID: payload.lastFocusedTerminalLikePaneContentID,
       focusHistory: payload.focusHistory,
       sidebarState: payload.sidebarState,
       createdAt: payload.createdAt,
       updatedAt: payload.updatedAt
     )
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    version = try container.decode(Int.self, forKey: .version)
+    workspaceID = try container.decode(String.self, forKey: .workspaceID)
+    workspaceTabID = try container.decode(String.self, forKey: .workspaceTabID)
+    generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
+    selectedPaneContentID =
+      try container.decodeIfPresent(String.self, forKey: .selectedPaneContentID)
+      ?? container.decodeIfPresent(String.self, forKey: .legacyFocusedPaneContentID)
+    lastFocusedTerminalLikePaneContentID = try container.decodeIfPresent(
+      String.self,
+      forKey: .lastFocusedTerminalLikePaneContentID
+    )
+    focusHistory = try container.decode([String].self, forKey: .focusHistory)
+    sidebarState = try container.decode(SessionRightSidebarPayloadV1.self, forKey: .sidebarState)
+    createdAt = try container.decode(Date.self, forKey: .createdAt)
+    updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(version, forKey: .version)
+    try container.encode(workspaceID, forKey: .workspaceID)
+    try container.encode(workspaceTabID, forKey: .workspaceTabID)
+    try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
+    try container.encodeIfPresent(selectedPaneContentID, forKey: .selectedPaneContentID)
+    try container.encodeIfPresent(
+      lastFocusedTerminalLikePaneContentID,
+      forKey: .lastFocusedTerminalLikePaneContentID
+    )
+    try container.encode(focusHistory, forKey: .focusHistory)
+    try container.encode(sidebarState, forKey: .sidebarState)
+    try container.encode(createdAt, forKey: .createdAt)
+    try container.encode(updatedAt, forKey: .updatedAt)
   }
 }
 

@@ -37,7 +37,7 @@ final class LocalControlRuntimeIdentity {
       return
     }
     let validPaneIDs = Set(tab.paneContents.map(\.id))
-    [additionalFocusedPaneID, tab.focusState.focusedPaneContentID]
+    [additionalFocusedPaneID, tab.focusState.selectedPaneContentID]
       .compactMap { $0 }
       .filter { validPaneIDs.contains($0) }
       .reduce(into: [PaneContentID]()) { paneIDs, paneID in
@@ -57,7 +57,7 @@ final class LocalControlRuntimeIdentity {
   func recordCurrentFocusObservation(from workspaceStore: WorkspaceStore) {
     guard let workspace = workspaceStore.selectedWorkspace,
       let tab = workspace.tabStore.selectedTab,
-      let paneID = tab.focusState.focusedPaneContentID
+      let paneID = tab.focusState.selectedPaneContentID
     else {
       return
     }

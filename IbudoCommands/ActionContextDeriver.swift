@@ -4,7 +4,7 @@ import IbudoCore
 public enum ActionContextDeriver {
   public static func activeContexts(for context: ActionContextSnapshot) -> [ActionContext] {
     var contexts: [ActionContext] = []
-    appendPaneContext(from: context.focusedPane?.kind, to: &contexts)
+    appendPaneContext(from: context.selectedOrCurrentPane?.kind, to: &contexts)
     appendPanelContext(from: context.activePanelMode, to: &contexts)
     if context.workspaceTab != nil {
       contexts.append(.workspaceTab)

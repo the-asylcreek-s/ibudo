@@ -161,15 +161,18 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     let result = PaneActionHandlers.dispatchClose(
       target: PaneActionTarget(tabID: "tab-1", paneID: "pane-1", paneIDWasRequested: true),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
       store: runtime.workspaceTabStore,
       terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
       confirmation: .none,
+      claimPaneKeyboardFocus: nil,
+      isPaneKeyboardFocused: nil,
       surfaceForTab: runtime.bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
     )
 
     XCTAssertEqual(
       result,
-      .unavailable(
+      ActionDispatchResult.unavailable(
         ActionUnavailable(
           reason: "Cannot close the last pane.",
           diagnosticCode: "last_pane_rejected"
@@ -289,13 +292,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-3")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testTabChromeCloseFocusesHistorySelectedSurvivorRuntime() async throws {
@@ -324,13 +328,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-3")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-3")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-3")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-3"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-3"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testMismatchedConfirmationIDDoesNotCloseTerminalPane() throws {
@@ -557,13 +562,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertEqual(adapter.focusedPaneContentIDs.last, "pane-2")
 
     let survivingTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
     let survivingPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
     let request = try XCTUnwrap(surface.renderRequest(for: survivingTabID, in: survivingPaneID))
-    XCTAssertTrue(request.isFocused)
+    XCTAssertTrue(request.isKeyboardFocused)
   }
 
   func testShellExitReplacesLastPaneWithFreshTerminalForNewTerminalPolicy() throws {
@@ -753,7 +759,10 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
       bootstrap: bootstrap,
       bonsplitSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry(),
       lastPaneExitPolicy: .newTerminal,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in })
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      focusPane: { paneID, _ in
+        registry.focus(paneID)
+      }
     )
 
     router.handleExit(paneContentID: "pane-1", status: .exited(code: 0))

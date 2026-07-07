@@ -815,7 +815,7 @@ final class FilePreviewPaneViewTests: XCTestCase {
       title: pane.effectiveTitle,
       kind: pane.kind,
       paneContent: pane,
-      isFocused: true
+      isKeyboardFocused: true
     )
   }
 

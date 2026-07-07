@@ -471,7 +471,7 @@ public final class WorkspaceTabStore {
       $0.kind == .filePreview
         && $0.filePreviewContext?.location.matchesSameLocalFile(context.location) == true
     }) {
-      switch focusPaneContent(existingPane.id, in: targetTabID, now: now) {
+      switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:
         return .focusedExisting(existingPane.id)
       case .tabNotFound(let tabID):
@@ -525,7 +525,7 @@ public final class WorkspaceTabStore {
       return
     }
 
-    let focusedPaneID = tabs[tabIndex].focusState.focusedPaneContentID
+    let focusedPaneID = tabs[tabIndex].focusState.selectedPaneContentID
     let lastTerminalPaneID = tabs[tabIndex].focusState.lastFocusedTerminalLikePaneContentID
     guard let paneID = focusedPaneID ?? lastTerminalPaneID else {
       return
@@ -611,8 +611,8 @@ public final class WorkspaceTabStore {
       requestedCWD: context.requestedCWD,
       reportedCWD: context.reportedCWD,
       effectiveCWD: context.effectiveCWD,
-      isFocused: match.tab.id == selectedTabID
-        && match.tab.focusState.focusedPaneContentID == match.pane.id
+      isSelected: match.tab.id == selectedTabID
+        && match.tab.focusState.selectedPaneContentID == match.pane.id
     )
   }
 
@@ -676,7 +676,7 @@ public final class WorkspaceTabStore {
       return .rejected("invalid_layout")
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     let visiblePaneContentIDs = Set(snapshot.slotRecords.flatMap(\.contentIDs))
     tabs[index].layoutState = snapshot
     if let paneContent, !tabs[index].paneContents.contains(where: { $0.id == paneContent.id }) {
@@ -704,7 +704,7 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
-      to: tabs[index].focusState.focusedPaneContentID,
+      to: tabs[index].focusState.selectedPaneContentID,
       in: tabs[index],
       at: now
     )
@@ -712,7 +712,7 @@ public final class WorkspaceTabStore {
   }
 
   @discardableResult
-  public func focusPaneContent(
+  public func selectPaneContent(
     _ paneID: PaneContentID,
     in tabID: WorkspaceTabID,
     now: Date = Date()
@@ -727,7 +727,7 @@ public final class WorkspaceTabStore {
       return .tabNotFound(tabID)
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     let result = PaneFocusReducer.focus(
       paneID,
       in: tabs[index].paneContents,
@@ -747,6 +747,15 @@ public final class WorkspaceTabStore {
       )
     }
     return result
+  }
+
+  @discardableResult
+  public func focusPaneContent(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    now: Date = Date()
+  ) -> PaneFocusResult {
+    selectPaneContent(paneID, in: tabID, now: now)
   }
 
   public func recordIgnoredPaneFocusCallback(
@@ -784,7 +793,7 @@ public final class WorkspaceTabStore {
       return .tabNotFound(tabID)
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     let result = PaneFocusReducer.prune(
       in: tabs[index].paneContents,
       state: &tabs[index].focusState
@@ -799,7 +808,7 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
-      to: tabs[index].focusState.focusedPaneContentID,
+      to: tabs[index].focusState.selectedPaneContentID,
       in: tabs[index],
       at: now
     )
@@ -832,7 +841,7 @@ public final class WorkspaceTabStore {
       return .lastPaneRejected
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     let closingPaneKind = tabs[index].paneContents.first { $0.id == paneID }?.kind
     let closingSlotID = tabs[index].layoutState.slotRecords
       .first { $0.contentIDs.contains(paneID) }?
@@ -854,7 +863,7 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
-      to: tabs[index].focusState.focusedPaneContentID,
+      to: tabs[index].focusState.selectedPaneContentID,
       in: tabs[index],
       at: now
     )
@@ -870,7 +879,7 @@ public final class WorkspaceTabStore {
     )
     return .closed(
       closedPaneContentID: paneID,
-      focusedPaneContentID: tabs[index].focusState.focusedPaneContentID
+      selectedPaneContentID: tabs[index].focusState.selectedPaneContentID
     )
   }
 
@@ -889,7 +898,7 @@ public final class WorkspaceTabStore {
     }
     return .closed(
       closedPaneContentID: paneID,
-      focusedPaneContentID: tabs[index].focusState.focusedPaneContentID
+      selectedPaneContentID: tabs[index].focusState.selectedPaneContentID
     )
   }
 
@@ -910,7 +919,7 @@ public final class WorkspaceTabStore {
       return .duplicatePaneContentID(newPane.id)
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     let oldPaneKind = tabs[index].paneContents[paneIndex].kind
     let oldPaneWasFocused = previousFocusedPaneID == oldPaneID
     tabs[index].paneContents[paneIndex] = newPane
@@ -931,7 +940,7 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
-      to: tabs[index].focusState.focusedPaneContentID,
+      to: tabs[index].focusState.selectedPaneContentID,
       in: tabs[index],
       at: now
     )
@@ -967,7 +976,7 @@ public final class WorkspaceTabStore {
       return .slotNotFound(targetSlotID)
     }
 
-    let previousFocusedPaneID = tabs[index].focusState.focusedPaneContentID
+    let previousFocusedPaneID = tabs[index].focusState.selectedPaneContentID
     tabs[index].layoutState.moveContent(paneID, to: targetSlotID, now: now)
     _ = PaneFocusReducer.prune(
       in: tabs[index].paneContents,
@@ -977,7 +986,7 @@ public final class WorkspaceTabStore {
     tabs[index].updatedAt = now
     recordFocusTransition(
       from: previousFocusedPaneID,
-      to: tabs[index].focusState.focusedPaneContentID,
+      to: tabs[index].focusState.selectedPaneContentID,
       in: tabs[index],
       at: now
     )
@@ -1007,7 +1016,7 @@ public final class WorkspaceTabStore {
       layoutState: .initial(slotID: slotID, paneContentID: paneID, now: now),
       paneContents: [pane],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: paneID,
+        selectedPaneContentID: paneID,
         lastFocusedTerminalLikePaneContentID: paneID,
         focusHistory: [paneID]
       ),
@@ -1217,7 +1226,7 @@ public final class WorkspaceTabStore {
     if let candidate {
       _ = PaneFocusReducer.focus(candidate, in: tab.paneContents, state: &tab.focusState)
     } else {
-      tab.focusState.focusedPaneContentID = nil
+      tab.focusState.selectedPaneContentID = nil
       tab.focusState.lastFocusedTerminalLikePaneContentID = nil
     }
 
@@ -1404,7 +1413,7 @@ public final class WorkspaceTabStore {
   @discardableResult
   private func syncLayoutSelectionToFocusedPane(in tab: inout WorkspaceTabRecord, now: Date) -> Bool
   {
-    guard let focusedPaneID = tab.focusState.focusedPaneContentID else {
+    guard let focusedPaneID = tab.focusState.selectedPaneContentID else {
       return false
     }
     return tab.layoutState.selectContent(focusedPaneID, now: now)

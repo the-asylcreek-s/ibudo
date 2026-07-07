@@ -19,6 +19,12 @@ public enum PaneSurfaceOperationResult: Equatable, Sendable {
   case rejected(String)
 }
 
+public enum PaneSurfaceTargetResult: Equatable, Sendable {
+  case succeeded(PaneContentID)
+  case unavailable(String)
+  case rejected(String)
+}
+
 public typealias ActionConfirmationRequester =
   @MainActor (ActionConfirmationPrompt, ActionRequest) -> Bool
 
@@ -61,6 +67,25 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
   public func setActive(_ isActive: Bool) {
     controller.isInteractive = isActive
+  }
+
+  public func setKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID?) {
+    guard let paneContentID else {
+      controller.keyboardFocusedPaneId = nil
+      return
+    }
+    controller.keyboardFocusedPaneId = paneID(for: paneContentID)
+  }
+
+  public func isKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID) -> Bool {
+    guard
+      let paneID = paneID(for: paneContentID),
+      let tabID = tabID(for: paneContentID)
+    else {
+      return false
+    }
+    return controller.keyboardFocusedPaneId == paneID
+      && controller.selectedTab(inPane: paneID)?.id == tabID
   }
 
   public init(
@@ -143,6 +168,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     let tabID = controller.createTab(
       title: initialPaneContent.effectiveTitle,
       icon: Self.tabIconName(for: initialPaneContent),
+      kind: Self.tabKindName(for: initialPaneContent),
       inPane: controller.focusedPaneId
     )
     for defaultTabID in defaultTabIDs {
@@ -181,6 +207,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
   }
 
+  public static func tabKindName(for paneContent: PaneContentRecord) -> String {
+    paneContent.kind.rawValue
+  }
+
   public func placeholderItem(for tabID: TabID) -> PanePlaceholderItem? {
     guard
       let contentID = tabIDMap[tabID],
@@ -206,8 +236,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
 
     let selectedTabID = controller.selectedTab(inPane: paneID)?.id
-    let isFocused =
-      controller.isInteractive && controller.focusedPaneId == paneID
+    let isKeyboardFocused =
+      controller.isInteractive && controller.keyboardFocusedPaneId == paneID
       && selectedTabID == tabID
 
     return PaneContentRenderRequest(
@@ -216,7 +246,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       title: content.effectiveTitle,
       kind: content.kind,
       paneContent: content,
-      isFocused: isFocused
+      isKeyboardFocused: isKeyboardFocused
     )
   }
 
@@ -279,6 +309,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(
       tabID,
       title: paneContent.effectiveTitle,
+      kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil
     )
   }

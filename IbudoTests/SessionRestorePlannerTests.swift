@@ -1232,7 +1232,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
 
     let workspace = try restoredWorkspace(plan)
-    XCTAssertEqual(workspace.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-4")
+    XCTAssertEqual(workspace.tabs[0].focusState.selectedPaneContentID?.rawValue, "pane-4")
     XCTAssertEqual(workspace.tabs[0].focusState.focusHistory.count, 20)
     XCTAssertEqual(Set(workspace.tabs[0].focusState.focusHistory).count, 20)
     XCTAssertFalse(workspace.tabs[0].focusState.focusHistory.contains("missing"))
@@ -1286,13 +1286,13 @@ final class SessionRestorePlannerTests: XCTestCase {
       planWithInvalidTerminalFallback)
 
     XCTAssertEqual(
-      workspaceWithoutTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-c")
+      workspaceWithoutTerminalFallback.tabs[0].focusState.selectedPaneContentID?.rawValue, "pane-c")
     XCTAssertEqual(
       workspaceWithoutTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?
         .rawValue,
       "pane-c")
     XCTAssertEqual(
-      workspaceWithInvalidTerminalFallback.tabs[0].focusState.focusedPaneContentID?.rawValue,
+      workspaceWithInvalidTerminalFallback.tabs[0].focusState.selectedPaneContentID?.rawValue,
       "pane-c")
     XCTAssertEqual(
       workspaceWithInvalidTerminalFallback.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?
@@ -1438,7 +1438,7 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertEqual(workspace.tabs[0].sidebarState.activeMode, .git)
     XCTAssertEqual(workspace.tabs[0].sidebarState.isVisible, false)
     XCTAssertEqual(workspace.tabs[0].sidebarState.modeWidths[.git], 320)
-    XCTAssertEqual(workspace.tabs[0].focusState.focusedPaneContentID?.rawValue, "pane-a")
+    XCTAssertEqual(workspace.tabs[0].focusState.selectedPaneContentID?.rawValue, "pane-a")
     XCTAssertEqual(
       workspace.tabs[0].focusState.lastFocusedTerminalLikePaneContentID?.rawValue, "pane-b")
     XCTAssertEqual(workspace.tabs[0].fallbackTitle, "Tab 1")

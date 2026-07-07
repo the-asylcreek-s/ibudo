@@ -319,8 +319,10 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     let selectedContext = harness.runtime.currentActionContext(focusedWindowID: "window-1")
     let request = ActionRequest(id: "terminal.clear")
 
-    XCTAssertEqual(hiddenContext.focusedPane?.kind, .terminal)
-    XCTAssertEqual(selectedContext.focusedPane?.kind, .browser)
+    XCTAssertNil(hiddenContext.keyboardOwnerPane)
+    XCTAssertNil(selectedContext.keyboardOwnerPane)
+    XCTAssertEqual(hiddenContext.commandDeliveryTargetPane?.kind, .terminal)
+    XCTAssertEqual(selectedContext.commandDeliveryTargetPane?.kind, .browser)
     XCTAssertEqual(
       harness.runtime.actionDispatcher.availability(request, context: selectedContext),
       .unavailable(
@@ -466,9 +468,20 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    surface.controller.focusPane(rootPaneID)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string("tab-1"),
+            "pane_id": .string("pane-1"),
+          ]
+        ),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
   }
 
   private static func stackSelectedTab(_ runtime: IbudoRuntime) throws {

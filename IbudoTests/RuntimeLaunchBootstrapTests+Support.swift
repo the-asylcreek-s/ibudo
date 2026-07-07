@@ -35,7 +35,8 @@ extension RuntimeLaunchBootstrapTests {
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      dispatchAction: surfaceDispatchAction(runtime)
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     let rootPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
@@ -60,7 +61,8 @@ extension RuntimeLaunchBootstrapTests {
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      dispatchAction: surfaceDispatchAction(runtime)
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     return (runtime, surface, lines)
@@ -126,6 +128,23 @@ extension RuntimeLaunchBootstrapTests {
     lineSink: @escaping @Sendable (String) -> Void = { _ in }
   ) -> RuntimeTraceRecorder {
     RuntimeTraceRecorder(lineSink: lineSink)
+  }
+
+  private static func surfaceDispatchAction(_ runtime: IbudoRuntime)
+    -> @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
+  {
+    { request, confirmation in
+      let context: ActionContextSnapshot
+      if case .string(let tabID)? = request.payload["workspace_tab_id"] {
+        context =
+          runtime.actionContext(tabID: WorkspaceTabID(tabID))
+          ?? runtime.currentActionContext()
+      } else {
+        context = runtime.currentActionContext()
+      }
+      return runtime.actionDispatcher.dispatch(
+        request, context: context, confirmation: confirmation)
+    }
   }
 
   static func twoPaneSnapshot(

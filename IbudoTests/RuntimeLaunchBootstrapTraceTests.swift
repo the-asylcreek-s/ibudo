@@ -230,7 +230,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       workspaceTabIDGenerator: .deterministic(prefix: "tab")
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
@@ -295,7 +295,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       copyToPasteboard: { _ in }
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
@@ -351,7 +351,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       copyToPasteboard: { _ in }
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
@@ -860,7 +860,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       nvimRPCClient: fakeRPC
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,

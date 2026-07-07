@@ -8,7 +8,9 @@ public struct ActionContextSnapshot: Equatable, Sendable {
   public var keymapState: String?
   public var workspace: WorkspaceActionContext?
   public var workspaceTab: WorkspaceTabContext?
-  public var focusedPane: PaneActionContext?
+  public var keyboardOwnerPane: PaneActionContext?
+  public var selectedPane: PaneActionContext?
+  public var deliveryTargetPane: PaneActionContext?
   public var lastTerminalLikePane: TerminalLikeActionContext?
   public var activePanelMode: PanelModeID?
   public var selectedPanelItemID: String?
@@ -21,7 +23,9 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     keymapState: String? = nil,
     workspace: WorkspaceActionContext? = nil,
     workspaceTab: WorkspaceTabContext? = nil,
-    focusedPane: PaneActionContext? = nil,
+    keyboardOwnerPane: PaneActionContext? = nil,
+    selectedPane: PaneActionContext? = nil,
+    deliveryTargetPane: PaneActionContext? = nil,
     lastTerminalLikePane: TerminalLikeActionContext? = nil,
     activePanelMode: PanelModeID? = nil,
     selectedPanelItemID: String? = nil,
@@ -33,11 +37,21 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.keymapState = keymapState
     self.workspace = workspace
     self.workspaceTab = workspaceTab
-    self.focusedPane = focusedPane
+    self.keyboardOwnerPane = keyboardOwnerPane
+    self.selectedPane = selectedPane
+    self.deliveryTargetPane = deliveryTargetPane
     self.lastTerminalLikePane = lastTerminalLikePane
     self.activePanelMode = activePanelMode
     self.selectedPanelItemID = selectedPanelItemID
     self.repo = repo
+  }
+
+  public var selectedOrCurrentPane: PaneActionContext? {
+    selectedPane
+  }
+
+  public var commandDeliveryTargetPane: PaneActionContext? {
+    deliveryTargetPane
   }
 }
 

@@ -133,7 +133,7 @@ private extension WorkspaceTabStore {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: paneID,
+        selectedPaneContentID: paneID,
         lastFocusedTerminalLikePaneContentID: paneID,
         focusHistory: [paneID]
       ),

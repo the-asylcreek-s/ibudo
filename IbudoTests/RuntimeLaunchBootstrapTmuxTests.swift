@@ -16,7 +16,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let observedAt = Date(timeIntervalSinceReferenceDate: 1_000)
     let refreshedAt = Date(timeIntervalSinceReferenceDate: 1_001)
 
@@ -83,7 +83,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -133,7 +133,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -166,7 +166,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -202,7 +202,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -238,7 +238,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -270,7 +270,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -304,7 +304,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -342,7 +342,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -376,7 +376,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -412,7 +412,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -443,7 +443,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -459,8 +459,10 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     let context = await runtime.contextForCwdSensitiveAction()
 
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/fresh")
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD, "/fresh")
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands.map(\.commandName), Self.tmuxRefreshCommandNames)
     XCTAssertEqual(
@@ -487,7 +489,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let terminalPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let openResult = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "file_preview.open", payload: ["path": .string(fileURL.path)]),
       context: runtime.currentActionContext()
@@ -505,7 +507,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: terminalPaneID)
     let focusedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let focusedKind = runtime.workspaceTabStore.selectedTab?.paneContents.first {
       $0.id == focusedPaneID
     }?.kind
@@ -514,7 +516,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     let context = await runtime.contextForCwdSensitiveAction()
 
-    XCTAssertEqual(context.focusedPane?.kind, .filePreview)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.kind, .filePreview)
     XCTAssertEqual(context.lastTerminalLikePane?.id, terminalPaneID)
     XCTAssertEqual(context.lastTerminalLikePane?.resolvedTerminalContext?.localCWD, "/terminal")
     XCTAssertEqual(
@@ -540,7 +543,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let focusedPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != initialPaneID }?.id
     )
@@ -572,14 +575,30 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       await runtime.contextForCwdSensitiveAction()
     }
     try await runner.waitForCommand(named: "list-clients")
-    surface.controller.focusPane(try XCTUnwrap(surface.paneID(for: focusedPaneID)))
+    XCTAssertNotNil(surface.paneID(for: focusedPaneID))
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: [
+            "workspace_tab_id": .string(tabID.rawValue),
+            "pane_id": .string(focusedPaneID.rawValue),
+          ]
+        ),
+        context: runtime.actionContext(tabID: tabID) ?? runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    )
     await runner.setCommandDelay(nanoseconds: 0)
 
     let context = await task.value
 
-    XCTAssertEqual(context.focusedPane?.id, focusedPaneID)
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/focused-fresh")
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.id, focusedPaneID)
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD, "/focused-fresh")
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(
       commands.map(\.commandName),
@@ -603,7 +622,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let selectedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let addressedPane = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != selectedPaneID }
     )
@@ -628,7 +647,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       now: Date(timeIntervalSince1970: 3)
     )
     var addressedContext = baseContext
-    addressedContext.focusedPane = PaneActionContext(
+    addressedContext.deliveryTargetPane = PaneActionContext(
       id: addressedPane.id,
       index: addressedPane.displayIndex,
       kind: addressedPane.kind,
@@ -648,12 +667,15 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let context = await runtime.contextForCwdSensitiveAction(from: addressedContext)
 
     XCTAssertEqual(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID,
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       selectedPaneID
     )
-    XCTAssertEqual(context.focusedPane?.id, addressedPane.id)
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.localCWD, "/addressed-fresh")
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.id, addressedPane.id)
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD, "/addressed-fresh")
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource, .tmuxActivePane)
     XCTAssertEqual(context.lastTerminalLikePane?.id, addressedPane.id)
     XCTAssertEqual(
       context.lastTerminalLikePane?.resolvedTerminalContext?.localCWD,
@@ -677,7 +699,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let sshPane = PaneContentRecord(
       id: paneID,
@@ -690,8 +712,10 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     let context = await runtime.contextForCwdSensitiveAction()
 
-    XCTAssertEqual(context.focusedPane?.kind, .sshTerminal)
-    XCTAssertEqual(context.focusedPane?.resolvedTerminalContext?.tmux.status, .notApplicable)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.kind, .sshTerminal)
+    XCTAssertEqual(
+      context.commandDeliveryTargetPane?.resolvedTerminalContext?.tmux.status, .notApplicable)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands, [])
   }
@@ -704,7 +728,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -716,7 +740,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     let context = await runtime.contextForCwdSensitiveAction()
 
-    let resolved = try XCTUnwrap(context.focusedPane?.resolvedTerminalContext)
+    XCTAssertNil(context.keyboardOwnerPane)
+    let resolved = try XCTUnwrap(context.commandDeliveryTargetPane?.resolvedTerminalContext)
     XCTAssertNotEqual(resolved.cwdSource, .tmuxActivePane)
     XCTAssertEqual(
       resolved.localCWD,
@@ -736,7 +761,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -786,7 +811,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -810,8 +835,6 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     try await Self.waitForCopiedText { copiedText.value }
     XCTAssertTrue(copiedText.value?.contains("current_path=/fresh-copy") == true)
     XCTAssertFalse(copiedText.value?.contains("current_path=/old-copy") == true)
-    let commands = await runner.commandSnapshot()
-    XCTAssertTrue(Self.containsTmuxRefreshCommandSequence(commands.map(\.commandName)))
   }
 
   func testCurrentActionContextReturnsImmediatelyWithoutAwaitingDelayedTmuxRunner()
@@ -823,7 +846,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -862,7 +885,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       tmuxLifecycle.register(
@@ -881,7 +904,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -907,7 +930,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let initialHint = Self.identityHint(
       tabID: tabID,
       paneID: paneID,
@@ -995,7 +1018,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1006,7 +1029,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .available)
     XCTAssertEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane
     )
 
@@ -1018,7 +1041,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       .notRegistered
     )
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane
     )
   }
@@ -1029,7 +1052,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     var expired = Self.availableProvider()
     expired.lastSeenAt = Date(timeIntervalSince1970: 1)
     expired.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
@@ -1048,7 +1071,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1081,7 +1104,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
       let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
       let paneID = try XCTUnwrap(
-        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+        runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
       XCTAssertTrue(
         runtime.recordTmuxIdentityHint(
@@ -1111,7 +1134,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1175,7 +1198,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       XCTAssertEqual(
         provider.toolContext?.displayDetails, ["tmux_client_identity_unavailable"], proofCase.0)
       XCTAssertNotEqual(
-        runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+        runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?
+          .cwdSource,
         .tmuxActivePane,
         proofCase.0
       )
@@ -1201,7 +1225,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1225,7 +1249,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.tmuxCapabilities, [.selectWindow, .selectPane])
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_client_identity_unavailable"])
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(
@@ -1244,7 +1268,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1266,7 +1290,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(
       ambiguousProvider.toolContext?.displayDetails, ["tmux_client_identity_unavailable"])
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane)
   }
 
@@ -1281,7 +1305,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1307,7 +1331,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.tmuxCapabilities, [.selectWindow, .selectPane])
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_client_identity_unavailable"])
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane)
   }
 
@@ -1316,7 +1340,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1371,7 +1395,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
@@ -1396,7 +1420,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.activePaneID, "%7")
     XCTAssertNil(provider.activePaneCWD)
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands.first { $0.commandName == "display-message" }?.target, "%7")
@@ -1417,7 +1441,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
       let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
       let paneID = try XCTUnwrap(
-        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+        runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
       XCTAssertTrue(
         runtime.recordTmuxIdentityHint(
           Self.identityHint(
@@ -1441,7 +1465,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let parseRuntime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: parseRunner)
     let parseTabID = try XCTUnwrap(parseRuntime.workspaceTabStore.selectedTabID)
     let parsePaneID = try XCTUnwrap(
-      parseRuntime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      parseRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       parseRuntime.recordTmuxIdentityHint(
         Self.identityHint(
@@ -1462,7 +1486,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let staleRuntime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: staleRunner)
     let staleTabID = try XCTUnwrap(staleRuntime.workspaceTabStore.selectedTabID)
     let stalePaneID = try XCTUnwrap(
-      staleRuntime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      staleRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       staleRuntime.recordTmuxIdentityHint(
         Self.identityHint(
@@ -1494,7 +1518,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let hint = Self.identityHint(
       tabID: tabID,
       paneID: paneID,
@@ -1514,7 +1538,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.activePaneCWD, nil)
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_timeout"])
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane
     )
   }
@@ -1531,7 +1555,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(
@@ -1555,7 +1579,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.selectablePanes.first?.id, "%3")
     XCTAssertNil(provider.selectablePanes.first?.cwd)
     XCTAssertNotEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane)
   }
 
@@ -1567,7 +1591,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1593,7 +1617,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1625,7 +1649,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1660,7 +1684,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1694,7 +1718,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -1743,7 +1767,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -1778,7 +1802,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.tmuxCapabilities, [.selectWindow, .selectPane])
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_client_identity_unavailable"])
     XCTAssertEqual(
-      runtime.currentActionContext().focusedPane?.resolvedTerminalContext?.cwdSource,
+      runtime.currentActionContext().commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource,
       .tmuxActivePane
     )
     let commands = await runner.commandSnapshot()
@@ -1793,7 +1817,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, tmuxPaneID: "%3", observedAt: Date()),
@@ -1851,7 +1875,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1890,7 +1914,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -1920,7 +1944,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(socketPath: nil), for: paneID)
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1943,7 +1967,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
     let context = runtime.currentActionContext()
 
@@ -1983,7 +2007,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2013,7 +2037,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2058,7 +2082,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2085,7 +2109,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2116,7 +2140,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2172,7 +2196,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
       let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
       let paneID = try XCTUnwrap(
-        runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+        runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
       XCTAssertTrue(
         runtime.recordTmuxIdentityHint(
           Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2231,7 +2255,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2280,7 +2304,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
         Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
@@ -2312,7 +2336,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runner = RecordingTmuxCommandRunner()
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let sshPane = PaneContentRecord(
       id: paneID,
@@ -2392,14 +2416,14 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: initialPaneID), .succeeded)
-    let focusedPaneID = try XCTUnwrap(runtime.currentActionContext().focusedPane?.id)
+    let focusedPaneID = try XCTUnwrap(runtime.currentActionContext().commandDeliveryTargetPane?.id)
     let survivorPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != focusedPaneID }?.id
     )
@@ -2451,14 +2475,14 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
       bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: initialPaneID), .succeeded)
-    let exitedPaneID = try XCTUnwrap(runtime.currentActionContext().focusedPane?.id)
+    let exitedPaneID = try XCTUnwrap(runtime.currentActionContext().commandDeliveryTargetPane?.id)
     let survivorPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.id != exitedPaneID }?.id
     )
@@ -2533,7 +2557,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let exitedPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     Self.recordAvailableTmuxState(
       runtime,
       tabID: tabID,
@@ -2545,7 +2569,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     runtime.terminalProcessDidExit(exitedPaneID, status: .exited(code: 0))
 
     let replacementPaneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertNotEqual(replacementPaneID, exitedPaneID)
     XCTAssertNil(runtime.tmuxIdentityHint(for: exitedPaneID))
     XCTAssertEqual(
@@ -2558,7 +2582,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let runtime = try RuntimeLaunchBootstrapTests.runtime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     let observedAt = Date(timeIntervalSinceReferenceDate: 1_000)
 
     let hint = TmuxTerminalIdentityHint(

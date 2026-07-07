@@ -75,9 +75,57 @@ final class PaneContentRendererTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 1"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
+    )
+    XCTAssertEqual(requests.first?.isKeyboardFocused, true)
+  }
+
+  func testSelectedTerminalRenderRequestIsNotFocusedWithoutPaneKeyboardOwner() throws {
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    surface.setKeyboardFocusedPaneContentID(nil)
+
+    XCTAssertEqual(
+      surface.renderRequest(for: tabID, in: paneID),
+      PaneContentRenderRequest(
+        paneContentID: "pane-1",
+        displayIndex: 1,
+        title: "Terminal 1",
+        kind: .terminal,
+        paneContent: PaneContentRecord(
+          id: "pane-1",
+          displayIndex: 1,
+          kind: .terminal,
+          fallbackTitle: "Terminal 1"
+        ),
+        isKeyboardFocused: false
+      )
+    )
+  }
+
+  func testMultiTerminalRenderRequestsOnlyMarkKeyboardOwnerFocused() throws {
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let firstPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+
+    let firstTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let secondTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    let secondPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+
+    surface.setKeyboardFocusedPaneContentID("pane-2")
+
+    XCTAssertEqual(
+      surface.renderRequest(for: firstTabID, in: firstPaneID)?.isKeyboardFocused,
+      false
+    )
+    XCTAssertEqual(
+      surface.renderRequest(for: secondTabID, in: secondPaneID)?.isKeyboardFocused,
+      true
     )
   }
 
@@ -117,7 +165,7 @@ final class PaneContentRendererTests: XCTestCase {
           kind: .browser,
           fallbackTitle: "Browser"
         ),
-        isFocused: true
+        isKeyboardFocused: true
       )
     )
   }
@@ -173,7 +221,7 @@ final class PaneContentRendererTests: XCTestCase {
             kind: .sshTerminal,
             fallbackTitle: "ssh"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
     )
@@ -225,7 +273,7 @@ final class PaneContentRendererTests: XCTestCase {
             filePreviewContext: context,
             fallbackTitle: "Preview"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         )
       ]
     )
@@ -260,7 +308,7 @@ final class PaneContentRendererTests: XCTestCase {
               kind: .sshTerminal,
               fallbackTitle: "ssh"
             ),
-            isFocused: true
+            isKeyboardFocused: true
           )
         ]
       ]

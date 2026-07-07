@@ -160,11 +160,18 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
   @State private var dropLifecycle: PaneDropLifecycle = .idle
 
   private var isFocused: Bool {
-    controller.focusedPaneId == pane.id
+    controller.keyboardFocusedPaneId == pane.id
   }
 
   private var isTabDragActive: Bool {
     controller.draggingTab != nil || controller.activeDragTab != nil
+  }
+
+  private var shouldClaimInteractionFocusAnchor: Bool {
+    guard let kind = (pane.selectedTab ?? pane.tabs.first)?.kind else {
+      return true
+    }
+    return kind != "terminal" && kind != "sshTerminal"
   }
 
   var body: some View {
@@ -219,12 +226,15 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
       dropZonesLayer(size: size)
     }
     .overlay {
-      PaneInteractionFocusBridge(
-        isFocused: isFocused,
-        requestFocus: requestFocusFromInteraction
-      )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .allowsHitTesting(false)
+      if shouldClaimInteractionFocusAnchor {
+        PaneInteractionFocusBridge(
+          isFocused: isFocused,
+          shouldClaimFirstResponder: true,
+          requestFocus: requestFocusFromInteraction
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+      }
     }
   }
 
@@ -331,6 +341,7 @@ struct PaneContainerView<Content: View, EmptyContent: View>: View {
 
 private struct PaneInteractionFocusBridge: NSViewRepresentable {
   let isFocused: Bool
+  let shouldClaimFirstResponder: Bool
   let requestFocus: () -> Bool
 
   func makeCoordinator() -> Coordinator {
@@ -341,6 +352,7 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     let view = PaneInteractionFocusView(frame: .zero)
     context.coordinator.attach(to: view)
     context.coordinator.isFocused = isFocused
+    context.coordinator.shouldClaimFirstResponder = shouldClaimFirstResponder
     context.coordinator.requestFocus = requestFocus
     return view
   }
@@ -348,9 +360,11 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
   func updateNSView(_ nsView: PaneInteractionFocusView, context: Context) {
     context.coordinator.attach(to: nsView)
     context.coordinator.isFocused = isFocused
+    context.coordinator.shouldClaimFirstResponder = shouldClaimFirstResponder
     context.coordinator.requestFocus = requestFocus
     if isFocused {
       context.coordinator.focusRequestPending = false
+      context.coordinator.claimPendingFocusAnchor()
     }
   }
 
@@ -362,8 +376,11 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
     weak var view: PaneInteractionFocusView?
     var monitor: Any?
     var isFocused = false
+    var shouldClaimFirstResponder = true
     var focusRequestPending = false
     var focusRequestResetScheduled = false
+    var focusAnchorClaimPending = false
+    var focusAnchorClaimScheduled = false
     var requestFocus: (() -> Bool)?
 
     deinit {
@@ -390,6 +407,8 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       requestFocus = nil
       focusRequestPending = false
       focusRequestResetScheduled = false
+      focusAnchorClaimPending = false
+      focusAnchorClaimScheduled = false
     }
 
     private func handle(_ event: NSEvent) {
@@ -399,9 +418,35 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       guard view.isPaneInteractionEligible else { return }
       let location = view.convert(event.locationInWindow, from: nil)
       guard view.bounds.contains(location) else { return }
+      if shouldClaimFirstResponder {
+        guard view.claimFirstResponder() else { return }
+      }
       guard requestFocus?() == true else { return }
       focusRequestPending = true
+      if shouldClaimFirstResponder {
+        focusAnchorClaimPending = true
+        scheduleFocusAnchorClaim()
+      }
       scheduleFocusRequestReset()
+    }
+
+    func claimPendingFocusAnchor() {
+      guard focusAnchorClaimPending, shouldClaimFirstResponder, isFocused, let view else {
+        return
+      }
+      if view.claimFirstResponder() {
+        focusAnchorClaimPending = false
+      }
+    }
+
+    private func scheduleFocusAnchorClaim() {
+      guard !focusAnchorClaimScheduled else { return }
+      focusAnchorClaimScheduled = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        focusAnchorClaimScheduled = false
+        claimPendingFocusAnchor()
+      }
     }
 
     private func scheduleFocusRequestReset() {
@@ -421,6 +466,24 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
 private final class PaneInteractionFocusView: NSView {
   var isPaneInteractionEligible: Bool {
     !isHidden && !(superview?.isHiddenOrHasHiddenAncestor ?? false)
+  }
+
+  override var acceptsFirstResponder: Bool {
+    true
+  }
+
+  override var canBecomeKeyView: Bool {
+    true
+  }
+
+  func claimFirstResponder() -> Bool {
+    guard let window else {
+      return false
+    }
+    guard window.firstResponder !== self else {
+      return true
+    }
+    return window.makeFirstResponder(self)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {

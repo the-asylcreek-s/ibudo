@@ -77,7 +77,7 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 2)
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertEqual(
       runtime.localControlRuntimeIdentity.focusObservation(for: paneID)?.paneID, paneID)
   }
@@ -186,7 +186,9 @@ extension RuntimeLaunchBootstrapTests {
     adapter.emitMetadata("pane-1", .workingDirectory(directory.path))
 
     let context = runtime.currentActionContext(focusedWindowID: "window-1")
-    XCTAssertEqual(context.focusedPane?.localCWD, directory.path)
+    XCTAssertNil(context.keyboardOwnerPane)
+    XCTAssertEqual(context.selectedPane?.localCWD, directory.path)
+    XCTAssertEqual(context.commandDeliveryTargetPane?.localCWD, directory.path)
     XCTAssertEqual(context.lastTerminalLikePane?.localCWD, directory.path)
   }
 
@@ -199,11 +201,13 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in },
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
-    let paneID = try XCTUnwrap(runtime.currentActionContext().focusedPane?.id)
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
+    let paneID = try XCTUnwrap(context.keyboardOwnerPane?.id)
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "input.send_key", payload: ["key": .string("ctrl-l")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
@@ -243,9 +247,12 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
     )
 
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
+
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "input.send_key", payload: ["key": .string("up")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "input.send_key")))
@@ -271,9 +278,12 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
 
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
+
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "input.send_key", payload: ["key": .string("!")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(
@@ -295,7 +305,7 @@ extension RuntimeLaunchBootstrapTests {
     let key = try XCTUnwrap(InputKeyStroke("ctrl-l"))
     let unsupportedContexts = [
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(
+        keyboardOwnerPane: PaneActionContext(
           id: "composer-1",
           index: 0,
           kind: .browser,
@@ -304,7 +314,7 @@ extension RuntimeLaunchBootstrapTests {
       ),
       ActionContextSnapshot(modalState: "composer"),
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(
+        keyboardOwnerPane: PaneActionContext(
           id: "preview-1",
           index: 0,
           kind: .filePreview,
@@ -312,7 +322,7 @@ extension RuntimeLaunchBootstrapTests {
         )
       ),
       ActionContextSnapshot(
-        focusedPane: PaneActionContext(
+        keyboardOwnerPane: PaneActionContext(
           id: "panel-1",
           index: 0,
           kind: .capturedPanel,
@@ -399,9 +409,9 @@ extension RuntimeLaunchBootstrapTests {
       title: "Terminal"
     )
     let contexts = [
-      ActionContextSnapshot(modalState: "command_palette", focusedPane: focusedTerminal),
-      ActionContextSnapshot(configState: "settings", focusedPane: focusedTerminal),
-      ActionContextSnapshot(keymapState: "shortcut_recorder", focusedPane: focusedTerminal),
+      ActionContextSnapshot(modalState: "command_palette", keyboardOwnerPane: focusedTerminal),
+      ActionContextSnapshot(configState: "settings", keyboardOwnerPane: focusedTerminal),
+      ActionContextSnapshot(keymapState: "shortcut_recorder", keyboardOwnerPane: focusedTerminal),
     ]
 
     for context in contexts {
@@ -435,7 +445,7 @@ extension RuntimeLaunchBootstrapTests {
         requestedCWD: "/tmp/project"
       ))
     let context = ActionContextSnapshot(
-      focusedPane: PaneActionContext(
+      keyboardOwnerPane: PaneActionContext(
         id: paneID,
         index: 0,
         kind: .terminal,
@@ -475,9 +485,12 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in RecordingRuntimeMetadataTerminalAdapter() }
     )
 
+    var context = runtime.currentActionContext(focusedWindowID: "window-1")
+    context.keyboardOwnerPane = try XCTUnwrap(context.commandDeliveryTargetPane)
+
     let availability = runtime.actionDispatcher.availability(
       ActionRequest(id: "input.send_key", payload: ["key": .string("!")]),
-      context: runtime.currentActionContext(focusedWindowID: "window-1")
+      context: context
     )
 
     XCTAssertEqual(
@@ -503,7 +516,7 @@ extension RuntimeLaunchBootstrapTests {
     if let activePanelMode = context.activePanelMode {
       return "panel:\(activePanelMode.rawValue)"
     }
-    if let focusedPane = context.focusedPane {
+    if let focusedPane = context.keyboardOwnerPane {
       return "pane:\(focusedPane.kind.rawValue)"
     }
     return "unknown"
@@ -527,7 +540,7 @@ extension RuntimeLaunchBootstrapTests {
     )
     let workspace = try XCTUnwrap(runtime.workspaceStore.selectedWorkspace)
     let tab = try XCTUnwrap(workspace.tabStore.selectedTab)
-    let paneID = try XCTUnwrap(tab.focusState.focusedPaneContentID)
+    let paneID = try XCTUnwrap(tab.focusState.selectedPaneContentID)
     let address = try Self.localControlAddress(
       workspace: workspace.id,
       tab: tab.id,
@@ -546,7 +559,9 @@ extension RuntimeLaunchBootstrapTests {
     adapter.emitMetadata(paneID, .workingDirectory(directory.path))
 
     XCTAssertEqual(projectionRefreshCount, 1)
-    XCTAssertEqual(runtime.currentActionContext().focusedPane?.localCWD, directory.path)
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
+    XCTAssertEqual(
+      runtime.currentActionContext().commandDeliveryTargetPane?.localCWD, directory.path)
     XCTAssertEqual(
       runtime.localControlRuntimeIdentity.contextGeneration,
       address.contextGeneration! + 1
@@ -576,7 +591,7 @@ extension RuntimeLaunchBootstrapTests {
       terminalRuntimeAdapterFactory: { _, _, _ in adapter }
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
@@ -585,10 +600,14 @@ extension RuntimeLaunchBootstrapTests {
 
     let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
     XCTAssertEqual(openedContext.focusedWindowID, "window-1")
-    XCTAssertEqual(openedContext.focusedPane?.localCWD, directory.path)
+    XCTAssertNil(openedContext.keyboardOwnerPane)
+    XCTAssertEqual(openedContext.selectedPane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.commandDeliveryTargetPane?.localCWD, directory.path)
     XCTAssertEqual(openedContext.lastTerminalLikePane?.localCWD, directory.path)
-    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.localCWD, directory.path)
-    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.cwdSource, .shellReported)
+    XCTAssertEqual(
+      openedContext.commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD, directory.path)
+    XCTAssertEqual(
+      openedContext.commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource, .shellReported)
   }
 
   func testTerminalContextProviderMutationRefreshesOpenCommandPaletteContext() throws {
@@ -601,7 +620,7 @@ extension RuntimeLaunchBootstrapTests {
       copyToPasteboard: { _ in }
     )
     let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
 
     runtime.commandPaletteController.open(
       context: runtime.currentActionContext(focusedWindowID: "window-1"))
@@ -619,10 +638,14 @@ extension RuntimeLaunchBootstrapTests {
 
     let openedContext = try XCTUnwrap(runtime.commandPaletteController.openedContext)
     XCTAssertEqual(openedContext.focusedWindowID, "window-1")
-    XCTAssertEqual(openedContext.focusedPane?.localCWD, directory.path)
+    XCTAssertNil(openedContext.keyboardOwnerPane)
+    XCTAssertEqual(openedContext.selectedPane?.localCWD, directory.path)
+    XCTAssertEqual(openedContext.commandDeliveryTargetPane?.localCWD, directory.path)
     XCTAssertEqual(openedContext.lastTerminalLikePane?.localCWD, directory.path)
-    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.localCWD, directory.path)
-    XCTAssertEqual(openedContext.focusedPane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
+    XCTAssertEqual(
+      openedContext.commandDeliveryTargetPane?.resolvedTerminalContext?.localCWD, directory.path)
+    XCTAssertEqual(
+      openedContext.commandDeliveryTargetPane?.resolvedTerminalContext?.cwdSource, .nvimPlugin)
   }
 
   private static func localControlAddress(
@@ -689,7 +712,8 @@ extension RuntimeLaunchBootstrapTests {
 
     adapter.emitObservedFocus("pane-2", focused: true)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID,
       "pane-2"
@@ -723,7 +747,8 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(surface.performFocus(paneContentID: "pane-2"), .succeeded)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     XCTAssertEqual(runtime.localControlRuntimeIdentity.contextGeneration, initialGeneration + 1)
     XCTAssertEqual(
       runtime.localControlRuntimeIdentity.focusObservation(for: "pane-1")?.paneID, "pane-1")
@@ -768,11 +793,13 @@ extension RuntimeLaunchBootstrapTests {
       ))
   }
 
-  func testRootSearchContextIncludesFocusedPaneAndPanelContexts() {
+  func testRootSearchContextIncludesSelectedPaneAndPanelContexts() {
+    let selectedPane = PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal")
     let contexts = ActionContextDeriver.activeContexts(
       for: ActionContextSnapshot(
         workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .terminal, title: "Terminal"),
+        selectedPane: selectedPane,
+        deliveryTargetPane: selectedPane,
         activePanelMode: .git
       ))
 
@@ -780,10 +807,12 @@ extension RuntimeLaunchBootstrapTests {
   }
 
   func testRootSearchContextIncludesTerminalLikeContextsForSSHTerminalPane() {
+    let selectedPane = PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh")
     let contexts = ActionContextDeriver.activeContexts(
       for: ActionContextSnapshot(
         workspaceTab: WorkspaceTabContext(id: "workspace-tab-0", index: 0, title: "Workspace"),
-        focusedPane: PaneActionContext(id: "pane-1", index: 0, kind: .sshTerminal, title: "ssh"),
+        selectedPane: selectedPane,
+        deliveryTargetPane: selectedPane,
         activePanelMode: .git
       ))
 

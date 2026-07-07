@@ -801,6 +801,97 @@ final class BonsplitTests: XCTestCase {
     }
 
     @MainActor
+    func testPaneBodyClickClaimsResponderAnchorBeforeRequestingFocus() throws {
+        let appearance = BonsplitConfiguration.Appearance(showSplitButtons: false)
+        let configuration = BonsplitConfiguration(appearance: appearance)
+        let controller = BonsplitController(configuration: configuration)
+        _ = controller.createTab(title: "Terminal", kind: "terminal")
+        let terminalPane = try XCTUnwrap(controller.focusedPaneId)
+        let previewPane = try XCTUnwrap(
+            controller.splitPane(
+                terminalPane,
+                orientation: .horizontal,
+                withTab: Tab(title: "README.md", kind: "filePreview")
+            )
+        )
+        controller.focusPane(terminalPane)
+
+        var focusRequests: [PaneID] = []
+        controller.onPaneFocusRequest = { paneID in
+            focusRequests.append(paneID)
+            controller.keyboardFocusedPaneId = paneID
+            return false
+        }
+
+        let hostingView = NSHostingView(
+            rootView: BonsplitView(controller: controller) { tab, _ in
+                Text(tab.title)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } emptyPane: { _ in
+                Color.clear
+            }
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.orderOut(nil) }
+        let contentView = try XCTUnwrap(window.contentView)
+        hostingView.frame = contentView.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        contentView.addSubview(hostingView)
+
+        let nativeInput = NSTextView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        contentView.addSubview(nativeInput)
+        window.makeKeyAndOrderFront(nil)
+        contentView.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        contentView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(window.makeFirstResponder(nativeInput))
+        XCTAssertTrue(window.firstResponder === nativeInput)
+
+        let previewGeometry = try XCTUnwrap(
+            controller.layoutSnapshot().panes.first { $0.paneId == previewPane.id.uuidString }
+        )
+        XCTAssertGreaterThan(previewGeometry.frame.width, 0)
+        XCTAssertGreaterThan(previewGeometry.frame.height, 0)
+        let previewCenter = NSPoint(
+            x: previewGeometry.frame.x + previewGeometry.frame.width * 0.5,
+            y: previewGeometry.frame.y + previewGeometry.frame.height * 0.5
+        )
+        let terminalGeometry = try XCTUnwrap(
+            controller.layoutSnapshot().panes.first { $0.paneId == terminalPane.id.uuidString }
+        )
+        let terminalCenter = NSPoint(
+            x: terminalGeometry.frame.x + terminalGeometry.frame.width * 0.5,
+            y: terminalGeometry.frame.y + terminalGeometry.frame.height * 0.5
+        )
+        let focusBridges = paneInteractionFocusViews(in: hostingView)
+        XCTAssertEqual(focusBridges.count, 1)
+        let focusBridge = try XCTUnwrap(
+            focusBridges.min { lhs, rhs in
+                distance(from: hostingView.convert(lhs.bounds.center, from: lhs), to: previewCenter)
+                    < distance(from: hostingView.convert(rhs.bounds.center, from: rhs), to: previewCenter)
+            }
+        )
+        XCTAssert(
+            distance(from: hostingView.convert(focusBridge.bounds.center, from: focusBridge), to: previewCenter)
+                < distance(from: hostingView.convert(focusBridge.bounds.center, from: focusBridge), to: terminalCenter)
+        )
+        XCTAssertTrue(focusBridge.acceptsFirstResponder)
+        XCTAssertTrue(focusBridge.canBecomeKeyView)
+        XCTAssertTrue(window.makeFirstResponder(focusBridge))
+        _ = controller.onPaneFocusRequest?(previewPane)
+
+        XCTAssertEqual(focusRequests, [previewPane])
+        XCTAssertEqual(controller.keyboardFocusedPaneId, previewPane)
+        XCTAssertFalse(window.firstResponder === nativeInput)
+        XCTAssertFalse(window.firstResponder is NSTextInputClient)
+    }
+
+    @MainActor
     func testHandledLocalSamePaneTabStripDropReportsInsertAndClearsStateWithoutReordering() {
         let controller = BonsplitController()
         let pane = controller.internalController.rootNode.allPanes.first!
@@ -1500,6 +1591,25 @@ final class BonsplitTests: XCTestCase {
         return nil
     }
 
+    private func paneInteractionFocusViews(in root: NSView) -> [NSView] {
+        var matches: [NSView] = []
+        collectPaneInteractionFocusViews(in: root, into: &matches)
+        return matches
+    }
+
+    private func collectPaneInteractionFocusViews(in root: NSView, into matches: inout [NSView]) {
+        if String(describing: type(of: root)).contains("PaneInteractionFocusView") {
+            matches.append(root)
+        }
+        for subview in root.subviews {
+            collectPaneInteractionFocusViews(in: subview, into: &matches)
+        }
+    }
+
+    private func distance(from lhs: NSPoint, to rhs: NSPoint) -> CGFloat {
+        hypot(lhs.x - rhs.x, lhs.y - rhs.y)
+    }
+
     @MainActor
     private func renderedAlpha(
         for controller: BonsplitController,
@@ -1608,5 +1718,11 @@ final class BonsplitTests: XCTestCase {
             throw NSError(domain: "BonsplitTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to create mouse event"])
         }
         return event
+    }
+}
+
+private extension NSRect {
+    var center: NSPoint {
+        NSPoint(x: midX, y: midY)
     }
 }

@@ -21,7 +21,7 @@ public enum PaneFocusReducer {
       return .notFound(paneID)
     }
 
-    state.focusedPaneContentID = pane.id
+    state.selectedPaneContentID = pane.id
     if pane.kind.isTerminalLike {
       state.lastFocusedTerminalLikePaneContentID = pane.id
     }
@@ -43,17 +43,17 @@ public enum PaneFocusReducer {
         .first
     }
 
-    if let focused = state.focusedPaneContentID, validIDs.contains(focused) {
+    if let focused = state.selectedPaneContentID, validIDs.contains(focused) {
       return .unchanged(focused)
     }
 
     if let restored = state.focusHistory.first {
-      state.focusedPaneContentID = restored
+      state.selectedPaneContentID = restored
       return .restored(restored)
     }
 
     if let fallback = panes.first?.id {
-      state.focusedPaneContentID = fallback
+      state.selectedPaneContentID = fallback
       remember(fallback, state: &state)
       if panes.first(where: { $0.id == fallback })?.kind.isTerminalLike == true {
         state.lastFocusedTerminalLikePaneContentID = fallback
@@ -61,7 +61,7 @@ public enum PaneFocusReducer {
       return .restored(fallback)
     }
 
-    state.focusedPaneContentID = nil
+    state.selectedPaneContentID = nil
     state.lastFocusedTerminalLikePaneContentID = nil
     return .cleared
   }

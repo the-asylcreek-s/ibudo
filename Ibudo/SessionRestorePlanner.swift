@@ -593,7 +593,7 @@ struct SessionRestorePlanner {
       workspaceTabID: tabID.rawValue,
       generatedTitle: "Tab 1",
       lastProgramTitle: nil,
-      focusedPaneContentID: nil,
+      selectedPaneContentID: nil,
       lastFocusedTerminalLikePaneContentID: nil,
       focusHistory: [],
       sidebarState: SessionRightSidebarPayloadV1(RightSidebarTabState()),
@@ -839,7 +839,7 @@ struct SessionRestorePlanner {
       result.append(id)
     }
     let savedFocus: PaneContentID?
-    if let rawFocusedID = payload.focusedPaneContentID {
+    if let rawFocusedID = payload.selectedPaneContentID {
       let focusedID = PaneContentID(rawFocusedID)
       savedFocus = validPaneIDs.contains(focusedID) ? focusedID : nil
     } else {
@@ -856,7 +856,7 @@ struct SessionRestorePlanner {
     let terminalFocus = savedTerminalFocus ?? lastValidTerminalLikePaneID
     let focused = savedFocus ?? terminalFocus ?? paneRecords.first?.id
     return WorkspaceTabFocusState(
-      focusedPaneContentID: focused,
+      selectedPaneContentID: focused,
       lastFocusedTerminalLikePaneContentID: terminalFocus,
       focusHistory: history
     )

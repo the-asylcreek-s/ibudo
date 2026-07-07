@@ -273,7 +273,7 @@ public struct SnippetActionHandlers: Sendable {
   }
 
   private static func localTerminalPane(in context: ActionContextSnapshot) -> PaneActionContext? {
-    guard let pane = context.focusedPane, pane.kind == .terminal else {
+    guard let pane = context.commandDeliveryTargetPane, pane.kind == .terminal else {
       return nil
     }
     return pane

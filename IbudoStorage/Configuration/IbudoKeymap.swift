@@ -42,6 +42,12 @@ extension IbudoKeymap {
       context: .workspace, shortcut: Shortcut("cmd-0"),
       value: .action("workspace_tab.goto", payload: ["index": .number(0)])),
     KeymapBinding(
+      context: .workspace, shortcut: Shortcut("ctrl-tab"),
+      value: .action("workspace_tab.next", payload: [:])),
+    KeymapBinding(
+      context: .workspace, shortcut: Shortcut("ctrl-shift-tab"),
+      value: .action("workspace_tab.previous", payload: [:])),
+    KeymapBinding(
       context: .workspaceTab, shortcut: Shortcut("ctrl-1"),
       value: .action("pane.focus_in_slot", payload: ["index": .number(1)])),
     KeymapBinding(
@@ -68,12 +74,6 @@ extension IbudoKeymap {
     KeymapBinding(
       context: .workspaceTab, shortcut: Shortcut("ctrl-9"),
       value: .action("pane.focus_in_slot", payload: ["index": .number(9)])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("ctrl-tab"),
-      value: .action("workspace_tab.next", payload: [:])),
-    KeymapBinding(
-      context: .workspace, shortcut: Shortcut("ctrl-shift-tab"),
-      value: .action("workspace_tab.previous", payload: [:])),
     KeymapBinding(
       context: .terminalPane, shortcut: Shortcut("cmd-d"),
       value: .action("pane.split_right", payload: [:])),

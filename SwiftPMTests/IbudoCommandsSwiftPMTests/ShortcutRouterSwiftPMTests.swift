@@ -72,6 +72,7 @@ struct ShortcutRouterSwiftPMTests {
         ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
         context: ShortcutRouteContext(
           activeContexts: [.sshPane, .terminalPane, .workspace],
+          terminalFocused: true,
           actionContext: ActionContextSnapshot()
         )
       ),
@@ -385,6 +386,63 @@ struct ShortcutRouterSwiftPMTests {
         context: .nativeInputFocused
       ),
       .dispatch(ActionRequest(id: "command_palette.open"), ActionContextSnapshot())
+    )
+  }
+
+  @Test
+  func nativeInputDoesNotRouteSelectedTerminalPaneShortcut() throws {
+    expectEqual(
+      try defaultRouter().route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-k"), isTextInput: false),
+        context: .nativeInputFocusedWithSelectedTerminalPane
+      ),
+      .appKitPassthrough
+    )
+  }
+
+  @Test
+  func nativeInputDoesNotRouteSelectedFilePreviewPaneShortcut() throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .filePreviewPane,
+            shortcut: Shortcut("cmd-shift-c"),
+            value: .action("file_preview.copy_path", payload: [:])
+          )
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-c"), isTextInput: false),
+        context: .nativeInputFocusedWithSelectedFilePreviewPane
+      ),
+      .appKitPassthrough
+    )
+  }
+
+  @Test
+  func focusedFilePreviewPaneRoutesFilePreviewPaneShortcut() throws {
+    let router = ShortcutRouter(
+      map: EffectiveShortcutMap.build(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .filePreviewPane,
+            shortcut: Shortcut("cmd-shift-c"),
+            value: .action("file_preview.copy_path", payload: [:])
+          )
+        ]),
+        registry: try ActionRegistry.builtIns()
+      ).map)
+
+    expectEqual(
+      router.route(
+        ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-c"), isTextInput: false),
+        context: .filePreviewPaneFocused
+      ),
+      .dispatch(ActionRequest(id: "file_preview.copy_path"), ActionContextSnapshot())
     )
   }
 
@@ -1158,6 +1216,24 @@ extension ShortcutRouteContext {
     activeContexts: [.terminalPane, .workspaceTab, .workspace],
     nativeTextInputFocused: true,
     terminalFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let nativeInputFocusedWithSelectedTerminalPane = ShortcutRouteContext(
+    activeContexts: [.terminalPane, .workspaceTab, .workspace],
+    nativeTextInputFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let nativeInputFocusedWithSelectedFilePreviewPane = ShortcutRouteContext(
+    activeContexts: [.filePreviewPane, .workspaceTab, .workspace],
+    nativeTextInputFocused: true,
+    actionContext: ActionContextSnapshot()
+  )
+
+  fileprivate static let filePreviewPaneFocused = ShortcutRouteContext(
+    activeContexts: [.filePreviewPane, .workspaceTab, .workspace],
+    paneKeyboardFocused: true,
     actionContext: ActionContextSnapshot()
   )
 

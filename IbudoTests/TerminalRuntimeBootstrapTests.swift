@@ -258,15 +258,45 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     let host = TerminalHostContainerView(
       registry: registry,
       paneContentID: "pane-1",
-      isFocused: false
+      isFocused: true
     )
-    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
 
-    host.update(paneContentID: "pane-1", isFocused: true)
     host.update(paneContentID: "pane-1", isFocused: true)
     host.update(paneContentID: "pane-2", isFocused: true)
 
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1", "pane-2"])
+    XCTAssertEqual(adapter.blurredPaneContentIDs, ["pane-1"])
+  }
+
+  func testRestoredVisibleTerminalHostsRouteInactivePresentationForNonFocusedPanes() {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let firstPaneID = PaneContentID("pane-1")
+    let secondPaneID = PaneContentID("pane-2")
+    let focusedPaneID = PaneContentID("pane-3")
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: firstPaneID))
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: secondPaneID))
+    _ = registry.prepareLocalTerminal(Self.launchRequest(paneContentID: focusedPaneID))
+
+    _ = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: firstPaneID,
+      isFocused: false
+    )
+    _ = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: secondPaneID,
+      isFocused: false
+    )
+    _ = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: focusedPaneID,
+      isFocused: true
+    )
+
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [focusedPaneID])
+    XCTAssertEqual(adapter.blurredPaneContentIDs, [firstPaneID, secondPaneID])
   }
 
   func testPreparePassesResolvedEffectiveTerminalConfiguration() {
@@ -314,11 +344,13 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
     XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-2")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
 
     adapter.emitFocusChange("pane-1", focused: true)
 
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.focusedPaneContentID, "pane-1")
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-1")
   }
 
   func testPaneContentRendererAcceptsInjectedFilePreviewRenderer() throws {
@@ -357,7 +389,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       title: previewPane.effectiveTitle,
       kind: previewPane.kind,
       paneContent: previewPane,
-      isFocused: false
+      isKeyboardFocused: false
     )
     let terminalRequest = PaneContentRenderRequest(
       paneContentID: terminalPane.id,
@@ -365,7 +397,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       title: terminalPane.effectiveTitle,
       kind: terminalPane.kind,
       paneContent: terminalPane,
-      isFocused: true
+      isKeyboardFocused: true
     )
 
     assertRenderedContentDump(
@@ -448,7 +480,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")))
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1"])
   }
 
   func testWorkspaceTabNextRoutesFocusToSelectedTerminalHandle() throws {
@@ -466,7 +498,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-2"])
   }
 
   func testInvalidInheritedCWDUsesDefaultBeforeLaunchAndRecordsRedactedWarning() throws {
@@ -900,7 +932,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 1"
           ),
-          isFocused: false
+          isKeyboardFocused: false
         ),
         PaneContentRenderRequest(
           paneContentID: secondPaneID,
@@ -913,7 +945,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
             kind: .terminal,
             fallbackTitle: "Terminal 2"
           ),
-          isFocused: true
+          isKeyboardFocused: true
         ),
       ])
 
@@ -973,7 +1005,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
         )
       ],
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: "pane-1",
+        selectedPaneContentID: "pane-1",
         lastFocusedTerminalLikePaneContentID: "pane-1"
       ),
       createdAt: now,
@@ -1023,7 +1055,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ),
       paneContents: panes,
       focusState: WorkspaceTabFocusState(
-        focusedPaneContentID: panes.first?.id,
+        selectedPaneContentID: panes.first?.id,
         lastFocusedTerminalLikePaneContentID: panes.first?.id,
         focusHistory: panes.first.map { [$0.id] } ?? []
       ),
