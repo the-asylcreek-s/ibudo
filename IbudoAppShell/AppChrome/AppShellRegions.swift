@@ -459,14 +459,14 @@ extension View {
 
 struct PaneCanvasView: View {
   let surface: BonsplitWorkspaceTabSurface?
-  let reservesComposerSpace: Bool
+  let composerReservedHeight: CGFloat
 
   init(
     surface: BonsplitWorkspaceTabSurface? = nil,
-    reservesComposerSpace: Bool = true
+    composerReservedHeight: CGFloat = AppChromeStyle.composerHeight
   ) {
     self.surface = surface
-    self.reservesComposerSpace = reservesComposerSpace
+    self.composerReservedHeight = composerReservedHeight
   }
 
   var body: some View {
@@ -492,10 +492,7 @@ struct PaneCanvasView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(
-      .bottom,
-      reservesComposerSpace ? AppChromeStyle.composerHeight : 0
-    )
+    .padding(.bottom, composerReservedHeight)
     .background(AppChromeStyle.regionSunkenFill)
   }
 }
@@ -535,22 +532,56 @@ struct RightSidebarView: View {
 }
 
 struct ComposerDrawerView: View {
-  let state: ComposerEmptyState
+  enum Control {
+    case toggleSize
+    case clear
+    case hide
+    case send
+  }
+
+  let model: AppShellComposerModel
+  let updateDraftBody: (String) -> Void
+  let dispatchAction: (ActionRequest) -> ActionDispatchResult
+  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
+  @State private var inputFocused = false
+  @State private var pendingFocusRequest: ComposerFocusRequestKey?
+
+  private var draftBinding: Binding<String> {
+    Binding(
+      get: { model.draftBody },
+      set: { bodyText in updateDraftBody(bodyText) }
+    )
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       ResizeHandle(axis: .horizontal)
 
-      HStack {
-        Text("bottom composer panel")
+      HStack(spacing: 8) {
+        Text(model.targetLabel)
           .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(AppChromeStyle.secondaryText)
+          .foregroundStyle(AppChromeStyle.primaryText)
+          .lineLimit(1)
 
         Spacer(minLength: 0)
 
-        Text("slides up")
-          .font(AppChromeStyle.labelFont(size: 11))
-          .foregroundStyle(IbudoTheme.accent)
+        IconActionButton(
+          systemName: model.toggleSizeSymbolName,
+          tooltip: model.drawerState == .compact ? "Expand Composer" : "Compact Composer"
+        ) {
+          _ = dispatch(.toggleSize)
+        }
+        .pointingHandCursor()
+
+        IconActionButton(systemName: "trash", tooltip: "Clear Composer") {
+          _ = dispatch(.clear)
+        }
+        .pointingHandCursor()
+
+        IconActionButton(systemName: "xmark", tooltip: "Hide Composer") {
+          _ = dispatch(.hide)
+        }
+        .pointingHandCursor()
       }
       .frame(height: 34)
       .padding(.horizontal, AppChromeStyle.innerPadding)
@@ -558,19 +589,437 @@ struct ComposerDrawerView: View {
         SeparatorLine(axis: .horizontal)
       }
 
-      Spacer(minLength: 0)
+      VStack(spacing: 8) {
+        ComposerDraftTextEditor(
+          text: draftBinding,
+          isFocused: $inputFocused,
+          pendingFocusRequest: $pendingFocusRequest,
+          onFocusRequestCompleted: confirmFocusRequest,
+          dispatchAction: dispatchAction
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
 
-      Text("input region, hidden until opened")
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
+        HStack(spacing: 8) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(model.targetDetail)
+              .font(AppChromeStyle.labelFont(size: 11))
+              .foregroundStyle(AppChromeStyle.tertiaryText)
+              .lineLimit(1)
 
-      Spacer(minLength: 0)
+            if let inlineErrorText = model.inlineErrorText {
+              Text(inlineErrorText)
+                .font(AppChromeStyle.bodyFont(size: 11))
+                .foregroundStyle(.red)
+                .lineLimit(2)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+
+          Button {
+            _ = dispatch(.send)
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: "paperplane.fill")
+              Text("Send")
+            }
+            .frame(height: AppChromeStyle.controlHeight)
+            .padding(.horizontal, 10)
+          }
+          .buttonStyle(.plain)
+          .disabled(!model.canSend)
+          .opacity(model.canSend ? 1 : 0.45)
+          .pointingHandCursor()
+        }
+      }
+      .padding(AppChromeStyle.innerPadding)
     }
     .background(AppChromeStyle.regionRaisedFill)
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
     .shadow(color: .black.opacity(0.22), radius: 18, x: 0, y: -8)
+    .composerFocusRequest(
+      workspaceTabID: model.workspaceTabID,
+      isVisible: model.isVisible,
+      nonce: model.focusRequestNonce,
+      consumedRequests: $consumedFocusRequests,
+      pendingFocusRequest: $pendingFocusRequest
+    )
+    .onDisappear {
+      inputFocused = false
+      pendingFocusRequest = nil
+    }
+  }
+
+  func dispatch(_ control: Control) -> ActionDispatchResult {
+    dispatchAction(actionRequest(for: control))
+  }
+
+  func actionRequest(for control: Control) -> ActionRequest {
+    switch control {
+    case .toggleSize:
+      ActionRequest(id: model.toggleSizeActionID)
+    case .clear:
+      ActionRequest(id: "composer.clear")
+    case .hide:
+      ActionRequest(id: "composer.toggle")
+    case .send:
+      ActionRequest(id: "composer.send")
+    }
+  }
+
+  func confirmFocusRequest(_ request: ComposerFocusRequestKey, didFocus: Bool) {
+    var gate = ComposerFocusRequestGate(consumedRequests: consumedFocusRequests)
+    if gate.confirmFocus(
+      workspaceTabID: request.workspaceTabID,
+      nonce: request.nonce,
+      didFocus: didFocus
+    ) {
+      consumedFocusRequests = gate.consumedRequests
+      pendingFocusRequest = nil
+    }
+  }
+}
+
+extension View {
+  func composerFocusRequest(
+    workspaceTabID: WorkspaceTabID,
+    isVisible: Bool,
+    nonce: Int,
+    consumedRequests: Binding<Set<ComposerFocusRequestKey>>,
+    pendingFocusRequest: Binding<ComposerFocusRequestKey?>
+  ) -> some View {
+    task(id: ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)) {
+      let gate = ComposerFocusRequestGate(consumedRequests: consumedRequests.wrappedValue)
+      guard
+        gate.shouldRequestFocus(
+          workspaceTabID: workspaceTabID,
+          isVisible: isVisible,
+          nonce: nonce
+        )
+      else {
+        return
+      }
+      await MainActor.run {
+        pendingFocusRequest.wrappedValue = ComposerFocusRequestKey(
+          workspaceTabID: workspaceTabID,
+          nonce: nonce
+        )
+      }
+    }
+  }
+}
+
+struct ComposerFocusRequestKey: Hashable {
+  let workspaceTabID: WorkspaceTabID
+  let nonce: Int
+}
+
+struct ComposerFocusRequestGate {
+  var consumedRequests: Set<ComposerFocusRequestKey>
+
+  func shouldRequestFocus(workspaceTabID: WorkspaceTabID, isVisible: Bool, nonce: Int) -> Bool {
+    let request = ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)
+    return isVisible && nonce > 0 && !consumedRequests.contains(request)
+  }
+
+  mutating func confirmFocus(
+    workspaceTabID: WorkspaceTabID,
+    nonce: Int,
+    didFocus: Bool
+  ) -> Bool {
+    guard didFocus else {
+      return false
+    }
+    let request = ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)
+    guard nonce > 0, !consumedRequests.contains(request) else {
+      return false
+    }
+    consumedRequests.insert(request)
+    return true
+  }
+
+  mutating func consume(workspaceTabID: WorkspaceTabID, isVisible: Bool, nonce: Int) -> Bool {
+    guard shouldRequestFocus(workspaceTabID: workspaceTabID, isVisible: isVisible, nonce: nonce)
+    else {
+      return false
+    }
+    return confirmFocus(workspaceTabID: workspaceTabID, nonce: nonce, didFocus: true)
+  }
+}
+
+struct ComposerDraftTextEditor: NSViewRepresentable {
+  @Binding var text: String
+  @Binding var isFocused: Bool
+  @Binding var pendingFocusRequest: ComposerFocusRequestKey?
+  let onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
+  let dispatchAction: (ActionRequest) -> ActionDispatchResult
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(
+      text: $text,
+      isFocused: $isFocused,
+      pendingFocusRequest: $pendingFocusRequest,
+      onFocusRequestCompleted: onFocusRequestCompleted,
+      dispatchAction: dispatchAction
+    )
+  }
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scrollView = NSScrollView()
+    scrollView.drawsBackground = false
+    scrollView.backgroundColor = .clear
+    scrollView.borderType = .noBorder
+    scrollView.hasVerticalScroller = true
+    scrollView.hasHorizontalScroller = false
+    scrollView.autohidesScrollers = true
+
+    let textView = ComposerDraftNSTextView()
+    textView.minSize = NSSize(width: 0, height: 0)
+    textView.maxSize = NSSize(
+      width: CGFloat.greatestFiniteMagnitude,
+      height: CGFloat.greatestFiniteMagnitude
+    )
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.containerSize = NSSize(
+      width: scrollView.contentSize.width,
+      height: CGFloat.greatestFiniteMagnitude
+    )
+    textView.textContainer?.widthTracksTextView = true
+    textView.textContainerInset = NSSize(width: 8, height: 8)
+    textView.drawsBackground = false
+    textView.font = IbudoTheme.uiFont(size: 13)
+    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    textView.insertionPointColor = IbudoTheme.nsForeground
+    textView.isRichText = false
+    textView.importsGraphics = false
+    textView.allowsUndo = true
+    textView.delegate = context.coordinator
+    textView.string = text
+    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.dispatchAction = dispatchAction
+    textView.onWindowAttached = { [weak coordinator = context.coordinator, weak textView] in
+      guard let coordinator, let textView else {
+        return
+      }
+      coordinator.requestPendingFocus(from: textView)
+    }
+    context.coordinator.textView = textView
+    scrollView.documentView = textView
+
+    return scrollView
+  }
+
+  func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    guard let textView = scrollView.documentView as? ComposerDraftNSTextView else {
+      return
+    }
+    context.coordinator.text = $text
+    context.coordinator.isFocused = $isFocused
+    context.coordinator.pendingFocusRequest = $pendingFocusRequest
+    context.coordinator.onFocusRequestCompleted = onFocusRequestCompleted
+    context.coordinator.dispatchAction = dispatchAction
+    textView.font = IbudoTheme.uiFont(size: 13)
+    textView.textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    textView.insertionPointColor = IbudoTheme.nsForeground
+    textView.placeholder = "Write anything here. Submit to paste to focused pane"
+    textView.dispatchAction = dispatchAction
+    textView.onWindowAttached = { [weak coordinator = context.coordinator, weak textView] in
+      guard let coordinator, let textView else {
+        return
+      }
+      coordinator.requestPendingFocus(from: textView)
+    }
+    if textView.string != text {
+      textView.string = text
+      textView.needsDisplay = true
+    }
+    context.coordinator.requestPendingFocus(from: textView)
+  }
+
+  final class Coordinator: NSObject, NSTextViewDelegate {
+    var text: Binding<String>
+    var isFocused: Binding<Bool>
+    var pendingFocusRequest: Binding<ComposerFocusRequestKey?>
+    var onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
+    var dispatchAction: (ActionRequest) -> ActionDispatchResult
+    weak var textView: NSTextView?
+
+    init(
+      text: Binding<String>,
+      isFocused: Binding<Bool>,
+      pendingFocusRequest: Binding<ComposerFocusRequestKey?>,
+      onFocusRequestCompleted: @escaping (ComposerFocusRequestKey, Bool) -> Void,
+      dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult
+    ) {
+      self.text = text
+      self.isFocused = isFocused
+      self.pendingFocusRequest = pendingFocusRequest
+      self.onFocusRequestCompleted = onFocusRequestCompleted
+      self.dispatchAction = dispatchAction
+    }
+
+    @MainActor func requestPendingFocus(from textView: NSTextView) {
+      guard let request = pendingFocusRequest.wrappedValue else {
+        return
+      }
+      guard let window = textView.window else {
+        return
+      }
+      if window.firstResponder === textView || window.makeFirstResponder(textView) {
+        isFocused.wrappedValue = true
+        onFocusRequestCompleted(request, true)
+      }
+    }
+
+    func textDidChange(_ notification: Notification) {
+      guard let textView = notification.object as? NSTextView else {
+        return
+      }
+      text.wrappedValue = textView.string
+      textView.needsDisplay = true
+    }
+
+    func textDidBeginEditing(_ notification: Notification) {
+      isFocused.wrappedValue = true
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+      isFocused.wrappedValue = false
+    }
+  }
+}
+
+final class ComposerDraftNSTextView: NSTextView, ComposerOwnedTextInputResponder {
+  convenience init() {
+    let textStorage = NSTextStorage()
+    let layoutManager = NSLayoutManager()
+    let textContainer = NSTextContainer(
+      containerSize: NSSize(
+        width: CGFloat.greatestFiniteMagnitude,
+        height: CGFloat.greatestFiniteMagnitude
+      )
+    )
+    textStorage.addLayoutManager(layoutManager)
+    layoutManager.addTextContainer(textContainer)
+    self.init(frame: .zero, textContainer: textContainer)
+  }
+
+  override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+    super.init(frame: frameRect, textContainer: container)
+    disableAutomaticTextChanges()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    disableAutomaticTextChanges()
+  }
+
+  var placeholder = "" {
+    didSet {
+      needsDisplay = true
+    }
+  }
+
+  var dispatchAction: (ActionRequest) -> ActionDispatchResult = { _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Action dispatch unavailable",
+        diagnosticCode: "dispatch_unavailable"
+      )
+    )
+  }
+  var onWindowAttached: (() -> Void)?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      onWindowAttached?()
+    }
+  }
+
+  override func keyDown(with event: NSEvent) {
+    switch ComposerDraftTextKeyRouter.action(
+      keyCode: event.keyCode,
+      modifierFlags: event.modifierFlags,
+      hasMarkedText: hasMarkedText()
+    ) {
+    case .send:
+      _ = dispatchAction(ActionRequest(id: "composer.send"))
+    case .insertNewline:
+      insertText("\n", replacementRange: selectedRange())
+    case .native:
+      super.keyDown(with: event)
+    }
+  }
+
+  private func disableAutomaticTextChanges() {
+    isAutomaticQuoteSubstitutionEnabled = false
+    isAutomaticDashSubstitutionEnabled = false
+    isAutomaticTextReplacementEnabled = false
+    isAutomaticSpellingCorrectionEnabled = false
+    isAutomaticTextCompletionEnabled = false
+    isContinuousSpellCheckingEnabled = false
+    isGrammarCheckingEnabled = false
+    isAutomaticLinkDetectionEnabled = false
+    isAutomaticDataDetectionEnabled = false
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+
+    guard string.isEmpty, !placeholder.isEmpty else {
+      return
+    }
+
+    let origin = NSPoint(
+      x: textContainerInset.width + 5,
+      y: textContainerInset.height
+    )
+    placeholder.draw(
+      at: origin,
+      withAttributes: [
+        .font: font ?? IbudoTheme.uiFont(size: 13),
+        .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(0.40),
+      ]
+    )
+  }
+}
+
+enum ComposerDraftTextKeyAction: Equatable {
+  case send
+  case insertNewline
+  case native
+}
+
+enum ComposerDraftTextKeyRouter {
+  static func action(
+    keyCode: UInt16,
+    modifierFlags: NSEvent.ModifierFlags,
+    hasMarkedText: Bool
+  ) -> ComposerDraftTextKeyAction {
+    guard keyCode == 36 else {
+      return .native
+    }
+
+    let modifiers =
+      modifierFlags
+      .intersection(.deviceIndependentFlagsMask)
+      .subtracting(.capsLock)
+    if modifiers.isEmpty {
+      return hasMarkedText ? .native : .send
+    }
+
+    if !modifiers.isDisjoint(with: [.shift, .option])
+      && modifiers.subtracting([.shift, .option]).isEmpty
+    {
+      return .insertNewline
+    }
+
+    return .native
   }
 }
 

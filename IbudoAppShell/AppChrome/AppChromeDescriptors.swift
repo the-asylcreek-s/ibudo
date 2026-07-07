@@ -1,6 +1,7 @@
 import CoreGraphics
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 
 enum ShellRegionID: String, CaseIterable, Equatable {
   case workspaceTabStrip
@@ -108,16 +109,94 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
   static let defaultMode = defaultModes[0]
 }
 
-struct ComposerEmptyState: Equatable {
+struct AppShellComposerModel: Equatable {
+  let workspaceTabID: WorkspaceTabID
+  let draftBody: String
+  let isVisible: Bool
+  let drawerState: ComposerDrawerState
   let targetLabel: String
-  let detail: String
+  let targetDetail: String
   let canSend: Bool
+  let inlineErrorText: String?
+  let focusRequestNonce: Int
 
-  static let noTerminalTarget = ComposerEmptyState(
-    targetLabel: "No terminal target",
-    detail: "Focus a terminal or SSH pane to enable send.",
-    canSend: false
-  )
+  init(projection: WorkspaceTabComposerProjection) {
+    self.workspaceTabID = projection.workspaceTabID
+    self.draftBody = projection.composerDraft.bodyText
+    self.isVisible = projection.presentation.isVisible
+    self.drawerState = projection.presentation.drawerState
+    self.focusRequestNonce = projection.presentation.focusRequestNonce
+    self.inlineErrorText = Self.inlineErrorText(for: projection.presentation.sendError)
+
+    switch projection.targetAvailability {
+    case .available(let target):
+      self.targetLabel = target.displayName
+      self.targetDetail = "Ready"
+      self.canSend = projection.composerDraft.hasAuthorContent
+    case .unavailable(let reason):
+      self.targetLabel = Self.unavailableTargetLabel(for: reason)
+      self.targetDetail = Self.unavailableTargetDetail(for: reason)
+      self.canSend = false
+    }
+  }
+
+  var drawerHeight: CGFloat {
+    switch drawerState {
+    case .compact:
+      AppChromeStyle.composerCompactHeight
+    case .expanded:
+      AppChromeStyle.composerExpandedHeight
+    }
+  }
+
+  var toggleSizeActionID: ActionID {
+    drawerState == .compact ? "composer.expand" : "composer.compact"
+  }
+
+  var toggleSizeSymbolName: String {
+    drawerState == .compact
+      ? "arrow.up.left.and.arrow.down.right"
+      : "arrow.down.right.and.arrow.up.left"
+  }
+
+  private static func unavailableTargetLabel(
+    for reason: ComposerTargetUnavailableReason
+  ) -> String {
+    switch reason {
+    case .noWorkspaceTab:
+      return "No workspace tab"
+    case .noTerminalLikeTarget:
+      return "No terminal target"
+    case .staleTerminalLikeTarget:
+      return "Target unavailable"
+    }
+  }
+
+  private static func unavailableTargetDetail(
+    for reason: ComposerTargetUnavailableReason
+  ) -> String {
+    switch reason {
+    case .noWorkspaceTab:
+      return "Select a workspace tab to enable send."
+    case .noTerminalLikeTarget:
+      return "Focus a terminal or SSH pane to enable send."
+    case .staleTerminalLikeTarget:
+      return "Focus an available terminal or SSH pane."
+    }
+  }
+
+  private static func inlineErrorText(for error: ComposerSendErrorState?) -> String? {
+    switch error {
+    case nil:
+      return nil
+    case .targetUnavailable(let reason):
+      return unavailableTargetDetail(for: reason)
+    case .deliveryUnavailable:
+      return "Paste target is not ready."
+    case .deliveryFailed:
+      return "Paste failed."
+    }
+  }
 }
 
 struct WorkspaceTabChromeDescriptor: Equatable {

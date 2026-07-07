@@ -24,6 +24,7 @@ public enum FocusTransitionReason: String, Sendable {
 }
 
 protocol PaneOwnedTextInputResponder: AnyObject {}
+protocol ComposerOwnedTextInputResponder: AnyObject {}
 
 @MainActor
 public final class FocusSnapshot {
@@ -66,7 +67,9 @@ public final class FocusSnapshot {
     self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.firstResponder =
-      firstResponderIsNativeTextInput ? nativeTextInputRestoreTarget ?? firstResponder : nil
+      firstResponderIsNativeTextInput || capturedOwner == .composer
+      ? nativeTextInputRestoreTarget ?? firstResponder
+      : nil
     self.firstResponderClassName = firstResponder.map { String(describing: type(of: $0)) }
     self.firstResponderIsTextInput = firstResponder is NSTextInputClient
     self.firstResponderIsNativeTextInput = firstResponderIsNativeTextInput

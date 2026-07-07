@@ -244,6 +244,10 @@ struct IbudoApp: App {
           ?? runtime?.selectedWorkspaceTabStore.workspaceTabStripModel()
           ?? .placeholder
       }
+      let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
+        workspaceTabActionContextProjection?.selectedComposerProjection
+          ?? runtime?.selectedWorkspaceTabStore.selectedTabComposerProjection
+      }
       let workspaceSwitcherModel: @MainActor @Sendable () -> WorkspaceSwitcherModel = {
         workspaceTabActionContextProjection?.workspaceSwitcherModel
           ?? runtime?.workspaceStore.workspaceSwitcherModel()
@@ -316,6 +320,40 @@ struct IbudoApp: App {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
+      let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
+        guard let runtime else {
+          return
+        }
+        _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody(
+          bodyText,
+          for: runtime.selectedWorkspaceTabStore.selectedTabID
+        )
+        workspaceTabActionContextProjection?.refresh()
+      }
+      let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
+        request in
+        guard let runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Composer runtime is not available.",
+              diagnosticCode: "missing_composer_runtime"
+            )
+          )
+        }
+        let result = runtime.commandRoutingRuntime
+          .dispatchSuppressingActionMediatedObservations(request) {
+            RuntimeLaunchBootstrap.dispatchWithTrace(
+              request,
+              context: currentActionContext(),
+              runtime: runtime.commandRoutingRuntime,
+              source: "composer_drawer",
+              tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+            )
+          }
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        workspaceTabActionContextProjection?.refresh()
+        return result
+      }
       let rightSidebarState: @MainActor @Sendable () -> RightSidebarPresentationState = {
         guard let sidebarState = runtime?.selectedWorkspaceTabStore.selectedTab?.sidebarState else {
           return RightSidebarPresentationState()
@@ -458,6 +496,9 @@ struct IbudoApp: App {
       MainWindowView(
         commandPaletteController: runtime?.commandPaletteController,
         currentActionContext: currentActionContext,
+        composerProjection: composerProjection,
+        updateComposerDraft: updateComposerDraft,
+        dispatchComposerAction: dispatchComposerAction,
         currentBonsplitSurface: { _ in
           workspaceTabActionContextProjection?.selectedBonsplitSurface()
         },

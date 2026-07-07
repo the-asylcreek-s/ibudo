@@ -9,7 +9,10 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     expectEqual(state.draft, "legacy draft")
     expectEqual(state.composerDraft, ComposerDraft(bodyText: "legacy draft"))
-    expectEqual(state.presentation, ComposerPresentationState(drawerState: .expanded))
+    expectEqual(
+      state.presentation,
+      ComposerPresentationState(isVisible: false, drawerState: .expanded)
+    )
     expectEqual(state.isExpanded, true)
 
     state.draft = "updated legacy draft"
@@ -17,10 +20,13 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     expectEqual(state.draft, "updated legacy draft")
     expectEqual(state.composerDraft, ComposerDraft(bodyText: "updated legacy draft"))
-    expectEqual(state.presentation, ComposerPresentationState(drawerState: .compact))
+    expectEqual(
+      state.presentation,
+      ComposerPresentationState(isVisible: false, drawerState: .compact)
+    )
   }
 
-  @Test func testNewTabsStartWithEmptyCompactComposerState() {
+  @Test func testNewTabsStartWithEmptyHiddenCompactComposerState() {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
 
     expectEqual(store.selectedTabComposerState?.composerDraft, ComposerDraft())
@@ -73,6 +79,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     let projection = try #require(store.selectedTabComposerProjection)
     let target = try #require(projection.targetAvailability.target)
 
+    expectEqual(projection.workspaceTabID, "tab-1")
     expectEqual(projection.composerDraft, ComposerDraft(bodyText: "session only"))
     expectEqual(
       projection.presentation,
@@ -143,6 +150,94 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(
       store.selectedTabComposerState?.presentation,
       ComposerPresentationState(drawerState: .compact)
+    )
+  }
+
+  @Test func testComposerPresentationStoresVisibilitySendErrorAndFocusNoncePerTab() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    expectEqual(store.createTab(), .created("tab-2"))
+
+    expectEqual(
+      store.updateComposerPresentation(
+        ComposerPresentationState(
+          isVisible: true,
+          drawerState: .expanded,
+          sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning),
+          focusRequestNonce: 2
+        ),
+        for: "tab-1"
+      ),
+      .updated("tab-1")
+    )
+
+    expectEqual(
+      store.tabs.first { $0.id == "tab-1" }?.composerState.presentation,
+      ComposerPresentationState(
+        isVisible: true,
+        drawerState: .expanded,
+        sendError: .deliveryUnavailable(diagnosticCode: .terminalPasteNotRunning),
+        focusRequestNonce: 2
+      )
+    )
+    expectEqual(
+      store.tabs.first { $0.id == "tab-2" }?.composerState.presentation,
+      ComposerPresentationState()
+    )
+  }
+
+  @Test func testUpdatingDraftClearsInlineSendError() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    expectEqual(
+      store.updateComposerPresentation(
+        ComposerPresentationState(
+          sendError: .deliveryFailed(diagnosticCode: .terminalPasteBindingFailed)
+        ),
+        for: "tab-1"
+      ),
+      .updated("tab-1")
+    )
+
+    expectEqual(
+      store.updateComposerDraftBody("new text", for: "tab-1"),
+      .updated("tab-1")
+    )
+
+    expectEqual(store.selectedTabComposerState?.composerDraft.bodyText, "new text")
+    expectEqual(store.selectedTabComposerState?.presentation.sendError, nil)
+  }
+
+  @Test func testConditionalSubmittedDraftClearOnlyClearsMatchingBodyInSubmittedTab() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    expectEqual(store.createTab(), .created("tab-2"))
+    expectEqual(store.updateComposerDraftBody("first", for: "tab-1"), .updated("tab-1"))
+    expectEqual(store.updateComposerDraftBody("second", for: "tab-2"), .updated("tab-2"))
+
+    expectEqual(
+      store.clearComposerDraftBody(
+        matchingSubmittedBody: "stale",
+        forSubmittedTabID: "tab-1"
+      ),
+      .updated("tab-1")
+    )
+    expectEqual(
+      store.tabs.first { $0.id == "tab-1" }?.composerState.composerDraft.bodyText,
+      "first"
+    )
+
+    expectEqual(
+      store.clearComposerDraftBody(
+        matchingSubmittedBody: "first",
+        forSubmittedTabID: "tab-1"
+      ),
+      .updated("tab-1")
+    )
+    expectEqual(
+      store.tabs.first { $0.id == "tab-1" }?.composerState.composerDraft.bodyText,
+      ""
+    )
+    expectEqual(
+      store.tabs.first { $0.id == "tab-2" }?.composerState.composerDraft.bodyText,
+      "second"
     )
   }
 
@@ -277,7 +372,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(target.paneContentID, "pane-1")
     expectEqual(target.paneIndex, 1)
     expectEqual(target.paneKind, .terminal)
-    expectEqual(target.displayName, "vim")
+    expectEqual(target.displayName, "Terminal 1 - vim")
     expectEqual(target.localCWD, "/reported")
     expectEqual(target.capabilities, .terminalLike)
   }
@@ -303,7 +398,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     expectEqual(target.paneContentID, paneID)
     expectEqual(target.paneIndex, 2)
     expectEqual(target.paneKind, .sshTerminal)
-    expectEqual(target.displayName, "top")
+    expectEqual(target.displayName, "SSH 2 - top")
     expectEqual(target.localCWD, nil)
     expectEqual(target.capabilities, .terminalLike)
   }

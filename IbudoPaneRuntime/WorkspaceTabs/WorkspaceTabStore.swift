@@ -29,6 +29,7 @@ public final class WorkspaceTabStore {
     }
 
     return WorkspaceTabComposerProjection(
+      workspaceTabID: selectedTabID,
       composerDraft: composerState.composerDraft,
       presentation: composerState.presentation,
       targetAvailability: selectedTabComposerTargetAvailability
@@ -293,6 +294,7 @@ public final class WorkspaceTabStore {
     }
 
     tabs[index].composerState.composerDraft.bodyText = bodyText
+    tabs[index].composerState.presentation.sendError = nil
     return .updated(id)
   }
 
@@ -302,6 +304,22 @@ public final class WorkspaceTabStore {
     now: Date = Date()
   ) -> WorkspaceTabComposerMutationResult {
     updateComposerDraftBody("", for: id, now: now)
+  }
+
+  @discardableResult
+  public func clearComposerDraftBody(
+    matchingSubmittedBody submittedBody: String,
+    forSubmittedTabID id: WorkspaceTabID,
+    now _: Date = Date()
+  ) -> WorkspaceTabComposerMutationResult {
+    guard let index = tabs.firstIndex(where: { $0.id == id }) else {
+      return .tabNotFound(id)
+    }
+
+    if tabs[index].composerState.composerDraft.bodyText == submittedBody {
+      tabs[index].composerState.composerDraft.bodyText = ""
+    }
+    return .updated(id)
   }
 
   @discardableResult

@@ -1,11 +1,14 @@
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import SwiftUI
 
 struct AppShellView: View {
   private let sidebarModes = RightSidebarModeDescriptor.defaultModes
-  private let composerState = ComposerEmptyState.noTerminalTarget
+  private let composerProjection: () -> WorkspaceTabComposerProjection?
+  private let updateComposerDraft: (String) -> Void
+  private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let currentActionContext: () -> ActionContextSnapshot
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
@@ -25,7 +28,6 @@ struct AppShellView: View {
   private let showsWorkspaceTabStrip: Bool
   private let rightSidebarMaximumWidthBudget: CGFloat?
   @State private var inspectorPresented = false
-  @State private var composerPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sshPickerState = SSHPickerState()
@@ -33,9 +35,20 @@ struct AppShellView: View {
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
+  @State private var consumedComposerFocusRequests: Set<ComposerFocusRequestKey> = []
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
+    self.composerProjection = { nil }
+    self.updateComposerDraft = { _ in }
+    self.dispatchComposerAction = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    }
     self.currentActionContext = { ActionContextSnapshot() }
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
@@ -79,6 +92,16 @@ struct AppShellView: View {
 
   init(
     currentActionContext: @escaping () -> ActionContextSnapshot,
+    composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
+    updateComposerDraft: @escaping (String) -> Void = { _ in },
+    dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     currentBonsplitSurface: @escaping () -> BonsplitWorkspaceTabSurface? = { nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
@@ -128,6 +151,9 @@ struct AppShellView: View {
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
+    self.composerProjection = composerProjection
+    self.updateComposerDraft = updateComposerDraft
+    self.dispatchComposerAction = dispatchComposerAction
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -245,9 +271,11 @@ struct AppShellView: View {
       }
 
       CenterShellView(
-        composerState: composerState,
-        isComposerPresented: composerPresented,
-        currentBonsplitSurface: currentBonsplitSurface
+        composerModel: composerModel,
+        currentBonsplitSurface: currentBonsplitSurface,
+        updateComposerDraft: updateComposerDraft,
+        dispatchComposerAction: dispatchComposerAction,
+        consumedFocusRequests: $consumedComposerFocusRequests
       )
 
       StatusBarView(
@@ -299,6 +327,10 @@ struct AppShellView: View {
 
   private var snippetsDeleteConfirmationPrompt: ActionConfirmationPrompt? {
     snippetsPanelState.pendingDeleteConfirmation?.prompt
+  }
+
+  private var composerModel: AppShellComposerModel? {
+    composerProjection().map(AppShellComposerModel.init(projection:))
   }
 
   private func submitSSHPicker() {
@@ -444,21 +476,35 @@ struct AppShellView: View {
 }
 
 struct CenterShellView: View {
-  let composerState: ComposerEmptyState
-  let isComposerPresented: Bool
+  let composerModel: AppShellComposerModel?
   let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
+  let updateComposerDraft: (String) -> Void
+  let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
+  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
+
+  private var visibleComposerModel: AppShellComposerModel? {
+    guard let composerModel, composerModel.isVisible else {
+      return nil
+    }
+    return composerModel
+  }
 
   var body: some View {
     ZStack(alignment: .bottom) {
       PaneCanvasView(
         surface: currentBonsplitSurface(),
-        reservesComposerSpace: isComposerPresented
+        composerReservedHeight: visibleComposerModel?.drawerHeight ?? 0
       )
       .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-      if isComposerPresented {
-        ComposerDrawerView(state: composerState)
-          .frame(height: AppChromeStyle.composerHeight)
+      if let visibleComposerModel {
+        ComposerDrawerView(
+          model: visibleComposerModel,
+          updateDraftBody: updateComposerDraft,
+          dispatchAction: dispatchComposerAction,
+          consumedFocusRequests: $consumedFocusRequests
+        )
+        .frame(height: visibleComposerModel.drawerHeight)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)

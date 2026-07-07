@@ -1,0 +1,387 @@
+import Foundation
+import IbudoCore
+
+public struct ComposerActionState: Equatable, Sendable {
+  public var workspaceTabID: WorkspaceTabID
+  public var draft: ComposerDraft
+  public var presentation: ComposerPresentationState
+  public var targetAvailability: ComposerTargetAvailability
+
+  public init(
+    workspaceTabID: WorkspaceTabID,
+    draft: ComposerDraft,
+    presentation: ComposerPresentationState,
+    targetAvailability: ComposerTargetAvailability
+  ) {
+    self.workspaceTabID = workspaceTabID
+    self.draft = draft
+    self.presentation = presentation
+    self.targetAvailability = targetAvailability
+  }
+}
+
+public struct ComposerSendSubmission: Equatable, Sendable {
+  public var workspaceTabID: WorkspaceTabID
+  public var bodyText: String
+  public var target: ComposerTarget
+
+  public init(workspaceTabID: WorkspaceTabID, bodyText: String, target: ComposerTarget) {
+    self.workspaceTabID = workspaceTabID
+    self.bodyText = bodyText
+    self.target = target
+  }
+}
+
+public enum ComposerActionUpdateResult: Equatable, Sendable {
+  case updated
+  case unavailable(ActionUnavailable)
+  case failed(ActionDispatchFailure)
+}
+
+public enum ComposerSendDeliveryResult: Equatable, Sendable {
+  case delivered
+  case unavailable(ComposerSendDiagnosticCode)
+  case failed(ComposerSendDiagnosticCode)
+}
+
+public struct ComposerActionHandlers: Sendable {
+  public let toggleAvailability: ActionAvailabilityEvaluator
+  public let toggle: ActionHandler
+  public let expandAvailability: ActionAvailabilityEvaluator
+  public let expand: ActionHandler
+  public let compactAvailability: ActionAvailabilityEvaluator
+  public let compact: ActionHandler
+  public let sendAvailability: ActionAvailabilityEvaluator
+  public let send: ActionHandler
+  public let clearAvailability: ActionAvailabilityEvaluator
+  public let clear: ActionHandler
+
+  public init(
+    selectedState: @escaping @Sendable () -> ComposerActionState?,
+    updatePresentation:
+      @escaping @Sendable (WorkspaceTabID, ComposerPresentationState) ->
+      ComposerActionUpdateResult,
+    updateDraftBody: @escaping @Sendable (WorkspaceTabID, String) -> ComposerActionUpdateResult,
+    clearSubmittedDraftBody:
+      @escaping @Sendable (WorkspaceTabID, String) ->
+      ComposerActionUpdateResult,
+    deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
+    onToggleOpened: @escaping @Sendable (ComposerActionState) -> Void = { _ in },
+    onToggleHidden: @escaping @Sendable (ComposerActionState) -> Void = { _ in }
+  ) {
+    self.init(
+      selectedStateForContext: { _ in selectedState() },
+      updatePresentation: updatePresentation,
+      updateDraftBody: updateDraftBody,
+      clearSubmittedDraftBody: clearSubmittedDraftBody,
+      deliver: deliver,
+      onToggleOpened: onToggleOpened,
+      onToggleHidden: onToggleHidden
+    )
+  }
+
+  public init(
+    selectedStateForContext: @escaping @Sendable (ActionContextSnapshot) -> ComposerActionState?,
+    updatePresentation:
+      @escaping @Sendable (WorkspaceTabID, ComposerPresentationState) ->
+      ComposerActionUpdateResult,
+    updateDraftBody: @escaping @Sendable (WorkspaceTabID, String) -> ComposerActionUpdateResult,
+    clearSubmittedDraftBody:
+      @escaping @Sendable (WorkspaceTabID, String) ->
+      ComposerActionUpdateResult,
+    deliver: @escaping @Sendable (ComposerSendSubmission) -> ComposerSendDeliveryResult,
+    onToggleOpened: @escaping @Sendable (ComposerActionState) -> Void = { _ in },
+    onToggleHidden: @escaping @Sendable (ComposerActionState) -> Void = { _ in }
+  ) {
+    toggleAvailability = { _, context in
+      selectedStateForContext(context) == nil ? .unavailable(Self.noWorkspaceTab()) : .available
+    }
+    toggle = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+
+      var presentation = state.presentation
+      presentation.isVisible.toggle()
+      let result = updatePresentation(state.workspaceTabID, presentation)
+      if case .updated = result {
+        if presentation.isVisible {
+          onToggleOpened(state)
+        } else {
+          onToggleHidden(state)
+        }
+      }
+      return Self.dispatchResult(result, actionID: request.id)
+    }
+
+    expandAvailability = { _, context in
+      Self.composerScopedAvailability(selectedStateForContext(context))
+    }
+    expand = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+
+      var presentation = state.presentation
+      presentation.drawerState = .expanded
+      return Self.dispatchResult(
+        updatePresentation(state.workspaceTabID, presentation),
+        actionID: request.id
+      )
+    }
+
+    compactAvailability = { _, context in
+      Self.composerScopedAvailability(selectedStateForContext(context))
+    }
+    compact = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+
+      var presentation = state.presentation
+      presentation.drawerState = .compact
+      return Self.dispatchResult(
+        updatePresentation(state.workspaceTabID, presentation),
+        actionID: request.id
+      )
+    }
+
+    clearAvailability = { _, context in
+      Self.composerScopedAvailability(selectedStateForContext(context))
+    }
+    clear = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+
+      return Self.dispatchResult(
+        updateDraftBody(state.workspaceTabID, ""),
+        actionID: request.id
+      )
+    }
+
+    sendAvailability = { _, context in Self.sendAvailability(for: selectedStateForContext(context))
+    }
+    send = { request, context, _ in
+      guard let state = selectedStateForContext(context) else {
+        return .unavailable(Self.noWorkspaceTab())
+      }
+
+      guard state.draft.hasAuthorContent else {
+        return .unavailable(Self.emptyDraft())
+      }
+
+      guard case .available(let target) = state.targetAvailability else {
+        let reason = state.targetAvailability.unavailableReason ?? .noTerminalLikeTarget
+        var presentation = state.presentation
+        presentation.sendError = .targetUnavailable(reason)
+        switch updatePresentation(state.workspaceTabID, presentation) {
+        case .updated:
+          break
+        case .unavailable(let unavailable):
+          return .unavailable(unavailable)
+        case .failed(let failure):
+          return .failed(failure)
+        }
+        return .unavailable(Self.targetUnavailable(reason))
+      }
+
+      let submission = ComposerSendSubmission(
+        workspaceTabID: state.workspaceTabID,
+        bodyText: state.draft.renderableBodyText,
+        target: target
+      )
+
+      switch deliver(submission) {
+      case .delivered:
+        switch clearSubmittedDraftBody(state.workspaceTabID, submission.bodyText) {
+        case .updated:
+          break
+        case .unavailable(let unavailable):
+          return .unavailable(unavailable)
+        case .failed(let failure):
+          return .failed(failure)
+        }
+        var presentation = state.presentation
+        presentation.isVisible = true
+        presentation.sendError = nil
+        switch updatePresentation(state.workspaceTabID, presentation) {
+        case .updated:
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        case .unavailable(let unavailable):
+          return .unavailable(unavailable)
+        case .failed(let failure):
+          return .failed(failure)
+        }
+      case .unavailable(let diagnosticCode):
+        var presentation = state.presentation
+        presentation.sendError = .deliveryUnavailable(diagnosticCode: diagnosticCode)
+        switch updatePresentation(state.workspaceTabID, presentation) {
+        case .updated:
+          break
+        case .unavailable(let unavailable):
+          return .unavailable(unavailable)
+        case .failed(let failure):
+          return .failed(failure)
+        }
+        return .unavailable(Self.deliveryUnavailable(diagnosticCode))
+      case .failed(let diagnosticCode):
+        var presentation = state.presentation
+        presentation.sendError = .deliveryFailed(diagnosticCode: diagnosticCode)
+        switch updatePresentation(state.workspaceTabID, presentation) {
+        case .updated:
+          break
+        case .unavailable(let unavailable):
+          return .unavailable(unavailable)
+        case .failed(let failure):
+          return .failed(failure)
+        }
+        return .failed(
+          Self.failure(
+            request.id,
+            "Composer delivery failed.",
+            diagnosticCode.rawValue
+          ))
+      }
+    }
+  }
+
+  public static let unavailable = ComposerActionHandlers(
+    toggleAvailability: unavailableAvailability,
+    toggle: unavailableHandler,
+    expandAvailability: unavailableAvailability,
+    expand: unavailableHandler,
+    compactAvailability: unavailableAvailability,
+    compact: unavailableHandler,
+    sendAvailability: unavailableAvailability,
+    send: unavailableHandler,
+    clearAvailability: unavailableAvailability,
+    clear: unavailableHandler
+  )
+
+  private init(
+    toggleAvailability: @escaping ActionAvailabilityEvaluator,
+    toggle: @escaping ActionHandler,
+    expandAvailability: @escaping ActionAvailabilityEvaluator,
+    expand: @escaping ActionHandler,
+    compactAvailability: @escaping ActionAvailabilityEvaluator,
+    compact: @escaping ActionHandler,
+    sendAvailability: @escaping ActionAvailabilityEvaluator,
+    send: @escaping ActionHandler,
+    clearAvailability: @escaping ActionAvailabilityEvaluator,
+    clear: @escaping ActionHandler
+  ) {
+    self.toggleAvailability = toggleAvailability
+    self.toggle = toggle
+    self.expandAvailability = expandAvailability
+    self.expand = expand
+    self.compactAvailability = compactAvailability
+    self.compact = compact
+    self.sendAvailability = sendAvailability
+    self.send = send
+    self.clearAvailability = clearAvailability
+    self.clear = clear
+  }
+
+  private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
+    .unavailable(unavailableRuntime())
+  }
+
+  private static let unavailableHandler: ActionHandler = { _, _, _ in
+    .unavailable(unavailableRuntime())
+  }
+
+  private static func composerScopedAvailability(_ state: ComposerActionState?)
+    -> ActionAvailability
+  {
+    state == nil ? .unavailable(noWorkspaceTab()) : .available
+  }
+
+  private static func sendAvailability(for state: ComposerActionState?) -> ActionAvailability {
+    guard let state else {
+      return .unavailable(noWorkspaceTab())
+    }
+
+    guard state.draft.hasAuthorContent else {
+      return .unavailable(emptyDraft())
+    }
+
+    switch state.targetAvailability {
+    case .available:
+      return .available
+    case .unavailable(let reason):
+      return .unavailable(targetUnavailable(reason))
+    }
+  }
+
+  private static func dispatchResult(
+    _ result: ComposerActionUpdateResult,
+    actionID: ActionID
+  ) -> ActionDispatchResult {
+    switch result {
+    case .updated:
+      return .succeeded(ActionDispatchReceipt(actionID: actionID))
+    case .unavailable(let unavailable):
+      return .unavailable(unavailable)
+    case .failed(let failure):
+      return .failed(failure)
+    }
+  }
+
+  private static func noWorkspaceTab() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "No workspace tab is available.",
+      diagnosticCode: ComposerTargetUnavailableReason.noWorkspaceTab.rawValue
+    )
+  }
+
+  private static func emptyDraft() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Composer draft is empty.",
+      diagnosticCode: ComposerSendDiagnosticCode.emptyDraft.rawValue
+    )
+  }
+
+  private static func targetUnavailable(_ reason: ComposerTargetUnavailableReason)
+    -> ActionUnavailable
+  {
+    ActionUnavailable(
+      reason: "Composer target is unavailable.",
+      diagnosticCode: reason.rawValue
+    )
+  }
+
+  private static func deliveryUnavailable(_ diagnosticCode: ComposerSendDiagnosticCode)
+    -> ActionUnavailable
+  {
+    ActionUnavailable(
+      reason: "Composer delivery is unavailable.",
+      diagnosticCode: diagnosticCode.rawValue
+    )
+  }
+
+  private static func unavailableRuntime() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Composer runtime is not available.",
+      diagnosticCode: ComposerSendDiagnosticCode.missingRuntime.rawValue
+    )
+  }
+
+  private static func failure(
+    _ actionID: ActionID,
+    _ message: String,
+    _ diagnosticCode: String
+  ) -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .retryable,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+}

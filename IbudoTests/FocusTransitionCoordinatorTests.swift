@@ -202,25 +202,35 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(events.prefix(2), ["present:pane-2", "dispatch:pane-2"])
   }
 
-  func testRestoreComposerOwnershipUsesComposerFocusRequester() {
+  func testRestoreComposerOwnershipUsesCapturedResponder() {
+    let window = TrackingWindow()
+    let textView = ComposerOwnedTestTextView()
+    window.contentView = textView
+    _ = window.makeFirstResponder(textView)
     var requestComposerFocusCount = 0
     let coordinator = FocusTransitionCoordinator(
       requestComposerFocus: {
         requestComposerFocusCount += 1
-        return true
-      },
-      isComposerFocused: { true }
+        return false
+      }
     )
     let snapshot = coordinator.captureCurrentFocus(
-      window: nil,
+      window: window,
       actionContext: Self.context(focusedPaneKind: .terminal),
       reason: .commandPaletteOpened
     )
+    _ = window.makeFirstResponder(nil)
+    let requestCountBeforeRestore = window.requestedResponders.count
 
     coordinator.restore(snapshot, reason: .commandPaletteClosed)
+    let restoreRequests = window.requestedResponders.dropFirst(requestCountBeforeRestore)
 
     XCTAssertEqual(snapshot.capturedOwner, .composer)
-    XCTAssertEqual(requestComposerFocusCount, 1)
+    XCTAssertTrue(snapshot.firstResponder === textView)
+    XCTAssertNil(snapshot.keyboardOwnerPane)
+    XCTAssertNil(snapshot.actionContext.keyboardOwnerPane)
+    XCTAssertTrue(restoreRequests.contains { $0 === textView })
+    XCTAssertEqual(requestComposerFocusCount, 0)
   }
 
   func testRestoreValidNativeFirstResponderUsesOriginalWindow() {
@@ -582,6 +592,8 @@ private final class RejectingRestoreWindow: TrackingWindow {
     return super.makeFirstResponder(responder)
   }
 }
+
+private final class ComposerOwnedTestTextView: NSTextView, ComposerOwnedTextInputResponder {}
 
 private final class FocusTransitionTraceLineSink: @unchecked Sendable {
   private(set) var lines: [String] = []

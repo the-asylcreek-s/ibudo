@@ -53,6 +53,7 @@ public enum AppShellRouteContextProvider {
     var actionContext = event.window.flatMap(actionContextForWindow) ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = isNativeTextInput(firstResponder)
+    let firstResponderIsComposer = isComposerTextInput(firstResponder)
     let firstResponderHasMarkedText = ShortcutEventAdapter.responderHasMarkedText(firstResponder)
     let context =
       focusTransitionCoordinator?.routeContext(
@@ -64,6 +65,7 @@ public enum AppShellRouteContextProvider {
       )
       ?? fallbackRouteContext(
         actionContext: actionContext,
+        firstResponderIsComposer: firstResponderIsComposer,
         firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
         firstResponderHasMarkedText: firstResponderHasMarkedText,
         windowHasModalSurface: windowHasModalSurface
@@ -82,27 +84,29 @@ public enum AppShellRouteContextProvider {
   @MainActor
   private static func fallbackRouteContext(
     actionContext: ActionContextSnapshot,
+    firstResponderIsComposer: Bool,
     firstResponderIsNativeTextInput: Bool,
     firstResponderHasMarkedText: Bool,
     windowHasModalSurface: Bool
   ) -> ShortcutRouteContext {
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
+    let composerFocused = firstResponderIsComposer || isComposerFocused()
     let terminalFocused =
       !isCommandPaletteOpen()
-      && !isComposerFocused()
+      && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
       && actionContext.keyboardOwnerPane?.kind.isTerminalLike == true
     let paneKeyboardFocused =
       !isCommandPaletteOpen()
-      && !isComposerFocused()
+      && !composerFocused
       && modalState == .inactive
       && !firstResponderIsNativeTextInput
       && actionContext.keyboardOwnerPane != nil
     let nativeTextInputFocused =
       !isCommandPaletteOpen()
-      && !isComposerFocused()
+      && !composerFocused
       && modalState == .inactive
       && firstResponderIsNativeTextInput
     var routedActionContext = actionContext
@@ -110,10 +114,10 @@ public enum AppShellRouteContextProvider {
       routedActionContext.keyboardOwnerPane = nil
     }
     return ShortcutRouteContext(
-      activeContexts: activeContexts(for: routedActionContext),
+      activeContexts: activeContexts(for: routedActionContext, composerFocused: composerFocused),
       modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
-      composerFocused: isComposerFocused(),
+      composerFocused: composerFocused,
       nativeTextInputFocused: nativeTextInputFocused,
       firstResponderHasMarkedText: firstResponderHasMarkedText,
       paneKeyboardFocused: paneKeyboardFocused,
@@ -127,9 +131,15 @@ public enum AppShellRouteContextProvider {
     .workspace,
   ]
 
-  private static func activeContexts(for actionContext: ActionContextSnapshot) -> [KeymapContext] {
+  private static func activeContexts(
+    for actionContext: ActionContextSnapshot,
+    composerFocused: Bool = false
+  ) -> [KeymapContext] {
     var contexts = ActionContextDeriver.activeContexts(for: actionContext).filter {
       !installedShellContexts.contains($0)
+    }
+    if composerFocused {
+      contexts.insert(.composer, at: 0)
     }
     for context in installedShellContexts where !contexts.contains(context) {
       contexts.append(context)
@@ -137,10 +147,13 @@ public enum AppShellRouteContextProvider {
     return contexts
   }
 
-  static func activeContextsForCoordinator(_ actionContext: ActionContextSnapshot)
+  static func activeContextsForCoordinator(
+    _ actionContext: ActionContextSnapshot,
+    composerFocused: Bool = false
+  )
     -> [KeymapContext]
   {
-    activeContexts(for: actionContext)
+    activeContexts(for: actionContext, composerFocused: composerFocused)
   }
 
   private static func diagnosticAttributes(
@@ -203,7 +216,14 @@ public enum AppShellRouteContextProvider {
     guard responder is NSTextInputClient else {
       return false
     }
+    if responder is ComposerOwnedTextInputResponder {
+      return false
+    }
     return responder.map { String(describing: type(of: $0)) } != "IbudoGhosttyTerminalView"
+  }
+
+  private static func isComposerTextInput(_ responder: NSResponder?) -> Bool {
+    responder is ComposerOwnedTextInputResponder
   }
 
   private static func routeOwnerAttribute(for context: ShortcutRouteContext)

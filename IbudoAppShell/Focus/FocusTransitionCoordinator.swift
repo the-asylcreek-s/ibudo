@@ -7,14 +7,12 @@ import IbudoDiagnostics
 public final class FocusTransitionCoordinator {
   public typealias PaneFocusDispatcher =
     @MainActor (PaneContentID, ActionContextSnapshot) -> ActionDispatchResult
-  public typealias ComposerFocusRequester = @MainActor () -> Bool
   public typealias TerminalRuntimeFocusedPaneIDProvider = @MainActor () -> PaneContentID?
   public typealias RestoreStarted = @MainActor (FocusSnapshot, FocusTransitionReason) -> Void
   public typealias FocusPresentationUpdater =
     @MainActor (PaneContentID?, ActionContextSnapshot) -> Void
 
   private let dispatchPaneFocus: PaneFocusDispatcher
-  private let requestComposerFocus: ComposerFocusRequester
   private let terminalRuntimeFocusedPaneID: TerminalRuntimeFocusedPaneIDProvider
   private let isCommandPaletteOpen: @MainActor () -> Bool
   private let isComposerFocused: @MainActor () -> Bool
@@ -31,7 +29,7 @@ public final class FocusTransitionCoordinator {
         )
       )
     },
-    requestComposerFocus: @escaping ComposerFocusRequester = { false },
+    requestComposerFocus _: @escaping @MainActor () -> Bool = { false },
     terminalRuntimeFocusedPaneID: @escaping TerminalRuntimeFocusedPaneIDProvider = { nil },
     isCommandPaletteOpen: @escaping @MainActor () -> Bool = { false },
     isComposerFocused: @escaping @MainActor () -> Bool = { false },
@@ -40,7 +38,6 @@ public final class FocusTransitionCoordinator {
     focusPresentationUpdater: @escaping FocusPresentationUpdater = { _, _ in }
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
-    self.requestComposerFocus = requestComposerFocus
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.isCommandPaletteOpen = isCommandPaletteOpen
     self.isComposerFocused = isComposerFocused
@@ -56,6 +53,7 @@ public final class FocusTransitionCoordinator {
   ) -> FocusSnapshot {
     let firstResponder = window?.firstResponder
     let firstResponderIsNativeTextInput = Self.isNativeTextInput(firstResponder)
+    let firstResponderIsComposer = Self.isComposerTextInput(firstResponder)
     let nativeTextInputRestoreTarget = Self.nativeTextInputRestoreTarget(
       for: firstResponder,
       in: window
@@ -63,6 +61,7 @@ public final class FocusTransitionCoordinator {
     let modalActive = actionContext.modalState != nil || Self.windowHasModalSurface(window)
     let capturedOwner = currentOwner(
       actionContext: actionContext,
+      firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
       modalActive: modalActive
     )
@@ -125,9 +124,12 @@ public final class FocusTransitionCoordinator {
     window: NSWindow?,
     actionContext: ActionContextSnapshot
   ) {
-    let firstResponderIsNativeTextInput = Self.isNativeTextInput(window?.firstResponder)
+    let firstResponder = window?.firstResponder
+    let firstResponderIsNativeTextInput = Self.isNativeTextInput(firstResponder)
+    let firstResponderIsComposer = Self.isComposerTextInput(firstResponder)
     let owner = currentOwner(
       actionContext: actionContext,
+      firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
       modalActive: actionContext.modalState != nil || Self.windowHasModalSurface(window)
     )
@@ -192,10 +194,12 @@ public final class FocusTransitionCoordinator {
       ?? currentActionContext()
     actionContext.focusedWindowID = focusedWindowID
     let firstResponderIsNativeTextInput = Self.isNativeTextInput(firstResponder)
+    let firstResponderIsComposer = Self.isComposerTextInput(firstResponder)
     let modalState: ShortcutModalState =
       actionContext.modalState == nil && !windowHasModalSurface ? .inactive : .active
     let owner = currentOwner(
       actionContext: actionContext,
+      firstResponderIsComposer: firstResponderIsComposer,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
       modalActive: modalState == .active
     )
@@ -203,10 +207,13 @@ public final class FocusTransitionCoordinator {
     updateFocusPresentation(owner: owner, actionContext: actionContext)
 
     return ShortcutRouteContext(
-      activeContexts: AppShellRouteContextProvider.activeContextsForCoordinator(actionContext),
+      activeContexts: AppShellRouteContextProvider.activeContextsForCoordinator(
+        actionContext,
+        composerFocused: owner == .composer
+      ),
       modalState: modalState,
       commandPaletteOpen: isCommandPaletteOpen(),
-      composerFocused: isComposerFocused(),
+      composerFocused: owner == .composer,
       nativeTextInputFocused: owner == .nativeTextInput,
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
       paneKeyboardFocused: owner == .terminal || owner == .pane,
@@ -225,12 +232,11 @@ public final class FocusTransitionCoordinator {
     case .nativeTextInput:
       return restoreNativeTextInput(snapshot)
     case .composer:
-      let succeeded = requestComposerFocus()
-      return (
-        succeeded,
-        succeeded ? .composer : .none,
-        nil,
-        succeeded ? nil : "composer_restore_failed"
+      return restoreCapturedResponder(
+        snapshot,
+        owner: .composer,
+        staleDiagnosticCode: "composer_restore_stale_responder",
+        rejectedDiagnosticCode: "composer_restore_rejected"
       )
     case .terminal, .pane:
       guard let paneID = snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot) else {
@@ -259,6 +265,25 @@ public final class FocusTransitionCoordinator {
     restoredPaneID: PaneContentID?,
     diagnosticCode: String?
   ) {
+    restoreCapturedResponder(
+      snapshot,
+      owner: .nativeTextInput,
+      staleDiagnosticCode: "native_text_input_restore_stale_responder",
+      rejectedDiagnosticCode: "native_text_input_restore_rejected"
+    )
+  }
+
+  private func restoreCapturedResponder(
+    _ snapshot: FocusSnapshot,
+    owner: FocusTransitionOwner,
+    staleDiagnosticCode: String,
+    rejectedDiagnosticCode: String
+  ) -> (
+    succeeded: Bool,
+    restoredOwner: FocusTransitionOwner,
+    restoredPaneID: PaneContentID?,
+    diagnosticCode: String?
+  ) {
     guard
       let window = snapshot.window,
       let responder = snapshot.firstResponder,
@@ -266,7 +291,7 @@ public final class FocusTransitionCoordinator {
     else {
       return restoreFallbackPane(
         snapshot,
-        diagnosticCode: "native_text_input_restore_stale_responder"
+        diagnosticCode: staleDiagnosticCode
       )
     }
 
@@ -274,12 +299,12 @@ public final class FocusTransitionCoordinator {
     guard succeeded else {
       return restoreFallbackPane(
         snapshot,
-        diagnosticCode: "native_text_input_restore_rejected"
+        diagnosticCode: rejectedDiagnosticCode
       )
     }
     return (
       true,
-      .nativeTextInput,
+      owner,
       nil,
       nil
     )
@@ -363,13 +388,14 @@ public final class FocusTransitionCoordinator {
 
   private func currentOwner(
     actionContext: ActionContextSnapshot,
+    firstResponderIsComposer: Bool,
     firstResponderIsNativeTextInput: Bool,
     modalActive: Bool
   ) -> FocusTransitionOwner {
     if isCommandPaletteOpen() {
       return .commandPalette
     }
-    if isComposerFocused() {
+    if firstResponderIsComposer || isComposerFocused() {
       return .composer
     }
     if modalActive {
@@ -419,6 +445,9 @@ public final class FocusTransitionCoordinator {
     let routePaneKeyboardFocused =
       appliedRestore.map { $0.owner == .terminal || $0.owner == .pane }
       ?? (snapshot.capturedOwner == .terminal || snapshot.capturedOwner == .pane)
+    let routeComposerFocused =
+      appliedRestore.map { $0.owner == .composer }
+      ?? (snapshot.capturedOwner == .composer)
 
     return [
       "focus.reason": .string(reason.rawValue),
@@ -446,7 +475,7 @@ public final class FocusTransitionCoordinator {
         snapshot.terminalRuntimeFocusedPaneID?.rawValue
       ),
       "route.command_palette_open": .bool(isCommandPaletteOpen()),
-      "route.composer_focused": .bool(isComposerFocused()),
+      "route.composer_focused": .bool(routeComposerFocused),
       "route.native_text_input_focused": .bool(routeNativeTextInputFocused),
       "route.pane_keyboard_focused": .bool(routePaneKeyboardFocused),
       "route.terminal_focused": .bool(routeTerminalFocused),
@@ -508,7 +537,14 @@ public final class FocusTransitionCoordinator {
     if responder is PaneOwnedTextInputResponder {
       return false
     }
+    if responder is ComposerOwnedTextInputResponder {
+      return false
+    }
     return responder.map { String(describing: type(of: $0)) } != "IbudoGhosttyTerminalView"
+  }
+
+  private static func isComposerTextInput(_ responder: NSResponder?) -> Bool {
+    responder is ComposerOwnedTextInputResponder
   }
 
   private static func nativeTextInputRestoreTarget(

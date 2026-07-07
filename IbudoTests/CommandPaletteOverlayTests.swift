@@ -549,6 +549,26 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(window.firstResponderRequests, 3)
   }
 
+  func testSearchFieldRetriesWhenAcceptedFocusIsStolenAfterMenuSettles() {
+    let window = TrackingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+      styleMask: [],
+      backing: .buffered,
+      defer: false
+    )
+    let contentView = NSView(frame: window.frame)
+    let field = CommandPaletteNSTextField()
+    contentView.addSubview(field)
+    window.contentView = contentView
+    window.stealsAcceptedFocusOnNextRunLoop = true
+
+    field.requestFocus()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+
+    XCTAssertEqual(window.firstResponderRequests, 2)
+  }
+
   func testSearchFieldRecordsAcceptedAndRejectedFirstResponderRequests() throws {
     let window = TrackingWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
@@ -645,6 +665,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
 private final class TrackingWindow: NSWindow {
   var firstResponderRequests = 0
   var rejectedFocusRequestsRemaining = 0
+  var stealsAcceptedFocusOnNextRunLoop = false
   private var trackedFirstResponder: NSResponder? = NSResponder()
 
   override var firstResponder: NSResponder? {
@@ -660,6 +681,16 @@ private final class TrackingWindow: NSWindow {
       return false
     }
     trackedFirstResponder = responder == nil ? nil : NSTextView()
+    if stealsAcceptedFocusOnNextRunLoop, responder != nil {
+      stealsAcceptedFocusOnNextRunLoop = false
+      DispatchQueue.main.async { [weak self] in
+        self?.trackedFirstResponder = NSResponder()
+      }
+    }
     return true
+  }
+
+  override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+    trackedFirstResponder as? NSText
   }
 }

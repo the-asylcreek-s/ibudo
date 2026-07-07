@@ -131,6 +131,7 @@ public final class CommandPaletteController {
       recordFocusCapture(context)
     }
     isOpen = true
+    parentSearchFocusRequestToken += 1
     focusCoordinator?.syncFocusPresentation(
       window: currentFocusWindow(),
       actionContext: context

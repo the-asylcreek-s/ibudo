@@ -476,8 +476,10 @@ public struct LocalPortRemoteContextState: Sendable, Codable, Equatable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     self.init(
-      requestedRemoteCWD: try container.decodeIfPresent(RemoteLocation.self, forKey: .requestedRemoteCWD),
-      reportedRemoteCWD: try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD),
+      requestedRemoteCWD: try container.decodeIfPresent(
+        RemoteLocation.self, forKey: .requestedRemoteCWD),
+      reportedRemoteCWD: try container.decodeIfPresent(
+        RemoteLocation.self, forKey: .reportedRemoteCWD),
       connectionState: try container.decodeLossyEnum(
         SSHConnectionState.self,
         forKey: .connectionState,

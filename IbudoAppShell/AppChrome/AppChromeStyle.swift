@@ -4,6 +4,8 @@ import SwiftUI
 enum AppChromeStyle {
   static let tabStripHeight: CGFloat = 32
   static let composerHeight: CGFloat = 132
+  static let composerCompactHeight: CGFloat = composerHeight
+  static let composerExpandedHeight: CGFloat = 240
   static let statusBarHeight: CGFloat = 28
   static let inspectorWidth: CGFloat = 292
   static let resizeHandleWidth: CGFloat = 1

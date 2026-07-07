@@ -134,6 +134,30 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
     XCTAssertEqual(projection.actionContext().workspaceTab?.id, "tab-1")
   }
 
+  func testProjectionRefreshPublishesSelectedComposerProjection() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+
+    XCTAssertEqual(projection.selectedComposerProjection?.presentation.isVisible, false)
+
+    var presentation = try XCTUnwrap(store.selectedTabComposerProjection?.presentation)
+    presentation.isVisible = true
+    presentation.focusRequestNonce = 1
+
+    XCTAssertEqual(
+      store.updateComposerPresentation(presentation, for: store.selectedTabID),
+      .updated("tab-1")
+    )
+    projection.refresh()
+
+    XCTAssertEqual(projection.selectedComposerProjection?.workspaceTabID, "tab-1")
+    XCTAssertEqual(projection.selectedComposerProjection?.presentation.isVisible, true)
+    XCTAssertEqual(projection.selectedComposerProjection?.presentation.focusRequestNonce, 1)
+  }
+
   func testSelectingWorkspaceTransitionsBonsplitSurfaceRegistry() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

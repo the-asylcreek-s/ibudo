@@ -17,16 +17,53 @@ public struct ComposerDraft: Equatable, Sendable {
 }
 
 public struct ComposerPresentationState: Equatable, Sendable {
+  public var isVisible: Bool
   public var drawerState: ComposerDrawerState
+  public var sendError: ComposerSendErrorState?
+  public var focusRequestNonce: Int
 
-  public init(drawerState: ComposerDrawerState = .compact) {
+  public init(
+    isVisible: Bool = false,
+    drawerState: ComposerDrawerState = .compact,
+    sendError: ComposerSendErrorState? = nil,
+    focusRequestNonce: Int = 0
+  ) {
+    self.isVisible = isVisible
     self.drawerState = drawerState
+    self.sendError = sendError
+    self.focusRequestNonce = focusRequestNonce
   }
 }
 
 public enum ComposerDrawerState: String, CaseIterable, Equatable, Sendable {
   case compact
   case expanded
+}
+
+public enum ComposerSendErrorState: Equatable, Sendable {
+  case targetUnavailable(ComposerTargetUnavailableReason)
+  case deliveryUnavailable(diagnosticCode: ComposerSendDiagnosticCode)
+  case deliveryFailed(diagnosticCode: ComposerSendDiagnosticCode)
+
+  public var diagnosticCode: String? {
+    switch self {
+    case .targetUnavailable:
+      nil
+    case .deliveryUnavailable(let diagnosticCode), .deliveryFailed(let diagnosticCode):
+      diagnosticCode.rawValue
+    }
+  }
+}
+
+public enum ComposerSendDiagnosticCode: String, CaseIterable, Equatable, Sendable {
+  case emptyDraft = "composer_empty_draft"
+  case missingRuntime = "missing_composer_runtime"
+  case terminalPasteNotRunning = "terminal_paste_not_running"
+  case terminalPasteUnsupported = "terminal_paste_unsupported"
+  case terminalPasteboardSnapshotFailed = "terminal_pasteboard_snapshot_failed"
+  case terminalPasteboardWriteFailed = "terminal_pasteboard_write_failed"
+  case terminalPasteboardRestoreFailed = "terminal_pasteboard_restore_failed"
+  case terminalPasteBindingFailed = "terminal_paste_binding_failed"
 }
 
 public enum ComposerTargetUnavailableReason: String, CaseIterable, Equatable, Sendable {

@@ -32,10 +32,21 @@ public enum ComposerTargetResolver {
         paneContentID: pane.id,
         paneIndex: pane.displayIndex,
         paneKind: pane.kind,
-        displayName: pane.effectiveTitle,
+        displayName: displayName(for: pane),
         localCWD: pane.terminalContext?.effectiveCWD,
         capabilities: capabilities
       )
     )
+  }
+
+  private static func displayName(for pane: PaneContentRecord) -> String {
+    switch pane.kind {
+    case .terminal:
+      "Terminal \(pane.displayIndex) - \(pane.effectiveTitle)"
+    case .sshTerminal:
+      "SSH \(pane.displayIndex) - \(pane.effectiveTitle)"
+    case .browser, .filePreview, .changes, .capturedPanel:
+      pane.effectiveTitle
+    }
   }
 }

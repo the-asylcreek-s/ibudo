@@ -294,10 +294,33 @@ class CommandPaletteFocusableNSTextField: NSTextField {
         if onlyIfInitial {
           self.requestedInitialFocus = true
         }
+        self.verifyFocusAfterMenuSettles(attemptsRemaining: attemptsRemaining)
       } else {
         self.requestFocus(onlyIfInitial: onlyIfInitial, attemptsRemaining: attemptsRemaining - 1)
       }
     }
+  }
+
+  private func verifyFocusAfterMenuSettles(attemptsRemaining: Int) {
+    guard attemptsRemaining > 1 else {
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.window else {
+        return
+      }
+      guard !self.ownsFirstResponder(in: window) else {
+        return
+      }
+      self.requestFocus(onlyIfInitial: false, attemptsRemaining: attemptsRemaining - 1)
+    }
+  }
+
+  private func ownsFirstResponder(in window: NSWindow) -> Bool {
+    let responder = window.firstResponder
+    return responder === self
+      || responder === currentEditor()
+      || responder === window.fieldEditor(false, for: self)
   }
 
   private func firstResponderRequestAttributes(

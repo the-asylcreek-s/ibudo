@@ -130,7 +130,10 @@ public struct ComposerTabState: Equatable, Sendable {
 
   public init(draft: String, isExpanded: Bool) {
     self.composerDraft = ComposerDraft(bodyText: draft)
-    self.presentation = ComposerPresentationState(drawerState: isExpanded ? .expanded : .compact)
+    self.presentation = ComposerPresentationState(
+      isVisible: false,
+      drawerState: isExpanded ? .expanded : .compact
+    )
   }
 
   public var draft: String {
@@ -153,15 +156,18 @@ public struct ComposerTabState: Equatable, Sendable {
 }
 
 public struct WorkspaceTabComposerProjection: Equatable, Sendable {
+  public let workspaceTabID: WorkspaceTabID
   public let composerDraft: ComposerDraft
   public let presentation: ComposerPresentationState
   public let targetAvailability: ComposerTargetAvailability
 
   public init(
+    workspaceTabID: WorkspaceTabID,
     composerDraft: ComposerDraft,
     presentation: ComposerPresentationState,
     targetAvailability: ComposerTargetAvailability
   ) {
+    self.workspaceTabID = workspaceTabID
     self.composerDraft = composerDraft
     self.presentation = presentation
     self.targetAvailability = targetAvailability

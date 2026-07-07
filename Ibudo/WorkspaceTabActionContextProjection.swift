@@ -275,6 +275,7 @@ private func lastTerminalLikePaneContext(
 public final class WorkspaceTabActionContextProjection {
   public private(set) var model: WorkspaceTabStripModel
   public private(set) var workspaceSwitcherModel: WorkspaceSwitcherModel?
+  public private(set) var selectedComposerProjection: WorkspaceTabComposerProjection?
   public private(set) var viewMenuAvailabilityRevision = 0
   private let selectedTabStore: @MainActor () -> WorkspaceTabStore
   private let tabStoreForTab: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?
@@ -340,6 +341,7 @@ public final class WorkspaceTabActionContextProjection {
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.onPaneContentClosed = onPaneContentClosed
     self.model = workspaceTabStore.workspaceTabStripModel()
+    self.selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -393,7 +395,9 @@ public final class WorkspaceTabActionContextProjection {
     self.onSessionLayoutChanged = onSessionLayoutChanged
     self.onSessionFocusChanged = onSessionFocusTransition ?? { _ in onSessionFocusChanged?() }
     self.onPaneContentClosed = onPaneContentClosed
-    self.model = selectedTabStore().workspaceTabStripModel()
+    let initialTabStore = selectedTabStore()
+    self.model = initialTabStore.workspaceTabStripModel()
+    self.selectedComposerProjection = initialTabStore.selectedTabComposerProjection
     self.workspaceSwitcherModel = workspaceSwitcherModelProvider()
     self.bonsplitSurfaceRegistry.bindDispatchAction(dispatchAction)
     self.bonsplitSurfaceRegistry.bindRefreshViewMenuAvailabilityCallback { [weak self] in
@@ -462,6 +466,19 @@ public final class WorkspaceTabActionContextProjection {
       focusedWindowID: focusedWindowID,
       workspace: workspace,
       terminalContextProviders: terminalContextProviders()
+    )
+  }
+
+  public func composerProjection(for tabID: WorkspaceTabID) -> WorkspaceTabComposerProjection? {
+    let workspaceTabStore = tabStoreForTab(tabID) ?? selectedTabStore()
+    guard let tab = workspaceTabStore.tabs.first(where: { $0.id == tabID }) else {
+      return nil
+    }
+    return WorkspaceTabComposerProjection(
+      workspaceTabID: tab.id,
+      composerDraft: tab.composerState.composerDraft,
+      presentation: tab.composerState.presentation,
+      targetAvailability: workspaceTabStore.composerTargetAvailability(for: tabID)
     )
   }
 
@@ -589,6 +606,7 @@ public final class WorkspaceTabActionContextProjection {
     let activeTabIDs = Set(workspaceTabStore.tabs.map(\.id))
     bonsplitSurfaceRegistry.transitionSelection(to: selectedTabID, activeTabIDs: activeTabIDs)
     model = workspaceTabStore.workspaceTabStripModel()
+    selectedComposerProjection = workspaceTabStore.selectedTabComposerProjection
     workspaceSwitcherModel = workspaceSwitcherModelProvider()
   }
 }

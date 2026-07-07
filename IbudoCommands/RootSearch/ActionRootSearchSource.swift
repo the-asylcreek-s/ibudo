@@ -80,6 +80,8 @@ public struct ActionRootSearchSource: Sendable {
     case .commandPalette, .settings, .workspace, .workspaceTab, .pane, .terminal, .ssh,
       .filePreview, .fileTree, .git:
       "Navigation"
+    case .composer:
+      "Composer"
     case .snippets:
       "Snippets"
     case .diagnostics, .system:

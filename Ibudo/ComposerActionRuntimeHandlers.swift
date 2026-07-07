@@ -1,0 +1,382 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoTerminalRuntime
+
+@MainActor
+extension ComposerActionHandlers {
+  static func storeBacked(
+    storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
+    storeProviderForTabID: @escaping @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    refreshActionProjection: @escaping @MainActor () -> Void,
+    focusPaneKeyboardOwner:
+      @escaping @MainActor (
+        WorkspaceTabID,
+        PaneContentID,
+        ActionContextSnapshot,
+        FocusTransitionReason
+      ) -> ActionDispatchResult
+  ) -> ComposerActionHandlers {
+    ComposerActionHandlers(
+      selectedStateForContext: { context in
+        mainActorResult(fallback: nil) {
+          selectedState(
+            in: resolvedStore(
+              storeProvider,
+              storeProviderForContext: storeProviderForContext,
+              context: context
+            ),
+            context: context
+          )
+        }
+      },
+      updatePresentation: { tabID, presentation in
+        mainActorResult(fallback: offMainMutationResult()) {
+          let result = mutationResult(
+            storeProviderForTabID(tabID)?.updateComposerPresentation(presentation, for: tabID)
+          )
+          refreshIfUpdated(result, refreshActionProjection)
+          return result
+        }
+      },
+      updateDraftBody: { tabID, bodyText in
+        mainActorResult(fallback: offMainMutationResult()) {
+          let result = mutationResult(
+            storeProviderForTabID(tabID)?.updateComposerDraftBody(bodyText, for: tabID)
+          )
+          refreshIfUpdated(result, refreshActionProjection)
+          return result
+        }
+      },
+      clearSubmittedDraftBody: { tabID, submittedBody in
+        mainActorResult(fallback: offMainMutationResult()) {
+          let result = mutationResult(
+            storeProviderForTabID(tabID)?.clearComposerDraftBody(
+              matchingSubmittedBody: submittedBody,
+              forSubmittedTabID: tabID
+            )
+          )
+          refreshIfUpdated(result, refreshActionProjection)
+          return result
+        }
+      },
+      deliver: { submission in
+        mainActorResult(fallback: .unavailable(.missingRuntime)) {
+          let result = terminalRuntimeRegistry.pasteText(
+            submission.bodyText,
+            to: submission.target.paneContentID
+          )
+          let delivery = composerDeliveryResult(from: result)
+          recordComposerSendTrace(
+            delivery,
+            submission: submission,
+            runtimeTraceRecorder: runtimeTraceRecorder
+          )
+          if case .delivered = delivery,
+            let store = storeProviderForTabID(submission.workspaceTabID)
+          {
+            restoreFocusIfRunning(
+              submission.target.paneContentID,
+              in: submission.workspaceTabID,
+              store: store,
+              terminalRuntimeRegistry: terminalRuntimeRegistry,
+              focusPaneKeyboardOwner: focusPaneKeyboardOwner
+            )
+          }
+          return delivery
+        }
+      },
+      onToggleOpened: { state in
+        mainActorResult(fallback: ()) {
+          guard let store = storeProviderForTabID(state.workspaceTabID),
+            var presentation = store.tabs.first(where: { $0.id == state.workspaceTabID })?
+              .composerState.presentation
+          else {
+            return
+          }
+          presentation.focusRequestNonce += 1
+          if case .updated = store.updateComposerPresentation(
+            presentation,
+            for: state.workspaceTabID
+          ) {
+            refreshActionProjection()
+          }
+        }
+      },
+      onToggleHidden: { state in
+        mainActorResult(fallback: ()) {
+          guard case .available(let target) = state.targetAvailability,
+            let store = storeProviderForTabID(state.workspaceTabID)
+          else {
+            return
+          }
+          restoreFocusIfRunning(
+            target.paneContentID,
+            in: state.workspaceTabID,
+            store: store,
+            terminalRuntimeRegistry: terminalRuntimeRegistry,
+            focusPaneKeyboardOwner: focusPaneKeyboardOwner
+          )
+        }
+      }
+    )
+  }
+
+  static func handleSendAvailabilityRejection(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    unavailable: ActionUnavailable,
+    storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider? = nil,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    refreshActionProjection: @escaping @MainActor () -> Void
+  ) {
+    guard request.id == "composer.send" else {
+      return
+    }
+    let store = resolvedStore(
+      storeProvider,
+      storeProviderForContext: storeProviderForContext,
+      context: context
+    )
+    let state = selectedState(in: store, context: context)
+    if let runtimeTraceRecorder {
+      recordComposerSendUnavailableTrace(
+        unavailable,
+        state: state,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
+    }
+    guard let state,
+      let sendError = inlineSendError(for: unavailable)
+    else {
+      return
+    }
+    var presentation = state.presentation
+    presentation.sendError = sendError
+    if case .updated = store.updateComposerPresentation(presentation, for: state.workspaceTabID) {
+      refreshActionProjection()
+    }
+  }
+
+  private static func selectedState(
+    in store: WorkspaceTabStore,
+    context: ActionContextSnapshot
+  ) -> ComposerActionState? {
+    if let tabID = context.workspaceTab?.id,
+      let tab = store.tabs.first(where: { $0.id == tabID })
+    {
+      return ComposerActionState(
+        workspaceTabID: tabID,
+        draft: tab.composerState.composerDraft,
+        presentation: tab.composerState.presentation,
+        targetAvailability: store.composerTargetAvailability(for: tabID)
+      )
+    }
+
+    guard let tabID = store.selectedTab?.id,
+      let projection = store.selectedTabComposerProjection
+    else {
+      return nil
+    }
+    return ComposerActionState(
+      workspaceTabID: tabID,
+      draft: projection.composerDraft,
+      presentation: projection.presentation,
+      targetAvailability: projection.targetAvailability
+    )
+  }
+
+  private static func resolvedStore(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    context: ActionContextSnapshot
+  ) -> WorkspaceTabStore {
+    storeProviderForContext?(context) ?? storeProvider()
+  }
+
+  private static func mutationResult(_ result: WorkspaceTabComposerMutationResult?)
+    -> ComposerActionUpdateResult
+  {
+    switch result {
+    case .updated:
+      .updated
+    case .tabNotFound, nil:
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab is no longer available.",
+          diagnosticCode: ComposerTargetUnavailableReason.noWorkspaceTab.rawValue
+        ))
+    }
+  }
+
+  nonisolated private static func offMainMutationResult() -> ComposerActionUpdateResult {
+    .unavailable(offMainRuntimeUnavailable())
+  }
+
+  nonisolated private static func offMainRuntimeUnavailable() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Composer runtime is only available on the main actor.",
+      diagnosticCode: ComposerSendDiagnosticCode.missingRuntime.rawValue
+    )
+  }
+
+  private static func refreshIfUpdated(
+    _ result: ComposerActionUpdateResult,
+    _ refresh: @MainActor () -> Void
+  ) {
+    if case .updated = result {
+      refresh()
+    }
+  }
+
+  private static func composerDeliveryResult(
+    from result: TerminalPasteDeliveryResult
+  ) -> ComposerSendDeliveryResult {
+    switch result {
+    case .delivered:
+      .delivered
+    case .unavailable(_, _, let diagnosticCode):
+      .unavailable(composerDiagnosticCode(diagnosticCode))
+    case .failed(_, _, let diagnosticCode):
+      .failed(composerDiagnosticCode(diagnosticCode))
+    }
+  }
+
+  private static func composerDiagnosticCode(_ rawValue: String) -> ComposerSendDiagnosticCode {
+    ComposerSendDiagnosticCode(rawValue: rawValue) ?? .missingRuntime
+  }
+
+  private static func inlineSendError(for unavailable: ActionUnavailable)
+    -> ComposerSendErrorState?
+  {
+    if let reason = ComposerTargetUnavailableReason(rawValue: unavailable.diagnosticCode) {
+      return .targetUnavailable(reason)
+    }
+    guard let diagnosticCode = ComposerSendDiagnosticCode(rawValue: unavailable.diagnosticCode)
+    else {
+      return nil
+    }
+    return .deliveryUnavailable(diagnosticCode: diagnosticCode)
+  }
+
+  private static func restoreFocusIfRunning(
+    _ paneID: PaneContentID,
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry,
+    focusPaneKeyboardOwner:
+      @MainActor (
+        WorkspaceTabID,
+        PaneContentID,
+        ActionContextSnapshot,
+        FocusTransitionReason
+      ) -> ActionDispatchResult
+  ) {
+    guard
+      store.tabs.first(where: { $0.id == tabID })?.paneContents.contains(where: {
+        $0.id == paneID
+      }) == true
+    else {
+      return
+    }
+    guard terminalRuntimeRegistry.isRunning(paneID) else {
+      return
+    }
+    _ = focusPaneKeyboardOwner(
+      tabID,
+      paneID,
+      store.actionContext(tabID: tabID),
+      .paneFocusAction
+    )
+  }
+
+  private static func recordComposerSendTrace(
+    _ result: ComposerSendDeliveryResult,
+    submission: ComposerSendSubmission,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    let span = runtimeTraceRecorder.startSpan(
+      name: "composer.send",
+      category: .action,
+      attributes: [
+        "action.id": .string("composer.send"),
+        "workspace_tab.id": .string(submission.workspaceTabID.rawValue),
+        "target.pane_content_id": .string(submission.target.paneContentID.rawValue),
+        "target.pane_kind": .string(submission.target.paneKind.rawValue),
+        "target.label_class": .string(targetLabelClass(submission.target.displayName)),
+      ]
+    )
+    span.finish(
+      status: traceStatus(for: result),
+      attributes: traceAttributes(for: result)
+    )
+  }
+
+  private static func recordComposerSendUnavailableTrace(
+    _ unavailable: ActionUnavailable,
+    state: ComposerActionState?,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "action.id": .string("composer.send")
+    ]
+    if let state {
+      attributes["workspace_tab.id"] = .string(state.workspaceTabID.rawValue)
+    }
+    let span = runtimeTraceRecorder.startSpan(
+      name: "composer.send",
+      category: .action,
+      attributes: attributes
+    )
+    span.finish(
+      status: .failed,
+      attributes: [
+        "result": .string("unavailable"),
+        "diagnostic.code": .string(unavailable.diagnosticCode),
+      ]
+    )
+  }
+
+  private static func traceStatus(for result: ComposerSendDeliveryResult) -> RuntimeTraceStatus {
+    switch result {
+    case .delivered:
+      .succeeded
+    case .unavailable, .failed:
+      .failed
+    }
+  }
+
+  private static func traceAttributes(for result: ComposerSendDeliveryResult)
+    -> [String: RuntimeTraceAttributeValue]
+  {
+    switch result {
+    case .delivered:
+      ["result": .string("succeeded")]
+    case .unavailable(let diagnosticCode):
+      ["result": .string("unavailable"), "diagnostic.code": .string(diagnosticCode.rawValue)]
+    case .failed(let diagnosticCode):
+      ["result": .string("failed"), "diagnostic.code": .string(diagnosticCode.rawValue)]
+    }
+  }
+
+  private static func targetLabelClass(_ label: String) -> String {
+    label.isEmpty ? "empty" : "present"
+  }
+
+  nonisolated private static func mainActorResult<Result: Sendable>(
+    fallback: @autoclosure () -> Result,
+    _ operation: @MainActor () -> Result
+  ) -> Result {
+    guard Thread.isMainThread else {
+      return fallback()
+    }
+    return MainActor.assumeIsolated(operation)
+  }
+}

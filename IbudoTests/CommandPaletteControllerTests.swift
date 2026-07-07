@@ -671,6 +671,22 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.parentSearchFocusRequestToken, initialToken + 1)
   }
 
+  func testOpeningPaletteRequestsParentSearchFocusEveryTime() {
+    let controller = CommandPaletteController(
+      searchRows: { _ in [] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "noop")) },
+      recordUsage: { _ in }
+    )
+
+    controller.open(context: ActionContextSnapshot())
+    let firstOpenToken = controller.parentSearchFocusRequestToken
+    controller.close()
+    controller.open(context: ActionContextSnapshot())
+
+    XCTAssertEqual(firstOpenToken, 1)
+    XCTAssertEqual(controller.parentSearchFocusRequestToken, firstOpenToken + 1)
+  }
+
   func testClosingWholePaletteDoesNotRequestParentSearchRefocus() {
     let row = Self.snippetLikeRow()
     let controller = CommandPaletteController(

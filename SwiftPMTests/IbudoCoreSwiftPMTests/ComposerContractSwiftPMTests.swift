@@ -19,6 +19,33 @@ struct ComposerContractSwiftPMTests {
   }
 
   @Test
+  func presentationStateDefaultsToHiddenWithNoSendErrorOrFocusRequest() {
+    let presentation = ComposerPresentationState()
+
+    #expect(presentation.isVisible == false)
+    #expect(presentation.drawerState == .compact)
+    #expect(presentation.sendError == nil)
+    #expect(presentation.focusRequestNonce == 0)
+  }
+
+  @Test
+  func sendErrorStatesExposeBoundedDiagnosticCodes() {
+    #expect(
+      ComposerSendErrorState.targetUnavailable(.noTerminalLikeTarget).diagnosticCode == nil
+    )
+    #expect(
+      ComposerSendErrorState.deliveryUnavailable(
+        diagnosticCode: .terminalPasteNotRunning
+      ).diagnosticCode == "terminal_paste_not_running"
+    )
+    #expect(
+      ComposerSendErrorState.deliveryFailed(
+        diagnosticCode: .terminalPasteBindingFailed
+      ).diagnosticCode == "terminal_paste_binding_failed"
+    )
+  }
+
+  @Test
   func unavailableReasonsKeepStableRawValues() {
     #expect(ComposerTargetUnavailableReason.noWorkspaceTab.rawValue == "no_workspace_tab")
     #expect(

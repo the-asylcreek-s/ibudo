@@ -6,6 +6,7 @@ public enum ActionCategory: String, CaseIterable, Sendable {
   case settings = "Settings"
   case workspace = "Workspace"
   case workspaceTab = "Tab"
+  case composer = "Composer"
   case pane = "Pane"
   case terminal = "Terminal"
   case ssh = "SSH"

@@ -2082,7 +2082,7 @@ final class IbudoRuntime {
     }
   }
 
-  private func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
+  func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
     workspaceProjectionInvalidationObserver?()
     if refreshingCommandPaletteContext {
       RuntimeLaunchBootstrap.refreshCommandPaletteResultsIfOpen(
@@ -3000,6 +3000,35 @@ enum RuntimeLaunchBootstrap {
           },
           surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
         ),
+        composerActions: .storeBacked(
+          storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+          storeProviderForContext: workspaceTabStoreForContext,
+          storeProviderForTabID: { tabID in
+            resolvedWorkspaceStore().workspace(containingTabID: tabID)?.tabStore
+          },
+          terminalRuntimeRegistry: terminalRuntimeRegistry,
+          runtimeTraceRecorder: runtimeTraceRecorder,
+          refreshActionProjection: {
+            runtimeBox.runtime?.refreshActionContextProjection(
+              refreshingCommandPaletteContext: true
+            )
+          },
+          focusPaneKeyboardOwner: { tabID, paneID, context, reason in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Focus transition coordinator is unavailable.",
+                  diagnosticCode: "missing_focus_transition_coordinator"
+                ))
+            }
+            return runtime.focusPaneKeyboardOwner(
+              paneID,
+              tabID: tabID,
+              context: context,
+              reason: reason
+            )
+          }
+        ),
         terminalConfigActions: terminalConfigActions,
         inputActions: InputSendKeyActionHandlers(
           availability: { request, context in
@@ -3269,6 +3298,19 @@ enum RuntimeLaunchBootstrap {
             return
           }
           MainActor.assumeIsolated {
+            ComposerActionHandlers.handleSendAvailabilityRejection(
+              request: request,
+              context: context,
+              unavailable: unavailable,
+              storeProvider: { workspaceTabStore },
+              storeProviderForContext: workspaceTabStoreForContext,
+              runtimeTraceRecorder: runtimeTraceRecorder,
+              refreshActionProjection: {
+                runtimeBox.runtime?.refreshActionContextProjection(
+                  refreshingCommandPaletteContext: true
+                )
+              }
+            )
             traceUnavailableOperation(
               runtimeTraceRecorder: runtimeTraceRecorder,
               request: request,
@@ -3414,6 +3456,28 @@ enum RuntimeLaunchBootstrap {
       CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { attributes, status in
         focusTraceRecorder.recordFirstResponderRequest(attributes: attributes, status: status)
       }
+      func focusTerminalRuntimeIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind
+            .isTerminalLike == true
+        else {
+          return
+        }
+        terminalRuntimeRegistry.focus(paneID)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            terminalRuntimeRegistry.focus(paneID)
+          }
+        }
+      }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
           let tabID =
@@ -3433,7 +3497,7 @@ enum RuntimeLaunchBootstrap {
             }
             _ = store.selectPaneContent(paneID, in: tabID)
             if pane.kind.isTerminalLike {
-              terminalRuntimeRegistry.focus(paneID)
+              focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
             }
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
@@ -3442,7 +3506,7 @@ enum RuntimeLaunchBootstrap {
             let pane = tab.paneContents.first(where: { $0.id == paneID })
           {
             if pane.kind.isTerminalLike {
-              terminalRuntimeRegistry.focus(paneID)
+              focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
             }
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
@@ -3454,12 +3518,16 @@ enum RuntimeLaunchBootstrap {
             ]
           )
           let target = PaneActionTarget.resolve(request: request, context: context, store: store)
-          return PaneActionHandlers.dispatchFocus(
+          let result = PaneActionHandlers.dispatchFocus(
             target: target,
             store: store,
             terminalRuntimeRegistry: terminalRuntimeRegistry,
             surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
           )
+          if case .succeeded = result {
+            focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+          }
+          return result
         },
         terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
         isCommandPaletteOpen: { controllerBox.controller?.isOpen == true },

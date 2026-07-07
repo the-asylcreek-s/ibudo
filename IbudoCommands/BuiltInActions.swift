@@ -8,6 +8,7 @@ extension ActionRegistry {
       workspaceActions: .unavailable,
       workspaceTabActions: .unavailable,
       paneActions: .unavailable,
+      composerActions: .unavailable,
       terminalConfigActions: .unavailable,
       inputActions: .unavailable,
       sshActions: .unavailable,
@@ -23,6 +24,7 @@ extension ActionRegistry {
     workspaceActions: WorkspaceActionHandlers = .unavailable,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
+    composerActions: ComposerActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
@@ -38,6 +40,7 @@ extension ActionRegistry {
         workspaceActions: workspaceActions,
         workspaceTabActions: workspaceTabActions,
         paneActions: paneActions,
+        composerActions: composerActions,
         terminalConfigActions: terminalConfigActions,
         inputActions: inputActions,
         sshActions: sshActions,
@@ -57,6 +60,15 @@ extension ActionRegistry {
       workspaceActions: .unavailable,
       workspaceTabActions: .unavailable,
       paneActions: paneActions)
+  }
+
+  public static func builtIns(
+    composerActions: ComposerActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      composerActions: composerActions)
   }
 
   public static func builtIns(
@@ -304,6 +316,7 @@ public enum BuiltInActions {
     workspaceActions: .unavailable,
     workspaceTabActions: .unavailable,
     paneActions: .unavailable,
+    composerActions: .unavailable,
     terminalConfigActions: .unavailable,
     inputActions: .unavailable,
     sshActions: .unavailable,
@@ -318,6 +331,7 @@ public enum BuiltInActions {
     workspaceActions: WorkspaceActionHandlers = .unavailable,
     workspaceTabActions: WorkspaceTabActionHandlers = .unavailable,
     paneActions: PaneActionHandlers = .unavailable,
+    composerActions: ComposerActionHandlers = .unavailable,
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
@@ -332,6 +346,7 @@ public enum BuiltInActions {
       workspaceActions: workspaceActions,
       workspaceTabActions: workspaceTabActions,
       paneActions: paneActions,
+      composerActions: composerActions,
       terminalConfigActions: terminalConfigActions,
       inputActions: inputActions,
       sshActions: sshActions,
@@ -359,6 +374,7 @@ public enum BuiltInActions {
     workspaceActions: WorkspaceActionHandlers,
     workspaceTabActions: WorkspaceTabActionHandlers,
     paneActions: PaneActionHandlers,
+    composerActions: ComposerActionHandlers,
     terminalConfigActions: TerminalConfigActionHandlers,
     inputActions: InputSendKeyActionHandlers,
     sshActions: SSHActionHandlers,
@@ -375,6 +391,7 @@ public enum BuiltInActions {
       + workspaceActionDescriptors(actions: workspaceActions)
       + workspaceTabDescriptors(actions: workspaceTabActions)
       + paneActionDescriptors(actions: paneActions)
+      + composerDescriptors(actions: composerActions)
       + terminalConfigDescriptors(actions: terminalConfigActions)
       + InputSendKeyActionHandlers.descriptors(actions: inputActions)
       + sshDescriptors(actions: sshActions)
@@ -856,6 +873,52 @@ public enum BuiltInActions {
         ),
         availability: actions.deleteAvailability,
         handler: actions.delete
+      ),
+    ]
+  }
+
+  private static func composerDescriptors(actions: ComposerActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "composer.toggle",
+        title: "Toggle Composer",
+        category: .composer,
+        context: .workspaceTab,
+        availability: actions.toggleAvailability,
+        handler: actions.toggle
+      ),
+      descriptor(
+        id: "composer.expand",
+        title: "Expand Composer",
+        category: .composer,
+        context: .composer,
+        availability: actions.expandAvailability,
+        handler: actions.expand
+      ),
+      descriptor(
+        id: "composer.compact",
+        title: "Compact Composer",
+        category: .composer,
+        context: .composer,
+        availability: actions.compactAvailability,
+        handler: actions.compact
+      ),
+      descriptor(
+        id: "composer.send",
+        title: "Send Composer",
+        category: .composer,
+        context: .composer,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.sendAvailability,
+        handler: actions.send
+      ),
+      descriptor(
+        id: "composer.clear",
+        title: "Clear Composer",
+        category: .composer,
+        context: .composer,
+        availability: actions.clearAvailability,
+        handler: actions.clear
       ),
     ]
   }

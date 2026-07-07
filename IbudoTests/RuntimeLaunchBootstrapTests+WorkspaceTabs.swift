@@ -96,6 +96,35 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-2")
   }
 
+  func testCoordinatorPaneFocusReplaysTerminalFocusAfterEventSettles() async throws {
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let focusCountBefore = adapter.focusedPaneContentIDs.count
+
+    let result = runtime.focusTransitionCoordinator.focusPane(
+      "pane-1",
+      context: context,
+      reason: .paneFocusAction
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(Array(adapter.focusedPaneContentIDs.dropFirst(focusCountBefore)), ["pane-1"])
+
+    try await Task.sleep(nanoseconds: 20_000_000)
+
+    XCTAssertEqual(
+      Array(adapter.focusedPaneContentIDs.dropFirst(focusCountBefore)),
+      ["pane-1", "pane-1"]
+    )
+  }
+
   func testCoordinatorKeyboardOwnerReplaysWhenBonsplitSurfaceIsCreatedLater() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

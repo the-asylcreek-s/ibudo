@@ -3,6 +3,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import SwiftUI
 
 struct NativeWorkspaceTabWindowRequest {
@@ -59,6 +60,38 @@ func syncNativeWorkspaceTabWindowTitles(
 }
 
 @MainActor
+func nativeWorkspaceTabComposerProjection(
+  tabID: WorkspaceTabID,
+  store: WorkspaceTabStore?
+) -> WorkspaceTabComposerProjection? {
+  guard let store,
+    let tab = store.tabs.first(where: { $0.id == tabID })
+  else {
+    return nil
+  }
+  return WorkspaceTabComposerProjection(
+    workspaceTabID: tabID,
+    composerDraft: tab.composerState.composerDraft,
+    presentation: tab.composerState.presentation,
+    targetAvailability: store.composerTargetAvailability(for: tabID)
+  )
+}
+
+@MainActor
+func updateNativeWorkspaceTabComposerDraft(
+  _ bodyText: String,
+  tabID: WorkspaceTabID,
+  store: WorkspaceTabStore?,
+  refresh: () -> Void
+) {
+  guard let store else {
+    return
+  }
+  _ = store.updateComposerDraftBody(bodyText, for: tabID)
+  refresh()
+}
+
+@MainActor
 func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) -> NSWindow {
   let child = NSWindow(
     contentRect: request.parentWindow.frame,
@@ -76,6 +109,21 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
     request.workspaceTabActionContextProjection?.model
       ?? request.runtime.selectedWorkspaceTabStore.workspaceTabStripModel()
+  }
+  let composerProjection: @MainActor @Sendable () -> WorkspaceTabComposerProjection? = {
+    request.workspaceTabActionContextProjection?.composerProjection(for: request.workspaceTabID)
+      ?? nativeWorkspaceTabComposerProjection(
+        tabID: request.workspaceTabID,
+        store: request.runtime.tabStore(containing: request.workspaceTabID)
+      )
+  }
+  let updateComposerDraft: @MainActor @Sendable (String) -> Void = { bodyText in
+    updateNativeWorkspaceTabComposerDraft(
+      bodyText,
+      tabID: request.workspaceTabID,
+      store: request.runtime.tabStore(containing: request.workspaceTabID),
+      refresh: { request.workspaceTabActionContextProjection?.refresh() }
+    )
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
@@ -95,6 +143,24 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     request.runtime.postDispatchObserver?(actionRequest, result)
     return result
   }
+  let dispatchComposerAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
+    actionRequest in
+    let result = request.runtime.commandRoutingRuntime
+      .dispatchSuppressingActionMediatedObservations(actionRequest) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          actionRequest,
+          context: currentActionContext(),
+          runtime: request.runtime.commandRoutingRuntime,
+          source: "composer_drawer",
+          tracing: ActionDispatchTraceContext(
+            runtimeTraceRecorder: request.runtime.runtimeTraceRecorder
+          )
+        )
+      }
+    request.runtime.postDispatchObserver?(actionRequest, result)
+    request.workspaceTabActionContextProjection?.refresh()
+    return result
+  }
   child.title = workspaceTabWindowTitle(
     from: currentActionContext(),
     fallback: request.parentWindow.title
@@ -103,6 +169,9 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
     rootView: MainWindowView(
       commandPaletteController: request.runtime.commandPaletteController,
       currentActionContext: currentActionContext,
+      composerProjection: composerProjection,
+      updateComposerDraft: updateComposerDraft,
+      dispatchComposerAction: dispatchComposerAction,
       currentBonsplitSurface: { _ in
         request.workspaceTabActionContextProjection?.bonsplitSurface(for: request.workspaceTabID)
       },

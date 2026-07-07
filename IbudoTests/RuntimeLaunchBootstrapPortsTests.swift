@@ -1,8 +1,8 @@
 import Foundation
 import IbudoCore
 import IbudoDiagnostics
-import IbudoServices
 @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import IbudoServices
 import XCTest
 
 @testable import IbudoAppShell

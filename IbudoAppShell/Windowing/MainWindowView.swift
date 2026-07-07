@@ -1,6 +1,7 @@
 import AppKit
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import SwiftUI
 
 private final class MainWindowReference {
@@ -14,6 +15,9 @@ private final class MainWindowReference {
 public struct MainWindowView: View {
   private let commandPaletteController: CommandPaletteController?
   private let currentActionContext: () -> ActionContextSnapshot
+  private let composerProjection: () -> WorkspaceTabComposerProjection?
+  private let updateComposerDraft: (String) -> Void
+  private let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
@@ -35,6 +39,16 @@ public struct MainWindowView: View {
   public init(
     commandPaletteController: CommandPaletteController? = nil,
     currentActionContext: @escaping () -> ActionContextSnapshot = { ActionContextSnapshot() },
+    composerProjection: @escaping () -> WorkspaceTabComposerProjection? = { nil },
+    updateComposerDraft: @escaping (String) -> Void = { _ in },
+    dispatchComposerAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     currentBonsplitSurface: @escaping (NSWindow?) -> BonsplitWorkspaceTabSurface? = { _ in nil },
     workspaceTabStripModel: @escaping () -> WorkspaceTabStripModel = { .placeholder },
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
@@ -81,6 +95,9 @@ public struct MainWindowView: View {
   ) {
     self.commandPaletteController = commandPaletteController
     self.currentActionContext = currentActionContext
+    self.composerProjection = composerProjection
+    self.updateComposerDraft = updateComposerDraft
+    self.dispatchComposerAction = dispatchComposerAction
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
@@ -105,6 +122,9 @@ public struct MainWindowView: View {
 
         AppShellView(
           currentActionContext: currentActionContext,
+          composerProjection: composerProjection,
+          updateComposerDraft: updateComposerDraft,
+          dispatchComposerAction: dispatchComposerAction,
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,

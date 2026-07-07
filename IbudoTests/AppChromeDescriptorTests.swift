@@ -1,5 +1,6 @@
 import IbudoCommands
 import IbudoCore
+import IbudoPaneRuntime
 import XCTest
 
 @testable import IbudoAppShell
@@ -65,11 +66,17 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertLessThanOrEqual(files.defaultWidth, files.maximumWidth)
   }
 
-  func testComposerEmptyStateDisablesSendWithoutTerminalTarget() {
-    let state = ComposerEmptyState.noTerminalTarget
+  func testComposerModelDisablesSendWithoutTerminalTarget() {
+    let state = AppShellComposerModel(
+      projection: WorkspaceTabComposerProjection(
+        workspaceTabID: "tab-1",
+        composerDraft: ComposerDraft(bodyText: "draft"),
+        presentation: ComposerPresentationState(isVisible: true),
+        targetAvailability: .unavailable(.noTerminalLikeTarget)
+      ))
 
     XCTAssertEqual(state.targetLabel, "No terminal target")
-    XCTAssertEqual(state.detail, "Focus a terminal or SSH pane to enable send.")
+    XCTAssertEqual(state.targetDetail, "Focus a terminal or SSH pane to enable send.")
     XCTAssertFalse(state.canSend)
   }
 
