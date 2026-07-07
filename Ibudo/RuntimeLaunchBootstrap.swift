@@ -370,6 +370,24 @@ final class IbudoRuntime {
     )
   }
 
+  func restoreSelectedSessionFocus() {
+    let store = selectedWorkspaceTabStore
+    guard
+      let tab = store.tabs.first(where: { $0.id == store.selectedTabID }),
+      let paneID = tab.focusState.selectedPaneContentID,
+      tab.paneContents.contains(where: { $0.id == paneID })
+    else {
+      return
+    }
+
+    _ = focusPaneKeyboardOwner(
+      paneID,
+      tabID: tab.id,
+      context: currentActionContext(),
+      reason: .sessionRestore
+    )
+  }
+
   func focusObservedTerminalPane(
     _ paneID: PaneContentID,
     focusedWindowID: String?
@@ -3453,6 +3471,7 @@ enum RuntimeLaunchBootstrap {
       )
       runtimeBox.runtime = runtime
       if workspaceLaunchState.didApplyRestoredState {
+        runtime.restoreSelectedSessionFocus()
         initializedSessionPersistenceCoordinator.finishStartupPreservation()
       }
       return runtime

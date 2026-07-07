@@ -20,6 +20,7 @@ public enum FocusTransitionReason: String, Sendable {
   case bonsplitUserFocus = "bonsplit_user_focus"
   case rightSidebarClosed = "right_sidebar_closed"
   case routeContext = "route_context"
+  case sessionRestore = "session_restore"
 }
 
 protocol PaneOwnedTextInputResponder: AnyObject {}
