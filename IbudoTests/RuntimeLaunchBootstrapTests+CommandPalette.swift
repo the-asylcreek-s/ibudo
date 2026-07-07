@@ -201,6 +201,68 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+  func testPaletteRootSearchUsesComposerSurfaceWithoutDroppingTerminalTarget() throws {
+    let terminalPane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .terminal,
+      title: "Terminal 1"
+    )
+    let capturedContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab 1"),
+      selectedPane: terminalPane,
+      deliveryTargetPane: terminalPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: terminalPane.id)
+    )
+
+    let activeContexts = CommandPaletteSurfaceContextDeriver.activeContexts(
+      capturedOwner: FocusTransitionOwner.composer,
+      context: capturedContext
+    )
+
+    XCTAssertEqual(capturedContext.commandDeliveryTargetPane?.id, terminalPane.id)
+    XCTAssertEqual(capturedContext.lastTerminalLikePane?.id, terminalPane.id)
+    XCTAssertTrue(activeContexts.contains(ActionContext.composer))
+    XCTAssertFalse(activeContexts.contains(ActionContext.terminalPane))
+
+    let source = try ActionRootSearchSource(
+      registry: ActionRegistry(descriptors: [
+        Self.paletteRootSearchDescriptor(
+          id: "composer.expand",
+          title: "Expand Composer",
+          category: .composer,
+          context: .composer
+        ),
+        Self.paletteRootSearchDescriptor(
+          id: "pane.close",
+          title: "Close Pane",
+          category: .pane,
+          context: .terminalPane
+        ),
+      ]),
+      shortcutLabels: [:]
+    )
+    let rootSearchContext = RootSearchContext(
+      capturedActionContext: capturedContext,
+      activeContexts: activeContexts,
+      paletteOpen: true
+    )
+    let result = RootSearchEngine().search(
+      "",
+      rows: source.rows(context: rootSearchContext),
+      usage: [:],
+      context: rootSearchContext,
+      limit: 10
+    )
+
+    let currentSurfaceRows =
+      result.sections.first { $0.title == "Current Surface" }?.rows ?? []
+    XCTAssertEqual(currentSurfaceRows.map { $0.actionID?.rawValue }, ["composer.expand"])
+    XCTAssertFalse(
+      result.sections.flatMap { $0.rows }.contains { $0.actionID?.rawValue == "pane.close" }
+    )
+  }
+
   func testPaletteDispatchUnavailableActionRecordsActivityEvent() throws {
     let database = try Self.migratedDatabase()
     let shellActions = ShellActionHandlers(
@@ -406,6 +468,28 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["action.source"] as? String, "command_palette")
     XCTAssertEqual(attributes["action.result"] as? String, "unavailable")
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_action_context_copy")
+  }
+
+  private static func paletteRootSearchDescriptor(
+    id: ActionID,
+    title: String,
+    category: ActionCategory,
+    context: ActionContext
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: title,
+      category: category,
+      context: context,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      handler: { request, _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: request.id))
+      }
+    )
   }
 
   private static func configuration(keymap: IbudoKeymap) -> ConfigurationBootstrapResult {

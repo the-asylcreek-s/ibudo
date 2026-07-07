@@ -53,6 +53,10 @@ public final class CommandPaletteController {
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
   @ObservationIgnored private var openedFocusSnapshot: FocusSnapshot?
 
+  public var openedCapturedOwner: FocusTransitionOwner? {
+    openedFocusSnapshot?.capturedOwner
+  }
+
   public init(
     searchRows: @escaping @MainActor (RootSearchQuery) -> [RootSearchSection],
     dispatch: @escaping @MainActor (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult,

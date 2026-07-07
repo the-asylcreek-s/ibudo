@@ -37,6 +37,7 @@ public struct MainWindowView: View {
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
   @State private var workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
+  @State private var composerFocusRequests = ComposerFocusRequestTracker()
 
   public init(
     commandPaletteController: CommandPaletteController? = nil,
@@ -148,6 +149,7 @@ public struct MainWindowView: View {
           rightSidebarMaximumWidthBudget: AppChromeStyle.rightSidebarMaximumWidthBudget(
             windowWidth: geometry.size.width
           ),
+          composerFocusRequests: composerFocusRequests,
           commandPaletteController: commandPaletteController
         )
       }

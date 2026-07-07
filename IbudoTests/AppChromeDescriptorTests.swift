@@ -80,6 +80,21 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertFalse(state.canSend)
   }
 
+  func testComposerFocusRequestTrackerDoesNotReplayConsumedNonce() {
+    let tracker = ComposerFocusRequestTracker()
+
+    XCTAssertTrue(
+      tracker.shouldRequestFocus(workspaceTabID: "tab-1", isVisible: true, nonce: 1)
+    )
+    XCTAssertTrue(tracker.confirmFocus(workspaceTabID: "tab-1", nonce: 1, didFocus: true))
+    XCTAssertFalse(
+      tracker.shouldRequestFocus(workspaceTabID: "tab-1", isVisible: true, nonce: 1)
+    )
+    XCTAssertTrue(
+      tracker.shouldRequestFocus(workspaceTabID: "tab-1", isVisible: true, nonce: 2)
+    )
+  }
+
   func testCloseDispatchEmitsWorkspaceTabCloseActionWithID() {
     let model = WorkspaceTabStripModel(
       tabs: [

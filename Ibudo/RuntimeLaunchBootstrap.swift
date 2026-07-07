@@ -5036,7 +5036,10 @@ enum RuntimeLaunchBootstrap {
         let capturedContext = controllerBox.controller?.openedContext ?? ActionContextSnapshot()
         let context = RootSearchContext(
           capturedActionContext: capturedContext,
-          activeContexts: ActionContextDeriver.activeContexts(for: capturedContext),
+          activeContexts: CommandPaletteSurfaceContextDeriver.activeContexts(
+            capturedOwner: controllerBox.controller?.openedCapturedOwner,
+            context: capturedContext
+          ),
           paletteOpen: controllerBox.controller?.isOpen == true
         )
         usageScoreCache.warmIfNeeded()

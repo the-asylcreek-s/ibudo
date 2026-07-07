@@ -547,7 +547,7 @@ struct ComposerDrawerView: View {
   let updateDraftBody: (String) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   let recordFocusTrace: ComposerFocusTraceRecorder
-  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
+  let focusRequests: ComposerFocusRequestTracker
   @State private var inputFocused = false
   @State private var pendingFocusRequest: ComposerFocusRequestKey?
 
@@ -600,7 +600,7 @@ struct ComposerDrawerView: View {
           text: draftBinding,
           isFocused: $inputFocused,
           pendingFocusRequest: $pendingFocusRequest,
-          consumedFocusRequests: $consumedFocusRequests,
+          focusRequests: focusRequests,
           onFocusRequestCompleted: confirmFocusRequest,
           dispatchAction: dispatchAction,
           recordFocusTrace: recordFocusTrace
@@ -651,7 +651,7 @@ struct ComposerDrawerView: View {
       workspaceTabID: model.workspaceTabID,
       isVisible: model.isVisible,
       nonce: model.focusRequestNonce,
-      consumedRequests: $consumedFocusRequests,
+      focusRequests: focusRequests,
       pendingFocusRequest: $pendingFocusRequest,
       recordFocusTrace: recordFocusTrace
     )
@@ -689,8 +689,7 @@ struct ComposerDrawerView: View {
   }
 
   func confirmFocusRequest(_ request: ComposerFocusRequestKey, didFocus: Bool) {
-    var gate = ComposerFocusRequestGate(consumedRequests: consumedFocusRequests)
-    if gate.confirmFocus(
+    if focusRequests.confirmFocus(
       workspaceTabID: request.workspaceTabID,
       nonce: request.nonce,
       didFocus: didFocus
@@ -706,7 +705,6 @@ struct ComposerDrawerView: View {
         ),
         .succeeded
       )
-      consumedFocusRequests = gate.consumedRequests
     }
     if didFocus, pendingFocusRequest == request {
       pendingFocusRequest = nil
@@ -719,18 +717,20 @@ extension View {
     workspaceTabID: WorkspaceTabID,
     isVisible: Bool,
     nonce: Int,
-    consumedRequests: Binding<Set<ComposerFocusRequestKey>>,
+    focusRequests: ComposerFocusRequestTracker,
     pendingFocusRequest: Binding<ComposerFocusRequestKey?>,
     recordFocusTrace: @escaping ComposerFocusTraceRecorder = { _, _ in }
   ) -> some View {
     task(id: ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)) {
-      let gate = ComposerFocusRequestGate(consumedRequests: consumedRequests.wrappedValue)
-      guard
-        gate.shouldRequestFocus(
+      let shouldRequestFocus = await MainActor.run {
+        focusRequests.shouldRequestFocus(
           workspaceTabID: workspaceTabID,
           isVisible: isVisible,
           nonce: nonce
         )
+      }
+      guard
+        shouldRequestFocus
       else {
         await MainActor.run {
           recordFocusTrace(
@@ -769,15 +769,17 @@ struct ComposerFocusRequestKey: Hashable {
   let nonce: Int
 }
 
-struct ComposerFocusRequestGate {
-  var consumedRequests: Set<ComposerFocusRequestKey>
+final class ComposerFocusRequestTracker {
+  private var consumedRequests: Set<ComposerFocusRequestKey> = []
+
+  init() {}
 
   func shouldRequestFocus(workspaceTabID: WorkspaceTabID, isVisible: Bool, nonce: Int) -> Bool {
     let request = ComposerFocusRequestKey(workspaceTabID: workspaceTabID, nonce: nonce)
     return isVisible && nonce > 0 && !consumedRequests.contains(request)
   }
 
-  mutating func confirmFocus(
+  func confirmFocus(
     workspaceTabID: WorkspaceTabID,
     nonce: Int,
     didFocus: Bool
@@ -793,12 +795,8 @@ struct ComposerFocusRequestGate {
     return true
   }
 
-  mutating func consume(workspaceTabID: WorkspaceTabID, isVisible: Bool, nonce: Int) -> Bool {
-    guard shouldRequestFocus(workspaceTabID: workspaceTabID, isVisible: isVisible, nonce: nonce)
-    else {
-      return false
-    }
-    return confirmFocus(workspaceTabID: workspaceTabID, nonce: nonce, didFocus: true)
+  func contains(_ request: ComposerFocusRequestKey) -> Bool {
+    consumedRequests.contains(request)
   }
 }
 
@@ -807,7 +805,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
   @Binding var text: String
   @Binding var isFocused: Bool
   @Binding var pendingFocusRequest: ComposerFocusRequestKey?
-  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
+  let focusRequests: ComposerFocusRequestTracker
   let onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
   let dispatchAction: (ActionRequest) -> ActionDispatchResult
   let recordFocusTrace: ComposerFocusTraceRecorder
@@ -818,7 +816,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       text: $text,
       isFocused: $isFocused,
       pendingFocusRequest: $pendingFocusRequest,
-      consumedFocusRequests: $consumedFocusRequests,
+      focusRequests: focusRequests,
       onFocusRequestCompleted: onFocusRequestCompleted,
       dispatchAction: dispatchAction,
       recordFocusTrace: recordFocusTrace
@@ -881,7 +879,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     context.coordinator.text = $text
     context.coordinator.isFocused = $isFocused
     context.coordinator.pendingFocusRequest = $pendingFocusRequest
-    context.coordinator.consumedFocusRequests = $consumedFocusRequests
+    context.coordinator.focusRequests = focusRequests
     context.coordinator.onFocusRequestCompleted = onFocusRequestCompleted
     context.coordinator.dispatchAction = dispatchAction
     context.coordinator.workspaceTabID = workspaceTabID
@@ -911,7 +909,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
     var text: Binding<String>
     var isFocused: Binding<Bool>
     var pendingFocusRequest: Binding<ComposerFocusRequestKey?>
-    var consumedFocusRequests: Binding<Set<ComposerFocusRequestKey>>
+    var focusRequests: ComposerFocusRequestTracker
     var onFocusRequestCompleted: (ComposerFocusRequestKey, Bool) -> Void
     var dispatchAction: (ActionRequest) -> ActionDispatchResult
     var recordFocusTrace: ComposerFocusTraceRecorder
@@ -923,7 +921,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       text: Binding<String>,
       isFocused: Binding<Bool>,
       pendingFocusRequest: Binding<ComposerFocusRequestKey?>,
-      consumedFocusRequests: Binding<Set<ComposerFocusRequestKey>>,
+      focusRequests: ComposerFocusRequestTracker,
       onFocusRequestCompleted: @escaping (ComposerFocusRequestKey, Bool) -> Void,
       dispatchAction: @escaping (ActionRequest) -> ActionDispatchResult,
       recordFocusTrace: @escaping ComposerFocusTraceRecorder
@@ -932,7 +930,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       self.text = text
       self.isFocused = isFocused
       self.pendingFocusRequest = pendingFocusRequest
-      self.consumedFocusRequests = consumedFocusRequests
+      self.focusRequests = focusRequests
       self.onFocusRequestCompleted = onFocusRequestCompleted
       self.dispatchAction = dispatchAction
       self.recordFocusTrace = recordFocusTrace
@@ -946,7 +944,7 @@ struct ComposerDraftTextEditor: NSViewRepresentable {
       guard let window = textView.window else {
         return
       }
-      if consumedFocusRequests.wrappedValue.contains(request) {
+      if focusRequests.contains(request) {
         pendingFocusRequest.wrappedValue = nil
         recordFocusTrace(
           composerFocusAttributes(

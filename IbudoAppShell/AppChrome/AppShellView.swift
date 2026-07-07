@@ -28,6 +28,7 @@ struct AppShellView: View {
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
   private let rightSidebarMaximumWidthBudget: CGFloat?
+  private let composerFocusRequests: ComposerFocusRequestTracker
   @State private var inspectorPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
   @State private var snippetsPanelState = SnippetsPanelState()
@@ -36,7 +37,6 @@ struct AppShellView: View {
   @State private var sidebarPresentationRevision = 0
   @State private var rightSidebarWasPresented = false
   @State private var rightSidebarOpenedContext: ActionContextSnapshot?
-  @State private var consumedComposerFocusRequests: Set<ComposerFocusRequestKey> = []
   private let commandPaletteController: CommandPaletteController?
 
   init(commandPaletteController: CommandPaletteController? = nil) {
@@ -89,6 +89,7 @@ struct AppShellView: View {
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
     self.rightSidebarMaximumWidthBudget = nil
+    self.composerFocusRequests = ComposerFocusRequestTracker()
     self.commandPaletteController = commandPaletteController
   }
 
@@ -151,6 +152,7 @@ struct AppShellView: View {
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     showsWorkspaceTabStrip: Bool = true,
     rightSidebarMaximumWidthBudget: CGFloat? = nil,
+    composerFocusRequests: ComposerFocusRequestTracker = ComposerFocusRequestTracker(),
     commandPaletteController: CommandPaletteController? = nil
   ) {
     self.currentActionContext = currentActionContext
@@ -175,6 +177,7 @@ struct AppShellView: View {
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
     self.rightSidebarMaximumWidthBudget = rightSidebarMaximumWidthBudget
+    self.composerFocusRequests = composerFocusRequests
     self.commandPaletteController = commandPaletteController
   }
 
@@ -280,7 +283,7 @@ struct AppShellView: View {
         updateComposerDraft: updateComposerDraft,
         dispatchComposerAction: dispatchComposerAction,
         recordComposerFocusTrace: recordComposerFocusTrace,
-        consumedFocusRequests: $consumedComposerFocusRequests
+        focusRequests: composerFocusRequests
       )
 
       StatusBarView(
@@ -486,7 +489,7 @@ struct CenterShellView: View {
   let updateComposerDraft: (String) -> Void
   let dispatchComposerAction: (ActionRequest) -> ActionDispatchResult
   let recordComposerFocusTrace: ComposerFocusTraceRecorder
-  @Binding var consumedFocusRequests: Set<ComposerFocusRequestKey>
+  let focusRequests: ComposerFocusRequestTracker
 
   private var visibleComposerModel: AppShellComposerModel? {
     guard let composerModel, composerModel.isVisible else {
@@ -509,7 +512,7 @@ struct CenterShellView: View {
           updateDraftBody: updateComposerDraft,
           dispatchAction: dispatchComposerAction,
           recordFocusTrace: recordComposerFocusTrace,
-          consumedFocusRequests: $consumedFocusRequests
+          focusRequests: focusRequests
         )
         .frame(height: visibleComposerModel.drawerHeight)
       }
