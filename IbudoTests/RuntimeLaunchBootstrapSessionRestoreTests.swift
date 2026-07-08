@@ -316,6 +316,44 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
   }
 
+  func testRestoredBrowserPaneStaysNativeWithoutTerminalLaunch() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithBrowser()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
+    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-browser"))
+    XCTAssertEqual(
+      harness.runtime.paneOwner(for: "pane-browser")?.workspaceID,
+      SessionRestoreFixture.workspaceID
+    )
+    XCTAssertEqual(
+      harness.runtime.workspaceStore.workspaces[1].tabStore.tabs[0].paneContents[0].kind,
+      .browser
+    )
+    XCTAssertEqual(
+      harness.runtime.workspaceStore.workspaces[1].tabStore.tabs[0].paneContents[0]
+        .browserContext?.currentURL?.absoluteString,
+      "https://example.com/docs"
+    )
+    XCTAssertEqual(try harness.sessionStore.currentSessionRows(), savedRows)
+  }
+
+  func testRestoredInvalidBrowserPaneRecordsRecoverableFailureWithoutTerminalLaunch() throws {
+    let savedRows = try Self.multiWorkspaceRowsWithInvalidBrowser()
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
+    XCTAssertTrue(harness.adapter.sshPrepareRequests.isEmpty)
+    let pane = try XCTUnwrap(
+      harness.runtime.workspaceStore.workspaces[1].tabStore.tabs[0].paneContents.first
+    )
+    XCTAssertEqual(pane.id.rawValue, "pane-browser-invalid")
+    XCTAssertEqual(pane.kind, .browser)
+    XCTAssertEqual(pane.browserContext?.lastError?.code, "invalid_browser_context")
+    XCTAssertNil(harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-browser-invalid"))
+  }
+
   func testLoadedFilePreviewMetadataWritesDurableSessionPayloadWithoutUnrelatedAction() async throws
   {
     let directory = FileManager.default.temporaryDirectory
@@ -861,6 +899,36 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
   }
 
+  private static func multiWorkspaceRowsWithBrowser() throws -> SessionRowSnapshot {
+    try multiWorkspaceRowsWithPaneC(
+      browserPanePayload(
+        id: "pane-browser",
+        tabID: "tab-b",
+        browserContext: [
+          "currentURL": "https://example.com/docs",
+          "profileID": "work",
+          "title": "Example Docs",
+          "lastCommittedURL": "https://example.com/home",
+        ]
+      ),
+      paneC: "pane-browser"
+    )
+  }
+
+  private static func multiWorkspaceRowsWithInvalidBrowser() throws -> SessionRowSnapshot {
+    try multiWorkspaceRowsWithPaneC(
+      browserPanePayload(
+        id: "pane-browser-invalid",
+        tabID: "tab-b",
+        browserContext: [
+          "currentURL": "https://example.com/docs",
+          "profileID": "",
+        ]
+      ),
+      paneC: "pane-browser-invalid"
+    )
+  }
+
   private static func multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal() throws
     -> SessionRowSnapshot
   {
@@ -994,6 +1062,27 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     return rows
   }
 
+  private static func browserPanePayload(
+    id: PaneContentID,
+    tabID: WorkspaceTabID,
+    browserContext: [String: Any]
+  ) throws -> SessionPanePayloadV1 {
+    let payload = SessionRestoreFixture.panePayload(
+      id: id,
+      tabID: tabID,
+      kind: .browser,
+      generatedTitle: "Browser 1",
+      terminalContext: nil
+    )
+    let data = try JSONEncoder().encode(payload)
+    guard var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      throw SessionRestoreTestError.invalidBrowserPayload
+    }
+    object["browserContext"] = browserContext
+    let browserPayloadData = try JSONSerialization.data(withJSONObject: object)
+    return try JSONDecoder().decode(SessionPanePayloadV1.self, from: browserPayloadData)
+  }
+
   private static func inspectionRows() throws -> SessionRowSnapshot {
     let baseWorkspaceID = WorkspaceStore.defaultWorkspaceID
     let restoredWorkspaceID = SessionRestoreFixture.workspaceID
@@ -1110,6 +1199,10 @@ private func projectionDecoder() -> JSONDecoder {
   let decoder = JSONDecoder()
   decoder.dateDecodingStrategy = .iso8601
   return decoder
+}
+
+private enum SessionRestoreTestError: Error {
+  case invalidBrowserPayload
 }
 
 extension TraceLineSink {

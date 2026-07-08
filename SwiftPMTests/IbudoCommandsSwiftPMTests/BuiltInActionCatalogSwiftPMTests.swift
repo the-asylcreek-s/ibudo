@@ -32,6 +32,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("file_preview.copy_selection"))
     expectTrue(registeredActionIDs.contains("file_preview.reveal_in_finder"))
     expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
+    expectTrue(registeredActionIDs.contains("browser.open_url"))
   }
 
   @Test
@@ -92,6 +93,59 @@ struct BuiltInActionCatalogSwiftPMTests {
       ])
       expectTrue(descriptor.sideEffects.isEmpty)
     }
+  }
+
+  @Test
+  func browserActionsRegisterOnlyOpenURLWithExpectedPayloadAndSideEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+    let openURL = try #require(registry.descriptor(for: "browser.open_url"))
+    let browserActionIDs = registry.allDescriptors().map(\.id).filter {
+      $0.rawValue.hasPrefix("browser.")
+    }
+
+    expectEqual(browserActionIDs, ["browser.open_url"])
+    expectEqual(openURL.category, .browser)
+    expectEqual(openURL.context, .workspaceTab)
+    expectEqual(openURL.payloadSchema.fields["url"], ActionPayloadField(.string))
+    expectEqual(
+      openURL.payloadSchema.fields["workspace_tab_id"],
+      ActionPayloadField(.string, required: false)
+    )
+    expectEqual(
+      openURL.payloadSchema.fields["pane_id"],
+      ActionPayloadField(.string, required: false)
+    )
+    expectEqual(
+      openURL.payloadSchema.fields["profile_id"],
+      ActionPayloadField(.string, required: false)
+    )
+    expectTrue(openURL.sideEffects.contains(.mutatesSession))
+  }
+
+  @Test
+  func browserOpenURLPayloadValidationRequiresURLOnly() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "browser.open_url")),
+      .missingRequiredPayload(actionID: "browser.open_url", key: "url")
+    )
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")])
+      ))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(
+          id: "browser.open_url",
+          payload: [
+            "url": .string("example.com"),
+            "workspace_tab_id": .string("tab-1"),
+            "pane_id": .string("pane-1"),
+            "profile_id": .string("default"),
+          ]
+        )
+      ))
   }
 
   @Test

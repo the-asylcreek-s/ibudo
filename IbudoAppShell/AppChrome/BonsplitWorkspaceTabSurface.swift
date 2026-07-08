@@ -263,6 +263,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return paneContentRenderer.renderFilePreview(request)
     }
 
+    if request.kind == .browser {
+      return paneContentRenderer.renderBrowser(request)
+    }
+
     return placeholderContentRenderer().render(request)
   }
 

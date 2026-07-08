@@ -124,6 +124,7 @@ struct IbudoApp: App {
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
+          renderBrowser: initializedRuntime.browserPaneContentRenderer(),
           onObservedFocus: { paneContentID in
             guard let owner = initializedRuntime.paneOwner(for: paneContentID),
               let tabID = owner.workspaceTabID
@@ -169,8 +170,10 @@ struct IbudoApp: App {
         },
         onPaneContentClosed: { paneID in
           initializedRuntime.removeTerminalContextProviders(for: paneID)
+          initializedRuntime.releaseBrowserRuntime(for: paneID)
           Task { @MainActor in
             await initializedRuntime.reconcileFilePreviewRuntimes()
+            initializedRuntime.reconcileBrowserRuntimes()
           }
         },
         selectedWorkspaceContext: {
@@ -535,6 +538,7 @@ struct IbudoApp: App {
     .commands {
       CommandGroup(after: IbudoCommandMenuDescriptor.primaryViewCommandPlacement) {
         newTabMenuButton
+        openBrowserMenuButton
         commandPaletteMenuButton
         Divider()
         viewMenuCommands
@@ -706,6 +710,14 @@ extension IbudoApp {
     Self.applyNativeMenuShortcut(button, descriptor: descriptor)
   }
 
+  @ViewBuilder
+  fileprivate var openBrowserMenuButton: some View {
+    Button("Open Browser...") {
+      dispatchOpenBrowserMenuAction()
+    }
+    .disabled(runtime == nil)
+  }
+
   fileprivate var viewMenuCommands: some View {
     viewMenuCommands(
       availabilityRevision: workspaceTabActionContextProjection?.viewMenuAvailabilityRevision ?? 0
@@ -875,6 +887,33 @@ extension IbudoApp {
     )
   }
 
+  fileprivate func dispatchOpenBrowserMenuAction() {
+    if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
+      return
+    }
+    if dispatchKeyboardMenuShortcutIfPresent() {
+      return
+    }
+    guard let runtime else {
+      return
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    guard let request = browserOpenURLRequest(context: context) else {
+      return
+    }
+    _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+      confirmAction: { prompt, _, _ in
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      },
+      postDispatchObserver: runtime.postDispatchObserver
+    )
+  }
+
   fileprivate func dispatchViewMenuAction(_ item: AppShellViewMenuDescriptor.Item) {
     if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
       return
@@ -1009,6 +1048,31 @@ extension IbudoApp {
       payload["workspace_tab_id"] = .string(tabID.rawValue)
     }
     return ActionRequest(id: "pane.rename", payload: payload)
+  }
+
+  fileprivate func browserOpenURLRequest(context: ActionContextSnapshot) -> ActionRequest? {
+    let alert = NSAlert()
+    alert.messageText = "Open Browser"
+    alert.informativeText = "Enter a URL."
+    alert.addButton(withTitle: "Open")
+    alert.addButton(withTitle: "Cancel")
+    let field = NSTextField(string: "")
+    field.placeholderString = "https://example.com"
+    field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+    alert.accessoryView = field
+    guard alert.runModal() == .alertFirstButtonReturn else {
+      return nil
+    }
+    let url = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !url.isEmpty else {
+      return nil
+    }
+
+    var payload: [String: ActionPayload] = ["url": .string(url)]
+    if let tabID = context.workspaceTab?.id {
+      payload["workspace_tab_id"] = .string(tabID.rawValue)
+    }
+    return ActionRequest(id: "browser.open_url", payload: payload)
   }
 
   static func menuShortcutSuffix(

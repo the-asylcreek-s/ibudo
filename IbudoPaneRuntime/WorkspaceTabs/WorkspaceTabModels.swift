@@ -61,11 +61,20 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var terminalContext: TerminalPaneContext?
   public var sshTerminalContext: SSHTerminalPaneContext?
   public var filePreviewContext: FilePreviewPaneContext?
+  public var browserContext: BrowserPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
   public var effectiveTitle: String {
-    titleOverride
+    if kind == .browser, let browserContext {
+      return BrowserPaneTitleResolver.title(
+        userTitleOverride: titleOverride,
+        context: browserContext,
+        fallbackPaneTitle: fallbackTitle
+      )
+    }
+
+    return titleOverride
       ?? terminalContext?.titleMetadata.programTitle
       ?? sshTerminalContext?.titleMetadata.programTitle
       ?? filePreviewDefaultTitle
@@ -88,6 +97,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     terminalContext: TerminalPaneContext? = nil,
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     filePreviewContext: FilePreviewPaneContext? = nil,
+    browserContext: BrowserPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
@@ -97,6 +107,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     self.terminalContext = terminalContext
     self.sshTerminalContext = sshTerminalContext
     self.filePreviewContext = filePreviewContext
+    self.browserContext = browserContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }
@@ -113,6 +124,14 @@ public enum WorkspaceTabLocalFilePreviewCreateResult: Equatable, Sendable {
 public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {
   case created(PaneContentID)
   case tabNotFound(WorkspaceTabID)
+  case layoutRejected(String)
+}
+
+public enum WorkspaceTabBrowserCreateResult: Equatable, Sendable {
+  case created(PaneContentID)
+  case focusedExisting(PaneContentID)
+  case tabNotFound(WorkspaceTabID)
+  case invalidContext
   case layoutRejected(String)
 }
 

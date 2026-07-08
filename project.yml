@@ -119,6 +119,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
       - target: IbudoServices
       - package: GRDB
         product: GRDB
@@ -186,6 +187,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
       - target: IbudoServices
       - package: GRDB
         product: GRDB
@@ -326,6 +328,25 @@ targets:
       - package: GhosttyKit
         product: GhosttyTerminal
         link: false
+  IbudoBrowserRuntime:
+    type: library.static
+    platform: macOS
+    sources:
+      - IbudoBrowserRuntime
+    settings:
+      groups:
+        - static_library_settings
+      base:
+        PRODUCT_NAME: IbudoBrowserRuntime
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: WebKit.framework
+      - target: IbudoCore
+      - target: IbudoDiagnostics
   IbudoServices:
     type: library.static
     platform: macOS
@@ -351,6 +372,7 @@ targets:
         excludes:
           - ActivityLaunchRecorderTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
+          - BrowserPaneViewModelTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
           - CommandRoutingLaunchBootstrapTests.swift
           - CommandRoutingLaunchBootstrapTests+Activity.swift
@@ -367,6 +389,7 @@ targets:
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
+          - RuntimeLaunchBootstrapBrowserTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNavigationTests.swift
@@ -421,6 +444,7 @@ targets:
       - target: IbudoDiagnostics
       - target: IbudoPaneRuntime
       - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -453,6 +477,7 @@ targets:
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
@@ -469,6 +494,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTraceTests.swift
       - IbudoTests/RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
+      - IbudoTests/BrowserPaneViewModelTests.swift
       - IbudoTests/IbudoAppSessionRestoreTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
@@ -506,6 +532,7 @@ targets:
       - target: IbudoPaneRuntime
       - target: IbudoServices
       - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -562,6 +589,8 @@ targets:
       - target: IbudoPaneRuntime
         link: false
       - target: IbudoTerminalRuntime
+        link: false
+      - target: IbudoBrowserRuntime
         link: false
       - package: GRDB
         product: GRDB

@@ -1,6 +1,7 @@
 import AppKit
 import Bonsplit
 import IbudoAppShell
+import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
@@ -171,6 +172,8 @@ final class IbudoRuntime {
   let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let filePreviewRuntimeStore: FilePreviewRuntimeStore
+  let browserRuntimeStore: BrowserRuntimeStore
+  let browserExternalURLOpener: BrowserExternalURLOpener
   let snippetStore: SnippetStore
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
@@ -218,6 +221,8 @@ final class IbudoRuntime {
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
+    browserRuntimeStore: BrowserRuntimeStore,
+    browserExternalURLOpener: BrowserExternalURLOpener,
     snippetStore: SnippetStore,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
@@ -252,6 +257,8 @@ final class IbudoRuntime {
     self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.filePreviewRuntimeStore = filePreviewRuntimeStore
+    self.browserRuntimeStore = browserRuntimeStore
+    self.browserExternalURLOpener = browserExternalURLOpener
     self.snippetStore = snippetStore
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -2124,6 +2131,20 @@ final class IbudoRuntime {
     }
   }
 
+  func reconcileBrowserRuntimes() {
+    browserRuntimeStore.reconcile(livePaneContentIDs: liveBrowserPaneContentIDs())
+  }
+
+  func scheduleBrowserRuntimeReconcile() {
+    Task { @MainActor in
+      reconcileBrowserRuntimes()
+    }
+  }
+
+  func releaseBrowserRuntime(for paneID: PaneContentID) {
+    browserRuntimeStore.releaseHandle(for: paneID)
+  }
+
   func filePreviewPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
     { [weak self] request in
       guard let self else {
@@ -2161,6 +2182,118 @@ final class IbudoRuntime {
           }
         ))
     }
+  }
+
+  func browserPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
+    { [weak self] request in
+      guard let self else {
+        return AnyView(
+          BrowserRuntimePaneBridge(
+            request: request,
+            runtimeHandle: nil,
+            navigate: { _ in }
+          ))
+      }
+      let context = request.paneContent.browserContext ?? BrowserPaneContext()
+      let result = browserRuntimeStore.prepareHandle(
+        BrowserRuntimeRequest(paneContentID: request.paneContentID, context: context)
+      )
+      if result.failure != nil {
+        Task { @MainActor in
+          self.recordBrowserRuntimeFailure(
+            for: request.paneContentID,
+            context: context,
+            code: "browser_profile_unavailable",
+            message: "Browser profile is unavailable."
+          )
+        }
+      }
+      return AnyView(
+        BrowserRuntimePaneBridge(
+          request: request,
+          runtimeHandle: result.handle,
+          navigate: { [weak self] navigation in
+            self?.navigateBrowserPane(request.paneContentID, navigation: navigation)
+          }
+        ))
+    }
+  }
+
+  func navigateBrowserPane(
+    _ paneContentID: PaneContentID,
+    navigation: BrowserPaneNavigationRequest
+  ) {
+    browserOpenURLRuntimeActions().navigate(navigation, paneContentID: paneContentID)
+  }
+
+  private func browserOpenURLRuntimeActions() -> BrowserOpenURLRuntimeActions {
+    BrowserOpenURLRuntimeActions(
+      workspaceStore: workspaceStore,
+      surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:),
+      runtimeStore: browserRuntimeStore,
+      externalOpener: browserExternalURLOpener.open,
+      focusPane: { [weak self] paneID, tabID, context in
+        guard let self else {
+          return
+        }
+        _ = focusPaneKeyboardOwner(
+          paneID,
+          tabID: tabID,
+          context: context,
+          reason: .paneFocusAction
+        )
+      },
+      scheduleReconcile: { [weak self] in
+        self?.scheduleBrowserRuntimeReconcile()
+      },
+      scheduleSessionPersistence: { [weak self] reason in
+        self?.sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: reason)
+      }
+    )
+  }
+
+  private func liveBrowserPaneContentIDs() -> Set<PaneContentID> {
+    Self.liveBrowserPaneContentIDs(in: workspaceStore)
+  }
+
+  private static func liveBrowserPaneContentIDs(in workspaceStore: WorkspaceStore)
+    -> Set<PaneContentID>
+  {
+    Set(
+      workspaceStore.workspaces.flatMap { workspace in
+        workspace.tabStore.tabs.flatMap { tab in
+          tab.paneContents.compactMap { pane in
+            pane.kind == .browser ? pane.id : nil
+          }
+        }
+      }
+    )
+  }
+
+  private func recordBrowserRuntimeFailure(
+    for paneID: PaneContentID,
+    context: BrowserPaneContext,
+    code: String,
+    message: String
+  ) {
+    guard
+      let owner = paneOwner(for: paneID),
+      let tabID = owner.workspaceTabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID && $0.kind == .browser })
+    else {
+      return
+    }
+    var failedContext = context
+    failedContext.lastError = BrowserPaneError(code: code, message: message)
+    var updatedPane = pane
+    updatedPane.browserContext = failedContext
+    guard case .replaced = owner.tabStore.replacePaneContent(paneID, with: updatedPane, in: tabID)
+    else {
+      return
+    }
+    bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
+    sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "browser.runtime_failure")
   }
 
   func refreshSnippets() {
@@ -2291,6 +2424,7 @@ final class IbudoRuntime {
       case .deleted(let workspaceID, let selectedWorkspaceID):
         activateSelectedWorkspace()
         scheduleFilePreviewRuntimeReconcile()
+        scheduleBrowserRuntimeReconcile()
         return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
       case .protectedDefault(let workspaceID):
         return .protectedDefault(workspaceID)
@@ -2443,6 +2577,7 @@ enum RuntimeLaunchBootstrap {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
+    browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     localPortScanner: any LocalPortScanning = LocalPortScanner(),
@@ -2583,6 +2718,41 @@ enum RuntimeLaunchBootstrap {
             return
           }
           sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
+        }
+      )
+      let browserExternalURLOpener = BrowserExternalURLOpener()
+      let browserRuntimeStore = BrowserRuntimeStore(
+        webViewFactory: browserWebViewFactory,
+        externalNavigationPolicy: BrowserExternalNavigationPolicy(
+          externalOpener: browserExternalURLOpener.open
+        ),
+        diagnostics: { event in
+          recordBrowserRuntimeTraceEvent(event, runtimeTraceRecorder: runtimeTraceRecorder)
+        },
+        contextDidUpdate: { paneID, browserContext in
+          guard
+            let owner = resolvedWorkspaceStore().workspace(containingPaneContentID: paneID),
+            let tabID = owner.workspaceTabID,
+            let tab = owner.tabStore.tabs.first(where: { $0.id == tabID }),
+            let pane = tab.paneContents.first(where: { $0.id == paneID }),
+            pane.kind == .browser
+          else {
+            return
+          }
+
+          var updatedPane = pane
+          updatedPane.browserContext = browserContext
+          guard
+            case .replaced = owner.tabStore.replacePaneContent(
+              paneID,
+              with: updatedPane,
+              in: tabID
+            )
+          else {
+            return
+          }
+          bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
+          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "browser.metadata")
         }
       )
       let snippetActions = SnippetActionHandlers(
@@ -2928,6 +3098,36 @@ enum RuntimeLaunchBootstrap {
           }
         }
       )
+      let browserActions = BrowserActionHandlers(
+        openURL: { request, context in
+          let actions = BrowserOpenURLRuntimeActions(
+            workspaceStore: resolvedWorkspaceStore(),
+            surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:),
+            runtimeStore: browserRuntimeStore,
+            externalOpener: browserExternalURLOpener.open,
+            focusPane: { paneID, tabID, actionContext in
+              _ = runtimeBox.runtime?.focusPaneKeyboardOwner(
+                paneID,
+                tabID: tabID,
+                context: actionContext,
+                reason: .paneFocusAction
+              )
+            },
+            scheduleReconcile: {
+              runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
+              ?? browserRuntimeStore.reconcile(
+                livePaneContentIDs: Self.liveBrowserPaneContentIDs(
+                  in: resolvedWorkspaceStore()
+                )
+              )
+            },
+            scheduleSessionPersistence: { reason in
+              sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: reason)
+            }
+          )
+          return actions.openURL(request, context: context)
+        }
+      )
       let focusTabActionContextProvider = FocusTabActionContextProvider()
       let registry = try ActionRegistry.builtIns(
         shellActions: shellActions,
@@ -2957,6 +3157,7 @@ enum RuntimeLaunchBootstrap {
           onTabClosed: { _, terminalPaneIDs in
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+            runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
           }
         ),
         paneActions: .storeBacked(
@@ -2968,10 +3169,13 @@ enum RuntimeLaunchBootstrap {
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
           onPaneClosed: { paneID in
             runtimeBox.runtime?.removeTerminalContextProviders(for: paneID)
+            runtimeBox.runtime?.releaseBrowserRuntime(for: paneID)
+            runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
           },
           onTabClosed: { _, terminalPaneIDs in
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+            runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
           },
           navigationBroker: {
             runtimeBox.runtime?.toolPaneNavigationBroker()
@@ -3076,6 +3280,7 @@ enum RuntimeLaunchBootstrap {
           }
         ),
         sshActions: sshActions,
+        browserActions: browserActions,
         filePreviewActions: filePreviewActions,
         nvimActions: nvimActions,
         tmuxActions: TmuxActionHandlers(
@@ -3450,6 +3655,9 @@ enum RuntimeLaunchBootstrap {
       if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
         let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
       {
+        for request in restoredBrowserRuntimeRequests(in: restoredWorkspaces) {
+          browserRuntimeStore.recordRestoreDeferred(request)
+        }
         terminalRuntimeBootstrap.prepareRestoredTerminals(
           in: restoredWorkspaces,
           restoredLocalTerminalPaneIDs: Set(restorePlan?.restoredTerminalPaneIDs ?? []),
@@ -3600,6 +3808,8 @@ enum RuntimeLaunchBootstrap {
         terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         filePreviewRuntimeStore: filePreviewRuntimeStore,
+        browserRuntimeStore: browserRuntimeStore,
+        browserExternalURLOpener: browserExternalURLOpener,
         snippetStore: snippetStore,
         snippets: initialSnippetState.snippets,
         snippetsLoadState: initialSnippetState.loadState,
@@ -4877,6 +5087,62 @@ enum RuntimeLaunchBootstrap {
       category: .paneLifecycle,
       attributes: ["pane.id": .string(paneID.rawValue)]
     ).finish(status: .succeeded)
+  }
+
+  private static func recordBrowserRuntimeTraceEvent(
+    _ event: BrowserRuntimeTraceEvent,
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "browser.pane_content_id": .string(event.paneContentID.rawValue),
+      "browser.profile_id": .string(event.profileID.rawValue),
+    ]
+    if let scheme = event.scheme {
+      attributes["browser.url.scheme"] = .string(scheme)
+    }
+    if let host = event.host {
+      attributes["browser.url.host"] = .string(host)
+    }
+    if let classification = event.classification {
+      attributes["browser.url.classification"] = .string(classification.rawValue)
+    }
+    if let failureCode = event.failureCode {
+      attributes["browser.failure_code"] = .string(failureCode)
+    }
+
+    runtimeTraceRecorder.startSpan(
+      name: event.name.rawValue,
+      category: .paneLifecycle,
+      attributes: attributes
+    ).finish(status: .succeeded)
+  }
+
+  private static func liveBrowserPaneContentIDs(in workspaceStore: WorkspaceStore)
+    -> Set<PaneContentID>
+  {
+    Set(
+      workspaceStore.workspaces.flatMap { workspace in
+        workspace.tabStore.tabs.flatMap { tab in
+          tab.paneContents.compactMap { pane in
+            pane.kind == .browser ? pane.id : nil
+          }
+        }
+      }
+    )
+  }
+
+  private static func restoredBrowserRuntimeRequests(
+    in workspaces: [RestoredWorkspaceRecord]
+  ) -> [BrowserRuntimeRequest] {
+    workspaces.flatMap(\.tabs).flatMap(\.paneContents).compactMap { pane in
+      guard pane.kind == .browser else {
+        return nil
+      }
+      return BrowserRuntimeRequest(
+        paneContentID: pane.id,
+        context: pane.browserContext ?? BrowserPaneContext()
+      )
+    }
   }
 
   private static func localFilePreviewPathIsDirectory(_ path: String) -> Bool {

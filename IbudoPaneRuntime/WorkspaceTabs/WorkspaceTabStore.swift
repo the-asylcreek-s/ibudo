@@ -516,6 +516,58 @@ public final class WorkspaceTabStore {
     }
   }
 
+  @discardableResult
+  public func createBrowserPane(
+    context: BrowserPaneContext,
+    targeting paneContentID: PaneContentID? = nil,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabBrowserCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    guard isValidBrowserContext(context) else {
+      return .invalidContext
+    }
+
+    if let paneContentID {
+      guard let existingPane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
+        return .layoutRejected("browser_target_missing")
+      }
+      guard existingPane.kind == .browser else {
+        return .invalidContext
+      }
+
+      _ = updateBrowserPaneContext(context, for: paneContentID)
+      switch selectPaneContent(paneContentID, in: targetTabID, now: now) {
+      case .focused, .unchanged:
+        return .focusedExisting(paneContentID)
+      case .tabNotFound(let tabID):
+        return .tabNotFound(tabID)
+      case .notFound:
+        return .layoutRejected("browser_target_missing")
+      case .restored, .cleared:
+        return .layoutRejected("browser_focus_rejected")
+      }
+    }
+
+    let pane = makeBrowserPaneContent(context: context, in: targetTabID)
+    var snapshot = tab.layoutState
+    snapshot.appendContent(pane.id, now: now)
+
+    switch applyBonsplitLayoutSnapshot(snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
+    {
+    case .applied:
+      return .created(pane.id)
+    case .rejected(let reason):
+      return .layoutRejected(reason)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    }
+  }
+
   public func reserveSSHTerminalPaneContent(
     hostIntent: SSHHostIntent,
     in tabID: WorkspaceTabID? = nil
@@ -536,6 +588,17 @@ public final class WorkspaceTabStore {
       return nil
     }
     return makeLocalFilePreviewPaneContent(context: context, in: targetTabID)
+  }
+
+  public func reserveBrowserPaneContent(
+    context: BrowserPaneContext,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard tabs.contains(where: { $0.id == targetTabID }), isValidBrowserContext(context) else {
+      return nil
+    }
+    return makeBrowserPaneContent(context: context, in: targetTabID)
   }
 
   func replaceFocusedTerminalContext(_ context: TerminalPaneContext) {
@@ -605,6 +668,20 @@ public final class WorkspaceTabStore {
   ) -> Bool {
     updateTerminalContext(for: paneContentID) { context in
       context.shellIntegrationStatus = status
+    }
+  }
+
+  @discardableResult
+  public func updateBrowserPaneContext(
+    _ context: BrowserPaneContext,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    guard isValidBrowserContext(context) else {
+      return false
+    }
+
+    return updateBrowserContext(for: paneContentID) { browserContext in
+      browserContext = context
     }
   }
 
@@ -1167,6 +1244,30 @@ public final class WorkspaceTabStore {
     return true
   }
 
+  private func updateBrowserContext(
+    for paneContentID: PaneContentID,
+    mutate: (inout BrowserPaneContext) -> Void
+  ) -> Bool {
+    guard
+      let tabIndex = tabs.firstIndex(where: { tab in
+        tab.paneContents.contains { $0.id == paneContentID }
+      }),
+      let paneIndex = tabs[tabIndex].paneContents.firstIndex(where: { $0.id == paneContentID }),
+      tabs[tabIndex].paneContents[paneIndex].kind == .browser,
+      var context = tabs[tabIndex].paneContents[paneIndex].browserContext
+    else {
+      return false
+    }
+
+    let previousContext = context
+    mutate(&context)
+    guard context != previousContext else {
+      return false
+    }
+    tabs[tabIndex].paneContents[paneIndex].browserContext = context
+    return true
+  }
+
   private func terminalPane(
     for paneContentID: PaneContentID
   ) -> (tab: WorkspaceTabRecord, pane: PaneContentRecord)? {
@@ -1445,6 +1546,22 @@ public final class WorkspaceTabStore {
   private static func boundedFocusHistory(_ ids: [PaneContentID]) -> [PaneContentID] {
     Array(ids.prefix(20))
   }
+
+  private func isValidBrowserContext(_ context: BrowserPaneContext) -> Bool {
+    guard let currentURL = context.currentURL else {
+      return true
+    }
+
+    switch BrowserURLPolicy.resolve(
+      currentURL.absoluteString,
+      isEmptyNewPane: currentURL.absoluteString == "about:blank"
+    ) {
+    case .embeddedLoad, .emptyNewPane:
+      return true
+    case .externalHandoff, .denied:
+      return false
+    }
+  }
 }
 
 extension WorkspaceTabStore {
@@ -1474,6 +1591,20 @@ extension WorkspaceTabStore {
       kind: .filePreview,
       filePreviewContext: context,
       fallbackTitle: "Preview \(displayIndex)"
+    )
+  }
+
+  private func makeBrowserPaneContent(
+    context: BrowserPaneContext,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentRecord {
+    let displayIndex = nextPaneDisplayIndex(for: tabID)
+    return PaneContentRecord(
+      id: nextFreshPaneContentID(),
+      displayIndex: displayIndex,
+      kind: .browser,
+      browserContext: context,
+      fallbackTitle: "Browser \(displayIndex)"
     )
   }
 }

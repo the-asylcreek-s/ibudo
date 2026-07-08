@@ -411,6 +411,27 @@ struct SessionRestorePlanner {
         ),
         false
       )
+    case .browser:
+      let validation = restoredBrowserContext(
+        payload.browserContext,
+        decodeFailed: payload.browserContextDecodeFailed
+      )
+      if let warningCode = validation.warningCode,
+        let warningMessage = validation.warningMessage
+      {
+        warn(warningCode, warningMessage, recordID, &warnings)
+      }
+      return (
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: position,
+          kind: .browser,
+          browserContext: validation.context,
+          titleOverride: nil,
+          fallbackTitle: payload.generatedTitle
+        ),
+        false
+      )
     default:
       warn(
         "unsupported_pane_kind", "Pane kind is not restored in this version", recordID, &warnings)
@@ -445,6 +466,91 @@ struct SessionRestorePlanner {
       ),
       "",
       ""
+    )
+  }
+
+  private func restoredBrowserContext(
+    _ payload: SessionBrowserPaneContextPayloadV1?,
+    decodeFailed: Bool
+  ) -> (
+    context: BrowserPaneContext,
+    warningCode: String?,
+    warningMessage: String?
+  ) {
+    guard !decodeFailed else {
+      return browserRestoreFailure(
+        warningCode: "malformed_browser_context",
+        warningMessage: "Browser pane payload has malformed browser context"
+      )
+    }
+
+    guard let payload else {
+      return browserRestoreFailure(
+        warningCode: "missing_browser_context",
+        warningMessage: "Browser pane payload is missing browser context"
+      )
+    }
+
+    guard let currentURL = payload.currentURL else {
+      return browserRestoreFailure(
+        warningCode: "invalid_browser_context",
+        warningMessage: "Browser pane payload is missing current URL"
+      )
+    }
+
+    guard let rawProfileID = payload.profileID,
+      let profileID = BrowserProfileID(rawValue: rawProfileID)
+    else {
+      return browserRestoreFailure(
+        warningCode: "invalid_browser_context",
+        warningMessage: "Browser pane payload has an invalid profile ID"
+      )
+    }
+
+    let resolvedURL = BrowserURLPolicy.resolve(
+      currentURL.absoluteString,
+      isEmptyNewPane: currentURL.absoluteString == "about:blank"
+    )
+    let restoredCurrentURL: URL
+    switch resolvedURL {
+    case .embeddedLoad(let normalizedURL, _):
+      restoredCurrentURL = normalizedURL
+    case .emptyNewPane:
+      restoredCurrentURL = currentURL
+    case .externalHandoff, .denied:
+      return browserRestoreFailure(
+        warningCode: "unsupported_browser_url",
+        warningMessage: "Browser pane payload has an unsupported current URL"
+      )
+    }
+
+    return (
+      BrowserPaneContext(
+        currentURL: restoredCurrentURL,
+        profileID: profileID,
+        title: payload.title,
+        lastCommittedURL: payload.lastCommittedURL
+      ),
+      nil,
+      nil
+    )
+  }
+
+  private func browserRestoreFailure(
+    warningCode: String,
+    warningMessage: String
+  ) -> (
+    context: BrowserPaneContext,
+    warningCode: String?,
+    warningMessage: String?
+  ) {
+    (
+      BrowserPaneContext(
+        profileID: BrowserProfileID(rawValue: "__restore_failure__")!,
+        lastError: BrowserPaneError(code: warningCode, message: warningMessage)
+      ),
+      warningCode,
+      warningMessage
     )
   }
 
