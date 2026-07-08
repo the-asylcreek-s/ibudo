@@ -158,6 +158,14 @@ manual verification for WKWebView visual load quality, address-field
 interaction, browser page typing, focus feel, host shortcut feel, or relaunch
 behavior.
 
+## Known Unfinished Follow-up
+
+Restore-cycle WKWebView keyboard focus is still unresolved. After relaunch, a
+restored browser pane can regain the visual pane focus indicator while the
+WKWebView does not reliably accept keyboard input until the page body is clicked
+again. This should be treated as unfinished follow-up work outside the
+`browser.02` completion evidence above.
+
 ## Tracker Scope
 
 Only `browser.02` is complete. `browser.03`, `browser.04`, `ports.02`,
