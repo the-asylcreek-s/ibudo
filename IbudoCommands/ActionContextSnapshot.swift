@@ -118,17 +118,23 @@ public struct PaneActionContext: Equatable, Sendable {
 
 public struct TerminalLikeActionContext: Equatable, Sendable {
   public let id: PaneContentID
+  public let sourcePaneTitle: String?
+  public let sourcePaneIndex: Int?
   public let localCWD: String?
   public let remoteCWD: String?
   public let resolvedTerminalContext: ResolvedTerminalContextSnapshot?
 
   public init(
     id: PaneContentID,
+    sourcePaneTitle: String? = nil,
+    sourcePaneIndex: Int? = nil,
     localCWD: String? = nil,
     remoteCWD: String? = nil,
     resolvedTerminalContext: ResolvedTerminalContextSnapshot? = nil
   ) {
     self.id = id
+    self.sourcePaneTitle = sourcePaneTitle
+    self.sourcePaneIndex = sourcePaneIndex
     self.localCWD = localCWD
     self.remoteCWD = remoteCWD
     self.resolvedTerminalContext = resolvedTerminalContext
@@ -136,6 +142,8 @@ public struct TerminalLikeActionContext: Equatable, Sendable {
 
   public static func == (lhs: TerminalLikeActionContext, rhs: TerminalLikeActionContext) -> Bool {
     lhs.id == rhs.id
+      && lhs.sourcePaneTitle == rhs.sourcePaneTitle
+      && lhs.sourcePaneIndex == rhs.sourcePaneIndex
       && lhs.localCWD == rhs.localCWD
       && lhs.remoteCWD == rhs.remoteCWD
   }

@@ -27,6 +27,13 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("file_preview.choose_local_file"))
     expectTrue(registeredActionIDs.contains("file_preview.open"))
     expectTrue(registeredActionIDs.contains("file_tree.open_preview"))
+    expectTrue(registeredActionIDs.contains("file_tree.refresh"))
+    expectTrue(registeredActionIDs.contains("file_tree.copy_path"))
+    expectTrue(registeredActionIDs.contains("file_tree.copy_relative_path"))
+    expectTrue(registeredActionIDs.contains("file_tree.reveal_in_finder"))
+    expectTrue(registeredActionIDs.contains("file_tree.open_externally"))
+    expectTrue(registeredActionIDs.contains("file_tree.toggle_dotfiles"))
+    expectTrue(registeredActionIDs.contains("file_tree.toggle_noise"))
     expectTrue(registeredActionIDs.contains("file_preview.refresh"))
     expectTrue(registeredActionIDs.contains("file_preview.copy_path"))
     expectTrue(registeredActionIDs.contains("file_preview.copy_selection"))
@@ -117,6 +124,46 @@ struct BuiltInActionCatalogSwiftPMTests {
           payload: ["path": .string("file.md"), "root_path": .string("/repo")]
         )
       ))
+  }
+
+  @Test
+  func fileTreeActionsHaveExpectedContextsPayloadsAndSideEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    let refresh = try #require(registry.descriptor(for: "file_tree.refresh"))
+    let copyPath = try #require(registry.descriptor(for: "file_tree.copy_path"))
+    let copyRelative = try #require(registry.descriptor(for: "file_tree.copy_relative_path"))
+    let reveal = try #require(registry.descriptor(for: "file_tree.reveal_in_finder"))
+    let openExternal = try #require(registry.descriptor(for: "file_tree.open_externally"))
+    let dotfiles = try #require(registry.descriptor(for: "file_tree.toggle_dotfiles"))
+    let noise = try #require(registry.descriptor(for: "file_tree.toggle_noise"))
+
+    for descriptor in [refresh, copyPath, copyRelative, reveal, openExternal, dotfiles, noise] {
+      expectEqual(descriptor.category, .fileTree)
+      expectEqual(descriptor.context, .fileTreePanel)
+    }
+
+    expectEqual(refresh.payloadSchema.fields, ["path": ActionPayloadField(.string, required: false)])
+    expectTrue(refresh.sideEffects.isEmpty)
+
+    for descriptor in [copyPath, reveal, openExternal] {
+      expectEqual(descriptor.payloadSchema.fields, ["path": ActionPayloadField(.string)])
+      expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
+    }
+
+    expectEqual(
+      copyRelative.payloadSchema.fields,
+      [
+        "path": ActionPayloadField(.string),
+        "root_path": ActionPayloadField(.string),
+      ]
+    )
+    expectTrue(copyRelative.sideEffects.contains(.mutatesExternalState))
+
+    expectEqual(dotfiles.payloadSchema, .empty)
+    expectTrue(dotfiles.sideEffects.isEmpty)
+    expectEqual(noise.payloadSchema, .empty)
+    expectTrue(noise.sideEffects.isEmpty)
   }
 
   @Test

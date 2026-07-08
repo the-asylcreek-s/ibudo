@@ -11,6 +11,8 @@ typealias WorkspaceTabClosedHandler =
 typealias WorkspaceTabPaneFocusHandler =
   @MainActor @Sendable (WorkspaceTabID, PaneContentID, ActionContextSnapshot) ->
   ActionDispatchResult
+typealias WorkspaceTabFilesSidebarShownHandler =
+  @MainActor @Sendable (WorkspaceTabID, ActionContextSnapshot) -> Void
 
 @MainActor
 extension WorkspaceTabActionHandlers {
@@ -18,6 +20,7 @@ extension WorkspaceTabActionHandlers {
     _ store: WorkspaceTabStore,
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
+    onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     storeBacked(
@@ -25,6 +28,7 @@ extension WorkspaceTabActionHandlers {
       terminalRuntimeBootstrap: terminalRuntimeBootstrap,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
       focusPaneKeyboardOwner: nil,
+      onFilesSidebarShown: onFilesSidebarShown,
       onTabClosed: onTabClosed
     )
   }
@@ -35,6 +39,7 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeBootstrap: TerminalRuntimeBootstrap? = nil,
     terminalRuntimeRegistry: TerminalRuntimeRegistry? = nil,
     focusPaneKeyboardOwner: WorkspaceTabPaneFocusHandler? = nil,
+    onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler? = nil,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
@@ -60,6 +65,12 @@ extension WorkspaceTabActionHandlers {
       toggleSnippetsSidebar: toggleSnippetsSidebarHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext
+      ),
+      showFilesSidebarAvailability: { _, _ in .available },
+      showFilesSidebar: showFilesSidebarHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext,
+        onFilesSidebarShown: onFilesSidebarShown
       )
     )
   }
@@ -254,6 +265,30 @@ extension WorkspaceTabActionHandlers {
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
         store.toggleSidebarMode(.snippets, for: tabID)
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func showFilesSidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
+    onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        _ = store.showSidebarMode(.files, for: tabID)
+        onFilesSidebarShown?(tabID, context)
         return succeeded(request.id)
       }
     }

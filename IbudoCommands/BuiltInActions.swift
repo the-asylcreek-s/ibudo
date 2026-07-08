@@ -13,6 +13,7 @@ extension ActionRegistry {
       inputActions: .unavailable,
       sshActions: .unavailable,
       filePreviewActions: .unavailable,
+      fileTreeActions: .unavailable,
       nvimActions: .unavailable,
       tmuxActions: .unavailable,
       snippetActions: .unavailable
@@ -29,6 +30,7 @@ extension ActionRegistry {
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
+    fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
@@ -45,6 +47,7 @@ extension ActionRegistry {
         inputActions: inputActions,
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
+        fileTreeActions: fileTreeActions,
         nvimActions: nvimActions,
         tmuxActions: tmuxActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
@@ -123,6 +126,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       filePreviewActions: filePreviewActions
+    )
+  }
+
+  public static func builtIns(
+    fileTreeActions: FileTreeActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      fileTreeActions: fileTreeActions
     )
   }
 
@@ -234,6 +247,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let close: ActionHandler
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
+  public let showFilesSidebarAvailability: ActionAvailabilityEvaluator
+  public let showFilesSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -247,7 +262,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
       rename: rename,
       close: close,
       toggleSnippetsSidebarAvailability: Self.unavailableAvailability,
-      toggleSnippetsSidebar: Self.unavailableHandler
+      toggleSnippetsSidebar: Self.unavailableHandler,
+      showFilesSidebarAvailability: Self.unavailableAvailability,
+      showFilesSidebar: Self.unavailableHandler
     )
   }
 
@@ -257,7 +274,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     rename: @escaping ActionHandler,
     close: @escaping ActionHandler,
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleSnippetsSidebar: @escaping ActionHandler
+    toggleSnippetsSidebar: @escaping ActionHandler,
+    showFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    showFilesSidebar: @escaping ActionHandler
   ) {
     self.create = create
     self.select = select
@@ -265,6 +284,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.close = close
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
+    self.showFilesSidebarAvailability = showFilesSidebarAvailability
+    self.showFilesSidebar = showFilesSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(
@@ -273,7 +294,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     rename: unavailableHandler,
     close: unavailableHandler,
     toggleSnippetsSidebarAvailability: unavailableAvailability,
-    toggleSnippetsSidebar: unavailableHandler
+    toggleSnippetsSidebar: unavailableHandler,
+    showFilesSidebarAvailability: unavailableAvailability,
+    showFilesSidebar: unavailableHandler
   )
 
   private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
@@ -321,6 +344,7 @@ public enum BuiltInActions {
     inputActions: .unavailable,
     sshActions: .unavailable,
     filePreviewActions: .unavailable,
+    fileTreeActions: .unavailable,
     nvimActions: .unavailable,
     tmuxActions: .unavailable,
     snippetActions: .unavailable
@@ -336,6 +360,7 @@ public enum BuiltInActions {
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
+    fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
@@ -351,6 +376,7 @@ public enum BuiltInActions {
       inputActions: inputActions,
       sshActions: sshActions,
       filePreviewActions: filePreviewActions,
+      fileTreeActions: fileTreeActions,
       nvimActions: nvimActions,
       tmuxActions: tmuxActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
@@ -379,6 +405,7 @@ public enum BuiltInActions {
     inputActions: InputSendKeyActionHandlers,
     sshActions: SSHActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
+    fileTreeActions: FileTreeActionHandlers,
     nvimActions: NvimActionHandlers,
     tmuxActions: TmuxActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
@@ -396,6 +423,7 @@ public enum BuiltInActions {
       + InputSendKeyActionHandlers.descriptors(actions: inputActions)
       + sshDescriptors(actions: sshActions)
       + filePreviewDescriptors(actions: filePreviewActions)
+      + fileTreeDescriptors(actions: fileTreeActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)
       + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
@@ -492,6 +520,19 @@ public enum BuiltInActions {
 
   private static let filePreviewPanePayloadSchema = ActionPayloadSchema(fields: [
     "pane_id": ActionPayloadField(.string, required: false)
+  ])
+
+  private static let fileTreeOptionalPathPayloadSchema = ActionPayloadSchema(fields: [
+    "path": ActionPayloadField(.string, required: false)
+  ])
+
+  private static let fileTreePathPayloadSchema = ActionPayloadSchema(fields: [
+    "path": ActionPayloadField(.string)
+  ])
+
+  private static let fileTreeRelativePathPayloadSchema = ActionPayloadSchema(fields: [
+    "path": ActionPayloadField(.string),
+    "root_path": ActionPayloadField(.string),
   ])
 
   private static let workspaceIDPayloadSchema = ActionPayloadSchema(fields: [
@@ -635,6 +676,15 @@ public enum BuiltInActions {
         availability: actions.toggleSnippetsSidebarAvailability,
         handler: actions.toggleSnippetsSidebar
       ),
+      descriptor(
+        id: "workspace_tab.show_files_sidebar",
+        title: "Show Files Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.showFilesSidebarAvailability,
+        handler: actions.showFilesSidebar
+      ),
     ]
   }
 
@@ -705,16 +755,6 @@ public enum BuiltInActions {
         handler: { request, context, _ in actions.open(request, context) }
       ),
       descriptor(
-        id: "file_tree.open_preview",
-        title: "Open Preview",
-        category: .fileTree,
-        context: .fileTreePanel,
-        payloadSchema: filePreviewOpenPayloadSchema,
-        sideEffects: [.mutatesSession],
-        availability: actions.openAvailability,
-        handler: { request, context, _ in actions.open(request, context) }
-      ),
-      descriptor(
         id: "file_preview.refresh",
         title: "Refresh Preview",
         category: .filePreview,
@@ -758,6 +798,86 @@ public enum BuiltInActions {
         payloadSchema: filePreviewPanePayloadSchema,
         availability: actions.openExternallyAvailability,
         handler: { request, context, _ in actions.openExternally(request, context) }
+      ),
+    ]
+  }
+
+  private static func fileTreeDescriptors(actions: FileTreeActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "file_tree.open_preview",
+        title: "Open Preview",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: filePreviewOpenPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.openPreviewAvailability,
+        handler: { request, context, _ in actions.openPreview(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.refresh",
+        title: "Refresh Files",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: fileTreeOptionalPathPayloadSchema,
+        availability: actions.refreshAvailability,
+        handler: { request, context, _ in actions.refresh(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.copy_path",
+        title: "Copy Path",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: fileTreePathPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.copyPathAvailability,
+        handler: { request, context, _ in actions.copyPath(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.copy_relative_path",
+        title: "Copy Relative Path",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: fileTreeRelativePathPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.copyRelativePathAvailability,
+        handler: { request, context, _ in actions.copyRelativePath(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.reveal_in_finder",
+        title: "Reveal in Finder",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: fileTreePathPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.revealInFinderAvailability,
+        handler: { request, context, _ in actions.revealInFinder(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.open_externally",
+        title: "Open Externally",
+        category: .fileTree,
+        context: .fileTreePanel,
+        payloadSchema: fileTreePathPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.openExternallyAvailability,
+        handler: { request, context, _ in actions.openExternally(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.toggle_dotfiles",
+        title: "Toggle Dotfiles",
+        category: .fileTree,
+        context: .fileTreePanel,
+        availability: actions.toggleDotfilesAvailability,
+        handler: { request, context, _ in actions.toggleDotfiles(request, context) }
+      ),
+      descriptor(
+        id: "file_tree.toggle_noise",
+        title: "Toggle Noise",
+        category: .fileTree,
+        context: .fileTreePanel,
+        availability: actions.toggleNoiseAvailability,
+        handler: { request, context, _ in actions.toggleNoise(request, context) }
       ),
     ]
   }

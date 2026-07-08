@@ -171,6 +171,7 @@ struct IbudoApp: App {
           initializedRuntime.removeTerminalContextProviders(for: paneID)
           Task { @MainActor in
             await initializedRuntime.reconcileFilePreviewRuntimes()
+            await initializedRuntime.reconcileFileTreeRuntimes()
           }
         },
         selectedWorkspaceContext: {
@@ -518,6 +519,16 @@ struct IbudoApp: App {
         },
         workspaceTabStripModel: workspaceTabStripModel,
         rightSidebarState: rightSidebarState,
+        fileTreePanelState: {
+          guard let runtime else {
+            return FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+          }
+          return runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
+            .state ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+        },
+        selectFileTreeEntry: { entryID in
+          runtime?.selectFileTreeEntry(entryID)
+        },
         snippets: { runtime?.snippets ?? [] },
         snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,

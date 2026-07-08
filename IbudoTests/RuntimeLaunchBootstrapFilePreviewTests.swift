@@ -1050,7 +1050,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     XCTAssertTrue(lines.lines.contains { $0.contains("file.preview.focus_existing") })
   }
 
-  func testDirectDirectoryPayloadIsUnavailableAndCreatesNoPane() throws {
+  func testFileTreeOpenPreviewRequiresActiveFilesPanelAndCreatesNoPane() throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -1068,7 +1068,7 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
     guard case .unavailable(let unavailable) = result else {
       return XCTFail("Expected unavailable result.")
     }
-    XCTAssertEqual(unavailable.diagnosticCode, "file_preview_directory_unsupported")
+    XCTAssertEqual(unavailable.diagnosticCode, "inactive_file_tree_panel")
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
       0)

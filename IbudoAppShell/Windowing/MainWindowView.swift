@@ -23,6 +23,8 @@ public struct MainWindowView: View {
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
+  private let fileTreePanelState: () -> FileTreePanelState
+  private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -58,6 +60,10 @@ public struct MainWindowView: View {
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
     },
+    fileTreePanelState: @escaping () -> FileTreePanelState = {
+      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    },
+    selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -106,6 +112,8 @@ public struct MainWindowView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
+    self.fileTreePanelState = fileTreePanelState
+    self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
@@ -134,6 +142,8 @@ public struct MainWindowView: View {
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
+          fileTreePanelState: fileTreePanelState,
+          selectFileTreeEntry: selectFileTreeEntry,
           snippets: snippets,
           snippetsLoadState: snippetsLoadState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,

@@ -14,6 +14,7 @@ typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatch
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
 typealias LocalFilePreviewChooser = @MainActor @Sendable (URL?) -> LocalFilePreviewChooserResult
+typealias LocalFileTreeRuntimeLoader = FileTreeRuntimeLoader
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
@@ -171,6 +172,7 @@ final class IbudoRuntime {
   let terminalExitRouter: TerminalExitRouter
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let filePreviewRuntimeStore: FilePreviewRuntimeStore
+  let fileTreeRuntimeStore: FileTreeRuntimeStore
   let snippetStore: SnippetStore
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
@@ -218,6 +220,7 @@ final class IbudoRuntime {
     terminalExitRouter: TerminalExitRouter,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
+    fileTreeRuntimeStore: FileTreeRuntimeStore,
     snippetStore: SnippetStore,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
@@ -252,6 +255,7 @@ final class IbudoRuntime {
     self.terminalExitRouter = terminalExitRouter
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.filePreviewRuntimeStore = filePreviewRuntimeStore
+    self.fileTreeRuntimeStore = fileTreeRuntimeStore
     self.snippetStore = snippetStore
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -670,6 +674,8 @@ final class IbudoRuntime {
     )
     return TerminalLikeActionContext(
       id: pane.id,
+      sourcePaneTitle: pane.effectiveTitle,
+      sourcePaneIndex: pane.displayIndex,
       localCWD: terminalContext.localCWD,
       remoteCWD: terminalContext.remoteCWD?.path,
       resolvedTerminalContext: terminalContext
@@ -2084,6 +2090,7 @@ final class IbudoRuntime {
 
   func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
     workspaceProjectionInvalidationObserver?()
+    scheduleFileTreeRuntimeReconcile()
     if refreshingCommandPaletteContext {
       RuntimeLaunchBootstrap.refreshCommandPaletteResultsIfOpen(
         controller: commandPaletteController
@@ -2121,6 +2128,24 @@ final class IbudoRuntime {
   func scheduleFilePreviewRuntimeReconcile() {
     Task { @MainActor in
       await reconcileFilePreviewRuntimes()
+    }
+  }
+
+  func reconcileFileTreeRuntimes() async {
+    await fileTreeRuntimeStore.reconcileSelectedTab(
+      context: currentActionContext(),
+      liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
+    )
+  }
+
+  func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
+    let targetTabID = tabID ?? workspaceTabStore.selectedTabID
+    fileTreeRuntimeStore.model(for: targetTabID)?.select(entryID)
+  }
+
+  func scheduleFileTreeRuntimeReconcile() {
+    Task { @MainActor in
+      await reconcileFileTreeRuntimes()
     }
   }
 
@@ -2291,6 +2316,7 @@ final class IbudoRuntime {
       case .deleted(let workspaceID, let selectedWorkspaceID):
         activateSelectedWorkspace()
         scheduleFilePreviewRuntimeReconcile()
+        scheduleFileTreeRuntimeReconcile()
         return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
       case .protectedDefault(let workspaceID):
         return .protectedDefault(workspaceID)
@@ -2368,6 +2394,7 @@ final class IbudoRuntime {
     )
     workspaceProjectionInvalidationObserver?()
     scheduleFilePreviewRuntimeReconcile()
+    scheduleFileTreeRuntimeReconcile()
   }
 }
 
@@ -2411,6 +2438,10 @@ enum RuntimeLaunchBootstrap {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(text, forType: .string)
     },
+    pasteboardCopyResult: @escaping @Sendable (String) -> Bool = { text in
+      NSPasteboard.general.clearContents()
+      return NSPasteboard.general.setString(text, forType: .string)
+    },
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
     openSSHPicker: @escaping @MainActor @Sendable () -> Void = {},
@@ -2443,6 +2474,14 @@ enum RuntimeLaunchBootstrap {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
+    localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
+    fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
+      NSWorkspace.shared.activateFileViewerSelecting([url])
+      return true
+    },
+    fileTreeOpenExternally: @escaping @MainActor @Sendable (URL) -> Bool = { url in
+      NSWorkspace.shared.open(url)
+    },
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     localPortScanner: any LocalPortScanning = LocalPortScanner(),
@@ -2585,6 +2624,71 @@ enum RuntimeLaunchBootstrap {
           sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
         }
       )
+      let recordFileTreeListingFailure: FileTreeRuntimeListingFailureObserver = { result in
+        let workspaceTabID = WorkspaceTabID(result.diagnostics.workspaceTabID)
+        let workspaceStore = resolvedWorkspaceStore()
+        guard
+          workspaceStore.selectedTabStore.selectedTabID == workspaceTabID,
+          let selectedTab = workspaceStore.selectedTabStore.selectedTab,
+          selectedTab.sidebarState.isVisible,
+          selectedTab.sidebarState.activeMode == .files
+        else {
+          return
+        }
+        let eventType: String
+        let summary: String
+        let diagnosticCode: String
+        switch result.state {
+        case .failed(let reason, _):
+          eventType = "file_tree.listing.failed"
+          summary = "Files listing failed."
+          diagnosticCode = reason.rawValue
+        case .unavailable(let reason):
+          eventType = "file_tree.listing.unavailable"
+          summary = "Files listing is unavailable."
+          diagnosticCode = reason.rawValue
+        case .idle, .loading, .loaded:
+          return
+        }
+        _ = try? activityEventStore.append(
+          ActivityEventDraft(
+            category: .fileTree,
+            eventType: eventType,
+            severity: .error,
+            status: .failed,
+            summary: summary,
+            message: summary,
+            diagnosticCode: diagnosticCode,
+            recovery: .retryable,
+            attentionState: .unread,
+            context: ActivityEventContext(
+              workspaceID: WorkspaceID(result.diagnostics.workspaceID),
+              workspaceTabID: workspaceTabID,
+              paneID: PaneContentID(result.diagnostics.sourcePaneContentID),
+              scopeType: .panel,
+              scopeID: PanelModeID.files.rawValue
+            ),
+            metadata: [
+              "root_path": .string(result.diagnostics.rootPath),
+              "directory_path": .string(result.diagnostics.directoryPath),
+              "request_id": .string(result.diagnostics.requestID),
+              "context_generation": .number(Double(result.diagnostics.contextGeneration)),
+            ]
+          ))
+      }
+      let fileTreeRuntimeStore =
+        localFileTreeLoader.map {
+          FileTreeRuntimeStore(
+            loader: $0,
+            traceRecorder: runtimeTraceRecorder,
+            listingFailureObserver: recordFileTreeListingFailure
+          )
+        }
+        ?? FileTreeRuntimeStore(
+          service: LocalFileTreeService(),
+          traceRecorder: runtimeTraceRecorder,
+          listingFailureObserver: recordFileTreeListingFailure
+        )
       let snippetActions = SnippetActionHandlers(
         snippet: { id in
           try snippetStore.snippet(id: id)
@@ -2723,10 +2827,7 @@ enum RuntimeLaunchBootstrap {
       )
       let filePreviewExternalActions = FilePreviewExternalActions(
         modelLookup: filePreviewRuntimeStore.model(for:),
-        copyToPasteboard: { value in
-          copyToPasteboard(value)
-          return true
-        }
+        copyToPasteboard: pasteboardCopyResult
       )
       let filePreviewActions = FilePreviewActionHandlers(
         openChooser: { dispatchContext in
@@ -2857,6 +2958,156 @@ enum RuntimeLaunchBootstrap {
         revealInFinder: filePreviewExternalActions.reveal,
         openExternally: filePreviewExternalActions.open
       )
+      let fileTreeExternalActions = FileTreeExternalActions(
+        copyToPasteboard: pasteboardCopyResult,
+        revealInFinder: fileTreeRevealInFinder,
+        openExternally: fileTreeOpenExternally
+      )
+      let traceFileTreeActionResult:
+        @MainActor (FileTreeActionResult, FileTreeActionTarget, ActionContextSnapshot) -> Void =
+          { result, target, context in
+            let resultStatus: String
+            let traceStatus: RuntimeTraceStatus
+            let diagnosticCode: String?
+            switch result {
+            case .succeeded:
+              resultStatus = "succeeded"
+              traceStatus = .succeeded
+              diagnosticCode = nil
+            case .unavailable(let unavailable):
+              resultStatus = "unavailable"
+              traceStatus = .succeeded
+              diagnosticCode = unavailable.diagnosticCode
+            case .failed(let failure):
+              resultStatus = "failed"
+              traceStatus = .failed
+              diagnosticCode = failure.diagnostic.diagnosticCode
+            }
+
+            var attributes: [String: RuntimeTraceAttributeValue] = [
+              "action.id": .string(target.actionID.rawValue),
+              "file_tree.action_result": .string(resultStatus),
+              "panel.mode": .string(context.activePanelMode?.rawValue ?? "none"),
+            ]
+            if let workspaceID = context.workspace?.id {
+              attributes["workspace.id"] = .string(workspaceID.rawValue)
+            }
+            if let workspaceTabID = context.workspaceTab?.id {
+              attributes["workspace_tab.id"] = .string(workspaceTabID.rawValue)
+            }
+            if let paneID = context.lastTerminalLikePane?.id {
+              attributes["pane.id"] = .string(paneID.rawValue)
+            }
+            if let path = target.path {
+              attributes["path"] = .string(LocalFileTreeDiagnostics.displayPath(path))
+            }
+            if let rootPath = target.rootPath {
+              attributes["root.path"] = .string(LocalFileTreeDiagnostics.displayPath(rootPath))
+            }
+            if let diagnosticCode {
+              attributes["diagnostic.code"] = .string(diagnosticCode)
+            }
+            runtimeTraceRecorder.startSpan(
+              name: "file.tree.action_dispatch_result",
+              category: .action,
+              attributes: attributes
+            ).finish(status: traceStatus)
+          }
+      let recordFileTreeActionResult:
+        @MainActor (FileTreeActionResult, FileTreeActionTarget, ActionContextSnapshot) ->
+          FileTreeActionResult =
+          { result, target, context in
+            traceFileTreeActionResult(result, target, context)
+            guard case .failed(let failure) = result else {
+              return result
+            }
+            _ = try? activityEventStore.append(
+              ActivityEventDraft(
+                category: .fileTree,
+                eventType: "file_tree.action.failed",
+                severity: .error,
+                status: .failed,
+                summary: failure.message,
+                message: failure.diagnostic.message,
+                actionID: target.actionID,
+                diagnosticCode: failure.diagnostic.diagnosticCode,
+                recovery: failure.diagnostic.recovery,
+                attentionState: .unread,
+                context: ActivityEventContext(
+                  workspaceID: context.workspace?.id,
+                  workspaceTabID: context.workspaceTab?.id,
+                  paneID: context.lastTerminalLikePane?.id,
+                  scopeType: .panel,
+                  scopeID: PanelModeID.files.rawValue
+                ),
+                metadata: target.path.map {
+                  ["path": .string(LocalFileTreeDiagnostics.displayPath($0))]
+                }
+                  ?? [:]
+              ))
+            return result
+          }
+      let fileTreeActions = FileTreeActionHandlers(
+        refresh: { target, context in
+          let result = fileTreeRuntimeStore.refresh(target, context: context)
+          return recordFileTreeActionResult(result, target, context)
+        },
+        openPreview: { target, context in
+          let result = fileTreeRuntimeStore.openPreview(target, context: context) {
+            location,
+            previewContext in
+            var payload: [String: ActionPayload] = [
+              "path": .string(location.path)
+            ]
+            if let rootPath = location.rootPath {
+              payload["root_path"] = .string(rootPath)
+            }
+            let request = ActionRequest(id: target.actionID, payload: payload)
+            return filePreviewActions.open(request, previewContext).filePreviewActionResult
+          }
+          return recordFileTreeActionResult(result, target, context)
+        },
+        copyPath: { target, context in
+          let result = fileTreeRuntimeStore.copyPath(
+            target,
+            context: context,
+            externalActions: fileTreeExternalActions
+          )
+          return recordFileTreeActionResult(result, target, context)
+        },
+        copyRelativePath: { target, context in
+          let result = fileTreeRuntimeStore.copyRelativePath(
+            target,
+            context: context,
+            externalActions: fileTreeExternalActions
+          )
+          return recordFileTreeActionResult(result, target, context)
+        },
+        revealInFinder: { target, context in
+          let result = fileTreeRuntimeStore.revealInFinder(
+            target,
+            context: context,
+            externalActions: fileTreeExternalActions
+          )
+          return recordFileTreeActionResult(result, target, context)
+        },
+        openExternally: { target, context in
+          let result = fileTreeRuntimeStore.openExternally(
+            target,
+            context: context,
+            externalActions: fileTreeExternalActions
+          )
+          return recordFileTreeActionResult(result, target, context)
+        },
+        toggleDotfiles: { target, context in
+          let result = fileTreeRuntimeStore.toggleDotfiles(target, context: context)
+          return recordFileTreeActionResult(result, target, context)
+        },
+        toggleNoise: { target, context in
+          let result = fileTreeRuntimeStore.toggleNoise(target, context: context)
+          return recordFileTreeActionResult(result, target, context)
+        }
+      )
       let nvimActions = NvimActionHandlers(
         openFileAvailability: { request, context in
           guard Thread.isMainThread else {
@@ -2954,9 +3205,13 @@ enum RuntimeLaunchBootstrap {
               reason: .paneFocusAction
             )
           },
+          onFilesSidebarShown: { _, _ in
+            runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
+          },
           onTabClosed: { _, terminalPaneIDs in
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+            runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
           }
         ),
         paneActions: .storeBacked(
@@ -2968,10 +3223,12 @@ enum RuntimeLaunchBootstrap {
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
           onPaneClosed: { paneID in
             runtimeBox.runtime?.removeTerminalContextProviders(for: paneID)
+            runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
           },
           onTabClosed: { _, terminalPaneIDs in
             runtimeBox.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
             runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+            runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
           },
           navigationBroker: {
             runtimeBox.runtime?.toolPaneNavigationBroker()
@@ -3077,6 +3334,7 @@ enum RuntimeLaunchBootstrap {
         ),
         sshActions: sshActions,
         filePreviewActions: filePreviewActions,
+        fileTreeActions: fileTreeActions,
         nvimActions: nvimActions,
         tmuxActions: TmuxActionHandlers(
           selectSession: { request, context in
@@ -3228,6 +3486,7 @@ enum RuntimeLaunchBootstrap {
         },
         onTerminalContextMetadataChanged: {
           workspaceProjectionInvalidationObserver?()
+          runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
           Self.refreshCommandPaletteResultsIfOpen(
             controller: controllerBox.controller
           ) { focusedWindowID in
@@ -3328,6 +3587,13 @@ enum RuntimeLaunchBootstrap {
                 )
               }
             )
+            if request.id.rawValue.hasPrefix("file_tree.") {
+              traceFileTreeActionResult(
+                .unavailable(unavailable),
+                fileTreeActionTarget(from: request),
+                context
+              )
+            }
             traceUnavailableOperation(
               runtimeTraceRecorder: runtimeTraceRecorder,
               request: request,
@@ -3600,6 +3866,7 @@ enum RuntimeLaunchBootstrap {
         terminalExitRouter: terminalExitRouter,
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         filePreviewRuntimeStore: filePreviewRuntimeStore,
+        fileTreeRuntimeStore: fileTreeRuntimeStore,
         snippetStore: snippetStore,
         snippets: initialSnippetState.snippets,
         snippetsLoadState: initialSnippetState.loadState,
@@ -3623,6 +3890,7 @@ enum RuntimeLaunchBootstrap {
       runtimeBox.runtime = runtime
       if workspaceLaunchState.didApplyRestoredState {
         runtime.restoreSelectedSessionFocus()
+        runtime.scheduleFileTreeRuntimeReconcile()
         initializedSessionPersistenceCoordinator.finishStartupPreservation()
       }
       return runtime
@@ -5606,6 +5874,50 @@ extension NvimRPCNavigationKind {
       .focusEdge
     }
   }
+}
+
+extension ActionDispatchResult {
+  fileprivate var filePreviewActionResult: FilePreviewActionResult {
+    switch self {
+    case .succeeded:
+      return .succeeded
+    case .unavailable(let unavailable):
+      return .unavailable(unavailable)
+    case .failed(let failure):
+      return .failed(failure)
+    case .requiresConfirmation:
+      return .failed(
+        ActionDispatchFailure(
+          message: "File preview action unexpectedly required confirmation.",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "file_tree.open_preview",
+            domain: .fileTree,
+            severity: .error,
+            recovery: .needsUserAction,
+            message: "File preview action unexpectedly required confirmation.",
+            diagnosticCode: "file_tree_preview_confirmation_unsupported"
+          )
+        ))
+    }
+  }
+}
+
+private func fileTreeActionTarget(from request: ActionRequest) -> FileTreeActionTarget {
+  FileTreeActionTarget(
+    actionID: request.id,
+    path: fileTreeActionStringPayload("path", in: request.payload),
+    rootPath: fileTreeActionStringPayload("root_path", in: request.payload)
+  )
+}
+
+private func fileTreeActionStringPayload(
+  _ key: String,
+  in payload: [String: ActionPayload]
+) -> String? {
+  guard case .string(let value) = payload[key] else {
+    return nil
+  }
+  return value
 }
 
 private struct TmuxRuntimeServerSelector {

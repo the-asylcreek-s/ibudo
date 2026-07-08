@@ -1,0 +1,2186 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
+  func testFilesSidebarEntrypointPersistsVisibleFilesPanelForActionContext() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+
+    XCTAssertNil(runtime.currentActionContext().activePanelMode)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace_tab.show_files_sidebar"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_files_sidebar"))
+    )
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .files)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+    XCTAssertEqual(runtime.currentActionContext().activePanelMode, .files)
+    let loadedFilesRoot = await waitUntil {
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .rootContext?.rootPath == directory.path
+    }
+    XCTAssertTrue(loadedFilesRoot)
+  }
+
+  func testFilesRootFollowsLastFocusedLocalTerminalLikePaneOnly() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let secondPaneID = PaneContentID("pane-2")
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path),
+      for: secondPaneID
+    )
+    let focusFirst = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string("pane-1")]
+      ),
+      context: runtime.currentActionContext()
+    )
+    guard
+      focusFirst == ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    else {
+      return XCTFail("Expected pane.focus to succeed")
+    }
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
+      firstDirectory.path)
+    let initialRootPaths = await loader.rootPaths()
+    XCTAssertEqual(initialRootPaths, [firstDirectory.path])
+
+    let focusSecond = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(secondPaneID.rawValue)]
+      ),
+      context: runtime.currentActionContext()
+    )
+    guard
+      focusSecond == ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+    else {
+      return XCTFail("Expected pane.focus to succeed")
+    }
+    await runtime.reconcileFileTreeRuntimes()
+    let loadedSecondRoot = await waitUntil {
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath
+        == secondDirectory.path
+    }
+    XCTAssertTrue(loadedSecondRoot)
+
+    for kind in [PaneKind.browser, .filePreview, .changes, .capturedPanel] {
+      let paneID = try appendNonTerminalPane(kind, to: surface, in: runtime)
+      let focusResult = runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.focus",
+          payload: ["workspace_tab_id": .string("tab-1"), "pane_id": .string(paneID.rawValue)]
+        ),
+        context: runtime.currentActionContext()
+      )
+      guard
+        focusResult == ActionDispatchResult.succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      else {
+        return XCTFail("Expected pane.focus to succeed")
+      }
+      await runtime.reconcileFileTreeRuntimes()
+      XCTAssertEqual(
+        runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
+        secondDirectory.path)
+    }
+
+    _ = runtime.workspaceTabStore.showSidebarMode(PanelModeID.snippets, for: "tab-1")
+    await runtime.reconcileFileTreeRuntimes()
+
+    let finalRootPaths = await loader.rootPaths()
+    XCTAssertEqual(finalRootPaths, [firstDirectory.path, secondDirectory.path])
+  }
+
+  func testTerminalReportedCWDMetadataChangeRetargetsFilesRuntime() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let adapter = RecordingRuntimeMetadataTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: firstDirectory.path,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .rootContext?.rootPath,
+      firstDirectory.path
+    )
+
+    adapter.emitMetadata("pane-1", .workingDirectory(secondDirectory.path))
+
+    let retargeted = await waitUntil {
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .rootContext?.rootPath == secondDirectory.path
+    }
+    XCTAssertTrue(retargeted)
+  }
+
+  func testRemoteContextIsUnavailableAndDoesNotCallLocalListing() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 0,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "prod"),
+        reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+      ),
+      fallbackTitle: "ssh prod"
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(
+        paneID, with: sshPane, in: tabID)
+    else {
+      return XCTFail("Expected SSH pane replacement")
+    }
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.directoryState,
+      FileTreeDirectoryState.unavailable(.remoteUnavailable))
+    let rootPaths = await loader.rootPaths()
+    XCTAssertTrue(rootPaths.isEmpty)
+  }
+
+  func testNoTerminalLikeContextIsUnavailableAndDoesNotCallLocalListing() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let browserPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 0,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(
+        paneID, with: browserPane, in: tabID)
+    else {
+      return XCTFail("Expected browser pane replacement")
+    }
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.directoryState,
+      FileTreeDirectoryState.unavailable(.noTerminalContext))
+    let rootPaths = await loader.rootPaths()
+    XCTAssertTrue(rootPaths.isEmpty)
+  }
+
+  func testInvalidLocalCWDStatesSurfaceThroughRuntimeBootstrap() async throws {
+    let existingDirectory = try runtimeTemporaryDirectory()
+    let unreadableParent = try runtimeTemporaryDirectory()
+    let nonDirectoryParent = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: existingDirectory)
+      try? FileManager.default.removeItem(at: unreadableParent)
+      try? FileManager.default.removeItem(at: nonDirectoryParent)
+    }
+    let missingDirectory = existingDirectory.appendingPathComponent("Missing", isDirectory: true)
+    let unreadableDirectory = unreadableParent.appendingPathComponent(
+      "Unreadable", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: unreadableDirectory, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o000], ofItemAtPath: unreadableDirectory.path)
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o700], ofItemAtPath: unreadableDirectory.path)
+    }
+    let nonDirectory = nonDirectoryParent.appendingPathComponent("README.md")
+    try "readme".write(to: nonDirectory, atomically: true, encoding: .utf8)
+
+    try await assertRuntimeUnavailableState(for: missingDirectory.path, is: .missing)
+    if FileManager.default.isReadableFile(atPath: unreadableDirectory.path) == false {
+      try await assertRuntimeUnavailableState(for: unreadableDirectory.path, is: .unreadable)
+    }
+    try await assertRuntimeUnavailableState(for: nonDirectory.path, is: .notDirectory)
+  }
+
+  func testFileTreeListingFailureRecordsBoundedTrace() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let traceLines = TraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .failed(.failedListing, try! XCTUnwrap(request.identity)),
+          diagnostics: LocalFileTreeDiagnostics(
+            request: request,
+            returnedRowCount: 0,
+            totalEntryCount: 0,
+            rowLimit: FileTreePolicy.defaultRowLimit,
+            isLimited: false,
+            resultState: .failed,
+            executedOnMainThread: false
+          )
+        )
+      }
+    )
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    let loadRecords = traceLines.records(named: "file.tree.load_completed")
+    XCTAssertEqual(loadRecords.count, 1)
+    guard let loadRecord = loadRecords.first else {
+      return
+    }
+    XCTAssertTrue(loadRecord.contains(#""file_tree.result_state":"failed""#))
+    XCTAssertTrue(loadRecord.contains(#""diagnostic.code":"failedListing""#))
+    XCTAssertTrue(loadRecord.contains(#""directory.path":"#))
+    XCTAssertLessThanOrEqual(loadRecord.count, 2_000)
+  }
+
+  func testFileTreeRootStateRecordsBoundedResolvedAndRetargetedTraces() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let traceLines = TraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: firstDirectory.path
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    await runtime.reconcileFileTreeRuntimes()
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: paneID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let resolved = try XCTUnwrap(traceLines.records(named: "file.tree.root_resolved").first)
+    let retargeted = try XCTUnwrap(traceLines.records(named: "file.tree.root_retargeted").first)
+    XCTAssertTrue(resolved.contains(#""file_tree.root_state":"resolved""#))
+    XCTAssertTrue(retargeted.contains(#""file_tree.root_state":"retargeted""#))
+    XCTAssertTrue(resolved.contains(#""root.path":"#))
+    XCTAssertTrue(retargeted.contains(#""root.path":"#))
+    XCTAssertLessThanOrEqual(resolved.count, 2_000)
+    XCTAssertLessThanOrEqual(retargeted.count, 2_000)
+  }
+
+  func testFileTreeRootStateRecordsNoContextUnavailableAndRemoteTraces() async throws {
+    let missingDirectory = try runtimeTemporaryDirectory().appendingPathComponent(
+      "Missing", isDirectory: true)
+    let noContextTraces = TraceLineSink()
+    let unavailableTraces = TraceLineSink()
+    let remoteTraces = TraceLineSink()
+
+    let noContextRuntime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: noContextTraces.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: "/fallback"
+    )
+    let tabID = noContextRuntime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      noContextRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let browserPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 0,
+      kind: .browser,
+      fallbackTitle: "Browser"
+    )
+    guard
+      case .replaced = noContextRuntime.workspaceTabStore.replacePaneContent(
+        paneID, with: browserPane, in: tabID)
+    else {
+      return XCTFail("Expected browser pane replacement")
+    }
+
+    await noContextRuntime.reconcileFileTreeRuntimes()
+
+    let unavailableRuntime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: unavailableTraces.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: missingDirectory.path
+    )
+    await unavailableRuntime.reconcileFileTreeRuntimes()
+
+    let remoteRuntime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: remoteTraces.enqueue),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: "/fallback"
+    )
+    let remoteTabID = remoteRuntime.workspaceTabStore.selectedTabID
+    let remotePaneID = try XCTUnwrap(
+      remoteRuntime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let sshPane = PaneContentRecord(
+      id: remotePaneID,
+      displayIndex: 0,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "prod"),
+        reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+      ),
+      fallbackTitle: "ssh prod"
+    )
+    guard
+      case .replaced = remoteRuntime.workspaceTabStore.replacePaneContent(
+        remotePaneID, with: sshPane, in: remoteTabID)
+    else {
+      return XCTFail("Expected SSH pane replacement")
+    }
+
+    await remoteRuntime.reconcileFileTreeRuntimes()
+
+    let noContext = try XCTUnwrap(noContextTraces.records(named: "file.tree.root_no_context").first)
+    let unavailable = try XCTUnwrap(
+      unavailableTraces.records(named: "file.tree.root_unavailable").first)
+    let remote = try XCTUnwrap(
+      remoteTraces.records(named: "file.tree.root_remote_unavailable").first)
+    XCTAssertTrue(noContext.contains(#""diagnostic.code":"noTerminalContext""#))
+    XCTAssertTrue(unavailable.contains(#""diagnostic.code":"missing""#))
+    XCTAssertTrue(remote.contains(#""diagnostic.code":"remoteUnavailable""#))
+    XCTAssertLessThanOrEqual(noContext.count, 2_000)
+    XCTAssertLessThanOrEqual(unavailable.count, 2_000)
+    XCTAssertLessThanOrEqual(remote.count, 2_000)
+  }
+
+  func testFileTreeListingFailureRecordsBoundedActivityEvent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .failed(.failedListing, try! XCTUnwrap(request.identity)),
+          diagnostics: LocalFileTreeDiagnostics(
+            request: request,
+            returnedRowCount: 0,
+            totalEntryCount: 0,
+            rowLimit: FileTreePolicy.defaultRowLimit,
+            isLimited: false,
+            resultState: .failed,
+            executedOnMainThread: false
+          )
+        )
+      }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    let event = try XCTUnwrap(
+      try activityEventStore.recent(limit: 10).first { $0.draft.category == .fileTree }?.draft)
+    XCTAssertEqual(event.eventType, "file_tree.listing.failed")
+    XCTAssertEqual(event.status, .failed)
+    XCTAssertEqual(event.severity, .error)
+    XCTAssertEqual(event.diagnosticCode, "failedListing")
+    XCTAssertEqual(event.context.workspaceTabID, runtime.workspaceTabStore.selectedTabID)
+    XCTAssertEqual(event.context.scopeType, .panel)
+    XCTAssertEqual(event.context.scopeID, PanelModeID.files.rawValue)
+    XCTAssertEqual(
+      event.metadata["root_path"], .string(LocalFileTreeDiagnostics.displayPath(directory.path)))
+    XCTAssertEqual(
+      event.metadata["directory_path"],
+      .string(LocalFileTreeDiagnostics.displayPath(directory.path)))
+    XCTAssertLessThanOrEqual(event.summary.count, 200)
+  }
+
+  func testRepeatedVisibleUnavailableFileTreeListingRecordsOneActivityEvent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .unavailable(.missing),
+          diagnostics: LocalFileTreeDiagnostics(
+            request: request,
+            returnedRowCount: 0,
+            totalEntryCount: 0,
+            rowLimit: FileTreePolicy.defaultRowLimit,
+            isLimited: false,
+            resultState: .unavailable,
+            executedOnMainThread: false
+          )
+        )
+      }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+
+    await runtime.reconcileFileTreeRuntimes()
+    await runtime.reconcileFileTreeRuntimes()
+    await runtime.reconcileFileTreeRuntimes()
+
+    let events = try activityEventStore.recent(limit: 10).filter { $0.draft.category == .fileTree }
+    XCTAssertEqual(events.map(\.draft.eventType), ["file_tree.listing.unavailable"])
+    XCTAssertEqual(events.first?.draft.diagnosticCode, "missing")
+  }
+
+  func testFileTreeListingFailureDoesNotRecordActivityEventWhenFilesPanelIsHidden() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .failed(.failedListing, try! XCTUnwrap(request.identity)),
+          diagnostics: LocalFileTreeDiagnostics(
+            request: request,
+            returnedRowCount: 0,
+            totalEntryCount: 0,
+            rowLimit: FileTreePolicy.defaultRowLimit,
+            isLimited: false,
+            resultState: .failed,
+            executedOnMainThread: false
+          )
+        )
+      }
+    )
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertTrue(
+      try activityEventStore.recent(limit: 10).filter { $0.draft.category == .fileTree }.isEmpty)
+  }
+
+  func testSuccessfulFileTreeListingDoesNotRecordActivityEvent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertTrue(
+      try activityEventStore.recent(limit: 10).filter { $0.draft.category == .fileTree }.isEmpty)
+  }
+
+  func testOutsideRootListingResultSurfacesThroughRuntimeBootstrap() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .unavailable(.outsideRoot),
+          diagnostics: diagnostics(for: request, state: .unavailable)
+        )
+      }
+    )
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .directoryState,
+      .unavailable(.outsideRoot)
+    )
+  }
+
+  func testPlainSSHCommandInLocalTerminalRemainsLocal() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: "/fallback",
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: directory.path), for: paneID)
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext?.rootPath, directory.path)
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [directory.path])
+  }
+
+  func testStaleListingResultsAreDiscardedAfterRetarget() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    let firstLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
+    let receivedFirstRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let firstRequest = try XCTUnwrap(receivedFirstRequest)
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: paneID)
+    let secondLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
+    let receivedSecondRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRequest = try XCTUnwrap(receivedSecondRequest)
+
+    await loader.finish(
+      firstRequest,
+      state: loadedState(for: firstRequest, childName: "stale.txt")
+    )
+    _ = await firstLoad.value
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext?.rootPath,
+      secondDirectory.path)
+    XCTAssertNotEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.directoryState.requestIdentity?
+        .rootPath, firstDirectory.path)
+
+    await loader.finish(
+      secondRequest,
+      state: loadedState(for: secondRequest, childName: "fresh.txt")
+    )
+    _ = await secondLoad.value
+    let loadedFreshRoot = await waitUntil {
+      guard
+        case .loaded(let listing, let identity) = runtime.fileTreeRuntimeStore.model(for: tabID)?
+          .state.directoryState
+      else {
+        return false
+      }
+      return identity.rootPath == secondDirectory.path
+        && listing.entries.map { $0.name } == ["fresh.txt"]
+    }
+    XCTAssertTrue(loadedFreshRoot)
+
+    guard
+      case .loaded(let listing, let identity) = runtime.fileTreeRuntimeStore.model(for: tabID)?
+        .state.directoryState
+    else {
+      return XCTFail("Expected loaded file tree state")
+    }
+    XCTAssertEqual(identity.rootPath, secondDirectory.path)
+    XCTAssertEqual(listing.entries.map { $0.name }, ["fresh.txt"])
+  }
+
+  func testSelectedWorkspaceTabSwitchUsesEachTabsOwnRuntimeState() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    guard case .created("tab-2") = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected tab-2 creation")
+    }
+    let tab2PaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: tab2PaneID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
+      firstDirectory.path)
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: "tab-2")?.state.rootContext?.rootPath,
+      secondDirectory.path)
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [firstDirectory.path, secondDirectory.path])
+  }
+
+  func testFileTreeSelectionDoesNotBleedAcrossWorkspaceTabsWithMatchingEntryIDs() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    guard case .created("tab-2") = runtime.workspaceTabStore.createTab() else {
+      return XCTFail("Expected tab-2 creation")
+    }
+    let tab2PaneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: tab2PaneID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    runtime.selectFileTreeEntry("root.txt", tabID: "tab-1")
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.selectedEntryID, "root.txt")
+    XCTAssertNil(runtime.fileTreeRuntimeStore.model(for: "tab-2")?.state.selectedEntryID)
+    XCTAssertEqual(
+      FileTreePanelModel(
+        state: try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: "tab-2")?.state)
+      ).selectedEntryID,
+      nil
+    )
+  }
+
+  func testSnippetEditSidebarFocusPathDoesNotRetargetFilesRoot() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    _ = try SnippetStore(database: database).create(
+      id: "edit",
+      draft: SnippetDraft(title: "Edit", body: "body"),
+      at: Date(timeIntervalSince1970: 1)
+    )
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    let rootPathsBeforeSnippetEdit = await loader.rootPaths()
+    XCTAssertEqual(rootPathsBeforeSnippetEdit, [directory.path])
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "snippet.edit"))
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+    XCTAssertEqual(runtime.currentActionContext().activePanelMode, .snippets)
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .rootContext?.rootPath,
+      directory.path
+    )
+    let rootPathsAfterSnippetEdit = await loader.rootPaths()
+    XCTAssertEqual(rootPathsAfterSnippetEdit, [directory.path])
+  }
+
+  func testCommandRoutedPaneCloseRetargetsFilesRuntimeWhenSourceTerminalCloses() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry,
+      paneContentRenderer: runtime.terminalRuntimeBootstrap.paneContentRenderer(),
+      terminalRuntimeBootstrap: runtime.terminalRuntimeBootstrap
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    let sourcePaneID = PaneContentID("pane-2")
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: sourcePaneID)
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath,
+      secondDirectory.path)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "pane.close",
+          payload: [
+            "workspace_tab_id": .string("tab-1"),
+            "pane_id": .string(sourcePaneID.rawValue),
+          ]
+        ),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "pane.close"))
+    )
+    let retargeted = await waitUntil {
+      runtime.fileTreeRuntimeStore.model(for: "tab-1")?.state.rootContext?.rootPath
+        == firstDirectory.path
+    }
+
+    XCTAssertTrue(retargeted)
+  }
+
+  func testSameRootRefreshPreservesExpandedAndSelectedPathsThatStillExist() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      loader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: loadedState(for: request, childName: "src", kind: .directory),
+          diagnostics: diagnostics(for: request, state: .loaded)
+        )
+      },
+      traceRecorder: nil
+    )
+    model.retarget(
+      FileTreeRuntimeTarget(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        sourcePaneContentID: "pane-1",
+        sourcePaneTitle: nil,
+        sourcePaneIndex: nil,
+        rootPath: directory.path,
+        providerGeneration: 1
+      )
+    )
+    await model.loadRoot()
+    model.toggleExpansion("src")
+    model.toggleExpansion("src/nested")
+    model.select("src/nested")
+
+    await model.refresh(path: directory.path)
+
+    XCTAssertEqual(model.state.expandedEntryIDs, ["src", "src/nested"])
+    XCTAssertEqual(model.state.selectedEntryID, "src/nested")
+  }
+
+  func testDirectoryRefreshFallsBackSelectionToNearestExistingAncestorWhenSelectedChildVanishes()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let rootPath = directory.path
+    let sourcePath = directory.appendingPathComponent("src", isDirectory: true).path
+    let nestedPath = directory.appendingPathComponent("src/nested", isDirectory: true).path
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      loader: { request in
+        let entries: [FileTreeEntry]
+        switch request.directoryPath {
+        case rootPath:
+          entries = [
+            try! FileTreeEntry(
+              rootPath: request.rootPath, absolutePath: sourcePath, kind: .directory)
+          ]
+        case sourcePath:
+          entries = [
+            try! FileTreeEntry(
+              rootPath: request.rootPath, absolutePath: nestedPath, kind: .directory)
+          ]
+        case nestedPath:
+          entries = []
+        default:
+          entries = []
+        }
+        return LocalFileTreeListResult(
+          identity: request.identity,
+          state: loadedState(for: request, entries: entries),
+          diagnostics: diagnostics(for: request, state: .loaded)
+        )
+      },
+      traceRecorder: nil
+    )
+    model.retarget(
+      FileTreeRuntimeTarget(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        sourcePaneContentID: "pane-1",
+        sourcePaneTitle: nil,
+        sourcePaneIndex: nil,
+        rootPath: directory.path,
+        providerGeneration: 1
+      )
+    )
+    await model.loadRoot()
+    await model.refresh(path: sourcePath)
+    await model.refresh(path: nestedPath)
+    model.toggleExpansion("src")
+    model.toggleExpansion("src/nested")
+    model.select("src/nested/App.swift")
+
+    await model.refresh(path: nestedPath)
+
+    XCTAssertEqual(model.state.expandedEntryIDs, ["src", "src/nested"])
+    XCTAssertEqual(model.state.selectedEntryID, "src/nested")
+  }
+
+  func testRetargetUpdatesSourceDisplayMetadataWithoutResettingRootIdentity() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      loader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: loadedState(for: request, childName: "README.md"),
+          diagnostics: diagnostics(for: request, state: .loaded)
+        )
+      },
+      traceRecorder: nil
+    )
+    let initialTarget = FileTreeRuntimeTarget(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      sourcePaneTitle: "zsh",
+      sourcePaneIndex: 1,
+      rootPath: directory.path,
+      providerGeneration: 7
+    )
+    XCTAssertTrue(model.retarget(initialTarget))
+    await model.loadRoot()
+    let generation = try XCTUnwrap(model.state.rootContext?.contextGeneration)
+
+    let displayOnlyTarget = FileTreeRuntimeTarget(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      sourcePaneTitle: "nvim",
+      sourcePaneIndex: 3,
+      rootPath: directory.path,
+      providerGeneration: 7
+    )
+
+    XCTAssertFalse(model.retarget(displayOnlyTarget))
+    XCTAssertEqual(model.state.rootContext?.contextGeneration, generation)
+    XCTAssertEqual(model.state.rootContext?.sourcePaneTitle, "nvim")
+    XCTAssertEqual(model.state.rootContext?.sourcePaneIndex, 3)
+    XCTAssertEqual(model.state.rootContext?.rootPath, directory.path)
+  }
+
+  func testFileTreeRefreshActionReloadsRootAndTargetDirectory() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    let file = directory.appendingPathComponent("README.md")
+    let missing = directory.appendingPathComponent("Missing", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh", payload: ["path": .string(child.path)]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+    let missingResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.refresh", payload: ["path": .string(missing.path)]),
+      context: runtime.currentActionContext()
+    )
+    let fileResult = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.refresh", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    let directoryPaths = await waitForDirectoryPaths(loader, count: 3)
+    XCTAssertEqual(directoryPaths, [directory.path, directory.path, child.path])
+    assertFileTreeFailure(missingResult, code: "file_tree_path_missing")
+    assertFileTreeFailure(fileResult, code: "file_tree_path_not_directory")
+  }
+
+  func testFileTreeCopyActionsWritePlainPathStrings() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("Sources/App.swift")
+    try FileManager.default.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try "app".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pasteboard = RecordingPasteboard()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { pasteboard.copy($0) },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let copyPath = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+    let copyRelative = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "file_tree.copy_relative_path",
+        payload: ["path": .string(file.path), "root_path": .string(directory.path)]
+      ),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(copyPath, .succeeded(ActionDispatchReceipt(actionID: "file_tree.copy_path")))
+    XCTAssertEqual(
+      copyRelative,
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.copy_relative_path"))
+    )
+    XCTAssertEqual(pasteboard.values, [file.path, "Sources/App.swift"])
+  }
+
+  func testFileTreePathActionsRejectStaleRootBeforeReconcile() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    let file = firstDirectory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let pasteboard = RecordingPasteboard()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { pasteboard.copy($0) },
+      defaultTerminalCWD: firstDirectory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path),
+      for: "pane-1"
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .unavailable(let unavailable) = result else {
+      return XCTFail("Expected stale Files root to be unavailable")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "stale_file_tree_root")
+    XCTAssertTrue(pasteboard.values.isEmpty)
+  }
+
+  func testFileTreePathActionsRejectRemoteContextBeforeReconcile() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pasteboard = RecordingPasteboard()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { pasteboard.copy($0) },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 0,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "prod"),
+        reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+      ),
+      fallbackTitle: "ssh prod"
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(
+        paneID, with: sshPane, in: tabID)
+    else {
+      return XCTFail("Expected SSH pane replacement")
+    }
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .unavailable(let unavailable) = result else {
+      return XCTFail("Expected remote Files context to be unavailable")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "remote_file_tree_unavailable")
+    XCTAssertTrue(pasteboard.values.isEmpty)
+  }
+
+  func testFileTreeExternalActionsValidateContainmentAndAdapterFailures() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let outside = try runtimeTemporaryDirectory().appendingPathComponent("outside.txt")
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    try "outside".write(to: outside, atomically: true, encoding: .utf8)
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: outside.deletingLastPathComponent())
+    }
+    let external = RecordingFileTreeExternalAdapters(revealResult: false, openResult: true)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      fileTreeRevealInFinder: { external.reveal($0) },
+      fileTreeOpenExternally: { external.open($0) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let reveal = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.reveal_in_finder", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+    let openOutside = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.open_externally", payload: ["path": .string(outside.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .failed(let revealFailure) = reveal else {
+      return XCTFail("Expected reveal failure")
+    }
+    XCTAssertEqual(revealFailure.diagnostic.diagnosticCode, "file_tree_reveal_failed")
+    guard case .failed(let outsideFailure) = openOutside else {
+      return XCTFail("Expected outside-root failure")
+    }
+    XCTAssertEqual(outsideFailure.diagnostic.diagnosticCode, "file_tree_path_outside_root")
+    XCTAssertEqual(external.revealedPaths, [file.path])
+    XCTAssertTrue(external.openedPaths.isEmpty)
+  }
+
+  func testFileTreeActionFailureRecordsActivityEvent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      fileTreeRevealInFinder: { _ in false }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.reveal_in_finder", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .failed = result else {
+      return XCTFail("Expected file tree reveal failure")
+    }
+    let event = try XCTUnwrap(
+      try activityEventStore.recent(limit: 10).first { $0.draft.category == .fileTree }?.draft)
+    XCTAssertEqual(event.eventType, "file_tree.action.failed")
+    XCTAssertEqual(event.status, .failed)
+    XCTAssertEqual(event.actionID, "file_tree.reveal_in_finder")
+    XCTAssertEqual(event.diagnosticCode, "file_tree_reveal_failed")
+  }
+
+  func testFileTreePasteboardCopyFailureRecordsFailedActionActivityEvent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try StorageTestFixture.migratedDatabase()
+    let activityEventStore = ActivityEventStore(database: database)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      activityEventStore: activityEventStore,
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { _ in false },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .failed(let failure) = result else {
+      return XCTFail("Expected file tree copy failure")
+    }
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "file_tree_copy_failed")
+    let event = try XCTUnwrap(
+      try activityEventStore.recent(limit: 10).first { $0.draft.category == .fileTree }?.draft)
+    XCTAssertEqual(event.eventType, "file_tree.action.failed")
+    XCTAssertEqual(event.status, .failed)
+    XCTAssertEqual(event.actionID, "file_tree.copy_path")
+    XCTAssertEqual(event.diagnosticCode, "file_tree_copy_failed")
+  }
+
+  func testFileTreeToggleActionsMutateRuntimeFiltersAndReloadRoot() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.toggle_dotfiles"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.toggle_dotfiles"))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.toggle_noise"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.toggle_noise"))
+    )
+
+    let state = try XCTUnwrap(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state)
+    XCTAssertTrue(state.filters.showHiddenDotfiles)
+    XCTAssertTrue(state.filters.showStaticNoise)
+    let rootPaths = await waitForRootPaths(loader, count: 3)
+    XCTAssertEqual(rootPaths, [directory.path, directory.path, directory.path])
+  }
+
+  func testFileTreeToggleActionsAreUnavailableWhenFilesPanelIsInactiveAndDoNotMutateOrReload()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertNotEqual(runtime.currentActionContext().activePanelMode, .files)
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.toggle_dotfiles"),
+      context: runtime.currentActionContext()
+    )
+
+    let state = try XCTUnwrap(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state)
+    guard case .unavailable(let unavailable) = result else {
+      return XCTFail("Expected inactive Files panel to be unavailable")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "inactive_file_tree_panel")
+    XCTAssertFalse(state.filters.showHiddenDotfiles)
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [directory.path])
+  }
+
+  func testFileTreeToggleActionsDoNotRequireCurrentLocalRootBeforeReconcile() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path),
+      for: "pane-1"
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.toggle_dotfiles"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.toggle_dotfiles")))
+    XCTAssertTrue(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .filters
+        .showHiddenDotfiles ?? false
+    )
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [firstDirectory.path])
+  }
+
+  func testFileTreeToggleActionsDoNotRequireLocalRootForRemoteContextBeforeReconcile() async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let sshPane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 0,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "prod"),
+        reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+      ),
+      fallbackTitle: "ssh prod"
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(
+        paneID, with: sshPane, in: tabID)
+    else {
+      return XCTFail("Expected SSH pane replacement")
+    }
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.toggle_noise"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.toggle_noise")))
+    XCTAssertTrue(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .filters
+        .showStaticNoise ?? false
+    )
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [directory.path])
+  }
+
+  func testFileTreeToggleActionsMutateFiltersWhenFilesPanelHasNoTerminalContext() async throws {
+    let store = FileTreeRuntimeStore(
+      loader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: .unavailable(.noTerminalContext),
+          diagnostics: diagnostics(for: request, state: .unavailable)
+        )
+      },
+      traceRecorder: nil
+    )
+    let context = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "workspace-1", index: 0, name: "Workspace"),
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+      activePanelMode: .files
+    )
+    await store.reconcileSelectedTab(context: context, liveTabIDs: ["tab-1"])
+
+    XCTAssertEqual(
+      store.toggleDotfiles(
+        FileTreeActionTarget(actionID: "file_tree.toggle_dotfiles"), context: context),
+      .succeeded
+    )
+
+    XCTAssertTrue(store.model(for: "tab-1")?.state.filters.showHiddenDotfiles ?? false)
+    XCTAssertNil(store.model(for: "tab-1")?.state.rootContext)
+  }
+
+  func testFileTreeActionDispatchRecordsBoundedSuccessUnavailableAndFailedTraces() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let traceLines = TraceLineSink()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { _ in true },
+      defaultTerminalCWD: directory.path,
+      fileTreeRevealInFinder: { _ in false }
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    let unavailable = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    let success = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+    let failed = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.reveal_in_finder", payload: ["path": .string(file.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .unavailable(let unavailableReason) = unavailable else {
+      return XCTFail("Expected inactive Files panel to be unavailable")
+    }
+    XCTAssertEqual(unavailableReason.diagnosticCode, "inactive_file_tree_panel")
+    XCTAssertEqual(success, .succeeded(ActionDispatchReceipt(actionID: "file_tree.copy_path")))
+    guard case .failed(let failure) = failed else {
+      return XCTFail("Expected reveal failure")
+    }
+    XCTAssertEqual(failure.diagnostic.diagnosticCode, "file_tree_reveal_failed")
+
+    let records = traceLines.records(named: "file.tree.action_dispatch_result")
+    XCTAssertEqual(records.count, 3)
+    XCTAssertTrue(
+      records.contains {
+        $0.contains(#""action.id":"file_tree.copy_path""#)
+          && $0.contains(#""file_tree.action_result":"unavailable""#)
+          && $0.contains(#""diagnostic.code":"inactive_file_tree_panel""#)
+      })
+    XCTAssertTrue(
+      records.contains {
+        $0.contains(#""action.id":"file_tree.copy_path""#)
+          && $0.contains(#""file_tree.action_result":"succeeded""#)
+      })
+    XCTAssertTrue(
+      records.contains {
+        $0.contains(#""action.id":"file_tree.reveal_in_finder""#)
+          && $0.contains(#""file_tree.action_result":"failed""#)
+          && $0.contains(#""diagnostic.code":"file_tree_reveal_failed""#)
+      })
+    for record in records {
+      XCTAssertTrue(record.contains(#""workspace_tab.id":"#))
+      XCTAssertTrue(record.contains(#""panel.mode":"#))
+      XCTAssertTrue(record.contains(#""path":"#))
+      XCTAssertLessThanOrEqual(record.count, 2_000)
+    }
+  }
+
+  func testFileTreeToggleActionsReloadExpandedChildDirectoryStates() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    try "visible".write(
+      to: child.appendingPathComponent("visible.txt"),
+      atomically: true,
+      encoding: .utf8
+    )
+    try "hidden".write(
+      to: child.appendingPathComponent(".hidden-child"),
+      atomically: true,
+      encoding: .utf8
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.open_preview", payload: ["path": .string(child.path)]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview"))
+    )
+    let initiallyLoadedChild = await waitUntil {
+      guard
+        case .loaded(let listing, _) = runtime.fileTreeRuntimeStore
+          .model(for: runtime.workspaceTabStore.selectedTabID)?.state.directoryStates[child.path]
+      else {
+        return false
+      }
+      return listing.entries.map(\.name) == ["visible.txt"]
+    }
+    XCTAssertTrue(initiallyLoadedChild)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.toggle_dotfiles"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.toggle_dotfiles"))
+    )
+
+    let reloadedExpandedChild = await waitUntil {
+      guard
+        let state = runtime.fileTreeRuntimeStore.model(
+          for: runtime.workspaceTabStore.selectedTabID)?.state,
+        state.filters.showHiddenDotfiles,
+        state.expandedEntryIDs == ["Sources"],
+        case .loaded(let listing, _) = state.directoryStates[child.path]
+      else {
+        return false
+      }
+      return listing.entries.map(\.name).contains(".hidden-child")
+    }
+    XCTAssertTrue(reloadedExpandedChild)
+  }
+
+  func testFileTreeDirectoryOpenPreviewTogglesExpansionInsteadOfOpeningPreviewPane() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.open_preview", payload: ["path": .string(child.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview")))
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
+      0
+    )
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+        .expandedEntryIDs,
+      ["Sources"]
+    )
+  }
+
+  func testFileTreeDirectoryOpenPreviewLoadsChildrenWithoutReplacingRootListing() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RecordingFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.open_preview", payload: ["path": .string(child.path)]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview"))
+    )
+
+    let directoryPaths = await waitForDirectoryPaths(loader, count: 2)
+    XCTAssertEqual(directoryPaths, [directory.path, child.path])
+    let state = try XCTUnwrap(
+      runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state)
+    XCTAssertEqual(state.expandedEntryIDs, ["Sources"])
+    XCTAssertNotNil(state.directoryStates[directory.path])
+    XCTAssertNotNil(state.directoryStates[child.path])
+    XCTAssertEqual(state.directoryState.requestIdentity?.directoryPath, directory.path)
+  }
+
+  func testStaleChildListingResultIsDiscardedByDirectoryRequestIdentity() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+
+    let rootLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
+    let receivedRootRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let rootRequest = try XCTUnwrap(receivedRootRequest)
+    await loader.finish(
+      rootRequest,
+      state: loadedState(for: rootRequest, childName: "Sources", kind: .directory)
+    )
+    _ = await rootLoad.value
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.open_preview", payload: ["path": .string(child.path)]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview"))
+    )
+    let receivedFirstChildRequest = await loader.waitForRequest(directoryPath: child.path)
+    let firstChildRequest = try XCTUnwrap(receivedFirstChildRequest)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh", payload: ["path": .string(child.path)]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+    let receivedSecondChildRequest = await loader.waitForRequest(
+      directoryPath: child.path,
+      excluding: firstChildRequest.requestID
+    )
+    let secondChildRequest = try XCTUnwrap(receivedSecondChildRequest)
+
+    await loader.finish(
+      firstChildRequest,
+      state: loadedState(for: firstChildRequest, childName: "stale.txt")
+    )
+    await loader.finish(
+      secondChildRequest,
+      state: loadedState(for: secondChildRequest, childName: "fresh.txt")
+    )
+
+    let loadedFreshChild = await waitUntil {
+      guard
+        case .loaded(let listing, let identity) = runtime.fileTreeRuntimeStore
+          .model(for: runtime.workspaceTabStore.selectedTabID)?.state.directoryStates[child.path]
+      else {
+        return false
+      }
+      return identity.requestID == secondChildRequest.requestID
+        && listing.entries.map(\.name) == ["fresh.txt"]
+    }
+    XCTAssertTrue(loadedFreshChild)
+  }
+
+  func testFileTreeRootHeaderCarriesLastTerminalLikePaneTitleAndIndex() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let pane = PaneContentRecord(
+      id: paneID,
+      displayIndex: 3,
+      kind: .terminal,
+      terminalContext: TerminalPaneContext(
+        requestedCWD: directory.path,
+        titleMetadata: TerminalTitleMetadata(programTitle: "zsh")
+      ),
+      fallbackTitle: "Terminal"
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(paneID, with: pane, in: tabID)
+    else {
+      return XCTFail("Expected terminal pane replacement")
+    }
+
+    await runtime.reconcileFileTreeRuntimes()
+
+    let rootContext = try XCTUnwrap(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
+    XCTAssertEqual(rootContext.sourcePaneTitle, "zsh")
+    XCTAssertEqual(rootContext.sourcePaneIndex, 3)
+  }
+
+  func testFileTreeOpenPreviewAcceptsRelativePathWithRootPath() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    _ = runtime.workspaceTabStore.showSidebarMode(
+      PanelModeID.files, for: runtime.workspaceTabStore.selectedTabID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "file_tree.open_preview",
+        payload: ["path": .string("README.md"), "root_path": .string(directory.path)]
+      ),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "file_tree.open_preview")))
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .filePreview }.count,
+      1
+    )
+  }
+
+  func testFileTreeActionsUnavailableWhenFilesPanelInactiveOrRemote() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pasteboard = RecordingPasteboard()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { pasteboard.copy($0) },
+      defaultTerminalCWD: directory.path
+    )
+    await runtime.reconcileFileTreeRuntimes()
+
+    let inactive = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(directory.path)]),
+      context: runtime.currentActionContext()
+    )
+
+    guard case .unavailable(let unavailable) = inactive else {
+      return XCTFail("Expected inactive Files panel to be unavailable")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "inactive_file_tree_panel")
+    XCTAssertTrue(pasteboard.values.isEmpty)
+  }
+
+  private func appendNonTerminalPane(
+    _ kind: PaneKind,
+    to surface: BonsplitWorkspaceTabSurface,
+    in runtime: IbudoRuntime
+  ) throws -> PaneContentID {
+    let paneID = PaneContentID("pane-\(kind.rawValue)")
+    let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "\(UUID().uuidString).txt")
+    try "preview".write(to: fileURL, atomically: true, encoding: .utf8)
+    let context =
+      kind == .filePreview
+      ? try FilePreviewPaneContext(location: LocalFileLocation(path: fileURL.path)) : nil
+    guard
+      let tabID = Optional(runtime.workspaceTabStore.selectedTabID),
+      let selectedTab = runtime.workspaceTabStore.selectedTab
+    else {
+      XCTFail("Expected selected tab")
+      return paneID
+    }
+    let previousPaneIDs = Set(selectedTab.paneContents.map(\.id))
+    guard surface.performSplitRight(targetPaneContentID: "pane-1") == .succeeded else {
+      XCTFail("Expected split to apply for \(kind)")
+      return paneID
+    }
+    guard
+      let splitPane = runtime.workspaceTabStore.selectedTab?.paneContents.first(where: {
+        !previousPaneIDs.contains($0.id)
+      })
+    else {
+      XCTFail("Expected split pane for \(kind)")
+      return paneID
+    }
+    let pane = PaneContentRecord(
+      id: splitPane.id,
+      displayIndex: splitPane.displayIndex,
+      kind: kind,
+      filePreviewContext: context,
+      fallbackTitle: kind.rawValue
+    )
+    guard
+      case .replaced = runtime.workspaceTabStore.replacePaneContent(
+        splitPane.id, with: pane, in: tabID)
+    else {
+      XCTFail("Expected replacement for \(kind)")
+      return splitPane.id
+    }
+    return splitPane.id
+  }
+}
+
+private func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {
+  NvimTerminalContextProviderSnapshot(
+    status: .available,
+    workingDirectory: workingDirectory,
+    instanceID: UUID().uuidString,
+    lastSeenAt: Date(),
+    staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+  )
+}
+
+private func loadedState(
+  for request: LocalFileTreeListRequest,
+  childName: String,
+  kind: FileTreeEntryKind = .file
+) -> FileTreeDirectoryState {
+  let entry = try! FileTreeEntry(
+    rootPath: request.rootPath,
+    absolutePath: URL(fileURLWithPath: request.rootPath).appendingPathComponent(childName).path,
+    kind: kind
+  )
+  let identity = try! FileTreeRequestIdentity(
+    workspaceID: request.workspaceID,
+    workspaceTabID: request.workspaceTabID,
+    panelMode: request.panelMode,
+    rootPath: request.rootPath,
+    directoryPath: request.directoryPath,
+    sourcePaneContentID: request.sourcePaneContentID,
+    contextGeneration: request.contextGeneration,
+    requestID: request.requestID
+  )
+  return .loaded(
+    FileTreeDirectoryListing(entries: [entry], isLimited: false, totalEntryCount: 1), identity)
+}
+
+private func loadedState(
+  for request: LocalFileTreeListRequest,
+  entries: [FileTreeEntry]
+) -> FileTreeDirectoryState {
+  let identity = try! FileTreeRequestIdentity(
+    workspaceID: request.workspaceID,
+    workspaceTabID: request.workspaceTabID,
+    panelMode: request.panelMode,
+    rootPath: request.rootPath,
+    directoryPath: request.directoryPath,
+    sourcePaneContentID: request.sourcePaneContentID,
+    contextGeneration: request.contextGeneration,
+    requestID: request.requestID
+  )
+  return .loaded(
+    FileTreeDirectoryListing(entries: entries, isLimited: false, totalEntryCount: entries.count),
+    identity
+  )
+}
+
+@MainActor
+private func assertRuntimeUnavailableState(
+  for cwd: String,
+  is reason: FileTreeUnavailableReason,
+  file: StaticString = #filePath,
+  line: UInt = #line
+) async throws {
+  let runtime = try RuntimeLaunchBootstrap.runtime(
+    configuration: nil,
+    database: StorageTestFixture.migratedDatabase(),
+    runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+    copyToPasteboard: { _ in },
+    defaultTerminalCWD: cwd
+  )
+
+  await runtime.reconcileFileTreeRuntimes()
+
+  XCTAssertEqual(
+    runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?.state
+      .directoryState,
+    .unavailable(reason),
+    file: file,
+    line: line
+  )
+}
+
+private actor RecordingFileTreeLoader {
+  private(set) var requests: [LocalFileTreeListRequest] = []
+
+  func load(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
+    requests.append(request)
+    return LocalFileTreeListResult(
+      identity: request.identity,
+      state: loadedState(for: request, childName: "root.txt"),
+      diagnostics: diagnostics(for: request, state: .loaded)
+    )
+  }
+
+  func rootPaths() -> [String] {
+    requests.map(\.rootPath)
+  }
+
+  func directoryPaths() -> [String] {
+    requests.map(\.directoryPath)
+  }
+}
+
+private final class RecordingPasteboard: @unchecked Sendable {
+  private(set) var values: [String] = []
+
+  func copy(_ value: String) -> Bool {
+    values.append(value)
+    return true
+  }
+}
+
+private final class RecordingFileTreeExternalAdapters: @unchecked Sendable {
+  private let revealResult: Bool
+  private let openResult: Bool
+  private(set) var revealedPaths: [String] = []
+  private(set) var openedPaths: [String] = []
+
+  init(revealResult: Bool, openResult: Bool) {
+    self.revealResult = revealResult
+    self.openResult = openResult
+  }
+
+  func reveal(_ url: URL) -> Bool {
+    revealedPaths.append(url.path)
+    return revealResult
+  }
+
+  func open(_ url: URL) -> Bool {
+    openedPaths.append(url.path)
+    return openResult
+  }
+}
+
+private actor SuspendedFileTreeLoader {
+  private struct Pending {
+    var request: LocalFileTreeListRequest
+    var continuation: CheckedContinuation<LocalFileTreeListResult, Never>
+  }
+
+  private var pending: [Pending] = []
+
+  func load(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
+    await withCheckedContinuation { continuation in
+      pending.append(Pending(request: request, continuation: continuation))
+    }
+  }
+
+  func waitForRequest(rootPath: String) async -> LocalFileTreeListRequest? {
+    for _ in 0..<100 {
+      if let request = pending.first(where: { $0.request.rootPath == rootPath })?.request {
+        return request
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return nil
+  }
+
+  func waitForRequest(
+    directoryPath: String,
+    excluding requestID: FileTreeRequestID? = nil
+  ) async -> LocalFileTreeListRequest? {
+    for _ in 0..<100 {
+      if let request = pending.first(where: {
+        $0.request.directoryPath == directoryPath && $0.request.requestID != requestID
+      })?.request {
+        return request
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return nil
+  }
+
+  func finish(_ request: LocalFileTreeListRequest, state: FileTreeDirectoryState) {
+    guard let index = pending.firstIndex(where: { $0.request == request }) else {
+      return
+    }
+    let pendingRequest = pending.remove(at: index)
+    pendingRequest.continuation.resume(
+      returning: LocalFileTreeListResult(
+        identity: request.identity,
+        state: state,
+        diagnostics: diagnostics(for: request, state: .loaded)
+      )
+    )
+  }
+}
+
+private func diagnostics(
+  for request: LocalFileTreeListRequest,
+  state: LocalFileTreeResultState
+) -> LocalFileTreeDiagnostics {
+  LocalFileTreeDiagnostics(
+    request: request,
+    returnedRowCount: 1,
+    totalEntryCount: 1,
+    rowLimit: FileTreePolicy.defaultRowLimit,
+    isLimited: false,
+    resultState: state,
+    executedOnMainThread: false
+  )
+}
+
+private func waitUntil(
+  _ predicate: @escaping @MainActor () -> Bool
+) async -> Bool {
+  for _ in 0..<50 {
+    if await predicate() {
+      return true
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return await predicate()
+}
+
+private func waitForRootPaths(
+  _ loader: RecordingFileTreeLoader,
+  count: Int
+) async -> [String] {
+  for _ in 0..<50 {
+    let paths = await loader.rootPaths()
+    if paths.count >= count {
+      return paths
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return await loader.rootPaths()
+}
+
+private func waitForDirectoryPaths(
+  _ loader: RecordingFileTreeLoader,
+  count: Int
+) async -> [String] {
+  for _ in 0..<50 {
+    let paths = await loader.directoryPaths()
+    if paths.count >= count {
+      return paths
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return await loader.directoryPaths()
+}
+
+private func assertFileTreeFailure(
+  _ result: ActionDispatchResult,
+  code: String,
+  file: StaticString = #filePath,
+  line: UInt = #line
+) {
+  guard case .failed(let failure) = result else {
+    XCTFail("Expected file tree failure, got \(result)", file: file, line: line)
+    return
+  }
+  XCTAssertEqual(failure.diagnostic.diagnosticCode, code, file: file, line: line)
+}

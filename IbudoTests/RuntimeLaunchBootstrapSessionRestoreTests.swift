@@ -3,6 +3,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
@@ -57,6 +58,103 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(
       harness.runtime.currentActionContext().commandDeliveryTargetPane?.id.rawValue, "pane-c")
     XCTAssertEqual(try harness.sessionStore.currentSessionRows(), harness.savedRows)
+  }
+
+  func testRestoredFilesSidebarReloadsLiveLocalRoot() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-restored-files-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = RestoreFileTreeLoader()
+    let savedRows = try Self.multiWorkspaceRowsWithFilesSidebar(
+      panePayload: SessionRestoreFixture.panePayload(
+        id: "pane-c",
+        tabID: "tab-b",
+        terminalContext: SessionRestoreFixture.terminalContext(requestedCWD: directory.path)
+      )
+    )
+    let harness = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: savedRows,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+
+    let loadedRestoredRoot = await waitUntil {
+      guard
+        case .loaded(let listing, let identity) = harness.runtime.fileTreeRuntimeStore.model(
+          for: "tab-b")?.state.directoryState
+      else {
+        return false
+      }
+      return identity.rootPath == directory.path && listing.entries.map(\.name) == ["restored.txt"]
+    }
+
+    XCTAssertTrue(loadedRestoredRoot)
+    XCTAssertEqual(harness.runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .files)
+    XCTAssertEqual(harness.runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+    XCTAssertEqual(
+      harness.runtime.fileTreeRuntimeStore.model(for: "tab-b")?.state.rootContext?.rootPath,
+      directory.path)
+    guard
+      case .loaded(let listing, let identity) = harness.runtime.fileTreeRuntimeStore.model(
+        for: "tab-b")?.state.directoryState
+    else {
+      return XCTFail("Expected restored Files sidebar to load live root")
+    }
+    XCTAssertEqual(identity.rootPath, directory.path)
+    XCTAssertEqual(listing.entries.map { $0.name }, ["restored.txt"])
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [directory.path])
+  }
+
+  func testRestoredFilesSidebarRemoteContextIsUnavailableWithoutLocalListing() async throws {
+    let loader = RestoreFileTreeLoader()
+    let savedRows = try Self.multiWorkspaceRowsWithFilesSidebar(
+      panePayload: SessionRestoreFixture.panePayload(
+        id: "pane-c",
+        tabID: "tab-b",
+        kind: .sshTerminal,
+        generatedTitle: "ssh prod",
+        terminalContext: nil,
+        sshTerminalContext: SessionRestoreFixture.sshTerminalContext(
+          reportedRemoteCWD: RemoteLocation(authority: "prod", path: "/srv/app", trust: .reported)
+        )
+      )
+    )
+    let harness = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: savedRows,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+
+    await harness.runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      harness.runtime.fileTreeRuntimeStore.model(for: "tab-b")?.state.directoryState,
+      FileTreeDirectoryState.unavailable(.remoteUnavailable)
+    )
+    let rootPaths = await loader.rootPaths()
+    XCTAssertEqual(rootPaths, [])
+  }
+
+  func testRestoredFilesSidebarMissingCWDShowsUnavailable() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-restored-missing-\(UUID().uuidString)", isDirectory: true)
+    let savedRows = try Self.multiWorkspaceRowsWithFilesSidebar(
+      panePayload: SessionRestoreFixture.panePayload(
+        id: "pane-c",
+        tabID: "tab-b",
+        terminalContext: SessionRestoreFixture.terminalContext(requestedCWD: directory.path)
+      )
+    )
+    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+
+    await harness.runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      harness.runtime.fileTreeRuntimeStore.model(for: "tab-b")?.state.directoryState,
+      FileTreeDirectoryState.unavailable(.missing)
+    )
   }
 
   func testRestoredSelectedFilePreviewPaneBecomesKeyboardOwnerAfterRuntimeLaunch() throws {
@@ -645,7 +743,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     failedTerminalPaneIDs: Set<PaneContentID> = [],
     failedSSHTerminalPaneIDs: Set<PaneContentID> = [],
     terminalMetadataSignalsDuringPrepare: [TerminalMetadataSignal] = [],
-    restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil
+    restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
+    localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -675,7 +774,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/Users/example",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
-      restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook
+      restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
+      localFileTreeLoader: localFileTreeLoader
     )
     return SessionRestoreHarness(
       runtime: runtime,
@@ -804,6 +904,40 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
         ),
       ]
     )
+  }
+
+  private static func multiWorkspaceRowsWithFilesSidebar(
+    panePayload: SessionPanePayloadV1
+  ) throws -> SessionRowSnapshot {
+    var rows = try multiWorkspaceRowsWithPaneC(
+      panePayload,
+      paneC: PaneContentID(panePayload.paneContentID)
+    )
+    rows.workspaceTabs[1] = SessionWorkspaceTabRow(
+      id: "tab-b",
+      windowID: SessionRestoreFixture.windowID,
+      workspaceID: SessionRestoreFixture.workspaceID.rawValue,
+      position: 2,
+      payload: try SessionRestoreFixture.json(
+        SessionWorkspaceTabPayloadV2(
+          SessionRestoreFixture.tabPayload(
+            id: "tab-b",
+            generatedTitle: "Feature",
+            focusedPaneID: PaneContentID(panePayload.paneContentID),
+            lastFocusedTerminalLikePaneID: PaneContentID(panePayload.paneContentID),
+            focusHistory: [PaneContentID(panePayload.paneContentID)],
+            sidebarState: RightSidebarTabState(
+              activeMode: .files,
+              isVisible: true,
+              modeWidths: [.files: 260]
+            )
+          ),
+          workspaceID: SessionRestoreFixture.workspaceID.rawValue
+        )
+      ),
+      updatedAt: SessionRestoreFixture.now
+    )
+    return rows
   }
 
   private static func multiWorkspaceRowsWithSSHTerminal() throws -> SessionRowSnapshot {
@@ -1122,6 +1256,21 @@ extension TraceLineSink {
   }
 }
 
+private func waitUntil(
+  timeout: Duration = .seconds(2),
+  interval: Duration = .milliseconds(10),
+  condition: @MainActor @escaping () -> Bool
+) async -> Bool {
+  let start = ContinuousClock.now
+  while ContinuousClock.now - start < timeout {
+    if await condition() {
+      return true
+    }
+    try? await Task.sleep(for: interval)
+  }
+  return await condition()
+}
+
 @MainActor
 private struct SessionRestoreHarness {
   let runtime: IbudoRuntime
@@ -1146,6 +1295,50 @@ private struct SessionRestoreHarness {
       XCTFail("Expected workspace_tab.create to succeed")
       return
     }
+  }
+}
+
+private actor RestoreFileTreeLoader {
+  private var requests: [LocalFileTreeListRequest] = []
+
+  func load(_ request: LocalFileTreeListRequest) async -> LocalFileTreeListResult {
+    requests.append(request)
+    let identity = try! FileTreeRequestIdentity(
+      workspaceID: request.workspaceID,
+      workspaceTabID: request.workspaceTabID,
+      panelMode: request.panelMode,
+      rootPath: request.rootPath,
+      directoryPath: request.directoryPath,
+      sourcePaneContentID: request.sourcePaneContentID,
+      contextGeneration: request.contextGeneration,
+      requestID: request.requestID
+    )
+    let entry = try! FileTreeEntry(
+      rootPath: request.rootPath,
+      absolutePath: URL(fileURLWithPath: request.rootPath).appendingPathComponent("restored.txt")
+        .path,
+      kind: .file
+    )
+    return LocalFileTreeListResult(
+      identity: identity,
+      state: .loaded(
+        FileTreeDirectoryListing(entries: [entry], isLimited: false, totalEntryCount: 1),
+        identity
+      ),
+      diagnostics: LocalFileTreeDiagnostics(
+        request: request,
+        returnedRowCount: 1,
+        totalEntryCount: 1,
+        rowLimit: FileTreePolicy.defaultRowLimit,
+        isLimited: false,
+        resultState: .loaded,
+        executedOnMainThread: false
+      )
+    )
+  }
+
+  func rootPaths() -> [String] {
+    requests.map(\.rootPath)
   }
 }
 

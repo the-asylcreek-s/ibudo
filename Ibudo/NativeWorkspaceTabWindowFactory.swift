@@ -187,6 +187,13 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         request.workspaceTabActionContextProjection?.bonsplitSurface(for: request.workspaceTabID)
       },
       workspaceTabStripModel: workspaceTabStripModel,
+      fileTreePanelState: {
+        request.runtime.fileTreeRuntimeStore.model(for: request.workspaceTabID)?.state
+          ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+      },
+      selectFileTreeEntry: { entryID in
+        request.runtime.selectFileTreeEntry(entryID, tabID: request.workspaceTabID)
+      },
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,
       onWindowResolved: { window in

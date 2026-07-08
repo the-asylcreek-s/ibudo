@@ -264,6 +264,8 @@ private func lastTerminalLikePaneContext(
 
   return TerminalLikeActionContext(
     id: pane.id,
+    sourcePaneTitle: pane.effectiveTitle,
+    sourcePaneIndex: pane.displayIndex,
     localCWD: resolvedTerminalContext.localCWD,
     remoteCWD: resolvedTerminalContext.remoteCWD?.path,
     resolvedTerminalContext: resolvedTerminalContext

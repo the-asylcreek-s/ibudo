@@ -118,6 +118,68 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertFalse(snapshot.workspaceTabs[0].payload.contains("maximizedPaneContentID"))
   }
 
+  func testProjectionPersistsOnlySidebarStateForFilesPanel() throws {
+    let store = WorkspaceTabStore.restoredFixture(
+      sidebarState: RightSidebarTabState(
+        activeMode: .files,
+        isVisible: true,
+        modeWidths: [.files: 260, .git: 320]
+      )
+    )
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+
+    let payload = try XCTUnwrap(snapshot.workspaceTabs.first?.payload)
+    let payloadData = Data(payload.utf8)
+    let payloadObject = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: payloadData) as? [String: Any]
+    )
+    XCTAssertEqual(
+      Set(payloadObject.keys),
+      [
+        "version",
+        "workspaceID",
+        "workspaceTabID",
+        "generatedTitle",
+        "lastProgramTitle",
+        "selectedPaneContentID",
+        "lastFocusedTerminalLikePaneContentID",
+        "focusHistory",
+        "sidebarState",
+        "createdAt",
+        "updatedAt",
+      ]
+    )
+
+    let sidebarObject = try XCTUnwrap(payloadObject["sidebarState"] as? [String: Any])
+    XCTAssertEqual(Set(sidebarObject.keys), ["activeMode", "isVisible", "modeWidths"])
+    XCTAssertEqual(sidebarObject["activeMode"] as? String, "files")
+    XCTAssertEqual(sidebarObject["isVisible"] as? Bool, true)
+    XCTAssertEqual((sidebarObject["modeWidths"] as? [String: Double])?["files"], 260)
+
+    for fragment in [
+      "entries",
+      "stat",
+      "contents",
+      "expanded",
+      "selectedPath",
+      "filters",
+      "requestID",
+      "generation",
+      "listing",
+      "watch",
+      "failure",
+      "rootPath",
+      "directoryPath",
+      "fileTree",
+    ] {
+      XCTAssertFalse(payload.contains(fragment), fragment)
+    }
+  }
+
   func testProjectionPersistsBestEffortWindowMetadata() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"), defaultTerminalCWD: "/repo")
@@ -581,6 +643,8 @@ extension WorkspaceTabStore {
       lastFocusedTerminalLikePaneContentID: "pane-a",
       focusHistory: ["pane-a"]
     ),
+    sidebarState: RightSidebarTabState = RightSidebarTabState(
+      activeMode: .git, isVisible: false, modeWidths: [.git: 320]),
     maximizedPaneContentID: PaneContentID? = nil
   ) -> WorkspaceTabStore {
     let now = Date(timeIntervalSince1970: 1)
@@ -591,8 +655,7 @@ extension WorkspaceTabStore {
       layoutState: layoutState,
       paneContents: paneContents,
       composerState: composerState,
-      sidebarState: RightSidebarTabState(
-        activeMode: .git, isVisible: false, modeWidths: [.git: 320]),
+      sidebarState: sidebarState,
       focusState: focusState,
       maximizedPaneContentID: maximizedPaneContentID,
       createdAt: now,

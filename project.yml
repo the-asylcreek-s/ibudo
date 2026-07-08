@@ -367,6 +367,7 @@ targets:
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
+          - RuntimeLaunchBootstrapFileTreeTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNavigationTests.swift
@@ -452,8 +453,10 @@ targets:
       - IbudoTests/AppShellSSHPickerTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
+      - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNavigationTests.swift

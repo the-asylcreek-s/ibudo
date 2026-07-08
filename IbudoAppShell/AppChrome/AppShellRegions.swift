@@ -505,14 +505,25 @@ struct RightSidebarView: View {
   let modes: [RightSidebarModeDescriptor]
   let activeMode: RightSidebarModeDescriptor
   let sidebarPresentation: RightSidebarPresentationState
+  let fileTreeModel: FileTreePanelModel
+  @Binding var fileTreeState: FileTreePanelViewState
+  let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   let snippetsModel: SnippetsPanelModel
   @Binding var snippetsState: SnippetsPanelState
+  let dispatchFileTreeAction: (ActionRequest) -> ActionDispatchResult
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let refreshSnippets: () -> Void
 
   var body: some View {
     VStack(spacing: 0) {
-      if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
+      if sidebarPresentation.rendersFilesPanel(activeMode: activeMode.id) {
+        FileTreePanelView(
+          model: fileTreeModel,
+          state: $fileTreeState,
+          dispatch: dispatchFileTreeAction,
+          selectEntry: selectFileTreeEntry
+        )
+      } else if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(
           model: snippetsModel,
           state: $snippetsState,

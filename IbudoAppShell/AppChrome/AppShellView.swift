@@ -14,6 +14,8 @@ struct AppShellView: View {
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
+  private let fileTreePanelState: () -> FileTreePanelState
+  private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -31,6 +33,7 @@ struct AppShellView: View {
   private let composerFocusRequests: ComposerFocusRequestTracker
   @State private var inspectorPresented = false
   @State private var activeSidebarMode = RightSidebarModeDescriptor.defaultMode
+  @State private var fileTreePanelViewState = FileTreePanelViewState()
   @State private var snippetsPanelState = SnippetsPanelState()
   @State private var sshPickerState = SSHPickerState()
   @State private var isSSHPickerPresented = false
@@ -55,6 +58,10 @@ struct AppShellView: View {
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
+    self.fileTreePanelState = {
+      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    }
+    self.selectFileTreeEntry = { _ in }
     self.snippets = { [] }
     self.snippetsLoadState = { .idle }
     self.dispatchWorkspaceTabAction = { _ in
@@ -111,6 +118,10 @@ struct AppShellView: View {
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
     },
+    fileTreePanelState: @escaping () -> FileTreePanelState = {
+      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    },
+    selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -148,6 +159,7 @@ struct AppShellView: View {
     sshPickerIntentState: SSHPickerIntentState? = nil,
     refreshSnippets: @escaping () -> Void = {},
     onSidebarPresentationChanged: @escaping () -> Void = {},
+    fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
     workspaceTabLeadingInset: CGFloat = AppChromeStyle.windowControlsReservedWidth,
     showsWorkspaceTabStrip: Bool = true,
@@ -163,6 +175,8 @@ struct AppShellView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
+    self.fileTreePanelState = fileTreePanelState
+    self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
@@ -173,6 +187,7 @@ struct AppShellView: View {
     self.sshPickerIntentState = sshPickerIntentState
     self.refreshSnippets = refreshSnippets
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
+    _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
     _snippetsPanelState = State(initialValue: snippetsPanelState)
     self.workspaceTabLeadingInset = workspaceTabLeadingInset
     self.showsWorkspaceTabStrip = showsWorkspaceTabStrip
@@ -301,8 +316,12 @@ struct AppShellView: View {
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
       sidebarPresentation: rightSidebarState(),
+      fileTreeModel: FileTreePanelModel(state: fileTreePanelState()),
+      fileTreeState: $fileTreePanelViewState,
+      selectFileTreeEntry: selectFileTreeEntry,
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       snippetsState: $snippetsPanelState,
+      dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets
     )
@@ -399,6 +418,15 @@ struct AppShellView: View {
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
+    if mode.id == .files {
+      FilesSidebarEntrypoint().show(dispatch: dispatchWorkspaceTabAction)
+      activeSidebarMode = mode
+      inspectorPresented = false
+      sidebarPresentationRevision += 1
+      recordRightSidebarPresentation(isRightSidebarPresented)
+      return
+    }
+
     if mode.id == .snippets {
       let transition = rightSidebarState().snippetsSelectionTransition(
         localMode: activeSidebarMode.id,

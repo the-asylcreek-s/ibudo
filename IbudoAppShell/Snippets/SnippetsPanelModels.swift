@@ -38,6 +38,10 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     isVisible && activeMode == .snippets && renderedMode == .snippets
   }
 
+  public func rendersFilesPanel(activeMode renderedMode: PanelModeID) -> Bool {
+    isVisible && activeMode == .files && renderedMode == .files
+  }
+
   public func isInspectorPresented(
     localInspectorPresented: Bool,
     localMode: PanelModeID
@@ -476,6 +480,14 @@ public struct SnippetsSidebarEntrypoint: Equatable, Sendable {
 
   public func toggle(dispatch: (ActionRequest) -> ActionDispatchResult) {
     _ = dispatch(ActionRequest(id: "workspace_tab.toggle_snippets_sidebar"))
+  }
+}
+
+public struct FilesSidebarEntrypoint: Equatable, Sendable {
+  public init() {}
+
+  public func show(dispatch: (ActionRequest) -> ActionDispatchResult) {
+    _ = dispatch(ActionRequest(id: "workspace_tab.show_files_sidebar"))
   }
 }
 

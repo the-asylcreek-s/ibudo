@@ -313,7 +313,11 @@ struct ActionRootSearchSourceSwiftPMTests {
         toggleSnippetsSidebarAvailability: { _, _ in .available },
         toggleSnippetsSidebar: { request, _, _ in
           .succeeded(ActionDispatchReceipt(actionID: request.id))
-        }
+        },
+        showFilesSidebarAvailability: { _, _ in
+          .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+        },
+        showFilesSidebar: actionRootSearchWorkspaceTabUnavailableHandler
       )
     )
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
@@ -510,7 +514,9 @@ private let actionRootSearchWorkspaceUnavailableHandler: ActionHandler = { _, _,
 
 private func workspaceTabHandlers(
   toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-  toggleSnippetsSidebar: @escaping ActionHandler
+  toggleSnippetsSidebar: @escaping ActionHandler,
+  showFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+  showFilesSidebar: @escaping ActionHandler
 ) -> WorkspaceTabActionHandlers {
   WorkspaceTabActionHandlers(
     create: actionRootSearchWorkspaceTabUnavailableHandler,
@@ -518,7 +524,9 @@ private func workspaceTabHandlers(
     rename: actionRootSearchWorkspaceTabUnavailableHandler,
     close: actionRootSearchWorkspaceTabUnavailableHandler,
     toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
-    toggleSnippetsSidebar: toggleSnippetsSidebar
+    toggleSnippetsSidebar: toggleSnippetsSidebar,
+    showFilesSidebarAvailability: showFilesSidebarAvailability,
+    showFilesSidebar: showFilesSidebar
   )
 }
 

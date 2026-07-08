@@ -283,6 +283,18 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
+  func testFilesEntrypointDispatchesShowSidebarAction() {
+    let recorder = SnippetsPanelDispatchRecorder()
+    let entrypoint = FilesSidebarEntrypoint()
+
+    entrypoint.show(dispatch: recorder.dispatchWithoutConfirmation)
+
+    XCTAssertEqual(
+      recorder.requests,
+      [ActionRequest(id: "workspace_tab.show_files_sidebar")]
+    )
+  }
+
   func testRightSidebarRendersSnippetsOnlyWhenSelectedTabSidebarIsVisibleAndActive() {
     XCTAssertTrue(
       RightSidebarPresentationState(activeMode: .snippets, isVisible: true)

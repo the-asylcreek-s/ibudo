@@ -77,9 +77,41 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
+  func workspaceTabShowFilesSidebarIsRegistered() throws {
+    let descriptor = try #require(
+      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.show_files_sidebar"))
+
+    expectEqual(descriptor.title, "Show Files Sidebar")
+    expectEqual(descriptor.category, .workspaceTab)
+    expectEqual(descriptor.context, .workspaceTab)
+    expectEqual(descriptor.payloadSchema, .empty)
+    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
+    expectFalse(descriptor.requiresConfirmation)
+  }
+
+  @Test
   func defaultToggleSnippetsSidebarIsUnavailableUntilRuntimeIsInjected() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let request = ActionRequest(id: "workspace_tab.toggle_snippets_sidebar")
+    let unavailable = ActionUnavailable(
+      reason: "Workspace tab runtime is not available yet.",
+      diagnosticCode: "missing_workspace_tab_runtime"
+    )
+
+    expectEqual(
+      dispatcher.availability(request, context: ActionContextSnapshot()),
+      .unavailable(unavailable)
+    )
+    expectEqual(
+      dispatcher.dispatch(request, context: ActionContextSnapshot()),
+      .unavailable(unavailable)
+    )
+  }
+
+  @Test
+  func defaultShowFilesSidebarIsUnavailableUntilRuntimeIsInjected() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let request = ActionRequest(id: "workspace_tab.show_files_sidebar")
     let unavailable = ActionUnavailable(
       reason: "Workspace tab runtime is not available yet.",
       diagnosticCode: "missing_workspace_tab_runtime"
@@ -103,6 +135,10 @@ struct SnippetActionSwiftPMTests {
           toggleSnippetsSidebarAvailability: { _, _ in .available },
           toggleSnippetsSidebar: { request, _, _ in
             .succeeded(ActionDispatchReceipt(actionID: request.id))
+          },
+          showFilesSidebarAvailability: { _, _ in .available },
+          showFilesSidebar: { request, _, _ in
+            .succeeded(ActionDispatchReceipt(actionID: request.id))
           }
         )))
     let request = ActionRequest(id: "workspace_tab.toggle_snippets_sidebar")
@@ -111,6 +147,29 @@ struct SnippetActionSwiftPMTests {
     expectEqual(
       dispatcher.dispatch(request, context: ActionContextSnapshot()),
       .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
+    )
+  }
+
+  @Test
+  func injectedShowFilesSidebarHandlerCanDispatch() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        workspaceTabActions: Self.workspaceTabActions(
+          toggleSnippetsSidebarAvailability: { _, _ in .available },
+          toggleSnippetsSidebar: { request, _, _ in
+            .succeeded(ActionDispatchReceipt(actionID: request.id))
+          },
+          showFilesSidebarAvailability: { _, _ in .available },
+          showFilesSidebar: { request, _, _ in
+            .succeeded(ActionDispatchReceipt(actionID: request.id))
+          }
+        )))
+    let request = ActionRequest(id: "workspace_tab.show_files_sidebar")
+
+    expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
+    expectEqual(
+      dispatcher.dispatch(request, context: ActionContextSnapshot()),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_files_sidebar"))
     )
   }
 
@@ -434,7 +493,9 @@ struct SnippetActionSwiftPMTests {
 
   private static func workspaceTabActions(
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleSnippetsSidebar: @escaping ActionHandler
+    toggleSnippetsSidebar: @escaping ActionHandler,
+    showFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    showFilesSidebar: @escaping ActionHandler
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: unavailableWorkspaceTabHandler,
@@ -442,7 +503,9 @@ struct SnippetActionSwiftPMTests {
       rename: unavailableWorkspaceTabHandler,
       close: unavailableWorkspaceTabHandler,
       toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
-      toggleSnippetsSidebar: toggleSnippetsSidebar
+      toggleSnippetsSidebar: toggleSnippetsSidebar,
+      showFilesSidebarAvailability: showFilesSidebarAvailability,
+      showFilesSidebar: showFilesSidebar
     )
   }
 
