@@ -75,8 +75,27 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.title, "example.com")
   }
 
+  func testFocusedEmptyPaneRequestsAddressFocus() {
+    let viewModel = BrowserPaneViewModel(request: request(isKeyboardFocused: true))
+
+    XCTAssertTrue(viewModel.shouldFocusAddressFieldWhenPaneReceivesKeyboardFocus)
+  }
+
+  func testFocusedLoadedPaneDoesNotRequestAddressFocus() throws {
+    let url = try XCTUnwrap(URL(string: "https://example.com"))
+    let viewModel = BrowserPaneViewModel(
+      request: request(
+        context: BrowserPaneContext(currentURL: url),
+        isKeyboardFocused: true
+      )
+    )
+
+    XCTAssertFalse(viewModel.shouldFocusAddressFieldWhenPaneReceivesKeyboardFocus)
+  }
+
   private func request(
-    context: BrowserPaneContext = BrowserPaneContext()
+    context: BrowserPaneContext = BrowserPaneContext(),
+    isKeyboardFocused: Bool = true
   ) -> PaneContentRenderRequest {
     PaneContentRenderRequest(
       paneContentID: "pane-1",
@@ -90,7 +109,7 @@ final class BrowserPaneViewModelTests: XCTestCase {
         browserContext: context,
         fallbackTitle: "Browser"
       ),
-      isKeyboardFocused: true
+      isKeyboardFocused: isKeyboardFocused
     )
   }
 }

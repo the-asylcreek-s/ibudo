@@ -109,6 +109,7 @@ public protocol BrowserWebView: AnyObject {
   var lifecycleHandler: BrowserRuntimeLifecycleHandler? { get set }
   var navigationGeneration: Int { get set }
   func load(_ url: URL)
+  func focus()
   func stopLoading()
   func detachRuntimeObservers()
 }
@@ -187,6 +188,13 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   func load(_ url: URL) {
     webView.load(URLRequest(url: url))
+  }
+
+  func focus() {
+    guard let window = webView.window else {
+      return
+    }
+    window.makeFirstResponder(webView)
   }
 
   func stopLoading() {

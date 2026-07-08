@@ -35,6 +35,10 @@ struct BrowserPaneViewModel: Equatable {
     validationMessage ?? context.lastError?.message
   }
 
+  var shouldFocusAddressFieldWhenPaneReceivesKeyboardFocus: Bool {
+    request.isKeyboardFocused && context.currentURL == nil
+  }
+
   mutating func update(request: PaneContentRenderRequest) {
     self.request = request
     context = request.paneContent.browserContext ?? BrowserPaneContext()

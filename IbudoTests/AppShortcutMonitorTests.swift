@@ -185,6 +185,152 @@ final class AppShortcutMonitorTests: XCTestCase {
     XCTAssertTrue(context.nativeTextInputFocused)
   }
 
+  func testPaneOwnedFieldEditorKeepsPaneKeyboardFocus() throws {
+    let window = NSWindow()
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = PaneOwnedRouteTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
+    textField.stringValue = "https://example.com"
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    let firstResponder = try XCTUnwrap(window.firstResponder)
+    let event = try keyDown(characters: "x", keyCode: 7)
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .browser,
+      title: "Browser"
+    )
+    let actionContext = ActionContextSnapshot(
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertTrue(context.paneKeyboardFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
+    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
+  }
+
+  func testBrowserOwnedFieldEditorKeepsPaneKeyboardFocus() throws {
+    let window = NSWindow()
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = BrowserOwnedRouteTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
+    textField.stringValue = "https://example.com"
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    let firstResponder = try XCTUnwrap(window.firstResponder)
+    let event = try keyDown(characters: "x", keyCode: 7)
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .browser,
+      title: "Browser"
+    )
+    let actionContext = ActionContextSnapshot(
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertTrue(context.paneKeyboardFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
+    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
+  }
+
+  func testPaneOwnedDescendantTextInputKeepsPaneKeyboardFocus() throws {
+    let window = NSWindow()
+    let hostView = PaneOwnedRouteTextInputHost(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+    let textInput = PaneOwnedRouteTextInputView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+    hostView.addSubview(textInput)
+    window.contentView = hostView
+    XCTAssertTrue(window.makeFirstResponder(textInput))
+    let firstResponder = try XCTUnwrap(window.firstResponder)
+    let event = try keyDown(characters: "x", keyCode: 7)
+    let pane = PaneActionContext(
+      id: "pane-1",
+      index: 0,
+      kind: .browser,
+      title: "Browser"
+    )
+    let actionContext = ActionContextSnapshot(
+      keyboardOwnerPane: pane,
+      selectedPane: pane,
+      deliveryTargetPane: pane
+    )
+    var recordedAttributes: [String: RuntimeTraceAttributeValue]?
+    AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+      recordedAttributes = attributes
+    }
+    defer {
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { _ in }
+    }
+
+    let context = AppShellRouteContextProvider.routeContext(
+      for: event,
+      currentActionContext: { actionContext },
+      firstResponder: firstResponder,
+      focusedWindowID: "window-1"
+    )
+
+    XCTAssertTrue(context.paneKeyboardFocused)
+    XCTAssertFalse(context.nativeTextInputFocused)
+    XCTAssertEqual(context.actionContext.keyboardOwnerPane?.kind, .browser)
+
+    let attributes = try XCTUnwrap(recordedAttributes)
+    XCTAssertEqual(attributes["route.pane_keyboard_focused"], .bool(true))
+    XCTAssertEqual(attributes["route.native_text_input_focused"], .bool(false))
+    XCTAssertEqual(attributes["appkit.first_responder.is_text_input"], .bool(true))
+    XCTAssertEqual(attributes["appkit.first_responder.is_native_text_input"], .bool(false))
+    XCTAssertEqual(attributes["pane.focused.id"], .string("pane-1"))
+    XCTAssertEqual(attributes["pane.focused.kind"], .string(PaneKind.browser.rawValue))
+  }
+
   func testRouteContextDiagnosticsDoNotReportPaneFocusWhilePaletteOwnsFocus() throws {
     let firstResponder = TerminalTextInputResponder()
     let event = try keyDown(characters: "x", keyCode: 7)
@@ -368,6 +514,62 @@ final class AppShortcutMonitorTests: XCTestCase {
 }
 
 private final class TerminalTextInputResponder: NSResponder, @preconcurrency NSTextInputClient {
+  var currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  var currentSelectedRange = NSRange(location: 0, length: 0)
+
+  func insertText(_: Any, replacementRange _: NSRange) {}
+
+  override func doCommand(by _: Selector) {}
+
+  func setMarkedText(_: Any, selectedRange: NSRange, replacementRange _: NSRange) {
+    currentSelectedRange = selectedRange
+    currentMarkedRange = NSRange(location: 0, length: 1)
+  }
+
+  func unmarkText() {
+    currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  }
+
+  func selectedRange() -> NSRange {
+    currentSelectedRange
+  }
+
+  func markedRange() -> NSRange {
+    currentMarkedRange
+  }
+
+  func hasMarkedText() -> Bool {
+    currentMarkedRange.location != NSNotFound
+  }
+
+  func attributedSubstring(forProposedRange _: NSRange, actualRange: NSRangePointer?)
+    -> NSAttributedString?
+  {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return nil
+  }
+
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    []
+  }
+
+  func firstRect(forCharacterRange _: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return .zero
+  }
+
+  func characterIndex(for _: NSPoint) -> Int {
+    0
+  }
+}
+
+private final class PaneOwnedRouteTextField: NSTextField, PaneOwnedTextInputResponder {}
+
+private final class BrowserOwnedRouteTextField: NSTextField, BrowserOwnedTextInputResponder {}
+
+private final class PaneOwnedRouteTextInputHost: NSView, PaneOwnedTextInputResponder {}
+
+private final class PaneOwnedRouteTextInputView: NSView, @preconcurrency NSTextInputClient {
   var currentMarkedRange = NSRange(location: NSNotFound, length: 0)
   var currentSelectedRange = NSRange(location: 0, length: 0)
 

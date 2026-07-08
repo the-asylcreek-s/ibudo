@@ -8,17 +8,21 @@ struct BrowserRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeHandle: BrowserRuntimeHandle?
   let navigate: (BrowserPaneNavigationRequest) -> Void
+  let claimPaneFocus: () -> Void
   @State private var viewModel: BrowserPaneViewModel
-  @FocusState private var isAddressFocused: Bool
+  @State private var isAddressFocused = false
+  @State private var addressFocusRequest = 0
 
   init(
     request: PaneContentRenderRequest,
     runtimeHandle: BrowserRuntimeHandle?,
-    navigate: @escaping (BrowserPaneNavigationRequest) -> Void
+    navigate: @escaping (BrowserPaneNavigationRequest) -> Void,
+    claimPaneFocus: @escaping () -> Void = {}
   ) {
     self.request = request
     self.runtimeHandle = runtimeHandle
     self.navigate = navigate
+    self.claimPaneFocus = claimPaneFocus
     _viewModel = State(initialValue: BrowserPaneViewModel(request: request))
   }
 
@@ -33,14 +37,12 @@ struct BrowserRuntimePaneBridge: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(Color.clear)
     .onAppear {
-      focusAddressFieldIfNeeded()
+      requestAddressFocusIfNeeded(previousRequest: nil)
     }
     .onChange(of: request) { _, newRequest in
+      let previousRequest = viewModel.request
       viewModel.update(request: newRequest)
-      focusAddressFieldIfNeeded()
-    }
-    .onChange(of: request.isKeyboardFocused) { _, _ in
-      focusAddressFieldIfNeeded()
+      requestAddressFocusIfNeeded(previousRequest: previousRequest)
     }
   }
 
@@ -52,18 +54,17 @@ struct BrowserRuntimePaneBridge: View {
             .font(BrowserPaneChrome.font(size: 12, weight: .medium))
             .foregroundStyle(BrowserPaneChrome.accent)
 
-          TextField(
-            "",
+          BrowserAddressField(
             text: $viewModel.addressText,
-            prompt: Text("Enter URL").foregroundStyle(BrowserPaneChrome.tertiaryText)
+            placeholder: "Enter URL",
+            isFocused: $isAddressFocused,
+            focusRequest: addressFocusRequest,
+            claimPaneFocus: claimPaneFocus,
+            onSubmit: {
+              viewModel.submitAddress(navigate: navigate)
+            }
           )
-          .textFieldStyle(.plain)
-          .font(BrowserPaneChrome.font(size: 12))
-          .foregroundStyle(BrowserPaneChrome.primaryText)
-          .focused($isAddressFocused)
-          .onSubmit {
-            viewModel.submitAddress(navigate: navigate)
-          }
+          .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         }
         .frame(height: 26)
         .padding(.horizontal, 9)
@@ -102,7 +103,10 @@ struct BrowserRuntimePaneBridge: View {
     if viewModel.context.currentURL == nil {
       BrowserEmptyStateView()
     } else if let runtimeHandle {
-      BrowserNativeViewHost(hostView: runtimeHandle.webView.hostView)
+      BrowserNativeViewHost(
+        hostView: runtimeHandle.webView.hostView,
+        claimPaneFocus: claimPaneFocus
+      )
     } else {
       VStack(alignment: .leading, spacing: 6) {
         Text("Browser unavailable")
@@ -120,10 +124,178 @@ struct BrowserRuntimePaneBridge: View {
     isAddressFocused ? BrowserPaneChrome.selectedText : BrowserPaneChrome.border
   }
 
-  private func focusAddressFieldIfNeeded() {
-    if request.isKeyboardFocused {
-      isAddressFocused = true
+  private func requestAddressFocusIfNeeded(previousRequest: PaneContentRenderRequest?) {
+    guard viewModel.shouldFocusAddressFieldWhenPaneReceivesKeyboardFocus else {
+      return
     }
+    if previousRequest?.paneContentID == request.paneContentID,
+      previousRequest?.isKeyboardFocused == true,
+      previousRequest?.paneContent.browserContext?.currentURL == nil
+    {
+      return
+    }
+    addressFocusRequest += 1
+  }
+}
+
+private struct BrowserAddressField: NSViewRepresentable {
+  @Binding var text: String
+  let placeholder: String
+  @Binding var isFocused: Bool
+  let focusRequest: Int
+  let claimPaneFocus: () -> Void
+  let onSubmit: () -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(
+      text: $text,
+      placeholder: placeholder,
+      isFocused: $isFocused,
+      claimPaneFocus: claimPaneFocus,
+      onSubmit: onSubmit
+    )
+  }
+
+  func makeNSView(context: Context) -> BrowserAddressTextField {
+    let textField = BrowserAddressTextField()
+    textField.delegate = context.coordinator
+    textField.target = context.coordinator
+    textField.action = #selector(Coordinator.submit(_:))
+    textField.isBordered = false
+    textField.isBezeled = false
+    textField.drawsBackground = false
+    textField.focusRingType = .none
+    textField.isEditable = true
+    textField.isSelectable = true
+    textField.usesSingleLineMode = true
+    textField.lineBreakMode = .byTruncatingMiddle
+    textField.font = BrowserPaneChrome.nsFont(size: 12)
+    textField.textColor = BrowserPaneChrome.nsPrimaryText
+    textField.onWindowAttached = { [weak coordinator = context.coordinator, weak textField] in
+      guard let coordinator, let textField else {
+        return
+      }
+      coordinator.requestPendingFocus(from: textField)
+    }
+    context.coordinator.configure(textField)
+    return textField
+  }
+
+  func updateNSView(_ textField: BrowserAddressTextField, context: Context) {
+    context.coordinator.text = $text
+    context.coordinator.placeholder = placeholder
+    context.coordinator.isFocused = $isFocused
+    context.coordinator.claimPaneFocus = claimPaneFocus
+    context.coordinator.onSubmit = onSubmit
+    textField.onWindowAttached = { [weak coordinator = context.coordinator, weak textField] in
+      guard let coordinator, let textField else {
+        return
+      }
+      coordinator.requestPendingFocus(from: textField)
+    }
+    context.coordinator.configure(textField)
+    if textField.currentEditor() == nil, textField.stringValue != text {
+      textField.stringValue = text
+    }
+    context.coordinator.applyFocusRequest(focusRequest, to: textField)
+  }
+
+  @MainActor final class Coordinator: NSObject, NSTextFieldDelegate, BrowserOwnedTextInputResponder
+  {
+    var text: Binding<String>
+    var placeholder: String
+    var isFocused: Binding<Bool>
+    var claimPaneFocus: () -> Void
+    var onSubmit: () -> Void
+    private var lastAppliedFocusRequest = 0
+    private var pendingFocusRequest: Int?
+
+    init(
+      text: Binding<String>,
+      placeholder: String,
+      isFocused: Binding<Bool>,
+      claimPaneFocus: @escaping () -> Void,
+      onSubmit: @escaping () -> Void
+    ) {
+      self.text = text
+      self.placeholder = placeholder
+      self.isFocused = isFocused
+      self.claimPaneFocus = claimPaneFocus
+      self.onSubmit = onSubmit
+    }
+
+    func configure(_ textField: BrowserAddressTextField) {
+      textField.placeholderAttributedString = NSAttributedString(
+        string: placeholder,
+        attributes: [
+          .font: BrowserPaneChrome.nsFont(size: 12),
+          .foregroundColor: BrowserPaneChrome.nsTertiaryText,
+        ]
+      )
+    }
+
+    func applyFocusRequest(_ request: Int, to textField: BrowserAddressTextField) {
+      guard request > lastAppliedFocusRequest else {
+        return
+      }
+      lastAppliedFocusRequest = request
+      pendingFocusRequest = request
+      requestPendingFocus(from: textField)
+    }
+
+    func requestPendingFocus(from textField: BrowserAddressTextField) {
+      guard pendingFocusRequest != nil, let window = textField.window else {
+        return
+      }
+      claimPaneFocus()
+      let didFocus = window.firstResponder === textField || window.makeFirstResponder(textField)
+      guard didFocus else {
+        return
+      }
+      pendingFocusRequest = nil
+      isFocused.wrappedValue = true
+    }
+
+    @objc func submit(_ sender: NSTextField) {
+      text.wrappedValue = sender.stringValue
+      onSubmit()
+    }
+
+    func controlTextDidBeginEditing(_ notification: Notification) {
+      guard let textField = notification.object as? NSTextField else {
+        return
+      }
+      text.wrappedValue = textField.stringValue
+      claimPaneFocus()
+      isFocused.wrappedValue = true
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+      guard let textField = notification.object as? NSTextField else {
+        return
+      }
+      text.wrappedValue = textField.stringValue
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+      guard let textField = notification.object as? NSTextField else {
+        return
+      }
+      text.wrappedValue = textField.stringValue
+      isFocused.wrappedValue = false
+    }
+  }
+}
+
+private final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder {
+  var onWindowAttached: () -> Void = {}
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil else {
+      return
+    }
+    onWindowAttached()
   }
 }
 
@@ -191,22 +363,32 @@ private enum BrowserPaneChrome {
   static let secondaryText = foreground.opacity(0.62)
   static let tertiaryText = foreground.opacity(0.40)
 
+  static let nsPrimaryText = NSColor(red: 0.922, green: 0.859, blue: 0.698, alpha: 0.90)
+  static let nsTertiaryText = NSColor(red: 0.922, green: 0.859, blue: 0.698, alpha: 0.40)
+
   static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
     if NSFont(name: "Maple Mono", size: size) != nil {
       return .custom("Maple Mono", size: size).weight(weight)
     }
     return .system(size: size, weight: weight, design: .monospaced)
   }
+
+  static func nsFont(size: CGFloat) -> NSFont {
+    NSFont(name: "Maple Mono", size: size)
+      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+  }
 }
 
 private struct BrowserNativeViewHost: NSViewRepresentable {
   let hostView: NSView
+  let claimPaneFocus: () -> Void
 
   func makeNSView(context _: Context) -> BrowserNativeContainerView {
-    BrowserNativeContainerView(hostView: hostView)
+    BrowserNativeContainerView(hostView: hostView, claimPaneFocus: claimPaneFocus)
   }
 
   func updateNSView(_ nsView: BrowserNativeContainerView, context _: Context) {
+    nsView.claimPaneFocus = claimPaneFocus
     nsView.host(hostView)
   }
 
@@ -215,11 +397,14 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
   }
 }
 
-private final class BrowserNativeContainerView: NSView {
+private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
+  var claimPaneFocus: () -> Void
   private var hostedView: NSView?
   private var hostedConstraints: [NSLayoutConstraint] = []
+  private var lastClaimedMouseDownEventNumber: Int?
 
-  init(hostView: NSView) {
+  init(hostView: NSView, claimPaneFocus: @escaping () -> Void) {
+    self.claimPaneFocus = claimPaneFocus
     super.init(frame: .zero)
     host(hostView)
   }
@@ -227,6 +412,14 @@ private final class BrowserNativeContainerView: NSView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) {
     nil
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hitView = super.hitTest(point)
+    if hitView != nil {
+      claimPaneFocusForCurrentMouseDown()
+    }
+    return hitView
   }
 
   func host(_ view: NSView?) {
@@ -260,5 +453,29 @@ private final class BrowserNativeContainerView: NSView {
       view.bottomAnchor.constraint(equalTo: bottomAnchor),
     ]
     NSLayoutConstraint.activate(hostedConstraints)
+  }
+
+  private func claimPaneFocusForCurrentMouseDown() {
+    guard
+      let event = NSApp.currentEvent,
+      event.window === window,
+      isMouseDownEvent(event)
+    else {
+      return
+    }
+    guard lastClaimedMouseDownEventNumber != event.eventNumber else {
+      return
+    }
+    lastClaimedMouseDownEventNumber = event.eventNumber
+    claimPaneFocus()
+  }
+
+  private func isMouseDownEvent(_ event: NSEvent) -> Bool {
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      return true
+    default:
+      return false
+    }
   }
 }

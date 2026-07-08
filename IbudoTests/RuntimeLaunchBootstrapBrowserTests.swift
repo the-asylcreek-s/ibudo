@@ -94,6 +94,41 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     )
   }
 
+  func testPaneFocusRestoresBrowserWebViewFirstResponder() throws {
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.runtime(browserWebViewFactory: factory)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
+      context: runtime.currentActionContext()
+    )
+    let browserPane = try XCTUnwrap(runtime.browserPanes().first)
+    _ = runtime.browserPaneContentRenderer()(
+      PaneContentRenderRequest(
+        paneContentID: browserPane.id,
+        displayIndex: browserPane.displayIndex,
+        title: browserPane.effectiveTitle,
+        kind: browserPane.kind,
+        paneContent: browserPane,
+        isKeyboardFocused: true
+      )
+    )
+    let webView = try XCTUnwrap(factory.webViews.first)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+          "pane_id": .string(browserPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(webView.focusRequestCount, 1)
+  }
+
   func testBrowserOpenURLRejectsInvalidURLAndNonBrowserTargetWithoutMutatingState() throws {
     let runtime = try Self.runtime()
     let terminalPane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
@@ -211,13 +246,15 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(lines.lines.contains { $0.contains("fragment") })
   }
 
-  private static func runtime() throws -> IbudoRuntime {
+  private static func runtime(
+    browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory()
+  ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
-      browserWebViewFactory: TestBrowserWebViewFactory()
+      browserWebViewFactory: browserWebViewFactory
     )
   }
 
@@ -331,20 +368,32 @@ extension IbudoRuntime {
 }
 
 @MainActor
-private struct TestBrowserWebViewFactory: BrowserWebViewFactory {
+private final class TestBrowserWebViewFactory: BrowserWebViewFactory {
+  private(set) var webViews: [TestBrowserWebView] = []
+
   func makeWebView(configuration _: BrowserWebViewConfiguration) -> any BrowserWebView {
-    TestBrowserWebView()
+    let webView = TestBrowserWebView()
+    webViews.append(webView)
+    return webView
   }
 }
 
 @MainActor
 private final class TestBrowserWebView: BrowserWebView {
-  let hostView = NSView()
+  let testHostView = NSView()
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
   var navigationGeneration = 0
+  private(set) var focusRequestCount = 0
+
+  var hostView: NSView {
+    testHostView
+  }
 
   func load(_: URL) {}
+  func focus() {
+    focusRequestCount += 1
+  }
   func stopLoading() {}
   func detachRuntimeObservers() {
     metadataHandler = nil

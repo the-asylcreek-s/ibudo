@@ -212,14 +212,45 @@ public enum AppShellRouteContextProvider {
     return context.actionContext.keyboardOwnerPane
   }
 
+  @MainActor
   private static func isNativeTextInput(_ responder: NSResponder?) -> Bool {
     guard responder is NSTextInputClient else {
+      return false
+    }
+    if isPaneOwnedTextInput(responder) {
       return false
     }
     if responder is ComposerOwnedTextInputResponder {
       return false
     }
     return responder.map { String(describing: type(of: $0)) } != "IbudoGhosttyTerminalView"
+  }
+
+  @MainActor
+  private static func isPaneOwnedTextInput(_ responder: NSResponder?) -> Bool {
+    guard let responder else {
+      return false
+    }
+    if responder is PaneOwnedTextInputResponder || responder is BrowserOwnedTextInputResponder {
+      return true
+    }
+    if let responderView = responder as? NSView {
+      var ancestor = responderView.superview
+      while let view = ancestor {
+        if view is PaneOwnedTextInputResponder || view is BrowserOwnedTextInputResponder {
+          return true
+        }
+        ancestor = view.superview
+      }
+    }
+    guard
+      let fieldEditor = responder as? NSTextView,
+      fieldEditor.isFieldEditor
+    else {
+      return false
+    }
+    return fieldEditor.delegate is PaneOwnedTextInputResponder
+      || fieldEditor.delegate is BrowserOwnedTextInputResponder
   }
 
   private static func isComposerTextInput(_ responder: NSResponder?) -> Bool {

@@ -670,6 +670,8 @@ private final class FakeBrowserWebView: BrowserWebView {
     loadedURLs.append(url)
   }
 
+  func focus() {}
+
   func stopLoading() {
     didStopLoading = true
   }

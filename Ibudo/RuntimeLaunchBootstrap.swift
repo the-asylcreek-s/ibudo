@@ -2214,6 +2214,16 @@ final class IbudoRuntime {
           runtimeHandle: result.handle,
           navigate: { [weak self] navigation in
             self?.navigateBrowserPane(request.paneContentID, navigation: navigation)
+          },
+          claimPaneFocus: { [weak self] in
+            guard let self else {
+              return
+            }
+            _ = self.focusPaneKeyboardOwner(
+              request.paneContentID,
+              context: self.currentActionContext(),
+              reason: .paneFocusAction
+            )
           }
         ))
     }
@@ -3703,6 +3713,77 @@ enum RuntimeLaunchBootstrap {
           }
         }
       }
+      func isMouseDownEvent(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+          return true
+        default:
+          return false
+        }
+      }
+      func isBrowserOwnedTextInput(_ responder: NSResponder?) -> Bool {
+        guard let responder else {
+          return false
+        }
+        if responder is BrowserOwnedTextInputResponder {
+          return true
+        }
+        if let responderView = responder as? NSView {
+          var ancestor = responderView.superview
+          while let view = ancestor {
+            if view is BrowserOwnedTextInputResponder {
+              return true
+            }
+            ancestor = view.superview
+          }
+        }
+        guard
+          let fieldEditor = responder as? NSTextView,
+          fieldEditor.isFieldEditor
+        else {
+          return false
+        }
+        return fieldEditor.delegate is BrowserOwnedTextInputResponder
+      }
+      func eventHitView(_ event: NSEvent) -> NSView? {
+        guard let window = event.window, let contentView = window.contentView else {
+          return nil
+        }
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        return contentView.hitTest(point)
+      }
+      func browserRuntimeFocusWouldStealBrowserOwnedTextInput() -> Bool {
+        if let event = NSApp.currentEvent, isMouseDownEvent(event),
+          isBrowserOwnedTextInput(eventHitView(event))
+        {
+          return true
+        }
+        if let responder = NSApp.currentEvent?.window?.firstResponder,
+          isBrowserOwnedTextInput(responder)
+        {
+          return true
+        }
+        return isBrowserOwnedTextInput(NSApp.keyWindow?.firstResponder)
+      }
+      func focusBrowserRuntimeIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind == .browser
+        else {
+          return
+        }
+        guard !browserRuntimeFocusWouldStealBrowserOwnedTextInput() else {
+          return
+        }
+        browserRuntimeStore.handle(for: paneID)?.webView.focus()
+      }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
           let tabID =
@@ -3724,6 +3805,9 @@ enum RuntimeLaunchBootstrap {
             if pane.kind.isTerminalLike {
               focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
             }
+            if pane.kind == .browser {
+              focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+            }
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
           if let tab = store.tabs.first(where: { $0.id == tabID }),
@@ -3732,6 +3816,9 @@ enum RuntimeLaunchBootstrap {
           {
             if pane.kind.isTerminalLike {
               focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+            }
+            if pane.kind == .browser {
+              focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
             }
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
@@ -3751,6 +3838,7 @@ enum RuntimeLaunchBootstrap {
           )
           if case .succeeded = result {
             focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+            focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
           }
           return result
         },
