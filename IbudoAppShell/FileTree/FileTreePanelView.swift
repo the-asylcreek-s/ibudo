@@ -224,7 +224,6 @@ private struct FileTreePanelRowView: View {
   let toggleExpansion: () -> Void
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let model: FileTreePanelModel
-  @State private var isHovered = false
 
   var body: some View {
     HStack(spacing: 6) {
@@ -255,15 +254,6 @@ private struct FileTreePanelRowView: View {
           .foregroundStyle(AppChromeStyle.tertiaryText)
           .lineLimit(1)
       }
-
-      FileTreePanelInlineActions(
-        row: row,
-        model: model,
-        dispatch: dispatch
-      )
-      .opacity(showsActions ? 1 : 0)
-      .allowsHitTesting(showsActions)
-      .accessibilityHidden(!showsActions)
     }
     .padding(.leading, AppChromeStyle.innerPadding + CGFloat(row.depth * 14))
     .padding(.trailing, AppChromeStyle.innerPadding)
@@ -272,7 +262,6 @@ private struct FileTreePanelRowView: View {
     .contentShape(Rectangle())
     .onTapGesture(count: 2, perform: primaryAction)
     .onTapGesture(perform: select)
-    .onHover { isHovered = $0 }
     .contextMenu {
       FileTreePanelContextMenu(row: row, model: model, dispatch: dispatch)
     }
@@ -280,29 +269,6 @@ private struct FileTreePanelRowView: View {
 
   private var disclosureSymbol: String {
     isExpanded ? "chevron.down" : "chevron.right"
-  }
-
-  private var showsActions: Bool {
-    isHovered || isSelected
-  }
-}
-
-private struct FileTreePanelInlineActions: View {
-  let row: FileTreePanelRow
-  let model: FileTreePanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-
-  var body: some View {
-    HStack(spacing: 5) {
-      if !row.isContainer {
-        FileTreePanelIconButton(symbolName: "doc.text.magnifyingglass", label: "Open preview") {
-          _ = dispatch(model.openPreviewRequest(for: row))
-        }
-      }
-      FileTreePanelIconButton(symbolName: "doc.on.doc", label: "Copy path") {
-        _ = dispatch(model.copyPathRequest(for: row))
-      }
-    }
   }
 }
 
@@ -334,25 +300,6 @@ private struct FileTreePanelContextMenu: View {
     Button("Refresh") {
       _ = dispatch(model.refreshRequest(for: row.isContainer ? row : nil))
     }
-  }
-}
-
-private struct FileTreePanelIconButton: View {
-  let symbolName: String
-  let label: String
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: symbolName)
-        .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .frame(width: 18, height: 18)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(label)
-    .help(label)
-    .pointingHandCursor()
   }
 }
 
