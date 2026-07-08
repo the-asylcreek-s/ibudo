@@ -131,7 +131,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
   }
 
   public var visibleCommandIDs: [ActionID] {
-    [
+    var ids: [ActionID] = [
       "file_tree.refresh",
       "file_tree.open_preview",
       "file_tree.copy_path",
@@ -141,6 +141,14 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "file_tree.toggle_dotfiles",
       "file_tree.toggle_noise",
     ]
+    if hasNvimOpenActions {
+      ids.insert("tool.nvim.open_file", at: 2)
+    }
+    return ids
+  }
+
+  public var hasNvimOpenActions: Bool {
+    state.rootContext?.sourcePaneHasNvimContext == true
   }
 
   public var selectedEntryID: FileTreeEntryID? {
@@ -165,6 +173,23 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload["root_path"] = .string(rootPath)
     }
     return ActionRequest(id: "file_tree.open_preview", payload: payload)
+  }
+
+  public func openInNvimRequest(
+    for row: FileTreePanelRow,
+    mode: NvimOpenFileMode
+  ) -> ActionRequest? {
+    guard hasNvimOpenActions, !row.isContainer, let rootContext = state.rootContext else {
+      return nil
+    }
+    return ActionRequest(
+      id: "tool.nvim.open_file",
+      payload: [
+        "path": .string(row.entry.absolutePath),
+        "mode": .string(mode.rawValue),
+        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+      ]
+    )
   }
 
   public func copyPathRequest(for row: FileTreePanelRow) -> ActionRequest {

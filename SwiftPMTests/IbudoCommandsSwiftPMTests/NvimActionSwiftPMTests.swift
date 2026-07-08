@@ -11,7 +11,7 @@ struct NvimActionSwiftPMTests {
     let openFile = try #require(registry.descriptor(for: "tool.nvim.open_file"))
     let openInIbudo = try #require(registry.descriptor(for: "tool.nvim.open_file_in_ibudo"))
 
-    #expect(openFile.title == "Open File in Nvim")
+    #expect(openFile.title == "Open File in nvim")
     #expect(openFile.category == .terminal)
     #expect(openFile.context == .terminalPane)
     #expect(openFile.payloadSchema.fields == [

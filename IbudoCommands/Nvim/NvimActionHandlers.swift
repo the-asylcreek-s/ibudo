@@ -103,7 +103,7 @@ public struct NvimActionHandlers: Sendable {
     [
       ActionDescriptor(
         id: "tool.nvim.open_file",
-        title: "Open File in Nvim",
+        title: "Open File in nvim",
         category: .terminal,
         context: .terminalPane,
         payloadSchema: ActionPayloadSchema(fields: [

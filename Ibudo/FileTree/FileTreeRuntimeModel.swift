@@ -15,6 +15,7 @@ struct FileTreeRuntimeTarget: Equatable, Sendable {
   var sourcePaneContentID: PaneContentID
   var sourcePaneTitle: String?
   var sourcePaneIndex: Int?
+  var sourcePaneHasNvimContext = false
   var rootPath: String
   var providerGeneration: UInt64?
 
@@ -81,6 +82,7 @@ final class FileTreeRuntimeModel {
       sourcePaneContentID: target.sourcePaneContentID,
       sourcePaneTitle: target.sourcePaneTitle,
       sourcePaneIndex: target.sourcePaneIndex,
+      sourcePaneHasNvimContext: target.sourcePaneHasNvimContext,
       contextGeneration: state.requestGeneration
     )
     state.directoryState = state.rootContext == nil ? .unavailable(.invalidPath) : .idle
@@ -102,6 +104,7 @@ final class FileTreeRuntimeModel {
     }
     rootContext.sourcePaneTitle = target.sourcePaneTitle
     rootContext.sourcePaneIndex = target.sourcePaneIndex
+    rootContext.sourcePaneHasNvimContext = target.sourcePaneHasNvimContext
     state.rootContext = rootContext
   }
 

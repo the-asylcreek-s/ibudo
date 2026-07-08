@@ -13,6 +13,7 @@ struct FileTreeContractSwiftPMTests {
       sourcePaneContentID: "pane-1",
       sourcePaneTitle: "Terminal",
       sourcePaneIndex: 2,
+      sourcePaneHasNvimContext: true,
       contextGeneration: .initial.next()
     )
 
@@ -22,6 +23,7 @@ struct FileTreeContractSwiftPMTests {
     #expect(context.sourcePaneContentID == PaneContentID("pane-1"))
     #expect(context.sourcePaneTitle == "Terminal")
     #expect(context.sourcePaneIndex == 2)
+    #expect(context.sourcePaneHasNvimContext)
     #expect(context.contextGeneration == FileTreeContextGeneration(1))
   }
 
@@ -101,7 +103,8 @@ struct FileTreeContractSwiftPMTests {
     #expect(!identity.accepts(resultFor: sameIdentity.withWorkspaceTabID("tab-2")))
     #expect(!identity.accepts(resultFor: sameIdentity.withPanelMode(.git)))
     #expect(!identity.accepts(resultFor: try sameIdentity.withRootPath("/tmp")))
-    #expect(!identity.accepts(resultFor: try sameIdentity.withDirectoryPath("/tmp/project/Sources")))
+    #expect(
+      !identity.accepts(resultFor: try sameIdentity.withDirectoryPath("/tmp/project/Sources")))
     #expect(!identity.accepts(resultFor: sameIdentity.withSourcePaneContentID("pane-2")))
     #expect(!identity.accepts(resultFor: sameIdentity.withContextGeneration(.initial.next())))
     #expect(!identity.accepts(resultFor: sameIdentity.withRequestID("request-2")))

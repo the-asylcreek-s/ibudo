@@ -139,6 +139,41 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     XCTAssertEqual(finalRootPaths, [firstDirectory.path, secondDirectory.path])
   }
 
+  func testFilesRootMarksNvimActionsOnlyWhenLastTerminalLikeResolvedContextHasNvim()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID)
+
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext?
+        .sourcePaneHasNvimContext,
+      false
+    )
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: directory.path), for: paneID)
+    await runtime.reconcileFileTreeRuntimes()
+
+    XCTAssertEqual(
+      runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext?
+        .sourcePaneHasNvimContext,
+      true
+    )
+  }
+
   func testTerminalReportedCWDMetadataChangeRetargetsFilesRuntime() async throws {
     let firstDirectory = try runtimeTemporaryDirectory()
     let secondDirectory = try runtimeTemporaryDirectory()

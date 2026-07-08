@@ -115,11 +115,72 @@ final class FileTreePanelViewTests: XCTestCase {
       model.openExternallyRequest(for: row),
       ActionRequest(id: "file_tree.open_externally", payload: ["path": .string("/repo/README.md")])
     )
+    XCTAssertEqual(model.openInNvimRequest(for: row, mode: .currentWindow), nil)
     XCTAssertEqual(
       model.visibleCommandIDs,
       [
         "file_tree.refresh",
         "file_tree.open_preview",
+        "file_tree.copy_path",
+        "file_tree.copy_relative_path",
+        "file_tree.reveal_in_finder",
+        "file_tree.open_externally",
+        "file_tree.toggle_dotfiles",
+        "file_tree.toggle_noise",
+      ]
+    )
+  }
+
+  func testNvimActionRequestsUseSourcePaneAndAllOpenModesWhenDetected() throws {
+    let model = FileTreePanelModel(
+      state: try panelState(
+        rootPath: "/repo",
+        entries: [
+          entry(rootPath: "/repo", absolutePath: "/repo/README.md", kind: .file)
+        ],
+        sourcePaneHasNvimContext: true
+      ))
+    let row = try XCTUnwrap(model.visibleRows.first)
+
+    XCTAssertEqual(
+      model.openInNvimRequest(for: row, mode: .currentWindow),
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: [
+          "path": .string("/repo/README.md"),
+          "mode": .string("current_window"),
+          "pane_id": .string("pane"),
+        ]
+      )
+    )
+    XCTAssertEqual(
+      model.openInNvimRequest(for: row, mode: .verticalSplit),
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: [
+          "path": .string("/repo/README.md"),
+          "mode": .string("vertical_split"),
+          "pane_id": .string("pane"),
+        ]
+      )
+    )
+    XCTAssertEqual(
+      model.openInNvimRequest(for: row, mode: .horizontalSplit),
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: [
+          "path": .string("/repo/README.md"),
+          "mode": .string("horizontal_split"),
+          "pane_id": .string("pane"),
+        ]
+      )
+    )
+    XCTAssertEqual(
+      model.visibleCommandIDs,
+      [
+        "file_tree.refresh",
+        "file_tree.open_preview",
+        "tool.nvim.open_file",
         "file_tree.copy_path",
         "file_tree.copy_relative_path",
         "file_tree.reveal_in_finder",
@@ -401,9 +462,13 @@ final class FileTreePanelViewTests: XCTestCase {
     entries: [FileTreeEntry] = [],
     directoryStates: [String: FileTreeDirectoryState] = [:],
     expandedEntryIDs: Set<FileTreeEntryID> = [],
-    selectedEntryID: FileTreeEntryID? = nil
+    selectedEntryID: FileTreeEntryID? = nil,
+    sourcePaneHasNvimContext: Bool = false
   ) throws -> FileTreePanelState {
-    let context = try rootContext(rootPath: rootPath)
+    let context = try rootContext(
+      rootPath: rootPath,
+      sourcePaneHasNvimContext: sourcePaneHasNvimContext
+    )
     let identity = try requestIdentity(rootPath: rootPath, directoryPath: rootPath)
     let rootDirectoryState = FileTreeDirectoryState.loaded(
       FileTreeDirectoryListing(
@@ -424,14 +489,18 @@ final class FileTreePanelViewTests: XCTestCase {
     )
   }
 
-  private func rootContext(rootPath: String) throws -> FileTreeRootContext {
+  private func rootContext(
+    rootPath: String,
+    sourcePaneHasNvimContext: Bool = false
+  ) throws -> FileTreeRootContext {
     try FileTreeRootContext(
       workspaceID: "workspace",
       workspaceTabID: "tab",
       rootPath: rootPath,
       sourcePaneContentID: "pane",
       sourcePaneTitle: "Terminal",
-      sourcePaneIndex: 2
+      sourcePaneIndex: 2,
+      sourcePaneHasNvimContext: sourcePaneHasNvimContext
     )
   }
 

@@ -280,6 +280,19 @@ private struct FileTreePanelContextMenu: View {
       Button("Open Preview") {
         _ = dispatch(model.openPreviewRequest(for: row))
       }
+      if model.hasNvimOpenActions {
+        Menu("Open in nvim") {
+          Button("Current Window") {
+            dispatchOpenInNvim(.currentWindow)
+          }
+          Button("Vertical Split") {
+            dispatchOpenInNvim(.verticalSplit)
+          }
+          Button("Horizontal Split") {
+            dispatchOpenInNvim(.horizontalSplit)
+          }
+        }
+      }
     }
     Button("Copy Path") {
       _ = dispatch(model.copyPathRequest(for: row))
@@ -298,6 +311,13 @@ private struct FileTreePanelContextMenu: View {
     Button("Refresh") {
       _ = dispatch(model.refreshRequest(for: row.isContainer ? row : nil))
     }
+  }
+
+  private func dispatchOpenInNvim(_ mode: NvimOpenFileMode) {
+    guard let request = model.openInNvimRequest(for: row, mode: mode) else {
+      return
+    }
+    _ = dispatch(request)
   }
 }
 
