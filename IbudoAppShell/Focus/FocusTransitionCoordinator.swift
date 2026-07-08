@@ -79,9 +79,84 @@ public final class FocusTransitionCoordinator {
     return FocusRestorationHandle(id: id, capturedOwner: snapshot.capturedOwner)
   }
 
+  public func beginRestorableFocusClaimAndClaimOwner(
+    _ owner: FocusTransitionOwner,
+    context: ActionContextSnapshot,
+    reason: FocusTransitionReason
+  ) -> FocusRestorationHandle {
+    let capturedOwner = restorableOwner(for: context)
+    let capturedActionContext = context.clearingKeyboardOwner(unless: capturedOwner)
+    let snapshot = FocusSnapshot(
+      window: nil,
+      windowID: context.focusedWindowID,
+      capturedOwner: capturedOwner,
+      actionContext: capturedActionContext,
+      terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID(),
+      firstResponder: nil,
+      firstResponderIsNativeTextInput: false,
+      firstResponderHasMarkedText: false,
+      modalActive: context.modalState != nil
+    )
+    traceRecorder?.recordCapture(attributes: attributes(for: snapshot, reason: reason))
+    updateFocusPresentation(
+      paneID: restorablePaneID(for: capturedActionContext, owner: capturedOwner),
+      owner: capturedOwner,
+      actionContext: capturedActionContext
+    )
+
+    let previousFocusRevision = focusRevision
+    focusRevision += 1
+    updateFocusPresentation(owner: owner, actionContext: context)
+
+    let id = nextRestorationID
+    nextRestorationID += 1
+    activeRestorations[id] = FocusRestorationState(
+      snapshot: snapshot,
+      claimingOwner: owner,
+      captureRevision: focusRevision
+    )
+    traceRecorder?.recordRestoreClaimBegan(
+      attributes: restorationAttributes(
+        for: snapshot,
+        restorationID: id,
+        claimingOwner: owner,
+        captureRevision: focusRevision,
+        reason: reason
+      )
+    )
+    traceRecorder?.recordExplicitClaim(
+      attributes: attributes(
+        for: snapshot,
+        reason: reason,
+        currentOwner: capturedOwner,
+        restoredOwner: owner,
+        appliedRestore: (owner: owner, paneID: nil)
+      ).merging([
+        "focus.revision.previous": .number(Double(previousFocusRevision)),
+        "focus.revision.current": .number(Double(focusRevision)),
+      ]) { _, new in new }
+    )
+    return FocusRestorationHandle(id: id, capturedOwner: snapshot.capturedOwner)
+  }
+
   public func finishRestorableFocusClaim(
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason
+  ) {
+    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: false)
+  }
+
+  public func finishRestorableFocusClaimAsFocusClaim(
+    _ handle: FocusRestorationHandle,
+    reason: FocusTransitionReason
+  ) {
+    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: true)
+  }
+
+  private func finishRestorableFocusClaim(
+    _ handle: FocusRestorationHandle,
+    reason: FocusTransitionReason,
+    advancesFocusRevision: Bool
   ) {
     guard let state = activeRestorations.removeValue(forKey: handle.id) else {
       return
@@ -122,7 +197,10 @@ public final class FocusTransitionCoordinator {
         reason: reason
       )
     )
-    restore(state.snapshot, reason: reason)
+    restore(state.snapshot, reason: reason, currentOwner: state.claimingOwner)
+    if advancesFocusRevision {
+      focusRevision += 1
+    }
   }
 
   public func cancelRestorableFocusClaim(
@@ -184,14 +262,15 @@ public final class FocusTransitionCoordinator {
 
   public func restore(
     _ snapshot: FocusSnapshot,
-    reason: FocusTransitionReason
+    reason: FocusTransitionReason,
+    currentOwner: FocusTransitionOwner = .commandPalette
   ) {
     restoreStarted(snapshot, reason)
     traceRecorder?.recordRestoreRequested(
       attributes: attributes(
         for: snapshot,
         reason: reason,
-        currentOwner: .commandPalette,
+        currentOwner: currentOwner,
         restoredOwner: snapshot.capturedOwner
       )
     )
@@ -206,7 +285,7 @@ public final class FocusTransitionCoordinator {
       attributes: attributes(
         for: snapshot,
         reason: reason,
-        currentOwner: .commandPalette,
+        currentOwner: currentOwner,
         restoredOwner: applied.restoredOwner,
         appliedRestore: (
           owner: applied.restoredOwner,
@@ -501,6 +580,37 @@ public final class FocusTransitionCoordinator {
       ?? snapshot.actionContext.selectedPane?.id
       ?? snapshot.actionContext.keyboardOwnerPane?.id
       ?? snapshot.lastTerminalLikePaneID
+  }
+
+  private func restorableOwner(for context: ActionContextSnapshot) -> FocusTransitionOwner {
+    if let keyboardOwnerPane = context.keyboardOwnerPane {
+      return keyboardOwnerPane.kind.isTerminalLike ? .terminal : .pane
+    }
+    if context.modalState != nil {
+      return .modal
+    }
+    if let pane = context.deliveryTargetPane ?? context.selectedPane {
+      return pane.kind.isTerminalLike ? .terminal : .pane
+    }
+    if context.lastTerminalLikePane != nil {
+      return .terminal
+    }
+    return .none
+  }
+
+  private func restorablePaneID(
+    for context: ActionContextSnapshot,
+    owner: FocusTransitionOwner
+  ) -> PaneContentID? {
+    switch owner {
+    case .terminal, .pane:
+      return context.keyboardOwnerPane?.id
+        ?? context.deliveryTargetPane?.id
+        ?? context.selectedPane?.id
+        ?? (owner == .terminal ? context.lastTerminalLikePane?.id : nil)
+    case .commandPalette, .composer, .nativeTextInput, .modal, .none:
+      return nil
+    }
   }
 
   private func paneOwner(

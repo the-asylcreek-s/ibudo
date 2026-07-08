@@ -69,7 +69,9 @@ public struct ComposerActionHandlers: Sendable {
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
-    onToggleHidden: @escaping @Sendable (ComposerActionState) -> Void = { _ in }
+    onToggleHidden: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
+      _, _ in
+    }
   ) {
     self.init(
       selectedStateForContext: { _ in selectedState() },
@@ -95,7 +97,9 @@ public struct ComposerActionHandlers: Sendable {
     onToggleOpened: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
       _, _ in
     },
-    onToggleHidden: @escaping @Sendable (ComposerActionState) -> Void = { _ in }
+    onToggleHidden: @escaping @Sendable (ComposerActionState, ActionContextSnapshot) -> Void = {
+      _, _ in
+    }
   ) {
     toggleAvailability = { _, context in
       selectedStateForContext(context) == nil ? .unavailable(Self.noWorkspaceTab()) : .available
@@ -112,7 +116,7 @@ public struct ComposerActionHandlers: Sendable {
         if presentation.isVisible {
           onToggleOpened(state, context)
         } else {
-          onToggleHidden(state)
+          onToggleHidden(state, context)
         }
       }
       return Self.dispatchResult(result, actionID: request.id)

@@ -381,6 +381,99 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(supersededRestore.status, "cancelled")
   }
 
+  func testRestorableComposerClaimRestoresCapturedNonTerminalPane() {
+    var focusedPaneIDs: [PaneContentID] = []
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+    let selectedPane = PaneActionContext(
+      id: "preview-pane",
+      index: 1,
+      kind: .filePreview,
+      title: "README.md"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: selectedPane,
+      deliveryTargetPane: selectedPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+
+    let handle = coordinator.beginRestorableFocusClaimAndClaimOwner(
+      .composer,
+      context: context,
+      reason: .composerAction
+    )
+    coordinator.finishRestorableFocusClaim(handle, reason: .composerAction)
+
+    XCTAssertEqual(focusedPaneIDs, ["preview-pane"])
+    XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", "preview-pane")
+  }
+
+  func testComposerCloseRestorationSupersedesPaletteComposerRestore() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      isComposerFocused: { true },
+      traceRecorder: recorder
+    )
+    let selectedPane = PaneActionContext(
+      id: "preview-pane",
+      index: 1,
+      kind: .filePreview,
+      title: "README.md"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: selectedPane,
+      deliveryTargetPane: selectedPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+
+    let composerHandle = coordinator.beginRestorableFocusClaimAndClaimOwner(
+      .composer,
+      context: context,
+      reason: .composerAction
+    )
+    let paletteHandle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.finishRestorableFocusClaimAsFocusClaim(
+      composerHandle,
+      reason: .composerAction
+    )
+    coordinator.finishRestorableFocusClaim(
+      paletteHandle,
+      reason: .commandPaletteActionCompleted
+    )
+
+    XCTAssertEqual(focusedPaneIDs, ["preview-pane"])
+
+    let supersededRestore = try sink.record(
+      named: "focus.transition.restore_applied",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(supersededRestore.status, "cancelled")
+  }
+
   func testSuccessfulPaneFocusClaimRecordsExplicitClaimTrace() throws {
     let sink = FocusTransitionTraceLineSink()
     let recorder = FocusTransitionTraceRecorder(

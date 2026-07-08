@@ -3345,18 +3345,20 @@ enum RuntimeLaunchBootstrap {
           },
           claimComposerFocus: { tabID, context, reason in
             guard let runtime = runtimeBox.runtime else {
-              return .unavailable(
-                ActionUnavailable(
-                  reason: "Focus transition coordinator is unavailable.",
-                  diagnosticCode: "missing_focus_transition_coordinator"
-                ))
+              return nil
             }
-            return runtime.focusTransitionCoordinator.claimFocusOwner(
+            return runtime.focusTransitionCoordinator.beginRestorableFocusClaimAndClaimOwner(
               .composer,
               context: runtime.actionContext(
                 tabID: tabID,
                 focusedWindowID: context.focusedWindowID
               ) ?? context,
+              reason: reason
+            )
+          },
+          finishComposerFocusRestoration: { _, handle, reason in
+            runtimeBox.runtime?.focusTransitionCoordinator.finishRestorableFocusClaimAsFocusClaim(
+              handle,
               reason: reason
             )
           },
