@@ -73,7 +73,7 @@ Status values:
 | `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |
 | `composer.02` | Basic Composer UI And Send Targets | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-02-design.md`; `docs/plans/2026-07-06-ibudo-composer-02.md`; `docs/specs/2026-07-06-ibudo-composer-02-completion.md` |
 | `browser.01` | Browser Pane Policy | Browser | Complete | Accepted spec: `docs/specs/2026-07-06-ibudo-browser-01-design.md`. This spec serves as the completion document. |
-| `browser.02` | Basic Browser Pane | Browser | Complete | Design: `docs/specs/2026-07-07-ibudo-browser-02-design.md`; Plan: `docs/plans/2026-07-07-ibudo-browser-02.md`; Completion: `docs/specs/2026-07-07-ibudo-browser-02-completion.md` |
+| `browser.02` | Basic Browser Pane | Browser | Complete | Design: `docs/specs/2026-07-07-ibudo-browser-02-design.md`; Plan: `docs/plans/2026-07-07-ibudo-browser-02.md`; Completion: `docs/specs/2026-07-07-ibudo-browser-02-completion.md`; known restore-cycle WKWebView keyboard-focus follow-up remains outside `.02`. |
 | `snippets.01` | Snippet Store And Model | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-01-design.md`; `docs/plans/2026-06-27-ibudo-snippets-01.md`; `docs/specs/2026-06-27-ibudo-snippets-01-completion.md` |
 | `git-changes.01` | Git Service Foundation | Git and Changes | Complete | `docs/specs/2026-07-06-ibudo-git-changes-01-design.md`; `docs/plans/2026-07-06-ibudo-git-changes-01.md`; `docs/specs/2026-07-06-ibudo-git-changes-01-completion.md` |
 
@@ -89,7 +89,7 @@ Status values:
 | `terminal-context.03` | tmux Context And Palette Actions | Terminal Context | Complete | `docs/specs/2026-07-03-ibudo-terminal-context-03-design.md`; `docs/plans/2026-07-03-ibudo-terminal-context-03.md`; `docs/specs/2026-07-03-ibudo-terminal-context-03-completion.md`; `docs/specs/2026-07-04-ibudo-tmux-plugin-context-design.md`; `docs/plans/2026-07-04-ibudo-tmux-plugin-context.md`; `docs/specs/2026-07-04-ibudo-tmux-plugin-context-completion.md`; `docs/specs/2026-07-05-ibudo-tmux-auto-bootstrap-design.md`; `docs/plans/2026-07-05-ibudo-tmux-auto-bootstrap.md`; `docs/specs/2026-07-05-ibudo-tmux-auto-bootstrap-completion.md` |
 | `terminal-context.04` | nvim Trusted Context And File Routing | Terminal Context | Complete | `docs/specs/2026-07-03-ibudo-terminal-context-04-design.md`; `docs/plans/2026-07-03-ibudo-terminal-context-04.md`; `docs/specs/2026-07-03-ibudo-terminal-context-04-completion.md` |
 | `terminal-context.05` | Tool Pane Navigation And Helper Integration | Terminal Context | Complete | `docs/specs/2026-07-05-ibudo-terminal-context-05-design.md`; `docs/plans/2026-07-05-ibudo-terminal-context-05.md`; `docs/specs/2026-07-05-ibudo-terminal-context-05-completion.md` |
-| `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Not started |  |
+| `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-03-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-03.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-03-completion.md` |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
 | `git-changes.02` | Focused Repo Resolution | Git and Changes | Not started |  |
