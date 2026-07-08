@@ -32,6 +32,41 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(runtime.snippets, [second, first])
   }
 
+  func testOpeningSnippetsSidebarDoesNotWaitForInitialSnippetLoad() async throws {
+    let loader = SuspendedSnippetLoader()
+    let loadedSnippet = try Snippet(
+      id: "async",
+      title: "Async",
+      body: "loaded later",
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 1)
+    )
+    let runtime = try Self.runtime(
+      database: Self.migratedSnippetsDatabase(),
+      snippetLoader: { try await loader.load() },
+      waitForInitialSnippetLoad: false
+    )
+
+    XCTAssertEqual(runtime.snippetsLoadState, .loading)
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace_tab.toggle_snippets_sidebar"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+
+    let loaderReceivedRequest = await loader.waitForRequest()
+    XCTAssertTrue(loaderReceivedRequest)
+    await loader.finish([loadedSnippet])
+    let loadedSnippets = await waitUntil {
+      runtime.snippetsLoadState == .idle && runtime.snippets == [loadedSnippet]
+    }
+    XCTAssertTrue(loadedSnippets)
+  }
+
   func testPaletteFindsSnippetsByTitleAndBodyAfterRuntimeLoad() throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)
@@ -400,9 +435,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     terminalAdapter: TerminalRuntimeAdapter? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
-    openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in }
+    openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
+    snippetLoader: SnippetRuntimeLoader? = nil,
+    waitForInitialSnippetLoad: Bool = true
   ) throws -> IbudoRuntime {
-    try RuntimeLaunchBootstrap.runtime(
+    let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
@@ -413,8 +450,13 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       terminalRuntimeAdapterFactory: { _, _, _ in
         terminalAdapter ?? RecordingPasteTerminalAdapter()
-      }
+      },
+      snippetLoader: snippetLoader
     )
+    if waitForInitialSnippetLoad {
+      runtime.refreshSnippets()
+    }
+    return runtime
   }
 
   private static func migratedSnippetsDatabase() throws -> AppDatabase {
@@ -437,6 +479,47 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     runtime.commandPaletteController.updateQuery("Deploy")
     runtime.commandPaletteController.openActionList()
   }
+}
+
+private actor SuspendedSnippetLoader {
+  private var continuation: CheckedContinuation<[Snippet], Error>?
+
+  func load() async throws -> [Snippet] {
+    try await withCheckedThrowingContinuation { continuation in
+      self.continuation = continuation
+    }
+  }
+
+  func waitForRequest() async -> Bool {
+    let deadline = Date().addingTimeInterval(1)
+    while Date() < deadline {
+      if continuation != nil {
+        return true
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return continuation != nil
+  }
+
+  func finish(_ snippets: [Snippet]) {
+    continuation?.resume(returning: snippets)
+    continuation = nil
+  }
+}
+
+private func waitUntil(
+  timeout: TimeInterval = 1,
+  pollInterval: UInt64 = 10_000_000,
+  condition: @escaping @MainActor () async -> Bool
+) async -> Bool {
+  let deadline = Date().addingTimeInterval(timeout)
+  while Date() < deadline {
+    if await condition() {
+      return true
+    }
+    try? await Task.sleep(nanoseconds: pollInterval)
+  }
+  return await condition()
 }
 
 @MainActor

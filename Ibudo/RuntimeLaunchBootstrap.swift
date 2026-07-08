@@ -16,6 +16,7 @@ typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
 typealias LocalFilePreviewChooser = @MainActor @Sendable (URL?) -> LocalFilePreviewChooserResult
 typealias LocalFileTreeRuntimeLoader = FileTreeRuntimeLoader
+typealias SnippetRuntimeLoader = @Sendable () async throws -> [Snippet]
 typealias LocalControlEndpointFactory =
   @MainActor (
     LocalControlRuntimeIdentity, WorkspaceStore, CommandRoutingRuntime, RuntimeTraceRecorder,
@@ -177,6 +178,7 @@ final class IbudoRuntime {
   let browserRuntimeStore: BrowserRuntimeStore
   let browserExternalURLOpener: BrowserExternalURLOpener
   let snippetStore: SnippetStore
+  let snippetLoader: SnippetRuntimeLoader
   let actionDispatcher: ActionDispatcher
   let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   let localControlEndpoint: LocalControlEndpointLifecycle?
@@ -201,6 +203,7 @@ final class IbudoRuntime {
   ]
   private(set) var snippets: [Snippet]
   private(set) var snippetsLoadState: SnippetsPanelLoadState
+  private var snippetLoadGeneration = 0
   private var workspaceDeletionConfirmedPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
@@ -228,6 +231,7 @@ final class IbudoRuntime {
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
     snippetStore: SnippetStore,
+    snippetLoader: @escaping SnippetRuntimeLoader,
     snippets: [Snippet],
     snippetsLoadState: SnippetsPanelLoadState,
     actionDispatcher: ActionDispatcher,
@@ -266,6 +270,7 @@ final class IbudoRuntime {
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
     self.snippetStore = snippetStore
+    self.snippetLoader = snippetLoader
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.actionDispatcher = actionDispatcher
@@ -2371,10 +2376,53 @@ final class IbudoRuntime {
   }
 
   func refreshSnippets() {
+    snippetLoadGeneration += 1
     do {
       snippets = try snippetStore.listSnippets()
       snippetsLoadState = .idle
     } catch {
+      snippets = []
+      snippetsLoadState = .failed("Could not load snippets.")
+    }
+    commandPaletteController.refreshResultsIfOpen()
+  }
+
+  func scheduleInitialSnippetsLoad() {
+    guard snippetsLoadState == .loading else {
+      return
+    }
+    scheduleSnippetsLoad()
+  }
+
+  private func scheduleSnippetsLoad() {
+    snippetLoadGeneration += 1
+    let generation = snippetLoadGeneration
+    let loader = snippetLoader
+    Task.detached(priority: .utility) {
+      let result: Result<[Snippet], Error>
+      do {
+        result = .success(try await loader())
+      } catch {
+        result = .failure(error)
+      }
+      await MainActor.run {
+        self.applySnippetLoadResult(result, generation: generation)
+      }
+    }
+  }
+
+  private func applySnippetLoadResult(
+    _ result: Result<[Snippet], Error>,
+    generation: Int
+  ) {
+    guard snippetLoadGeneration == generation else {
+      return
+    }
+    switch result {
+    case .success(let loadedSnippets):
+      snippets = loadedSnippets
+      snippetsLoadState = .idle
+    case .failure:
       snippets = []
       snippetsLoadState = .failed("Could not load snippets.")
     }
@@ -2734,6 +2782,7 @@ enum RuntimeLaunchBootstrap {
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
+    snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])
       return true
@@ -2761,7 +2810,10 @@ enum RuntimeLaunchBootstrap {
     do {
       let usageStore = CommandUsageStore(database: database)
       let snippetStore = SnippetStore(database: database)
-      let initialSnippetState = loadSnippets(from: snippetStore)
+      let effectiveSnippetLoader = snippetLoader ?? defaultSnippetLoader(from: snippetStore)
+      let initialSnippetState: (snippets: [Snippet], loadState: SnippetsPanelLoadState) = (
+        [], .loading
+      )
       let activityEventStore = activityEventStore ?? ActivityEventStore(database: database)
       let usageScoreCache = usageScoreCache(
         usageStore: usageStore,
@@ -4361,6 +4413,7 @@ enum RuntimeLaunchBootstrap {
         browserRuntimeStore: browserRuntimeStore,
         browserExternalURLOpener: browserExternalURLOpener,
         snippetStore: snippetStore,
+        snippetLoader: effectiveSnippetLoader,
         snippets: initialSnippetState.snippets,
         snippetsLoadState: initialSnippetState.loadState,
         actionDispatcher: actionDispatcher,
@@ -4382,6 +4435,7 @@ enum RuntimeLaunchBootstrap {
         tmuxContextProvider: tmuxContextProvider
       )
       runtimeBox.runtime = runtime
+      runtime.scheduleInitialSnippetsLoad()
       if workspaceLaunchState.didApplyRestoredState {
         runtime.restoreSelectedSessionFocus()
         runtime.scheduleFileTreeRuntimeReconcile()
@@ -5536,13 +5590,9 @@ enum RuntimeLaunchBootstrap {
     )
   }
 
-  private static func loadSnippets(
-    from store: SnippetStore
-  ) -> (snippets: [Snippet], loadState: SnippetsPanelLoadState) {
-    do {
-      return (try store.listSnippets(), .idle)
-    } catch {
-      return ([], .failed("Could not load snippets."))
+  private static func defaultSnippetLoader(from store: SnippetStore) -> SnippetRuntimeLoader {
+    {
+      try store.listSnippets()
     }
   }
 
