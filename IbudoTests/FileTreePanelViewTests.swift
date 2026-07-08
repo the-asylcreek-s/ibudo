@@ -381,7 +381,7 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertTrue(dispatchedRequests.isEmpty)
   }
 
-  func testPrimaryActionForClickedRowDoesNotUsePreviousSelection() throws {
+  func testPrimaryActionForClickedRowDoesNotSelectRow() throws {
     let folder = try entry(rootPath: "/repo", absolutePath: "/repo/Sources", kind: .directory)
     let file = try entry(rootPath: "/repo", absolutePath: "/repo/README.md", kind: .file)
     let model = FileTreePanelModel(
@@ -393,7 +393,7 @@ final class FileTreePanelViewTests: XCTestCase {
 
     XCTAssertEqual(
       result.actionRequest, model.openPreviewRequest(for: try XCTUnwrap(model.row(id: file.id))))
-    XCTAssertEqual(state.selectedEntryID, file.id)
+    XCTAssertEqual(state.selectedEntryID, folder.id)
   }
 
   private func panelState(

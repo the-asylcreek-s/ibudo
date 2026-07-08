@@ -136,7 +136,6 @@ private struct FileTreePanelRows: View {
             row: row,
             isSelected: model.selectedEntryID == row.id,
             isExpanded: model.state.expandedEntryIDs.contains(row.id),
-            select: { run(state.select(rowID: row.id, model: model)) },
             primaryAction: { run(state.primaryAction(rowID: row.id, model: model)) },
             toggleExpansion: { run(state.toggleExpansion(rowID: row.id, model: model)) },
             dispatch: dispatch,
@@ -146,6 +145,7 @@ private struct FileTreePanelRows: View {
       }
     }
     .focusable()
+    .focusEffectDisabled()
     .onKeyPress(.return) {
       state.performKeyboardIntent(
         .primaryAction,
@@ -219,7 +219,6 @@ private struct FileTreePanelRowView: View {
   let row: FileTreePanelRow
   let isSelected: Bool
   let isExpanded: Bool
-  let select: () -> Void
   let primaryAction: () -> Void
   let toggleExpansion: () -> Void
   let dispatch: (ActionRequest) -> ActionDispatchResult
@@ -260,8 +259,7 @@ private struct FileTreePanelRowView: View {
     .frame(height: 26)
     .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
     .contentShape(Rectangle())
-    .onTapGesture(count: 2, perform: primaryAction)
-    .onTapGesture(perform: select)
+    .onTapGesture(perform: primaryAction)
     .contextMenu {
       FileTreePanelContextMenu(row: row, model: model, dispatch: dispatch)
     }

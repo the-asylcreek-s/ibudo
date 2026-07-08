@@ -474,7 +474,6 @@ public struct FileTreePanelViewState: Equatable, Sendable {
       lastLocalIntent = .none
       return .none
     }
-    selectedEntryID = rowID
     if row.isContainer {
       return toggleExpansion(rowID: rowID, model: model)
     }
