@@ -10,7 +10,7 @@ import XCTest
 
 @MainActor
 final class PaneContentRendererTests: XCTestCase {
-  func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUseFilePreviewIcon() {
+  func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUsePaneSpecificIcons() {
     XCTAssertEqual(
       BonsplitWorkspaceTabSurface.tabIconName(
         for: PaneContentRecord(
@@ -38,12 +38,40 @@ final class PaneContentRendererTests: XCTestCase {
         for: PaneContentRecord(
           id: "pane-3",
           displayIndex: 3,
+          kind: .browser,
+          fallbackTitle: "Browser"
+        )
+      ),
+      "globe"
+    )
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.tabIconName(
+        for: PaneContentRecord(
+          id: "pane-4",
+          displayIndex: 4,
           kind: .filePreview,
           fallbackTitle: "README.md"
         )
       ),
       "doc.text"
     )
+  }
+
+  func testPaneContentUpdateRefreshesBonsplitTabIcon() throws {
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+
+    surface.updatePaneContent(
+      PaneContentRecord(
+        id: "pane-1",
+        displayIndex: 1,
+        kind: .browser,
+        fallbackTitle: "Browser"
+      )
+    )
+
+    XCTAssertEqual(surface.controller.tab(tabID)?.icon, "globe")
+    XCTAssertEqual(surface.controller.tab(tabID)?.kind, PaneKind.browser.rawValue)
   }
 
   func testInjectedTerminalRendererReceivesFocusedRenderRequest() throws {

@@ -200,6 +200,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
   public static func tabIconName(for paneContent: PaneContentRecord) -> String {
     switch paneContent.kind {
+    case .browser:
+      "globe"
     case .filePreview:
       "doc.text"
     default:
@@ -313,6 +315,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(
       tabID,
       title: paneContent.effectiveTitle,
+      icon: .some(Self.tabIconName(for: paneContent)),
       kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil
     )
