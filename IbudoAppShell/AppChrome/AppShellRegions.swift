@@ -1272,14 +1272,6 @@ struct StatusBarView: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      Text("activity strip")
-        .font(AppChromeStyle.labelFont(size: 11))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-
-      Text("always visible")
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
-
       Spacer(minLength: 0)
 
       ForEach(modes) { mode in

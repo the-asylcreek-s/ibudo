@@ -63,7 +63,7 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
     RightSidebarModeDescriptor(
       id: .snippets,
       label: "Snippets",
-      symbolName: "text.quote",
+      symbolName: "ellipsis.curlybraces",
       contextStrategy: .appGlobal,
       unavailableTitle: "No snippets",
       unavailableDetail: "Create a snippet to paste or copy it from here.",
@@ -74,7 +74,7 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
     RightSidebarModeDescriptor(
       id: .ports,
       label: "Ports",
-      symbolName: "network",
+      symbolName: "powerplug.portrait",
       contextStrategy: .localMachine,
       unavailableTitle: "Port detection pending",
       unavailableDetail: "Local port scanning is implemented in a later task.",

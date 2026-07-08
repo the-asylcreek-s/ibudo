@@ -31,7 +31,7 @@ final class PaneContentRendererTests: XCTestCase {
           fallbackTitle: "SSH"
         )
       ),
-      "terminal"
+      "desktopcomputer"
     )
     XCTAssertEqual(
       BonsplitWorkspaceTabSurface.tabIconName(

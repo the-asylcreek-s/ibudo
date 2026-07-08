@@ -204,6 +204,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       "globe"
     case .filePreview:
       "doc.text"
+    case .sshTerminal:
+      "desktopcomputer"
     default:
       "terminal"
     }

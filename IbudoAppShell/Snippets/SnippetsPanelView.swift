@@ -49,7 +49,7 @@ private struct SnippetsPanelToolbar: View {
   var body: some View {
     VStack(spacing: 8) {
       HStack(spacing: 8) {
-        Image(systemName: "text.quote")
+        Image(systemName: "ellipsis.curlybraces")
           .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
           .foregroundStyle(AppChromeStyle.secondaryText)
 
