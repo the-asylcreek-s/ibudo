@@ -124,6 +124,7 @@ struct IbudoApp: App {
         bonsplitSurfaceRegistry: initializedRuntime.bonsplitWorkspaceTabSurfaceRegistry,
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
+          renderBrowser: initializedRuntime.browserPaneContentRenderer(),
           onObservedFocus: { paneContentID in
             guard let owner = initializedRuntime.paneOwner(for: paneContentID),
               let tabID = owner.workspaceTabID
@@ -169,9 +170,11 @@ struct IbudoApp: App {
         },
         onPaneContentClosed: { paneID in
           initializedRuntime.removeTerminalContextProviders(for: paneID)
+          initializedRuntime.releaseBrowserRuntime(for: paneID)
           Task { @MainActor in
             await initializedRuntime.reconcileFilePreviewRuntimes()
             await initializedRuntime.reconcileFileTreeRuntimes()
+            initializedRuntime.reconcileBrowserRuntimes()
           }
         },
         selectedWorkspaceContext: {
@@ -546,6 +549,7 @@ struct IbudoApp: App {
     .commands {
       CommandGroup(after: IbudoCommandMenuDescriptor.primaryViewCommandPlacement) {
         newTabMenuButton
+        openBrowserMenuButton
         commandPaletteMenuButton
         Divider()
         viewMenuCommands
@@ -717,6 +721,25 @@ extension IbudoApp {
     Self.applyNativeMenuShortcut(button, descriptor: descriptor)
   }
 
+  @ViewBuilder
+  fileprivate var openBrowserMenuButton: some View {
+    let title = Self.menuTitle(
+      "New Browser Pane",
+      for: "browser.open_url",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let descriptor = Self.nativeMenuShortcutDescriptor(
+      for: "browser.open_url",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let button = Button(title) {
+      dispatchNewBrowserPaneMenuAction()
+    }
+
+    Self.applyNativeMenuShortcut(button, descriptor: descriptor)
+      .disabled(runtime == nil)
+  }
+
   fileprivate var viewMenuCommands: some View {
     viewMenuCommands(
       availabilityRevision: workspaceTabActionContextProjection?.viewMenuAvailabilityRevision ?? 0
@@ -873,6 +896,31 @@ extension IbudoApp {
     } else {
       request = Self.viewMenuActionRequest(for: actionID, context: context)
     }
+    _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      request,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      source: "menu",
+      tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
+      confirmAction: { prompt, _, _ in
+        RuntimeLaunchBootstrap.confirmAction(prompt)
+      },
+      postDispatchObserver: runtime.postDispatchObserver
+    )
+  }
+
+  fileprivate func dispatchNewBrowserPaneMenuAction() {
+    if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
+      return
+    }
+    if dispatchKeyboardMenuShortcutIfPresent() {
+      return
+    }
+    guard let runtime else {
+      return
+    }
+    let context = AppShellRouteContextProvider.currentActionContext()
+    let request = ActionRequest(id: "browser.open_url")
     _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request,
       context: context,

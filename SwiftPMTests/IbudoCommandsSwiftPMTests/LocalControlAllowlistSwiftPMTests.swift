@@ -48,6 +48,7 @@ struct LocalControlAllowlistSwiftPMTests {
         Self.descriptor(id: "tool.nvim.open_file"),
         Self.descriptor(id: "tool.nvim.open_file_in_ibudo"),
         Self.descriptor(id: "file_preview.open"),
+        Self.descriptor(id: "browser.open_url"),
         Self.descriptor(id: "tool.tmux.open_file"),
         Self.descriptor(id: "navigation.move"),
         Self.descriptor(id: "tool.tmux.move_left"),
@@ -72,6 +73,10 @@ struct LocalControlAllowlistSwiftPMTests {
     expectEqual(
       LocalControlActionAllowlist.decision(for: "file_preview.open", registry: registry),
       .rejected(.notAllowlisted(canonicalID: "file_preview.open"))
+    )
+    expectEqual(
+      LocalControlActionAllowlist.decision(for: "browser.open_url", registry: registry),
+      .rejected(.notAllowlisted(canonicalID: "browser.open_url"))
     )
     expectEqual(
       LocalControlActionAllowlist.decision(for: "tool.tmux.open_file", registry: registry),
@@ -103,6 +108,7 @@ struct LocalControlAllowlistSwiftPMTests {
       "workspace_tab.next",
       "workspace_tab.previous",
       "file_preview.open",
+      "browser.open_url",
       "file_tree.open_preview",
       "file_tree.refresh",
       "file_tree.copy_path",

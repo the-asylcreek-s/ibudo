@@ -7,6 +7,23 @@ import IbudoPaneRuntime
 import IbudoTerminalRuntime
 
 @MainActor
+private final class ComposerFocusRestorations: @unchecked Sendable {
+  private var handlesByTabID: [WorkspaceTabID: FocusRestorationHandle] = [:]
+
+  func replace(_ handle: FocusRestorationHandle, for tabID: WorkspaceTabID) {
+    handlesByTabID[tabID] = handle
+  }
+
+  func clear(for tabID: WorkspaceTabID) {
+    handlesByTabID[tabID] = nil
+  }
+
+  func take(for tabID: WorkspaceTabID) -> FocusRestorationHandle? {
+    handlesByTabID.removeValue(forKey: tabID)
+  }
+}
+
+@MainActor
 extension ComposerActionHandlers {
   static func storeBacked(
     storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
@@ -20,7 +37,13 @@ extension ComposerActionHandlers {
         WorkspaceTabID,
         ActionContextSnapshot,
         FocusTransitionReason
-      ) -> ActionDispatchResult,
+      ) -> FocusRestorationHandle?,
+    finishComposerFocusRestoration:
+      @escaping @MainActor (
+        WorkspaceTabID,
+        FocusRestorationHandle,
+        FocusTransitionReason
+      ) -> Void,
     focusPaneKeyboardOwner:
       @escaping @MainActor (
         WorkspaceTabID,
@@ -29,7 +52,8 @@ extension ComposerActionHandlers {
         FocusTransitionReason
       ) -> ActionDispatchResult
   ) -> ComposerActionHandlers {
-    ComposerActionHandlers(
+    let focusRestorations = ComposerFocusRestorations()
+    return ComposerActionHandlers(
       selectedStateForContext: { context in
         mainActorResult(fallback: nil) {
           selectedState(
@@ -106,7 +130,11 @@ extension ComposerActionHandlers {
           else {
             return
           }
-          _ = claimComposerFocus(state.workspaceTabID, context, .composerAction)
+          if let handle = claimComposerFocus(state.workspaceTabID, context, .composerAction) {
+            focusRestorations.replace(handle, for: state.workspaceTabID)
+          } else {
+            focusRestorations.clear(for: state.workspaceTabID)
+          }
           presentation.focusRequestNonce += 1
           if case .updated = store.updateComposerPresentation(
             presentation,
@@ -116,8 +144,12 @@ extension ComposerActionHandlers {
           }
         }
       },
-      onToggleHidden: { state in
+      onToggleHidden: { state, _ in
         mainActorResult(fallback: ()) {
+          if let handle = focusRestorations.take(for: state.workspaceTabID) {
+            finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
+            return
+          }
           guard case .available(let target) = state.targetAvailability,
             let store = storeProviderForTabID(state.workspaceTabID)
           else {

@@ -1,4 +1,5 @@
 import Bonsplit
+import Foundation
 import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
@@ -9,7 +10,7 @@ import XCTest
 
 @MainActor
 final class PaneContentRendererTests: XCTestCase {
-  func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUseFilePreviewIcon() {
+  func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUsePaneSpecificIcons() {
     XCTAssertEqual(
       BonsplitWorkspaceTabSurface.tabIconName(
         for: PaneContentRecord(
@@ -30,19 +31,47 @@ final class PaneContentRendererTests: XCTestCase {
           fallbackTitle: "SSH"
         )
       ),
-      "terminal"
+      "desktopcomputer"
     )
     XCTAssertEqual(
       BonsplitWorkspaceTabSurface.tabIconName(
         for: PaneContentRecord(
           id: "pane-3",
           displayIndex: 3,
+          kind: .browser,
+          fallbackTitle: "Browser"
+        )
+      ),
+      "globe"
+    )
+    XCTAssertEqual(
+      BonsplitWorkspaceTabSurface.tabIconName(
+        for: PaneContentRecord(
+          id: "pane-4",
+          displayIndex: 4,
           kind: .filePreview,
           fallbackTitle: "README.md"
         )
       ),
       "doc.text"
     )
+  }
+
+  func testPaneContentUpdateRefreshesBonsplitTabIcon() throws {
+    let surface = PaneContentRendererHarness(kind: .terminal).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+
+    surface.updatePaneContent(
+      PaneContentRecord(
+        id: "pane-1",
+        displayIndex: 1,
+        kind: .browser,
+        fallbackTitle: "Browser"
+      )
+    )
+
+    XCTAssertEqual(surface.controller.tab(tabID)?.icon, "globe")
+    XCTAssertEqual(surface.controller.tab(tabID)?.kind, PaneKind.browser.rawValue)
   }
 
   func testInjectedTerminalRendererReceivesFocusedRenderRequest() throws {
@@ -170,7 +199,7 @@ final class PaneContentRendererTests: XCTestCase {
     )
   }
 
-  func testInjectedRendererDoesNotReplaceNonTerminalPlaceholder() throws {
+  func testInjectedTerminalRendererDoesNotReplaceBrowserPlaceholder() throws {
     var requests: [PaneContentRenderRequest] = []
     let renderer = PaneContentRenderer { request in
       requests.append(request)
@@ -190,6 +219,64 @@ final class PaneContentRendererTests: XCTestCase {
       ]
     )
     XCTAssertEqual(requests, [])
+  }
+
+  func testInjectedBrowserRendererReceivesBrowserContext() throws {
+    let context = BrowserPaneContext(
+      currentURL: URL(string: "https://example.com/docs"),
+      title: "Docs"
+    )
+    var terminalRequests: [PaneContentRenderRequest] = []
+    var previewRequests: [PaneContentRenderRequest] = []
+    var browserRequests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer(
+      render: { request in
+        terminalRequests.append(request)
+        return AnyView(Text("Injected terminal host"))
+      },
+      renderFilePreview: { request in
+        previewRequests.append(request)
+        return AnyView(Text("Injected file preview"))
+      },
+      renderBrowser: { request in
+        browserRequests.append(request)
+        return AnyView(Text("Injected browser host"))
+      }
+    )
+    let surface = PaneContentRendererHarness(
+      kind: .browser,
+      fallbackTitle: "Browser",
+      browserContext: context
+    ).makeSurface(paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    assertRenderedContentDump(
+      surface.renderContent(for: tabID, in: paneID),
+      contains: ["Injected browser host"]
+    )
+
+    XCTAssertEqual(terminalRequests, [])
+    XCTAssertEqual(previewRequests, [])
+    XCTAssertEqual(
+      browserRequests,
+      [
+        PaneContentRenderRequest(
+          paneContentID: "pane-1",
+          displayIndex: 1,
+          title: "Docs",
+          kind: .browser,
+          paneContent: PaneContentRecord(
+            id: "pane-1",
+            displayIndex: 1,
+            kind: .browser,
+            browserContext: context,
+            fallbackTitle: "Browser"
+          ),
+          isKeyboardFocused: true
+        )
+      ]
+    )
   }
 
   func testInjectedRendererRendersSSHTerminalHost() throws {
@@ -341,15 +428,18 @@ private final class PaneContentRendererHarness {
   private let kind: PaneKind
   private let fallbackTitle: String
   private let filePreviewContext: FilePreviewPaneContext?
+  private let browserContext: BrowserPaneContext?
 
   init(
     kind: PaneKind,
     fallbackTitle: String = "Terminal 1",
-    filePreviewContext: FilePreviewPaneContext? = nil
+    filePreviewContext: FilePreviewPaneContext? = nil,
+    browserContext: BrowserPaneContext? = nil
   ) {
     self.kind = kind
     self.fallbackTitle = fallbackTitle
     self.filePreviewContext = filePreviewContext
+    self.browserContext = browserContext
   }
 
   func makeSurface(paneContentRenderer: PaneContentRenderer? = nil) -> BonsplitWorkspaceTabSurface {
@@ -366,6 +456,7 @@ private final class PaneContentRendererHarness {
           displayIndex: 1,
           kind: kind,
           filePreviewContext: filePreviewContext,
+          browserContext: browserContext,
           fallbackTitle: fallbackTitle
         )
       ],

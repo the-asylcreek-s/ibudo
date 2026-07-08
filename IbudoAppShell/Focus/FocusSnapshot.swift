@@ -35,6 +35,7 @@ public struct FocusRestorationHandle: Sendable, Equatable {
 }
 
 protocol PaneOwnedTextInputResponder: AnyObject {}
+public protocol BrowserOwnedTextInputResponder: AnyObject {}
 protocol ComposerOwnedTextInputResponder: AnyObject {}
 
 @MainActor

@@ -413,6 +413,117 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertFalse(payloadJSON.contains(loadedFileText))
   }
 
+  func testProjectionPersistsBrowserIntentWithoutRuntimeState() throws {
+    let context = BrowserPaneContext(
+      currentURL: try XCTUnwrap(URL(string: "https://example.com/docs")),
+      profileID: try BrowserProfileID("work"),
+      title: String(repeating: "B", count: 1_000),
+      lastCommittedURL: try XCTUnwrap(URL(string: "https://example.com/home")),
+      isLoading: true,
+      estimatedProgress: 0.75,
+      canGoBack: true,
+      canGoForward: true,
+      lastError: BrowserPaneError(code: "network", message: "transient failure")
+    )
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-browser",
+          displayIndex: 1,
+          kind: .browser,
+          browserContext: context,
+          fallbackTitle: "Browser 1"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-browser"),
+        selectedSlotID: "slot-browser",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-browser", contentIDs: ["pane-browser"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "pane-browser",
+        lastFocusedTerminalLikePaneContentID: nil,
+        focusHistory: ["pane-browser"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payloadJSON = try XCTUnwrap(snapshot.paneTabs.first?.payload)
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
+    )
+    let browserContext = try XCTUnwrap(object["browserContext"] as? [String: Any])
+
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.browser.rawValue)
+    XCTAssertEqual(object["kind"] as? String, PaneKind.browser.rawValue)
+    XCTAssertEqual(browserContext["currentURL"] as? String, "https://example.com/docs")
+    XCTAssertEqual(browserContext["profileID"] as? String, "work")
+    XCTAssertEqual(browserContext["lastCommittedURL"] as? String, "https://example.com/home")
+    XCTAssertLessThanOrEqual(try XCTUnwrap(browserContext["title"] as? String).count, 256)
+    XCTAssertNil(browserContext["isLoading"])
+    XCTAssertNil(browserContext["estimatedProgress"])
+    XCTAssertNil(browserContext["canGoBack"])
+    XCTAssertNil(browserContext["canGoForward"])
+    XCTAssertNil(browserContext["lastError"])
+    XCTAssertFalse(payloadJSON.contains("WKWebView"))
+    XCTAssertFalse(payloadJSON.contains("transient failure"))
+  }
+
+  func testProjectionDoesNotPersistOverlongBrowserLastCommittedURLUnbounded() throws {
+    let maximumPersistedURLLength = 2_048
+    let overlongLastCommittedURL = try XCTUnwrap(
+      URL(
+        string:
+          "https://example.com/\(String(repeating: "a", count: maximumPersistedURLLength + 128))")
+    )
+    let currentURL = try XCTUnwrap(URL(string: "https://example.com/docs"))
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-browser",
+          displayIndex: 1,
+          kind: .browser,
+          browserContext: BrowserPaneContext(
+            currentURL: currentURL,
+            profileID: try BrowserProfileID("work"),
+            lastCommittedURL: overlongLastCommittedURL
+          ),
+          fallbackTitle: "Browser 1"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-browser"),
+        selectedSlotID: "slot-browser",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-browser", contentIDs: ["pane-browser"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "pane-browser",
+        lastFocusedTerminalLikePaneContentID: nil,
+        focusHistory: ["pane-browser"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payloadJSON = try XCTUnwrap(snapshot.paneTabs.first?.payload)
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
+    )
+    let browserContext = try XCTUnwrap(object["browserContext"] as? [String: Any])
+
+    XCTAssertEqual(browserContext["currentURL"] as? String, currentURL.absoluteString)
+    if let persistedLastCommittedURL = browserContext["lastCommittedURL"] as? String {
+      XCTAssertLessThanOrEqual(persistedLastCommittedURL.count, maximumPersistedURLLength)
+    }
+  }
+
   func testProjectionBoundsPersistedFilePreviewMetadata() throws {
     let context = FilePreviewPaneContext(
       location: try LocalFileLocation(path: "/repo/README.md", rootPath: "/repo"),

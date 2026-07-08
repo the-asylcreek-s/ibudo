@@ -12,6 +12,7 @@ extension ActionRegistry {
       terminalConfigActions: .unavailable,
       inputActions: .unavailable,
       sshActions: .unavailable,
+      browserActions: .unavailable,
       filePreviewActions: .unavailable,
       fileTreeActions: .unavailable,
       nvimActions: .unavailable,
@@ -29,6 +30,7 @@ extension ActionRegistry {
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
+    browserActions: BrowserActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
@@ -46,6 +48,7 @@ extension ActionRegistry {
         terminalConfigActions: terminalConfigActions,
         inputActions: inputActions,
         sshActions: sshActions,
+        browserActions: browserActions,
         filePreviewActions: filePreviewActions,
         fileTreeActions: fileTreeActions,
         nvimActions: nvimActions,
@@ -116,6 +119,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       sshActions: sshActions
+    )
+  }
+
+  public static func builtIns(
+    browserActions: BrowserActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      browserActions: browserActions
     )
   }
 
@@ -343,6 +356,7 @@ public enum BuiltInActions {
     terminalConfigActions: .unavailable,
     inputActions: .unavailable,
     sshActions: .unavailable,
+    browserActions: .unavailable,
     filePreviewActions: .unavailable,
     fileTreeActions: .unavailable,
     nvimActions: .unavailable,
@@ -359,6 +373,7 @@ public enum BuiltInActions {
     terminalConfigActions: TerminalConfigActionHandlers = .unavailable,
     inputActions: InputSendKeyActionHandlers = .unavailable,
     sshActions: SSHActionHandlers = .unavailable,
+    browserActions: BrowserActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
@@ -375,6 +390,7 @@ public enum BuiltInActions {
       terminalConfigActions: terminalConfigActions,
       inputActions: inputActions,
       sshActions: sshActions,
+      browserActions: browserActions,
       filePreviewActions: filePreviewActions,
       fileTreeActions: fileTreeActions,
       nvimActions: nvimActions,
@@ -404,6 +420,7 @@ public enum BuiltInActions {
     terminalConfigActions: TerminalConfigActionHandlers,
     inputActions: InputSendKeyActionHandlers,
     sshActions: SSHActionHandlers,
+    browserActions: BrowserActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
     fileTreeActions: FileTreeActionHandlers,
     nvimActions: NvimActionHandlers,
@@ -422,6 +439,7 @@ public enum BuiltInActions {
       + terminalConfigDescriptors(actions: terminalConfigActions)
       + InputSendKeyActionHandlers.descriptors(actions: inputActions)
       + sshDescriptors(actions: sshActions)
+      + browserDescriptors(actions: browserActions)
       + filePreviewDescriptors(actions: filePreviewActions)
       + fileTreeDescriptors(actions: fileTreeActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)
@@ -516,6 +534,13 @@ public enum BuiltInActions {
   private static let filePreviewOpenPayloadSchema = ActionPayloadSchema(fields: [
     "path": ActionPayloadField(.string),
     "root_path": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let browserOpenURLPayloadSchema = ActionPayloadSchema(fields: [
+    "url": ActionPayloadField(.string, required: false),
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+    "profile_id": ActionPayloadField(.string, required: false),
   ])
 
   private static let filePreviewPanePayloadSchema = ActionPayloadSchema(fields: [
@@ -729,6 +754,21 @@ public enum BuiltInActions {
         availability: actions.newPaneAvailability,
         handler: { request, context, _ in actions.newPane(request, context) }
       ),
+    ]
+  }
+
+  private static func browserDescriptors(actions: BrowserActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "browser.open_url",
+        title: "New Browser Pane",
+        category: .browser,
+        context: .workspaceTab,
+        payloadSchema: browserOpenURLPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.openURLAvailability,
+        handler: { request, context, _ in actions.openURL(request, context) }
+      )
     ]
   }
 

@@ -27,6 +27,9 @@ let package = Package(
       name: "IbudoTerminalRuntime",
       targets: ["IbudoTerminalRuntime"]),
     .library(
+      name: "IbudoBrowserRuntime",
+      targets: ["IbudoBrowserRuntime"]),
+    .library(
       name: "IbudoServices",
       targets: ["IbudoServices"]),
   ],
@@ -65,6 +68,17 @@ let package = Package(
       ],
       path: "IbudoTerminalRuntime"),
     .target(
+      name: "IbudoBrowserRuntime",
+      dependencies: [
+        "IbudoCore",
+        "IbudoDiagnostics",
+      ],
+      path: "IbudoBrowserRuntime",
+      linkerSettings: [
+        .linkedFramework("AppKit"),
+        .linkedFramework("WebKit"),
+      ]),
+    .target(
       name: "IbudoServices",
       dependencies: ["IbudoCore", "IbudoDiagnostics"],
       path: "IbudoServices"),
@@ -100,6 +114,10 @@ let package = Package(
       name: "IbudoTerminalRuntimeSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoTerminalRuntime"],
       path: "SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests"),
+    .testTarget(
+      name: "IbudoBrowserRuntimeSwiftPMTests",
+      dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoBrowserRuntime"],
+      path: "SwiftPMTests/IbudoBrowserRuntimeSwiftPMTests"),
     .testTarget(
       name: "IbudoServicesSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoServices"],

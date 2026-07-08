@@ -32,16 +32,32 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
 public struct PaneContentRenderer {
   public var render: (PaneContentRenderRequest) -> AnyView
   public var renderFilePreview: (PaneContentRenderRequest) -> AnyView
+  public var renderBrowser: (PaneContentRenderRequest) -> AnyView
   public var repairVisibleContent: ([PaneContentRenderRequest]) -> Void
+
+  public init(
+    render: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderFilePreview: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderBrowser: @escaping (PaneContentRenderRequest) -> AnyView,
+    repairVisibleContent: @escaping ([PaneContentRenderRequest]) -> Void = { _ in }
+  ) {
+    self.render = render
+    self.renderFilePreview = renderFilePreview
+    self.renderBrowser = renderBrowser
+    self.repairVisibleContent = repairVisibleContent
+  }
 
   public init(
     render: @escaping (PaneContentRenderRequest) -> AnyView,
     renderFilePreview: @escaping (PaneContentRenderRequest) -> AnyView,
     repairVisibleContent: @escaping ([PaneContentRenderRequest]) -> Void = { _ in }
   ) {
-    self.render = render
-    self.renderFilePreview = renderFilePreview
-    self.repairVisibleContent = repairVisibleContent
+    self.init(
+      render: render,
+      renderFilePreview: renderFilePreview,
+      renderBrowser: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
+      repairVisibleContent: repairVisibleContent
+    )
   }
 
   public init(
@@ -65,6 +81,20 @@ public struct PaneContentRenderer {
           )
         )
       },
+      renderBrowser: { request in
+        AnyView(
+          PanePlaceholderContentView(
+            pane: PanePlaceholderItem(
+              id: request.paneContentID,
+              displayIndex: request.displayIndex,
+              title: request.title,
+              kind: request.kind
+            ),
+            splitRight: { _ in },
+            splitDown: { _ in }
+          )
+        )
+      },
       repairVisibleContent: repairVisibleContent
     )
   }
@@ -73,7 +103,19 @@ public struct PaneContentRenderer {
     splitRight: @escaping (PaneContentID) -> Void,
     splitDown: @escaping (PaneContentID) -> Void
   ) -> PaneContentRenderer {
-    let renderPlaceholder: (PaneContentRenderRequest) -> AnyView = { request in
+    let renderPlaceholder = placeholderRenderer(splitRight: splitRight, splitDown: splitDown)
+    return PaneContentRenderer(
+      render: renderPlaceholder,
+      renderFilePreview: renderPlaceholder,
+      renderBrowser: renderPlaceholder
+    )
+  }
+
+  private static func placeholderRenderer(
+    splitRight: @escaping (PaneContentID) -> Void,
+    splitDown: @escaping (PaneContentID) -> Void
+  ) -> (PaneContentRenderRequest) -> AnyView {
+    { request in
       AnyView(
         PanePlaceholderContentView(
           pane: PanePlaceholderItem(
@@ -87,9 +129,5 @@ public struct PaneContentRenderer {
         )
       )
     }
-    return PaneContentRenderer(
-      render: renderPlaceholder,
-      renderFilePreview: renderPlaceholder
-    )
   }
 }

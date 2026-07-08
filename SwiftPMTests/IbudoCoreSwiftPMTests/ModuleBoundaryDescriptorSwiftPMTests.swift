@@ -7,7 +7,7 @@ struct ModuleBoundariesSwiftPMTests {
   func initialModulesAreSmallAndOrdered() {
     #expect(
       ModuleBoundaryDescriptor.initialModules.map(\.id)
-        == [.core, .appShell, .diagnostics, .app]
+        == [.core, .appShell, .diagnostics, .app, .browserRuntime]
     )
   }
 
@@ -48,6 +48,8 @@ struct ModuleBoundariesSwiftPMTests {
           "IbudoDiagnostics",
           "IbudoPaneRuntime",
           "IbudoTerminalRuntime",
+          "IbudoBrowserRuntime",
+          "IbudoServices",
           "SwiftUI",
           "AppKit",
         ]
@@ -64,7 +66,6 @@ struct ModuleBoundariesSwiftPMTests {
           .paneRuntime,
           .terminalRuntime,
           .services,
-          .browserRuntime,
           .webAssets,
         ]
     )
@@ -141,6 +142,28 @@ struct ModuleBoundariesSwiftPMTests {
           .webKit,
           .sqlite,
           .libghostty,
+        ]
+    )
+  }
+
+  @Test
+  func browserRuntimeBoundaryOwnsWebKitWithoutAppShellOrSiblingRuntimeDependencies() {
+    let browserRuntime = ModuleBoundaryDescriptor.initialModules.first { $0.id == .browserRuntime }
+
+    #expect(browserRuntime?.allowedDependencies == [.core, .diagnostics, .appKit, .webKit])
+    #expect(
+      browserRuntime?.forbiddenDependencies
+        == [
+          .appShell,
+          .commands,
+          .storage,
+          .paneRuntime,
+          .terminalRuntime,
+          .services,
+          .swiftUI,
+          .sqlite,
+          .libghostty,
+          .externalProcess,
         ]
     )
   }

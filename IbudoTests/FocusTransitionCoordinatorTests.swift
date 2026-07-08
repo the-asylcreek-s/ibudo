@@ -55,6 +55,85 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
   }
 
+  func testCapturingPaneOwnedFieldEditorKeepsPaneOwnership() throws {
+    let window = NSWindow()
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = PaneOwnedTestTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
+    textField.stringValue = "https://example.com"
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    XCTAssertNotNil(textField.currentEditor())
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser),
+      reason: .commandPaletteOpened
+    )
+
+    XCTAssertEqual(snapshot.capturedOwner, .pane)
+    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
+    XCTAssertTrue(snapshot.firstResponderIsTextInput)
+    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
+    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+  }
+
+  func testCapturingBrowserOwnedFieldEditorKeepsPaneOwnership() throws {
+    let window = NSWindow()
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = BrowserOwnedTestTextField(frame: NSRect(x: 20, y: 24, width: 240, height: 24))
+    textField.stringValue = "https://example.com"
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    XCTAssertNotNil(textField.currentEditor())
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser),
+      reason: .commandPaletteOpened
+    )
+
+    XCTAssertEqual(snapshot.capturedOwner, .pane)
+    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
+    XCTAssertTrue(snapshot.firstResponderIsTextInput)
+    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
+    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+  }
+
+  func testCapturingPaneOwnedDescendantTextInputKeepsPaneOwnership() {
+    let window = NSWindow()
+    let hostView = PaneOwnedTestTextInputHost(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+    let textInput = PaneOwnedTestTextInputView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+    hostView.addSubview(textInput)
+    window.contentView = hostView
+    XCTAssertTrue(window.makeFirstResponder(textInput))
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser),
+      reason: .commandPaletteOpened
+    )
+
+    XCTAssertEqual(snapshot.capturedOwner, .pane)
+    XCTAssertEqual(snapshot.keyboardOwnerPane?.kind, .browser)
+    XCTAssertTrue(snapshot.firstResponderIsTextInput)
+    XCTAssertFalse(snapshot.firstResponderIsNativeTextInput)
+    XCTAssertEqual(presentedPaneIDs, ["pane-1"])
+  }
+
   func testCapturingNativeTextInputRecordsNativePlatformOwnership() {
     let window = NSWindow()
     let textField = NSTextView()
@@ -294,6 +373,99 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(explicitClaim["pane.focused.id"] as? String, nil)
     XCTAssertEqual(explicitClaim["focus.revision.previous"] as? Double, 0)
     XCTAssertEqual(explicitClaim["focus.revision.current"] as? Double, 1)
+
+    let supersededRestore = try sink.record(
+      named: "focus.transition.restore_applied",
+      diagnosticCode: "focus_restore_superseded"
+    )
+    XCTAssertEqual(supersededRestore.status, "cancelled")
+  }
+
+  func testRestorableComposerClaimRestoresCapturedNonTerminalPane() {
+    var focusedPaneIDs: [PaneContentID] = []
+    var presentedPaneIDs: [PaneContentID?] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) }
+    )
+    let selectedPane = PaneActionContext(
+      id: "preview-pane",
+      index: 1,
+      kind: .filePreview,
+      title: "README.md"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: selectedPane,
+      deliveryTargetPane: selectedPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+
+    let handle = coordinator.beginRestorableFocusClaimAndClaimOwner(
+      .composer,
+      context: context,
+      reason: .composerAction
+    )
+    coordinator.finishRestorableFocusClaim(handle, reason: .composerAction)
+
+    XCTAssertEqual(focusedPaneIDs, ["preview-pane"])
+    XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", "preview-pane")
+  }
+
+  func testComposerCloseRestorationSupersedesPaletteComposerRestore() throws {
+    let sink = FocusTransitionTraceLineSink()
+    let recorder = FocusTransitionTraceRecorder(
+      traceRecorder: RuntimeTraceRecorder(lineSink: sink.enqueue)
+    )
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      isComposerFocused: { true },
+      traceRecorder: recorder
+    )
+    let selectedPane = PaneActionContext(
+      id: "preview-pane",
+      index: 1,
+      kind: .filePreview,
+      title: "README.md"
+    )
+    let context = Self.context(
+      tabID: "tab-1",
+      keyboardOwnerPane: nil,
+      selectedPane: selectedPane,
+      deliveryTargetPane: selectedPane,
+      lastTerminalLikePane: TerminalLikeActionContext(id: "terminal-pane")
+    )
+
+    let composerHandle = coordinator.beginRestorableFocusClaimAndClaimOwner(
+      .composer,
+      context: context,
+      reason: .composerAction
+    )
+    let paletteHandle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    coordinator.finishRestorableFocusClaimAsFocusClaim(
+      composerHandle,
+      reason: .composerAction
+    )
+    coordinator.finishRestorableFocusClaim(
+      paletteHandle,
+      reason: .commandPaletteActionCompleted
+    )
+
+    XCTAssertEqual(focusedPaneIDs, ["preview-pane"])
 
     let supersededRestore = try sink.record(
       named: "focus.transition.restore_applied",
@@ -873,6 +1045,62 @@ private final class RejectingRestoreWindow: TrackingWindow {
 }
 
 private final class ComposerOwnedTestTextView: NSTextView, ComposerOwnedTextInputResponder {}
+
+private final class PaneOwnedTestTextField: NSTextField, PaneOwnedTextInputResponder {}
+
+private final class BrowserOwnedTestTextField: NSTextField, BrowserOwnedTextInputResponder {}
+
+private final class PaneOwnedTestTextInputHost: NSView, PaneOwnedTextInputResponder {}
+
+private final class PaneOwnedTestTextInputView: NSView, @preconcurrency NSTextInputClient {
+  var currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  var currentSelectedRange = NSRange(location: 0, length: 0)
+
+  func insertText(_: Any, replacementRange _: NSRange) {}
+
+  override func doCommand(by _: Selector) {}
+
+  func setMarkedText(_: Any, selectedRange: NSRange, replacementRange _: NSRange) {
+    currentSelectedRange = selectedRange
+    currentMarkedRange = NSRange(location: 0, length: 1)
+  }
+
+  func unmarkText() {
+    currentMarkedRange = NSRange(location: NSNotFound, length: 0)
+  }
+
+  func selectedRange() -> NSRange {
+    currentSelectedRange
+  }
+
+  func markedRange() -> NSRange {
+    currentMarkedRange
+  }
+
+  func hasMarkedText() -> Bool {
+    currentMarkedRange.location != NSNotFound
+  }
+
+  func attributedSubstring(forProposedRange _: NSRange, actualRange: NSRangePointer?)
+    -> NSAttributedString?
+  {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return nil
+  }
+
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    []
+  }
+
+  func firstRect(forCharacterRange _: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
+    return .zero
+  }
+
+  func characterIndex(for _: NSPoint) -> Int {
+    0
+  }
+}
 
 private final class FocusTransitionTraceLineSink: @unchecked Sendable {
   private(set) var lines: [String] = []

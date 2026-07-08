@@ -200,8 +200,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
   public static func tabIconName(for paneContent: PaneContentRecord) -> String {
     switch paneContent.kind {
+    case .browser:
+      "globe"
     case .filePreview:
       "doc.text"
+    case .sshTerminal:
+      "desktopcomputer"
     default:
       "terminal"
     }
@@ -263,6 +267,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       return paneContentRenderer.renderFilePreview(request)
     }
 
+    if request.kind == .browser {
+      return paneContentRenderer.renderBrowser(request)
+    }
+
     return placeholderContentRenderer().render(request)
   }
 
@@ -309,6 +317,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.updateTab(
       tabID,
       title: paneContent.effectiveTitle,
+      icon: .some(Self.tabIconName(for: paneContent)),
       kind: .some(Self.tabKindName(for: paneContent)),
       hasCustomTitle: paneContent.titleOverride != nil
     )

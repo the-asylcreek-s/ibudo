@@ -370,7 +370,8 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var terminalContext: TerminalPaneContext?
   var sshTerminalContext: SSHTerminalPaneContext?
   var sanitizedEnvironmentOverrides: [String: String]
-  var browserContext: EmptySessionPaneContextPayloadV1?
+  var browserContext: SessionBrowserPaneContextPayloadV1?
+  var browserContextDecodeFailed: Bool
   var filePreviewContext: FilePreviewPaneContext?
   var changesContext: EmptySessionPaneContextPayloadV1?
   var capturedPanelContext: EmptySessionPaneContextPayloadV1?
@@ -387,7 +388,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     terminalContext: TerminalPaneContext?,
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     sanitizedEnvironmentOverrides: [String: String],
-    browserContext: EmptySessionPaneContextPayloadV1?,
+    browserContext: SessionBrowserPaneContextPayloadV1?,
     filePreviewContext: FilePreviewPaneContext?,
     changesContext: EmptySessionPaneContextPayloadV1?,
     capturedPanelContext: EmptySessionPaneContextPayloadV1?,
@@ -404,6 +405,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     self.sshTerminalContext = sshTerminalContext
     self.sanitizedEnvironmentOverrides = sanitizedEnvironmentOverrides
     self.browserContext = browserContext
+    browserContextDecodeFailed = false
     self.filePreviewContext = filePreviewContext
     self.changesContext = changesContext
     self.capturedPanelContext = capturedPanelContext
@@ -432,7 +434,9 @@ struct SessionPanePayloadV1: Codable, Equatable {
       terminalContext: terminalContext,
       sshTerminalContext: sshTerminalContext,
       sanitizedEnvironmentOverrides: sanitizedEnvironmentOverrides,
-      browserContext: nil,
+      browserContext: pane.kind == .browser
+        ? pane.browserContext.map(SessionBrowserPaneContextPayloadV1.init)
+        : nil,
       filePreviewContext: pane.kind == .filePreview
         ? pane.filePreviewContext.map(FilePreviewSessionContextSanitizer.sanitized)
         : nil,
@@ -453,6 +457,95 @@ struct SessionPanePayloadV1: Codable, Equatable {
       titleMetadata: context.titleMetadata,
       startupIntent: context.startupIntent
     )
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case version
+    case workspaceTabID
+    case paneContentID
+    case kind
+    case generatedTitle
+    case lastProgramTitle
+    case terminalContext
+    case sshTerminalContext
+    case sanitizedEnvironmentOverrides
+    case browserContext
+    case filePreviewContext
+    case changesContext
+    case capturedPanelContext
+    case createdAt
+    case updatedAt
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    version = try container.decode(Int.self, forKey: .version)
+    workspaceTabID = try container.decode(String.self, forKey: .workspaceTabID)
+    paneContentID = try container.decode(String.self, forKey: .paneContentID)
+    kind = try container.decode(String.self, forKey: .kind)
+    generatedTitle = try container.decode(String.self, forKey: .generatedTitle)
+    lastProgramTitle = try container.decodeIfPresent(String.self, forKey: .lastProgramTitle)
+    terminalContext = try container.decodeIfPresent(
+      TerminalPaneContext.self,
+      forKey: .terminalContext
+    )
+    sshTerminalContext = try container.decodeIfPresent(
+      SSHTerminalPaneContext.self,
+      forKey: .sshTerminalContext
+    )
+    sanitizedEnvironmentOverrides =
+      try container.decodeIfPresent([String: String].self, forKey: .sanitizedEnvironmentOverrides)
+      ?? [:]
+    if container.contains(.browserContext),
+      !(try container.decodeNil(forKey: .browserContext))
+    {
+      do {
+        browserContext = try container.decode(
+          SessionBrowserPaneContextPayloadV1.self,
+          forKey: .browserContext
+        )
+        browserContextDecodeFailed = false
+      } catch {
+        browserContext = nil
+        browserContextDecodeFailed = true
+      }
+    } else {
+      browserContext = nil
+      browserContextDecodeFailed = false
+    }
+    filePreviewContext = try container.decodeIfPresent(
+      FilePreviewPaneContext.self,
+      forKey: .filePreviewContext
+    )
+    changesContext = try container.decodeIfPresent(
+      EmptySessionPaneContextPayloadV1.self,
+      forKey: .changesContext
+    )
+    capturedPanelContext = try container.decodeIfPresent(
+      EmptySessionPaneContextPayloadV1.self,
+      forKey: .capturedPanelContext
+    )
+    createdAt = try container.decode(Date.self, forKey: .createdAt)
+    updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(version, forKey: .version)
+    try container.encode(workspaceTabID, forKey: .workspaceTabID)
+    try container.encode(paneContentID, forKey: .paneContentID)
+    try container.encode(kind, forKey: .kind)
+    try container.encode(generatedTitle, forKey: .generatedTitle)
+    try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
+    try container.encodeIfPresent(terminalContext, forKey: .terminalContext)
+    try container.encodeIfPresent(sshTerminalContext, forKey: .sshTerminalContext)
+    try container.encode(sanitizedEnvironmentOverrides, forKey: .sanitizedEnvironmentOverrides)
+    try container.encodeIfPresent(browserContext, forKey: .browserContext)
+    try container.encodeIfPresent(filePreviewContext, forKey: .filePreviewContext)
+    try container.encodeIfPresent(changesContext, forKey: .changesContext)
+    try container.encodeIfPresent(capturedPanelContext, forKey: .capturedPanelContext)
+    try container.encode(createdAt, forKey: .createdAt)
+    try container.encode(updatedAt, forKey: .updatedAt)
   }
 }
 
@@ -482,6 +575,88 @@ enum SessionEnvironmentSanitizer {
 }
 
 struct EmptySessionPaneContextPayloadV1: Codable, Equatable {
+}
+
+struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {
+  static let maximumURLLength = 2_048
+
+  var currentURL: URL?
+  var profileID: String?
+  var title: String?
+  var lastCommittedURL: URL?
+
+  private enum CodingKeys: String, CodingKey {
+    case currentURL
+    case profileID
+    case title
+    case lastCommittedURL
+  }
+
+  init(
+    currentURL: URL?,
+    profileID: String?,
+    title: String?,
+    lastCommittedURL: URL?
+  ) {
+    self.currentURL = Self.bounded(currentURL, limit: Self.maximumURLLength)
+    self.profileID = profileID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.title = Self.bounded(title, limit: BrowserPaneContext.maximumTitleLength)
+    self.lastCommittedURL = Self.sanitizedLastCommittedURL(lastCommittedURL)
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      currentURL: try container.decodeIfPresent(URL.self, forKey: .currentURL),
+      profileID: try container.decodeIfPresent(String.self, forKey: .profileID),
+      title: try container.decodeIfPresent(String.self, forKey: .title),
+      lastCommittedURL: try container.decodeIfPresent(URL.self, forKey: .lastCommittedURL)
+    )
+  }
+
+  init(_ context: BrowserPaneContext) {
+    self.init(
+      currentURL: context.currentURL,
+      profileID: context.profileID.rawValue,
+      title: context.title,
+      lastCommittedURL: context.lastCommittedURL
+    )
+  }
+
+  private static func bounded(_ value: String?, limit: Int) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmed.isEmpty
+    else {
+      return nil
+    }
+    return String(trimmed.prefix(limit))
+  }
+
+  private static func bounded(_ url: URL?, limit: Int) -> URL? {
+    guard let url, url.absoluteString.count <= limit else {
+      return nil
+    }
+    return url
+  }
+
+  private static func sanitizedLastCommittedURL(_ url: URL?) -> URL? {
+    guard let url, url.absoluteString.count <= maximumURLLength else {
+      return nil
+    }
+
+    let resolvedURL = BrowserURLPolicy.resolve(
+      url.absoluteString,
+      isEmptyNewPane: url.absoluteString == "about:blank"
+    )
+    switch resolvedURL {
+    case .embeddedLoad(let normalizedURL, _):
+      return normalizedURL
+    case .emptyNewPane:
+      return url
+    case .externalHandoff, .denied:
+      return nil
+    }
+  }
 }
 
 enum FilePreviewSessionContextSanitizer {

@@ -1,0 +1,755 @@
+import AppKit
+import Foundation
+import IbudoBrowserRuntime
+import IbudoCore
+import Testing
+
+@MainActor
+@Suite("BrowserRuntimeStoreSwiftPMTests")
+struct BrowserRuntimeStoreSwiftPMTests {
+  @Test
+  func createsLazilyReusesAndReleasesDefaultProfileHandle() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+    let request = BrowserRuntimeRequest(
+      paneContentID: paneID,
+      context: BrowserPaneContext(currentURL: URL(string: "https://example.com/start"))
+    )
+
+    #expect(store.handle(for: paneID) == nil)
+
+    let firstHandle = try #require(store.prepareHandle(request).handle)
+    let secondHandle = try #require(store.prepareHandle(request).handle)
+
+    #expect(firstHandle === secondHandle)
+    #expect(firstHandle.webView.hostView === factory.createdWebViews.first?.hostView)
+    #expect(factory.createdWebViews.count == 1)
+    #expect(
+      factory.createdWebViews.first?.loadedURLs == [
+        try #require(URL(string: "https://example.com/start"))
+      ])
+
+    store.releaseHandle(for: paneID)
+
+    #expect(store.handle(for: paneID) == nil)
+    #expect(factory.createdWebViews.first?.didStopLoading == true)
+    #expect(factory.createdWebViews.first?.didDetachRuntimeObservers == true)
+    #expect(diagnostics.events.map(\BrowserRuntimeTraceEvent.name).contains(.runtimeReleased))
+  }
+
+  @Test
+  func emptyBrowserContextDoesNotPrepareWebViewHandle() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+
+    let result = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: paneID,
+        context: BrowserPaneContext()
+      )
+    )
+
+    #expect(result.handle == nil)
+    #expect(result.failure == nil)
+    #expect(store.handle(for: paneID) == nil)
+    #expect(factory.createdWebViews.isEmpty)
+    #expect(diagnostics.events.isEmpty)
+  }
+
+  @Test
+  func nonDefaultProfileFailsRecoverablyWithoutDefaultFallback() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let profileID = try BrowserProfileID("work")
+    let result = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: PaneContentID("browser-pane"),
+        context: BrowserPaneContext(
+          currentURL: URL(string: "https://example.com"),
+          profileID: profileID
+        )
+      )
+    )
+
+    #expect(result.handle == nil)
+    #expect(result.failure == BrowserRuntimeFailure.profileUnavailable)
+    #expect(factory.createdWebViews.isEmpty)
+    #expect(diagnostics.events.map(\BrowserRuntimeTraceEvent.name).contains(.profileUnavailable))
+  }
+
+  @Test
+  func samePaneProfileChangeReleasesOldHandleBeforeFailingNewProfile() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider()
+    )
+    let paneID = PaneContentID("browser-pane")
+    _ = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "https://example.com"))
+        )
+      ).handle
+    )
+    let originalWebView = try #require(factory.createdWebViews.first)
+
+    let result = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: paneID,
+        context: BrowserPaneContext(
+          currentURL: URL(string: "https://example.com"),
+          profileID: try BrowserProfileID("work")
+        )
+      )
+    )
+
+    #expect(result.failure == .profileUnavailable)
+    #expect(store.handle(for: paneID) == nil)
+    #expect(originalWebView.didStopLoading)
+    #expect(originalWebView.didDetachRuntimeObservers)
+    #expect(factory.createdWebViews.count == 1)
+  }
+
+  @Test
+  func deniedContextAndNavigationURLsDoNotLoadWebView() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "file:///Users/example/secret.txt"))
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+
+    #expect(webView.loadedURLs.isEmpty)
+
+    handle.navigate(to: try #require(URL(string: "javascript:alert(1)")))
+
+    #expect(webView.loadedURLs.isEmpty)
+    #expect(diagnostics.events.filter { $0.name == .urlDenied }.count == 2)
+  }
+
+  @Test
+  func handleMirrorsMetadataAndRejectsStaleUpdates() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "https://example.com/start"))
+        )
+      ).handle
+    )
+    let generation = handle.navigationGeneration
+
+    let webView = try #require(factory.createdWebViews.first)
+    webView.emitMetadata(
+      url: URL(string: "https://example.com/loaded?token=secret#section"),
+      title: String(repeating: "Title", count: 80),
+      isLoading: true,
+      estimatedProgress: 2,
+      canGoBack: true,
+      canGoForward: false,
+      committed: true,
+      generation: generation
+    )
+    webView.emitMetadata(
+      url: URL(string: "https://stale.example"),
+      title: "Stale",
+      isLoading: false,
+      estimatedProgress: 0,
+      canGoBack: false,
+      canGoForward: false,
+      committed: true,
+      generation: generation + 1
+    )
+
+    let context = try #require(updates.last)
+    #expect(updates.count == 1)
+    #expect(context.currentURL == URL(string: "https://example.com/loaded?token=secret#section"))
+    #expect(
+      context.lastCommittedURL == URL(string: "https://example.com/loaded?token=secret#section"))
+    #expect(context.title?.count == BrowserPaneContext.maximumTitleLength)
+    #expect(context.isLoading)
+    #expect(context.estimatedProgress == 1)
+    #expect(context.canGoBack)
+    #expect(context.canGoForward == false)
+  }
+
+  @Test
+  func partialMetadataPreservesCurrentURLAndTitle() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let url = try #require(URL(string: "https://example.com/start"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: url, title: "Existing title")
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+
+    webView.emitMetadata(
+      url: nil,
+      title: nil,
+      isLoading: true,
+      estimatedProgress: 0.5,
+      canGoBack: false,
+      canGoForward: false,
+      committed: false,
+      generation: handle.navigationGeneration,
+      updatesURL: false,
+      updatesTitle: false
+    )
+
+    let context = try #require(updates.last)
+    #expect(context.currentURL == url)
+    #expect(context.title == "Existing title")
+    #expect(context.isLoading)
+    #expect(context.estimatedProgress == 0.5)
+  }
+
+  @Test
+  func failureErrorSurvivesPartialMetadataUntilSuccessfulLoad() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let url = try #require(URL(string: "https://example.com/start"))
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: url)
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    let paneError = BrowserPaneError(code: "load_failed", message: "Failed")
+
+    webView.emitMetadata(
+      url: url,
+      title: nil,
+      isLoading: false,
+      estimatedProgress: 0,
+      canGoBack: false,
+      canGoForward: false,
+      committed: false,
+      generation: handle.navigationGeneration,
+      updatesURL: true,
+      updatesTitle: false,
+      updatesError: true,
+      error: paneError
+    )
+    webView.emitMetadata(
+      url: nil,
+      title: nil,
+      isLoading: true,
+      estimatedProgress: 0.4,
+      canGoBack: false,
+      canGoForward: false,
+      committed: false,
+      generation: handle.navigationGeneration,
+      updatesURL: false,
+      updatesTitle: false
+    )
+
+    #expect(updates.last?.lastError == paneError)
+
+    webView.emitMetadata(
+      url: url,
+      title: nil,
+      isLoading: false,
+      estimatedProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      committed: false,
+      generation: handle.navigationGeneration,
+      updatesURL: true,
+      updatesTitle: false,
+      updatesError: true,
+      error: nil
+    )
+
+    #expect(updates.last?.lastError == nil)
+  }
+
+  @Test
+  func aboutBlankNavigationPublishesEmptyContextWithoutLoadingWebView() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record,
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(
+            currentURL: URL(string: "https://example.com/start"),
+            title: "Existing title",
+            lastCommittedURL: URL(string: "https://example.com/start"),
+            isLoading: true,
+            estimatedProgress: 0.5,
+            canGoBack: true,
+            canGoForward: true,
+            lastError: BrowserPaneError(code: "load_failed", message: "Failed")
+          )
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    let initialLoadCount = webView.loadedURLs.count
+
+    handle.navigate(to: try #require(URL(string: "about:blank")))
+
+    let context = try #require(updates.last)
+    #expect(webView.loadedURLs.count == initialLoadCount)
+    #expect(context.currentURL == URL(string: "about:blank"))
+    #expect(context.title == nil)
+    #expect(context.lastCommittedURL == nil)
+    #expect(context.isLoading == false)
+    #expect(context.estimatedProgress == 0)
+    #expect(context.canGoBack == false)
+    #expect(context.canGoForward == false)
+    #expect(context.lastError == nil)
+    #expect(
+      diagnostics.events.contains {
+        $0.name == .navigate && $0.classification == .emptyNewPane
+      }
+    )
+  }
+
+  @Test
+  func coordinatorLeavesEmptyPaneWithoutRuntimeHandle() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let prepareResult = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: paneID,
+        context: BrowserPaneContext()
+      )
+    )
+    let coordinator = BrowserNavigationCoordinator(store: store)
+
+    let result = coordinator.navigate(
+      paneContentID: paneID,
+      rawInput: " about:blank ",
+      profileID: .default
+    )
+
+    #expect(prepareResult.handle == nil)
+    #expect(prepareResult.failure == nil)
+    #expect(result == .emptyNewPane)
+    #expect(factory.createdWebViews.isEmpty)
+    #expect(updates.isEmpty)
+  }
+
+  @Test
+  func committedMetadataUpdatesLastCommittedURLForRedirect() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "https://example.com/start"))
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    let redirectedURL = try #require(URL(string: "https://example.com/redirected"))
+
+    webView.emitMetadata(
+      url: redirectedURL,
+      title: nil,
+      isLoading: true,
+      estimatedProgress: 0.5,
+      canGoBack: false,
+      canGoForward: false,
+      committed: true,
+      generation: handle.navigationGeneration,
+      updatesURL: true,
+      updatesTitle: false
+    )
+
+    #expect(updates.last?.currentURL == redirectedURL)
+    #expect(updates.last?.lastCommittedURL == redirectedURL)
+  }
+
+  @Test
+  func lifecycleEventsRecordRequiredLoadDiagnostics() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "https://example.com/start"))
+        )
+      ).handle
+    )
+    let webView = try #require(factory.createdWebViews.first)
+    let url = try #require(URL(string: "https://example.com/start"))
+
+    webView.emitLifecycle(url: url, phase: .loadStarted, generation: handle.navigationGeneration)
+    webView.emitLifecycle(url: url, phase: .loadFinished, generation: handle.navigationGeneration)
+    webView.emitLifecycle(
+      url: url,
+      phase: .loadFailed(BrowserPaneError(code: "load_failed", message: "Failed")),
+      generation: handle.navigationGeneration
+    )
+
+    let names = diagnostics.events.map(\.name)
+    #expect(names.contains(.loadStarted))
+    #expect(names.contains(.loadFinished))
+    #expect(names.contains(.loadFailed))
+  }
+
+  @Test
+  func runtimeDiagnosticsUseCoreURLClassification() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "http://localhost:3000"))
+        )
+      ).handle
+    )
+
+    handle.navigate(to: try #require(URL(string: "https://127.example.com/docs")))
+
+    #expect(
+      diagnostics.events.contains {
+        $0.name == .open && $0.classification == .loopback
+      }
+    )
+    #expect(
+      diagnostics.events.contains {
+        $0.name == .navigate && $0.classification == .remoteWeb
+      }
+    )
+  }
+
+  @Test
+  func stalePaneOrProfileUpdateDoesNotMutateContext() throws {
+    let factory = FakeBrowserWebViewFactory()
+    var updates: [BrowserPaneContext] = []
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      contextDidUpdate: { _, context in updates.append(context) }
+    )
+    let paneID = PaneContentID("browser-pane")
+    let handle = try #require(
+      store.prepareHandle(
+        BrowserRuntimeRequest(
+          paneContentID: paneID,
+          context: BrowserPaneContext(currentURL: URL(string: "https://example.com"))
+        )
+      ).handle
+    )
+
+    handle.receiveMetadata(
+      BrowserRuntimeMetadata(
+        paneContentID: PaneContentID("other-pane"),
+        profileID: .default,
+        navigationGeneration: handle.navigationGeneration,
+        url: URL(string: "https://wrong.example"),
+        title: "Wrong",
+        isLoading: false,
+        estimatedProgress: 1,
+        canGoBack: false,
+        canGoForward: false,
+        committed: true
+      )
+    )
+    handle.receiveMetadata(
+      BrowserRuntimeMetadata(
+        paneContentID: paneID,
+        profileID: try BrowserProfileID("other"),
+        navigationGeneration: handle.navigationGeneration,
+        url: URL(string: "https://wrong.example"),
+        title: "Wrong",
+        isLoading: false,
+        estimatedProgress: 1,
+        canGoBack: false,
+        canGoForward: false,
+        committed: true
+      )
+    )
+
+    #expect(updates.isEmpty)
+  }
+
+  @Test
+  func popupExternalSchemesAndPermissionsAreDefaultDeniedOrTypedHandoffOnly() throws {
+    let opened = RecordingBrowserExternalOpener()
+    let policy = BrowserExternalNavigationPolicy(externalOpener: opened.open)
+    let newWindowURL = try #require(URL(string: "https://example.com/new"))
+    let mailURL = try #require(URL(string: "mailto:person@example.com"))
+
+    #expect(policy.decideScriptedPopup(url: newWindowURL) == .deny)
+    #expect(
+      policy.decideNavigation(url: newWindowURL, opensNewWindow: false, isMainFrame: true)
+        == .allow
+    )
+    #expect(
+      policy.decideNavigation(url: mailURL, opensNewWindow: false, isMainFrame: true)
+        == .externalHandoffAccepted
+    )
+    #expect(
+      policy.decideNavigation(
+        url: URL(string: "javascript:alert(1)"),
+        opensNewWindow: false,
+        isMainFrame: true
+      ) == .deny
+    )
+    #expect(policy.decideNewWindow(url: newWindowURL) == .externalHandoffAccepted)
+    #expect(policy.decideExternalScheme(url: mailURL) == .externalHandoffAccepted)
+    #expect(policy.decideNewWindow(url: URL(string: "file:///tmp/secret.txt")!) == .deny)
+    #expect(policy.decideNewWindow(url: URL(string: "javascript:alert(1)")!) == .deny)
+    #expect(opened.requests.map(\.disposition) == [.externalScheme, .newWindow, .externalScheme])
+    #expect(BrowserPermissionPolicy.decision(for: .camera) == .deny)
+    #expect(BrowserPermissionPolicy.decision(for: .microphone) == .deny)
+    #expect(BrowserPermissionPolicy.decision(for: .geolocation) == .deny)
+    #expect(BrowserPermissionPolicy.decision(for: .notification) == .deny)
+    #expect(BrowserPermissionPolicy.decision(for: .filePicker) == .deny)
+    #expect(BrowserPermissionPolicy.decision(for: .other("mediaCapture")) == .deny)
+  }
+
+  @Test
+  func subframeNavigationsWithoutNewWindowDeferToWebKitPolicy() throws {
+    let opened = RecordingBrowserExternalOpener()
+    let policy = BrowserExternalNavigationPolicy(externalOpener: opened.open)
+    let embeddedURL = try #require(URL(string: "https://example.com/frame"))
+    let mailURL = try #require(URL(string: "mailto:person@example.com"))
+
+    #expect(
+      policy.decideNavigation(url: embeddedURL, opensNewWindow: false, isMainFrame: false)
+        == .allow
+    )
+    #expect(
+      policy.decideNavigation(
+        url: URL(string: "about:blank"),
+        opensNewWindow: false,
+        isMainFrame: false
+      ) == .allow
+    )
+    #expect(
+      policy.decideNavigation(
+        url: URL(string: "javascript:alert(1)"),
+        opensNewWindow: false,
+        isMainFrame: false
+      ) == .allow
+    )
+    #expect(
+      policy.decideNavigation(
+        url: URL(string: "file:///tmp/secret.txt"),
+        opensNewWindow: false,
+        isMainFrame: false
+      ) == .allow
+    )
+    #expect(
+      policy.decideNavigation(url: mailURL, opensNewWindow: false, isMainFrame: false)
+        == .allow
+    )
+    #expect(
+      policy.decideNavigation(url: mailURL, opensNewWindow: true, isMainFrame: false)
+        == .externalHandoffAccepted
+    )
+    #expect(opened.requests.map(\.disposition) == [.newWindow])
+  }
+}
+
+@MainActor
+private final class FakeBrowserWebViewFactory: BrowserWebViewFactory {
+  private(set) var createdWebViews: [FakeBrowserWebView] = []
+
+  func makeWebView(configuration: BrowserWebViewConfiguration) -> any BrowserWebView {
+    let webView = FakeBrowserWebView(configuration: configuration)
+    createdWebViews.append(webView)
+    return webView
+  }
+}
+
+@MainActor
+private final class FakeBrowserWebView: BrowserWebView {
+  let configuration: BrowserWebViewConfiguration
+  let hostView = NSView()
+  var metadataHandler: BrowserRuntimeMetadataHandler?
+  var lifecycleHandler: BrowserRuntimeLifecycleHandler?
+  var navigationGeneration = 0
+  private(set) var loadedURLs: [URL] = []
+  private(set) var didStopLoading = false
+  private(set) var didDetachRuntimeObservers = false
+
+  init(configuration: BrowserWebViewConfiguration) {
+    self.configuration = configuration
+  }
+
+  func load(_ url: URL) {
+    loadedURLs.append(url)
+  }
+
+  func focus() -> BrowserWebViewFocusOutcome {
+    .focused
+  }
+
+  func stopLoading() {
+    didStopLoading = true
+  }
+
+  func detachRuntimeObservers() {
+    didDetachRuntimeObservers = true
+    metadataHandler = nil
+    lifecycleHandler = nil
+  }
+
+  func emitMetadata(
+    url: URL?,
+    title: String?,
+    isLoading: Bool,
+    estimatedProgress: Double,
+    canGoBack: Bool,
+    canGoForward: Bool,
+    committed: Bool,
+    generation: Int,
+    updatesURL: Bool = true,
+    updatesTitle: Bool = true,
+    updatesError: Bool = false,
+    error: BrowserPaneError? = nil
+  ) {
+    metadataHandler?(
+      BrowserRuntimeMetadata(
+        paneContentID: configuration.paneContentID,
+        profileID: configuration.profileID,
+        navigationGeneration: generation,
+        url: url,
+        title: title,
+        isLoading: isLoading,
+        estimatedProgress: estimatedProgress,
+        canGoBack: canGoBack,
+        canGoForward: canGoForward,
+        committed: committed,
+        updatesURL: updatesURL,
+        updatesTitle: updatesTitle,
+        updatesError: updatesError,
+        error: error
+      )
+    )
+  }
+
+  func emitLifecycle(
+    url: URL?,
+    phase: BrowserRuntimeLifecyclePhase,
+    generation: Int
+  ) {
+    lifecycleHandler?(
+      BrowserRuntimeLifecycleEvent(
+        paneContentID: configuration.paneContentID,
+        profileID: configuration.profileID,
+        navigationGeneration: generation,
+        url: url,
+        phase: phase
+      )
+    )
+  }
+}
+
+@MainActor
+private final class RecordingBrowserExternalOpener {
+  private(set) var requests: [BrowserExternalOpenRequest] = []
+
+  func open(_ request: BrowserExternalOpenRequest) -> BrowserExternalOpenResult {
+    requests.append(request)
+    return .accepted
+  }
+}
+
+@MainActor
+private final class RecordingBrowserRuntimeDiagnostics {
+  private(set) var events: [BrowserRuntimeTraceEvent] = []
+
+  func record(_ event: BrowserRuntimeTraceEvent) {
+    events.append(event)
+  }
+}

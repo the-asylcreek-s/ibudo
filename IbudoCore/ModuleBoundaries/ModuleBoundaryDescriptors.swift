@@ -20,6 +20,8 @@ public enum ModuleDependencyID: String, CaseIterable, Sendable {
   case diagnostics = "IbudoDiagnostics"
   case paneRuntime = "IbudoPaneRuntime"
   case terminalRuntime = "IbudoTerminalRuntime"
+  case browserRuntime = "IbudoBrowserRuntime"
+  case services = "IbudoServices"
   case swiftUI = "SwiftUI"
   case appKit = "AppKit"
   case sqlite = "SQLite"
@@ -66,9 +68,17 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
       id: .app,
       allowedDependencies: [
         .core, .appShell, .commands, .storage, .diagnostics, .paneRuntime, .terminalRuntime,
-        .swiftUI, .appKit,
+        .browserRuntime, .services, .swiftUI, .appKit,
       ],
       forbiddenDependencies: [.sqlite, .webKit, .libghostty, .externalProcess]
+    ),
+    ModuleBoundaryDescriptor(
+      id: .browserRuntime,
+      allowedDependencies: [.core, .diagnostics, .appKit, .webKit],
+      forbiddenDependencies: [
+        .appShell, .commands, .storage, .paneRuntime, .terminalRuntime, .services, .swiftUI,
+        .sqlite, .libghostty, .externalProcess,
+      ]
     ),
   ]
 
@@ -103,11 +113,6 @@ public struct ModuleBoundaryDescriptor: Equatable, Sendable {
         .appShell, .commands, .storage, .paneRuntime, .terminalRuntime, .swiftUI, .appKit,
         .webKit, .sqlite, .libghostty,
       ]
-    ),
-    ModuleBoundaryDescriptor(
-      id: .browserRuntime,
-      allowedDependencies: [.core],
-      forbiddenDependencies: [.appShell, .swiftUI, .sqlite, .libghostty]
     ),
     ModuleBoundaryDescriptor(
       id: .webAssets,
