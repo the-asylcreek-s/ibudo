@@ -1278,7 +1278,7 @@ enum ComposerDraftTextKeyRouter {
 
 struct StatusBarView: View {
   let modes: [RightSidebarModeDescriptor]
-  let activeMode: RightSidebarModeDescriptor
+  let activeMode: RightSidebarModeDescriptor?
   let selectMode: (RightSidebarModeDescriptor) -> Void
 
   var body: some View {
@@ -1300,7 +1300,7 @@ struct StatusBarView: View {
           Image(systemName: mode.symbolName)
             .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
             .foregroundStyle(
-              mode.id == activeMode.id ? IbudoTheme.accent : AppChromeStyle.secondaryText
+              isActive(mode) ? IbudoTheme.accent : AppChromeStyle.secondaryText
             )
             .frame(width: 22, height: AppChromeStyle.smallControlHeight)
         }
@@ -1317,6 +1317,14 @@ struct StatusBarView: View {
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
+  }
+
+  private func isActive(_ mode: RightSidebarModeDescriptor) -> Bool {
+    guard let activeMode else {
+      return false
+    }
+
+    return activeMode.id == mode.id
   }
 }
 

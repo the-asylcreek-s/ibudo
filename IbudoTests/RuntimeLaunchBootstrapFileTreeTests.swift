@@ -26,10 +26,10 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
 
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "workspace_tab.show_files_sidebar"),
+        ActionRequest(id: "workspace_tab.toggle_files_sidebar"),
         context: runtime.currentActionContext()
       ),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_files_sidebar"))
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
     )
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .files)

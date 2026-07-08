@@ -486,8 +486,8 @@ public struct SnippetsSidebarEntrypoint: Equatable, Sendable {
 public struct FilesSidebarEntrypoint: Equatable, Sendable {
   public init() {}
 
-  public func show(dispatch: (ActionRequest) -> ActionDispatchResult) {
-    _ = dispatch(ActionRequest(id: "workspace_tab.show_files_sidebar"))
+  public func toggle(dispatch: (ActionRequest) -> ActionDispatchResult) {
+    _ = dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
   }
 }
 

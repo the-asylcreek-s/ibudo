@@ -247,8 +247,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let close: ActionHandler
   public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleSnippetsSidebar: ActionHandler
-  public let showFilesSidebarAvailability: ActionAvailabilityEvaluator
-  public let showFilesSidebar: ActionHandler
+  public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleFilesSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -263,8 +263,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
       close: close,
       toggleSnippetsSidebarAvailability: Self.unavailableAvailability,
       toggleSnippetsSidebar: Self.unavailableHandler,
-      showFilesSidebarAvailability: Self.unavailableAvailability,
-      showFilesSidebar: Self.unavailableHandler
+      toggleFilesSidebarAvailability: Self.unavailableAvailability,
+      toggleFilesSidebar: Self.unavailableHandler
     )
   }
 
@@ -275,8 +275,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     close: @escaping ActionHandler,
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
-    showFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    showFilesSidebar: @escaping ActionHandler
+    toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleFilesSidebar: @escaping ActionHandler
   ) {
     self.create = create
     self.select = select
@@ -284,8 +284,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.close = close
     self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
-    self.showFilesSidebarAvailability = showFilesSidebarAvailability
-    self.showFilesSidebar = showFilesSidebar
+    self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability
+    self.toggleFilesSidebar = toggleFilesSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(
@@ -295,8 +295,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     close: unavailableHandler,
     toggleSnippetsSidebarAvailability: unavailableAvailability,
     toggleSnippetsSidebar: unavailableHandler,
-    showFilesSidebarAvailability: unavailableAvailability,
-    showFilesSidebar: unavailableHandler
+    toggleFilesSidebarAvailability: unavailableAvailability,
+    toggleFilesSidebar: unavailableHandler
   )
 
   private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
@@ -677,13 +677,13 @@ public enum BuiltInActions {
         handler: actions.toggleSnippetsSidebar
       ),
       descriptor(
-        id: "workspace_tab.show_files_sidebar",
-        title: "Show Files Sidebar",
+        id: "workspace_tab.toggle_files_sidebar",
+        title: "Toggle Files Sidebar",
         category: .workspaceTab,
         context: .workspaceTab,
         sideEffects: [.mutatesSession],
-        availability: actions.showFilesSidebarAvailability,
-        handler: actions.showFilesSidebar
+        availability: actions.toggleFilesSidebarAvailability,
+        handler: actions.toggleFilesSidebar
       ),
     ]
   }

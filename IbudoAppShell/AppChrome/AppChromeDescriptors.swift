@@ -109,6 +109,25 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
   static let defaultMode = defaultModes[0]
 }
 
+extension Collection where Element == RightSidebarModeDescriptor {
+  func statusBarActiveMode(
+    sidebarPresentation: RightSidebarPresentationState,
+    localMode: RightSidebarModeID,
+    localInspectorPresented: Bool
+  ) -> RightSidebarModeDescriptor? {
+    guard
+      let activeModeID = sidebarPresentation.presentedMode(
+        localMode: localMode,
+        localInspectorPresented: localInspectorPresented
+      )
+    else {
+      return nil
+    }
+
+    return first { $0.id == activeModeID }
+  }
+}
+
 struct AppShellComposerModel: Equatable {
   let workspaceTabID: WorkspaceTabID
   let draftBody: String

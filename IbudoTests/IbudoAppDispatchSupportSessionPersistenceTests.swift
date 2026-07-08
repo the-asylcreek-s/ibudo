@@ -234,11 +234,11 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     harness.traceLines.removeAll()
 
     let result = harness.dispatchWithSyntheticLayoutObservation(
-      ActionRequest(id: "workspace_tab.show_files_sidebar"))
+      ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
 
     XCTAssertEqual(
       result,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_files_sidebar"))
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
     )
     XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
     XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
@@ -254,6 +254,36 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
 
     XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.files.rawValue)
     XCTAssertEqual(payload.sidebarState.isVisible, true)
+  }
+
+  func testFilesSidebarDispatchHidesVisibleFilesPanelAndPersistsState() throws {
+    let harness = try Self.runtimeHarness()
+    let featureStore = harness.runtime.selectedWorkspaceTabStore
+    harness.traceLines.removeAll()
+
+    _ = harness.dispatchWithSyntheticLayoutObservation(
+      ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+    harness.traceLines.removeAll()
+
+    let result = harness.dispatchWithSyntheticLayoutObservation(
+      ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+
+    XCTAssertEqual(
+      result,
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
+    )
+    XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .files)
+    XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, false)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
+    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
+
+    let rows = try SessionStore(database: harness.database).currentSessionRows()
+    let persistedFeatureTab = try XCTUnwrap(rows.workspaceTabs.first)
+    let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
+
+    XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.files.rawValue)
+    XCTAssertEqual(payload.sidebarState.isVisible, false)
   }
 
   func testRepresentativePaneMutationDispatchesWriteOnceAndSkipActionMediatedObservation() throws {

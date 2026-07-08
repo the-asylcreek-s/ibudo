@@ -77,11 +77,11 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
-  func workspaceTabShowFilesSidebarIsRegistered() throws {
+  func workspaceTabToggleFilesSidebarIsRegistered() throws {
     let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.show_files_sidebar"))
+      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.toggle_files_sidebar"))
 
-    expectEqual(descriptor.title, "Show Files Sidebar")
+    expectEqual(descriptor.title, "Toggle Files Sidebar")
     expectEqual(descriptor.category, .workspaceTab)
     expectEqual(descriptor.context, .workspaceTab)
     expectEqual(descriptor.payloadSchema, .empty)
@@ -109,9 +109,9 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
-  func defaultShowFilesSidebarIsUnavailableUntilRuntimeIsInjected() throws {
+  func defaultToggleFilesSidebarIsUnavailableUntilRuntimeIsInjected() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let request = ActionRequest(id: "workspace_tab.show_files_sidebar")
+    let request = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
     let unavailable = ActionUnavailable(
       reason: "Workspace tab runtime is not available yet.",
       diagnosticCode: "missing_workspace_tab_runtime"
@@ -136,8 +136,8 @@ struct SnippetActionSwiftPMTests {
           toggleSnippetsSidebar: { request, _, _ in
             .succeeded(ActionDispatchReceipt(actionID: request.id))
           },
-          showFilesSidebarAvailability: { _, _ in .available },
-          showFilesSidebar: { request, _, _ in
+          toggleFilesSidebarAvailability: { _, _ in .available },
+          toggleFilesSidebar: { request, _, _ in
             .succeeded(ActionDispatchReceipt(actionID: request.id))
           }
         )))
@@ -151,7 +151,7 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
-  func injectedShowFilesSidebarHandlerCanDispatch() throws {
+  func injectedToggleFilesSidebarHandlerCanDispatch() throws {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
         workspaceTabActions: Self.workspaceTabActions(
@@ -159,17 +159,17 @@ struct SnippetActionSwiftPMTests {
           toggleSnippetsSidebar: { request, _, _ in
             .succeeded(ActionDispatchReceipt(actionID: request.id))
           },
-          showFilesSidebarAvailability: { _, _ in .available },
-          showFilesSidebar: { request, _, _ in
+          toggleFilesSidebarAvailability: { _, _ in .available },
+          toggleFilesSidebar: { request, _, _ in
             .succeeded(ActionDispatchReceipt(actionID: request.id))
           }
         )))
-    let request = ActionRequest(id: "workspace_tab.show_files_sidebar")
+    let request = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
 
     expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
     expectEqual(
       dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.show_files_sidebar"))
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
     )
   }
 
@@ -494,8 +494,8 @@ struct SnippetActionSwiftPMTests {
   private static func workspaceTabActions(
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
-    showFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    showFilesSidebar: @escaping ActionHandler
+    toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleFilesSidebar: @escaping ActionHandler
   ) -> WorkspaceTabActionHandlers {
     WorkspaceTabActionHandlers(
       create: unavailableWorkspaceTabHandler,
@@ -504,8 +504,8 @@ struct SnippetActionSwiftPMTests {
       close: unavailableWorkspaceTabHandler,
       toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
       toggleSnippetsSidebar: toggleSnippetsSidebar,
-      showFilesSidebarAvailability: showFilesSidebarAvailability,
-      showFilesSidebar: showFilesSidebar
+      toggleFilesSidebarAvailability: toggleFilesSidebarAvailability,
+      toggleFilesSidebar: toggleFilesSidebar
     )
   }
 

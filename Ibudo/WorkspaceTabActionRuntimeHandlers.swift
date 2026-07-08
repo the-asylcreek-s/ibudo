@@ -66,8 +66,8 @@ extension WorkspaceTabActionHandlers {
         storeProvider,
         storeProviderForContext: storeProviderForContext
       ),
-      showFilesSidebarAvailability: { _, _ in .available },
-      showFilesSidebar: showFilesSidebarHandler(
+      toggleFilesSidebarAvailability: { _, _ in .available },
+      toggleFilesSidebar: toggleFilesSidebarHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext,
         onFilesSidebarShown: onFilesSidebarShown
@@ -270,7 +270,7 @@ extension WorkspaceTabActionHandlers {
     }
   }
 
-  private static func showFilesSidebarHandler(
+  private static func toggleFilesSidebarHandler(
     _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
     storeProviderForContext: WorkspaceTabStoreForActionContextProvider?,
     onFilesSidebarShown: WorkspaceTabFilesSidebarShownHandler?
@@ -287,8 +287,15 @@ extension WorkspaceTabActionHandlers {
           context: context
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
-        _ = store.showSidebarMode(.files, for: tabID)
-        onFilesSidebarShown?(tabID, context)
+        let previousSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
+        store.toggleSidebarMode(.files, for: tabID)
+        let currentSidebarState = store.tabs.first { $0.id == tabID }?.sidebarState
+        if currentSidebarState?.activeMode == .files,
+          currentSidebarState?.isVisible == true,
+          previousSidebarState != currentSidebarState
+        {
+          onFilesSidebarShown?(tabID, context)
+        }
         return succeeded(request.id)
       }
     }

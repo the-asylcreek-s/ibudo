@@ -283,15 +283,15 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
-  func testFilesEntrypointDispatchesShowSidebarAction() {
+  func testFilesEntrypointDispatchesToggleSidebarAction() {
     let recorder = SnippetsPanelDispatchRecorder()
     let entrypoint = FilesSidebarEntrypoint()
 
-    entrypoint.show(dispatch: recorder.dispatchWithoutConfirmation)
+    entrypoint.toggle(dispatch: recorder.dispatchWithoutConfirmation)
 
     XCTAssertEqual(
       recorder.requests,
-      [ActionRequest(id: "workspace_tab.show_files_sidebar")]
+      [ActionRequest(id: "workspace_tab.toggle_files_sidebar")]
     )
   }
 

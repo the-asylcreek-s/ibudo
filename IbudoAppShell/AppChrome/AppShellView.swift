@@ -303,7 +303,7 @@ struct AppShellView: View {
 
       StatusBarView(
         modes: sidebarModes,
-        activeMode: presentedSidebarMode,
+        activeMode: statusBarActiveMode,
         selectMode: selectSidebarMode
       )
       .frame(height: AppChromeStyle.statusBarHeight)
@@ -413,13 +413,22 @@ struct AppShellView: View {
     return activeSidebarMode
   }
 
+  private var statusBarActiveMode: RightSidebarModeDescriptor? {
+    _ = sidebarPresentationRevision
+    return sidebarModes.statusBarActiveMode(
+      sidebarPresentation: rightSidebarState(),
+      localMode: activeSidebarMode.id,
+      localInspectorPresented: inspectorPresented
+    )
+  }
+
   private var activeModeSidebarIdealWidth: CGFloat {
     max(activeModeMinimumWidth, min(activeModeDefaultWidth, activeModeMaximumWidth))
   }
 
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
     if mode.id == .files {
-      FilesSidebarEntrypoint().show(dispatch: dispatchWorkspaceTabAction)
+      FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
       activeSidebarMode = mode
       inspectorPresented = false
       sidebarPresentationRevision += 1

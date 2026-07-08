@@ -66,6 +66,34 @@ final class AppChromeDescriptorTests: XCTestCase {
     XCTAssertLessThanOrEqual(files.defaultWidth, files.maximumWidth)
   }
 
+  func testStatusBarActiveModeOnlyResolvesPresentedSidebarMode() {
+    let modes = RightSidebarModeDescriptor.defaultModes
+
+    XCTAssertNil(
+      modes.statusBarActiveMode(
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
+        localMode: .files,
+        localInspectorPresented: false
+      )?.id
+    )
+    XCTAssertEqual(
+      modes.statusBarActiveMode(
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: true),
+        localMode: .files,
+        localInspectorPresented: false
+      )?.id,
+      .files
+    )
+    XCTAssertEqual(
+      modes.statusBarActiveMode(
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
+        localMode: .git,
+        localInspectorPresented: true
+      )?.id,
+      .git
+    )
+  }
+
   func testComposerModelDisablesSendWithoutTerminalTarget() {
     let state = AppShellComposerModel(
       projection: WorkspaceTabComposerProjection(
