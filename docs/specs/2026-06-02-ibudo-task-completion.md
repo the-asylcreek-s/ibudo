@@ -71,7 +71,7 @@ Status values:
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Complete | Design: `docs/specs/2026-07-01-ibudo-file-preview-02-design.md`; Plan: `docs/plans/2026-07-01-ibudo-file-preview-02.md`; Completion: `docs/specs/2026-07-01-ibudo-file-preview-02-completion.md` |
 | `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |
-| `composer.02` | Basic Composer UI And Send Targets | Composer | Not started |  |
+| `composer.02` | Basic Composer UI And Send Targets | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-02-design.md`; `docs/plans/2026-07-06-ibudo-composer-02.md`; `docs/specs/2026-07-06-ibudo-composer-02-completion.md` |
 | `browser.01` | Browser Pane Policy | Browser | Complete | Accepted spec: `docs/specs/2026-07-06-ibudo-browser-01-design.md`. This spec serves as the completion document. |
 | `browser.02` | Basic Browser Pane | Browser | Not started |  |
 | `snippets.01` | Snippet Store And Model | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-01-design.md`; `docs/plans/2026-06-27-ibudo-snippets-01.md`; `docs/specs/2026-06-27-ibudo-snippets-01-completion.md` |
