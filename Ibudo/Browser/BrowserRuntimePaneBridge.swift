@@ -3,12 +3,15 @@ import IbudoAppShell
 import IbudoBrowserRuntime
 import SwiftUI
 
+protocol BrowserAddressTextInputResponder: AnyObject {}
+
 @MainActor
 struct BrowserRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeHandle: BrowserRuntimeHandle?
   let navigate: (BrowserPaneNavigationRequest) -> Void
   let claimPaneFocus: () -> Void
+  let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
   @State private var viewModel: BrowserPaneViewModel
   @State private var isAddressFocused = false
   @State private var addressFocusRequest = 0
@@ -17,12 +20,14 @@ struct BrowserRuntimePaneBridge: View {
     request: PaneContentRenderRequest,
     runtimeHandle: BrowserRuntimeHandle?,
     navigate: @escaping (BrowserPaneNavigationRequest) -> Void,
-    claimPaneFocus: @escaping () -> Void = {}
+    claimPaneFocus: @escaping () -> Void = {},
+    attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome? = { nil }
   ) {
     self.request = request
     self.runtimeHandle = runtimeHandle
     self.navigate = navigate
     self.claimPaneFocus = claimPaneFocus
+    self.attemptPendingFocus = attemptPendingFocus
     _viewModel = State(initialValue: BrowserPaneViewModel(request: request))
   }
 
@@ -105,7 +110,8 @@ struct BrowserRuntimePaneBridge: View {
     } else if let runtimeHandle {
       BrowserNativeViewHost(
         hostView: runtimeHandle.webView.hostView,
-        claimPaneFocus: claimPaneFocus
+        claimPaneFocus: claimPaneFocus,
+        attemptPendingFocus: attemptPendingFocus
       )
     } else {
       VStack(alignment: .leading, spacing: 6) {
@@ -200,7 +206,9 @@ private struct BrowserAddressField: NSViewRepresentable {
     context.coordinator.applyFocusRequest(focusRequest, to: textField)
   }
 
-  @MainActor final class Coordinator: NSObject, NSTextFieldDelegate, BrowserOwnedTextInputResponder
+  @MainActor
+  final class Coordinator: NSObject, NSTextFieldDelegate, BrowserOwnedTextInputResponder,
+    BrowserAddressTextInputResponder
   {
     var text: Binding<String>
     var placeholder: String
@@ -287,7 +295,9 @@ private struct BrowserAddressField: NSViewRepresentable {
   }
 }
 
-private final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder {
+private final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder,
+  BrowserAddressTextInputResponder
+{
   var onWindowAttached: () -> Void = {}
 
   override func viewDidMoveToWindow() {
@@ -382,13 +392,19 @@ private enum BrowserPaneChrome {
 private struct BrowserNativeViewHost: NSViewRepresentable {
   let hostView: NSView
   let claimPaneFocus: () -> Void
+  let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
 
   func makeNSView(context _: Context) -> BrowserNativeContainerView {
-    BrowserNativeContainerView(hostView: hostView, claimPaneFocus: claimPaneFocus)
+    BrowserNativeContainerView(
+      hostView: hostView,
+      claimPaneFocus: claimPaneFocus,
+      attemptPendingFocus: attemptPendingFocus
+    )
   }
 
   func updateNSView(_ nsView: BrowserNativeContainerView, context _: Context) {
     nsView.claimPaneFocus = claimPaneFocus
+    nsView.attemptPendingFocus = attemptPendingFocus
     nsView.host(hostView)
   }
 
@@ -399,12 +415,18 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
 
 private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
   var claimPaneFocus: () -> Void
+  var attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
   private var hostedView: NSView?
   private var hostedConstraints: [NSLayoutConstraint] = []
   private var lastClaimedMouseDownEventNumber: Int?
 
-  init(hostView: NSView, claimPaneFocus: @escaping () -> Void) {
+  init(
+    hostView: NSView,
+    claimPaneFocus: @escaping () -> Void,
+    attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome?
+  ) {
     self.claimPaneFocus = claimPaneFocus
+    self.attemptPendingFocus = attemptPendingFocus
     super.init(frame: .zero)
     host(hostView)
   }
@@ -420,6 +442,14 @@ private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputRes
       claimPaneFocusForCurrentMouseDown()
     }
     return hitView
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil else {
+      return
+    }
+    _ = attemptPendingFocus()
   }
 
   func host(_ view: NSView?) {
@@ -453,6 +483,7 @@ private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputRes
       view.bottomAnchor.constraint(equalTo: bottomAnchor),
     ]
     NSLayoutConstraint.activate(hostedConstraints)
+    _ = attemptPendingFocus()
   }
 
   private func claimPaneFocusForCurrentMouseDown() {

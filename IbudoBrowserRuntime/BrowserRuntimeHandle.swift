@@ -102,6 +102,12 @@ public struct BrowserWebViewConfiguration: Sendable {
   }
 }
 
+public enum BrowserWebViewFocusOutcome: String, Equatable, Sendable {
+  case focused
+  case webViewNotInWindow = "web_view_not_in_window"
+  case focusRejected = "focus_rejected"
+}
+
 @MainActor
 public protocol BrowserWebView: AnyObject {
   var hostView: NSView { get }
@@ -109,7 +115,7 @@ public protocol BrowserWebView: AnyObject {
   var lifecycleHandler: BrowserRuntimeLifecycleHandler? { get set }
   var navigationGeneration: Int { get set }
   func load(_ url: URL)
-  func focus()
+  func focus() -> BrowserWebViewFocusOutcome
   func stopLoading()
   func detachRuntimeObservers()
 }
@@ -190,11 +196,17 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     webView.load(URLRequest(url: url))
   }
 
-  func focus() {
+  func focus() -> BrowserWebViewFocusOutcome {
     guard let window = webView.window else {
-      return
+      return .webViewNotInWindow
     }
-    window.makeFirstResponder(webView)
+    if window.firstResponder === webView {
+      return .focused
+    }
+    guard window.makeFirstResponder(webView), window.firstResponder === webView else {
+      return .focusRejected
+    }
+    return .focused
   }
 
   func stopLoading() {

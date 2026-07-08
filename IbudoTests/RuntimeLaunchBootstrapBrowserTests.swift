@@ -129,6 +129,136 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(webView.focusRequestCount, 1)
   }
 
+  func testPaneFocusDefersBrowserWebViewFocusUntilHostAttaches() throws {
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.runtime(browserWebViewFactory: factory)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
+      context: runtime.currentActionContext()
+    )
+    let browserPane = try XCTUnwrap(runtime.browserPanes().first)
+    _ = runtime.browserPaneContentRenderer()(
+      PaneContentRenderRequest(
+        paneContentID: browserPane.id,
+        displayIndex: browserPane.displayIndex,
+        title: browserPane.effectiveTitle,
+        kind: browserPane.kind,
+        paneContent: browserPane,
+        isKeyboardFocused: true
+      )
+    )
+    let webView = try XCTUnwrap(factory.webViews.first)
+    webView.focusOutcome = .webViewNotInWindow
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+          "pane_id": .string(browserPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(webView.focusRequestCount, 1)
+    XCTAssertTrue(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+
+    XCTAssertEqual(
+      runtime.attemptPendingBrowserWebViewFocus(for: browserPane.id),
+      .webViewNotInWindow
+    )
+    XCTAssertTrue(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+
+    webView.focusOutcome = .focused
+
+    XCTAssertEqual(runtime.attemptPendingBrowserWebViewFocus(for: browserPane.id), .focused)
+    XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+    XCTAssertEqual(webView.focusRequestCount, 3)
+  }
+
+  func testPaneFocusFocusesAttachedBrowserWebViewImmediately() throws {
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.runtime(browserWebViewFactory: factory)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
+      context: runtime.currentActionContext()
+    )
+    let browserPane = try XCTUnwrap(runtime.browserPanes().first)
+    _ = runtime.browserPaneContentRenderer()(
+      PaneContentRenderRequest(
+        paneContentID: browserPane.id,
+        displayIndex: browserPane.displayIndex,
+        title: browserPane.effectiveTitle,
+        kind: browserPane.kind,
+        paneContent: browserPane,
+        isKeyboardFocused: true
+      )
+    )
+    let webView = try XCTUnwrap(factory.webViews.first)
+    webView.focusOutcome = .focused
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+          "pane_id": .string(browserPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(webView.focusRequestCount, 1)
+    XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+
+    XCTAssertEqual(webView.focusRequestCount, 2)
+    XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+  }
+
+  func testPaneFocusDoesNotStealFocusFromBrowserOwnedTextInput() throws {
+    let factory = TestBrowserWebViewFactory()
+    let runtime = try Self.runtime(
+      browserWebViewFactory: factory,
+      browserRuntimeFocusSuppressionOverride: { true }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
+      context: runtime.currentActionContext()
+    )
+    let browserPane = try XCTUnwrap(runtime.browserPanes().first)
+    _ = runtime.browserPaneContentRenderer()(
+      PaneContentRenderRequest(
+        paneContentID: browserPane.id,
+        displayIndex: browserPane.displayIndex,
+        title: browserPane.effectiveTitle,
+        kind: browserPane.kind,
+        paneContent: browserPane,
+        isKeyboardFocused: true
+      )
+    )
+    let webView = try XCTUnwrap(factory.webViews.first)
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "pane.focus",
+        payload: [
+          "workspace_tab_id": .string(runtime.workspaceTabStore.selectedTabID.rawValue),
+          "pane_id": .string(browserPane.id.rawValue),
+        ]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
+    XCTAssertEqual(webView.focusRequestCount, 0)
+    XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
+  }
+
   func testBrowserOpenURLRejectsInvalidURLAndNonBrowserTargetWithoutMutatingState() throws {
     let runtime = try Self.runtime()
     let terminalPane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
@@ -247,14 +377,16 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
   }
 
   private static func runtime(
-    browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory()
+    browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory(),
+    browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
-      browserWebViewFactory: browserWebViewFactory
+      browserWebViewFactory: browserWebViewFactory,
+      browserRuntimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride
     )
   }
 
@@ -385,14 +517,16 @@ private final class TestBrowserWebView: BrowserWebView {
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
   var navigationGeneration = 0
   private(set) var focusRequestCount = 0
+  var focusOutcome = BrowserWebViewFocusOutcome.focused
 
   var hostView: NSView {
     testHostView
   }
 
   func load(_: URL) {}
-  func focus() {
+  func focus() -> BrowserWebViewFocusOutcome {
     focusRequestCount += 1
+    return focusOutcome
   }
   func stopLoading() {}
   func detachRuntimeObservers() {

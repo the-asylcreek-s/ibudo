@@ -205,6 +205,7 @@ final class IbudoRuntime {
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
+  private let pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -240,6 +241,7 @@ final class IbudoRuntime {
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
     terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore(),
     paneKeyboardFocusState: PaneKeyboardFocusState,
+    pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
     tmuxContextProvider: TmuxContextProvider = TmuxContextProvider()
   ) {
@@ -276,6 +278,7 @@ final class IbudoRuntime {
     self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
     self.terminalContextProviderStore = terminalContextProviderStore
     self.paneKeyboardFocusState = paneKeyboardFocusState
+    self.pendingBrowserWebViewFocusRequests = pendingBrowserWebViewFocusRequests
     self.tmuxIdentityRegistry = tmuxIdentityRegistry
     self.tmuxContextProvider = tmuxContextProvider
   }
@@ -298,6 +301,29 @@ final class IbudoRuntime {
 
   func paneKeyboardOwner(in tabID: WorkspaceTabID) -> PaneContentID? {
     paneKeyboardFocusState.paneID(in: tabID)
+  }
+
+  func hasPendingBrowserWebViewFocus(for paneID: PaneContentID) -> Bool {
+    pendingBrowserWebViewFocusRequests.contains(paneID)
+  }
+
+  func attemptPendingBrowserWebViewFocus(for paneID: PaneContentID) -> BrowserWebViewFocusOutcome? {
+    guard pendingBrowserWebViewFocusRequests.contains(paneID),
+      isKeyboardFocusedBrowserPane(paneID)
+    else {
+      return nil
+    }
+    guard !browserRuntimeFocusWouldStealBrowserAddressTextInput() else {
+      return nil
+    }
+    guard let handle = browserRuntimeStore.handle(for: paneID) else {
+      return nil
+    }
+    let outcome = handle.webView.focus()
+    if outcome == .focused {
+      pendingBrowserWebViewFocusRequests.remove(paneID)
+    }
+    return outcome
   }
 
   func openSnippetEditor(_ snippet: Snippet, sendIntent: @MainActor @Sendable (Snippet) -> Void) {
@@ -338,6 +364,16 @@ final class IbudoRuntime {
   ) -> ActionContextSnapshot? {
     workspaceRuntimeAccess.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
       .map(actionContextWithPaneKeyboardOwner)
+  }
+
+  private func isKeyboardFocusedBrowserPane(_ paneID: PaneContentID) -> Bool {
+    guard let owner = paneOwner(for: paneID), let tabID = owner.workspaceTabID else {
+      return false
+    }
+    guard paneKeyboardFocusState.paneID(in: tabID) == paneID else {
+      return false
+    }
+    return refreshedPaneContext(paneID: paneID, tabID: tabID)?.kind == .browser
   }
 
   func focusPaneKeyboardOwner(
@@ -2224,6 +2260,9 @@ final class IbudoRuntime {
               context: self.currentActionContext(),
               reason: .paneFocusAction
             )
+          },
+          attemptPendingFocus: { [weak self] in
+            self?.attemptPendingBrowserWebViewFocus(for: request.paneContentID)
           }
         ))
     }
@@ -2516,6 +2555,82 @@ final class IbudoRuntime {
 }
 
 @MainActor
+final class PendingBrowserWebViewFocusRequests {
+  private var paneIDs = Set<PaneContentID>()
+
+  func contains(_ paneID: PaneContentID) -> Bool {
+    paneIDs.contains(paneID)
+  }
+
+  func insert(_ paneID: PaneContentID) {
+    paneIDs.insert(paneID)
+  }
+
+  func remove(_ paneID: PaneContentID) {
+    paneIDs.remove(paneID)
+  }
+}
+
+@MainActor
+private func browserRuntimeFocusWouldStealBrowserAddressTextInput() -> Bool {
+  if let event = NSApp.currentEvent, browserFocusMouseDownEvent(event),
+    isBrowserAddressTextInput(browserFocusEventHitView(event))
+  {
+    return true
+  }
+  if let responder = NSApp.currentEvent?.window?.firstResponder,
+    isBrowserAddressTextInput(responder)
+  {
+    return true
+  }
+  return isBrowserAddressTextInput(NSApp.keyWindow?.firstResponder)
+}
+
+@MainActor
+private func browserFocusEventHitView(_ event: NSEvent) -> NSView? {
+  guard let window = event.window, let contentView = window.contentView else {
+    return nil
+  }
+  let point = contentView.convert(event.locationInWindow, from: nil)
+  return contentView.hitTest(point)
+}
+
+private func browserFocusMouseDownEvent(_ event: NSEvent) -> Bool {
+  switch event.type {
+  case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+    return true
+  default:
+    return false
+  }
+}
+
+@MainActor
+private func isBrowserAddressTextInput(_ responder: NSResponder?) -> Bool {
+  guard let responder else {
+    return false
+  }
+  if responder is BrowserAddressTextInputResponder {
+    return true
+  }
+  if let responderView = responder as? NSView {
+    var ancestor = responderView.superview
+    while let view = ancestor {
+      if view is BrowserAddressTextInputResponder {
+        return true
+      }
+      ancestor = view.superview
+    }
+  }
+  guard
+    let fieldEditor = responder as? NSTextView,
+    fieldEditor.isFieldEditor
+  else {
+    return false
+  }
+  return fieldEditor.delegate is BrowserAddressTextInputResponder
+}
+
+@MainActor
 private struct WorkspaceStoreLaunchState {
   let workspaceStore: WorkspaceStore
   let initialTerminalLaunchMode: ExistingTerminalLaunchMode
@@ -2588,6 +2703,7 @@ enum RuntimeLaunchBootstrap {
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
+    browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     localPortScanner: any LocalPortScanning = LocalPortScanner(),
@@ -3405,6 +3521,7 @@ enum RuntimeLaunchBootstrap {
       let activeWorkspaceStore = resolvedWorkspaceStore()
       let workspaceTabStore = activeWorkspaceStore.selectedTabStore
       let paneKeyboardFocusState = PaneKeyboardFocusState()
+      let pendingBrowserWebViewFocusRequests = PendingBrowserWebViewFocusRequests()
       let workspaceRuntimeAccess = WorkspaceRuntimeAccess(
         workspaceStore: activeWorkspaceStore,
         bonsplitSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
@@ -3721,30 +3838,6 @@ enum RuntimeLaunchBootstrap {
           return false
         }
       }
-      func isBrowserOwnedTextInput(_ responder: NSResponder?) -> Bool {
-        guard let responder else {
-          return false
-        }
-        if responder is BrowserOwnedTextInputResponder {
-          return true
-        }
-        if let responderView = responder as? NSView {
-          var ancestor = responderView.superview
-          while let view = ancestor {
-            if view is BrowserOwnedTextInputResponder {
-              return true
-            }
-            ancestor = view.superview
-          }
-        }
-        guard
-          let fieldEditor = responder as? NSTextView,
-          fieldEditor.isFieldEditor
-        else {
-          return false
-        }
-        return fieldEditor.delegate is BrowserOwnedTextInputResponder
-      }
       func eventHitView(_ event: NSEvent) -> NSView? {
         guard let window = event.window, let contentView = window.contentView else {
           return nil
@@ -3752,18 +3845,97 @@ enum RuntimeLaunchBootstrap {
         let point = contentView.convert(event.locationInWindow, from: nil)
         return contentView.hitTest(point)
       }
-      func browserRuntimeFocusWouldStealBrowserOwnedTextInput() -> Bool {
+      func browserRuntimeFocusWouldStealBrowserAddressTextInputWithOverride() -> Bool {
+        if let override = browserRuntimeFocusSuppressionOverride {
+          return override()
+        }
+        return browserRuntimeFocusWouldStealBrowserAddressTextInput()
+      }
+      func browserRuntimeFocusWouldStealBrowserAddressTextInput() -> Bool {
         if let event = NSApp.currentEvent, isMouseDownEvent(event),
-          isBrowserOwnedTextInput(eventHitView(event))
+          isBrowserAddressTextInput(eventHitView(event))
         {
           return true
         }
         if let responder = NSApp.currentEvent?.window?.firstResponder,
-          isBrowserOwnedTextInput(responder)
+          isBrowserAddressTextInput(responder)
         {
           return true
         }
-        return isBrowserOwnedTextInput(NSApp.keyWindow?.firstResponder)
+        return isBrowserAddressTextInput(NSApp.keyWindow?.firstResponder)
+      }
+      func recordBrowserWebViewFocusTrace(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        phase: String,
+        outcome: BrowserWebViewFocusOutcome? = nil,
+        diagnosticCode: String? = nil,
+        handle: BrowserRuntimeHandle? = nil
+      ) {
+        let window = handle?.webView.hostView.window
+        let firstResponder = window?.firstResponder
+        let span = runtimeTraceRecorder.startSpan(
+          name: "browser.focus",
+          category: .diagnostics,
+          attributes: [
+            "browser.focus.phase": .string(phase),
+            "browser.focus.outcome": outcome.map { .string($0.rawValue) } ?? .null,
+            "browser.focus.pending": .bool(pendingBrowserWebViewFocusRequests.contains(paneID)),
+            "diagnostic.code": diagnosticCode.map(RuntimeTraceAttributeValue.string) ?? .null,
+            "pane.id": .string(paneID.rawValue),
+            "workspace_tab.id": .string(tabID.rawValue),
+            "window.id": window.map { .string("window-\($0.windowNumber)") } ?? .null,
+            "appkit.first_responder.class": firstResponder.map {
+              .string(String(describing: type(of: $0)))
+            } ?? .null,
+          ]
+        )
+        span.finish(status: diagnosticCode == nil ? .succeeded : .failed)
+      }
+      func applyBrowserRuntimeFocus(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        handle: BrowserRuntimeHandle,
+        phase: String
+      ) -> BrowserWebViewFocusOutcome {
+        let outcome = handle.webView.focus()
+        switch outcome {
+        case .focused:
+          pendingBrowserWebViewFocusRequests.remove(paneID)
+        case .webViewNotInWindow, .focusRejected:
+          pendingBrowserWebViewFocusRequests.insert(paneID)
+        }
+        recordBrowserWebViewFocusTrace(
+          paneID: paneID,
+          tabID: tabID,
+          phase: phase,
+          outcome: outcome,
+          diagnosticCode: outcome == .focused ? nil : outcome.rawValue,
+          handle: handle
+        )
+        return outcome
+      }
+      func reassertBrowserRuntimeFocusAfterPaneClick(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID
+      ) {
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            guard
+              paneKeyboardFocusState.paneID(in: tabID) == paneID,
+              !browserRuntimeFocusWouldStealBrowserAddressTextInput(),
+              let handle = browserRuntimeStore.handle(for: paneID)
+            else {
+              return
+            }
+            _ = applyBrowserRuntimeFocus(
+              paneID: paneID,
+              tabID: tabID,
+              handle: handle,
+              phase: "deferred_reassertion"
+            )
+          }
+        }
       }
       func focusBrowserRuntimeIfNeeded(
         paneID: PaneContentID,
@@ -3779,10 +3951,31 @@ enum RuntimeLaunchBootstrap {
         else {
           return
         }
-        guard !browserRuntimeFocusWouldStealBrowserOwnedTextInput() else {
+        guard !browserRuntimeFocusWouldStealBrowserAddressTextInputWithOverride() else {
+          recordBrowserWebViewFocusTrace(
+            paneID: paneID,
+            tabID: tabID,
+            phase: "suppressed",
+            diagnosticCode: "browser_address_text_input_focused"
+          )
           return
         }
-        browserRuntimeStore.handle(for: paneID)?.webView.focus()
+        guard let handle = browserRuntimeStore.handle(for: paneID) else {
+          recordBrowserWebViewFocusTrace(
+            paneID: paneID,
+            tabID: tabID,
+            phase: "missing_handle",
+            diagnosticCode: "browser_runtime_handle_missing"
+          )
+          return
+        }
+        _ = applyBrowserRuntimeFocus(
+          paneID: paneID,
+          tabID: tabID,
+          handle: handle,
+          phase: "immediate"
+        )
+        reassertBrowserRuntimeFocusAfterPaneClick(paneID: paneID, tabID: tabID)
       }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
@@ -3915,6 +4108,7 @@ enum RuntimeLaunchBootstrap {
         workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver,
         terminalContextProviderStore: TerminalContextProviderStore(),
         paneKeyboardFocusState: paneKeyboardFocusState,
+        pendingBrowserWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
         tmuxIdentityRegistry: tmuxIdentityRegistry,
         tmuxContextProvider: tmuxContextProvider
       )
