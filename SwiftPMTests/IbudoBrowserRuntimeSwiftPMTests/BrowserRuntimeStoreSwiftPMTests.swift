@@ -1,5 +1,5 @@
-import Foundation
 import AppKit
+import Foundation
 import IbudoBrowserRuntime
 import IbudoCore
 import Testing
@@ -30,7 +30,10 @@ struct BrowserRuntimeStoreSwiftPMTests {
     #expect(firstHandle === secondHandle)
     #expect(firstHandle.webView.hostView === factory.createdWebViews.first?.hostView)
     #expect(factory.createdWebViews.count == 1)
-    #expect(factory.createdWebViews.first?.loadedURLs == [try #require(URL(string: "https://example.com/start"))])
+    #expect(
+      factory.createdWebViews.first?.loadedURLs == [
+        try #require(URL(string: "https://example.com/start"))
+      ])
 
     store.releaseHandle(for: paneID)
 
@@ -38,6 +41,31 @@ struct BrowserRuntimeStoreSwiftPMTests {
     #expect(factory.createdWebViews.first?.didStopLoading == true)
     #expect(factory.createdWebViews.first?.didDetachRuntimeObservers == true)
     #expect(diagnostics.events.map(\BrowserRuntimeTraceEvent.name).contains(.runtimeReleased))
+  }
+
+  @Test
+  func emptyBrowserContextDoesNotPrepareWebViewHandle() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let diagnostics = RecordingBrowserRuntimeDiagnostics()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider(),
+      diagnostics: diagnostics.record
+    )
+    let paneID = PaneContentID("browser-pane")
+
+    let result = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: paneID,
+        context: BrowserPaneContext()
+      )
+    )
+
+    #expect(result.handle == nil)
+    #expect(result.failure == nil)
+    #expect(store.handle(for: paneID) == nil)
+    #expect(factory.createdWebViews.isEmpty)
+    #expect(diagnostics.events.isEmpty)
   }
 
   @Test
@@ -174,7 +202,8 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let context = try #require(updates.last)
     #expect(updates.count == 1)
     #expect(context.currentURL == URL(string: "https://example.com/loaded?token=secret#section"))
-    #expect(context.lastCommittedURL == URL(string: "https://example.com/loaded?token=secret#section"))
+    #expect(
+      context.lastCommittedURL == URL(string: "https://example.com/loaded?token=secret#section"))
     #expect(context.title?.count == BrowserPaneContext.maximumTitleLength)
     #expect(context.isLoading)
     #expect(context.estimatedProgress == 1)
@@ -344,7 +373,7 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
-  func coordinatorNavigatesAboutBlankThroughRuntime() throws {
+  func coordinatorLeavesEmptyPaneWithoutRuntimeHandle() throws {
     let factory = FakeBrowserWebViewFactory()
     var updates: [BrowserPaneContext] = []
     let store = BrowserRuntimeStore(
@@ -353,15 +382,12 @@ struct BrowserRuntimeStoreSwiftPMTests {
       contextDidUpdate: { _, context in updates.append(context) }
     )
     let paneID = PaneContentID("browser-pane")
-    _ = try #require(
-      store.prepareHandle(
-        BrowserRuntimeRequest(
-          paneContentID: paneID,
-          context: BrowserPaneContext()
-        )
-      ).handle
+    let prepareResult = store.prepareHandle(
+      BrowserRuntimeRequest(
+        paneContentID: paneID,
+        context: BrowserPaneContext()
+      )
     )
-    let webView = try #require(factory.createdWebViews.first)
     let coordinator = BrowserNavigationCoordinator(store: store)
 
     let result = coordinator.navigate(
@@ -370,9 +396,11 @@ struct BrowserRuntimeStoreSwiftPMTests {
       profileID: .default
     )
 
+    #expect(prepareResult.handle == nil)
+    #expect(prepareResult.failure == nil)
     #expect(result == .emptyNewPane)
-    #expect(webView.loadedURLs.isEmpty)
-    #expect(updates.last?.currentURL == URL(string: "about:blank"))
+    #expect(factory.createdWebViews.isEmpty)
+    #expect(updates.isEmpty)
   }
 
   @Test

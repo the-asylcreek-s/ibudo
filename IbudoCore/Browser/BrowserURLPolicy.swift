@@ -152,7 +152,8 @@ public enum BrowserURLPolicy {
     case "mailto", "tel":
       return .externalHandoff(url, .externalHandoff)
     default:
-      return validExternalURL(url) ? .externalHandoff(url, .externalHandoff)
+      return validExternalURL(url)
+        ? .externalHandoff(url, .externalHandoff)
         : .denied(.unsupportedScheme)
     }
   }

@@ -62,6 +62,11 @@ public final class BrowserRuntimeStore {
   }
 
   public func prepareHandle(_ request: BrowserRuntimeRequest) -> BrowserRuntimePrepareResult {
+    guard request.context.currentURL != nil else {
+      releaseHandle(for: request.paneContentID)
+      return BrowserRuntimePrepareResult(handle: nil, failure: nil)
+    }
+
     if let existing = handles[request.paneContentID],
       existing.profileID == request.context.profileID
     {
@@ -72,8 +77,13 @@ public final class BrowserRuntimeStore {
       releaseHandle(for: request.paneContentID)
     }
 
-    guard case .available(let dataStore) = profileDataStoreProvider.dataStore(for: request.context.profileID) else {
-      record(.profileUnavailable, request: request, failureCode: BrowserRuntimeFailure.profileUnavailable.rawValue)
+    guard
+      case .available(let dataStore) = profileDataStoreProvider.dataStore(
+        for: request.context.profileID)
+    else {
+      record(
+        .profileUnavailable, request: request,
+        failureCode: BrowserRuntimeFailure.profileUnavailable.rawValue)
       return BrowserRuntimePrepareResult(handle: nil, failure: .profileUnavailable)
     }
 
@@ -125,7 +135,8 @@ public final class BrowserRuntimeStore {
           paneContentID: request.paneContentID,
           profileID: request.context.profileID,
           url: request.context.currentURL,
-          classification: request.context.currentURL.map(BrowserRuntimeURLClassifier.classification(for:)),
+          classification: request.context.currentURL.map(
+            BrowserRuntimeURLClassifier.classification(for:)),
           failureCode: failureCode
         )
       )

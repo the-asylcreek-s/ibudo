@@ -3115,11 +3115,11 @@ enum RuntimeLaunchBootstrap {
             },
             scheduleReconcile: {
               runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
-              ?? browserRuntimeStore.reconcile(
-                livePaneContentIDs: Self.liveBrowserPaneContentIDs(
-                  in: resolvedWorkspaceStore()
+                ?? browserRuntimeStore.reconcile(
+                  livePaneContentIDs: Self.liveBrowserPaneContentIDs(
+                    in: resolvedWorkspaceStore()
+                  )
                 )
-              )
             },
             scheduleSessionPersistence: { reason in
               sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: reason)

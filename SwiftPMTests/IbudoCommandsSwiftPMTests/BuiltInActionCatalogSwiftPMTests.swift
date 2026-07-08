@@ -88,9 +88,11 @@ struct BuiltInActionCatalogSwiftPMTests {
 
       expectEqual(descriptor.category, .filePreview)
       expectEqual(descriptor.context, .filePreviewPane)
-      expectEqual(descriptor.payloadSchema.fields, [
-        "pane_id": ActionPayloadField(.string, required: false)
-      ])
+      expectEqual(
+        descriptor.payloadSchema.fields,
+        [
+          "pane_id": ActionPayloadField(.string, required: false)
+        ])
       expectTrue(descriptor.sideEffects.isEmpty)
     }
   }
@@ -106,7 +108,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectEqual(browserActionIDs, ["browser.open_url"])
     expectEqual(openURL.category, .browser)
     expectEqual(openURL.context, .workspaceTab)
-    expectEqual(openURL.payloadSchema.fields["url"], ActionPayloadField(.string))
+    expectEqual(openURL.payloadSchema.fields["url"], ActionPayloadField(.string, required: false))
     expectEqual(
       openURL.payloadSchema.fields["workspace_tab_id"],
       ActionPayloadField(.string, required: false)
@@ -123,13 +125,10 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func browserOpenURLPayloadValidationRequiresURLOnly() throws {
+  func browserOpenURLPayloadValidationAllowsOmittedURL() throws {
     let registry = try ActionRegistry.builtIns()
 
-    Self.assertInvalid(
-      registry.validate(ActionRequest(id: "browser.open_url")),
-      .missingRequiredPayload(actionID: "browser.open_url", key: "url")
-    )
+    Self.assertValid(registry.validate(ActionRequest(id: "browser.open_url")))
     Self.assertValid(
       registry.validate(
         ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")])
@@ -518,7 +517,8 @@ struct BuiltInActionCatalogSwiftPMTests {
     let dispatcher = ActionDispatcher(registry: registry)
 
     expectEqual(
-      dispatcher.availability(ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
+      dispatcher.availability(
+        ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
       .unavailable(unavailable)
     )
     expectEqual(
@@ -535,7 +535,8 @@ struct BuiltInActionCatalogSwiftPMTests {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
 
     expectEqual(
-      dispatcher.availability(ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
+      dispatcher.availability(
+        ActionRequest(id: "workspace.next"), context: ActionContextSnapshot()),
       .unavailable(
         ActionUnavailable(
           reason: "Workspace runtime is not available for workspace.next.",

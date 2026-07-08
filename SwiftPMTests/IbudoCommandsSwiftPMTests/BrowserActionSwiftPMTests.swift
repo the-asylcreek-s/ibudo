@@ -15,10 +15,10 @@ struct BrowserActionSwiftPMTests {
     }
 
     #expect(browserActionIDs == ["browser.open_url"])
-    #expect(openURL.title == "Open URL in Browser")
+    #expect(openURL.title == "New Browser Pane")
     #expect(openURL.category == .browser)
     #expect(openURL.context == .workspaceTab)
-    #expect(openURL.payloadSchema.fields["url"] == ActionPayloadField(.string))
+    #expect(openURL.payloadSchema.fields["url"] == ActionPayloadField(.string, required: false))
     #expect(
       openURL.payloadSchema.fields["workspace_tab_id"]
         == ActionPayloadField(.string, required: false)
@@ -64,12 +64,34 @@ struct BrowserActionSwiftPMTests {
   }
 
   @Test
+  func openURLCanCreateEmptyPaneWithoutURLPayload() throws {
+    let recorder = Recorder()
+    let handlers = Self.handlers(recorder: recorder)
+
+    let result = handlers.openURL(
+      ActionRequest(id: "browser.open_url"),
+      ActionContextSnapshot()
+    )
+
+    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+    #expect(
+      recorder.openURLRequests
+        == [
+          BrowserOpenURLActionRequest(
+            actionID: "browser.open_url",
+            rawURL: nil
+          )
+        ]
+    )
+  }
+
+  @Test
   func openURLRejectsInvalidPayloadBeforeCallingHandler() {
     let recorder = Recorder()
     let handlers = Self.handlers(recorder: recorder)
 
-    let missingURL = handlers.openURL(
-      ActionRequest(id: "browser.open_url"),
+    let blankURL = handlers.openURL(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string(" ")]),
       ActionContextSnapshot()
     )
     let wrongType = handlers.openURL(
@@ -84,7 +106,7 @@ struct BrowserActionSwiftPMTests {
       ActionContextSnapshot()
     )
 
-    for result in [missingURL, wrongType, blankProfile] {
+    for result in [blankURL, wrongType, blankProfile] {
       guard case .failed(let failure) = result else {
         Issue.record("Expected invalid payload failure, got \(result)")
         continue

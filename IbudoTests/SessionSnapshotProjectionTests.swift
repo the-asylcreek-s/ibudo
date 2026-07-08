@@ -414,7 +414,9 @@ final class SessionSnapshotProjectionTests: XCTestCase {
   func testProjectionDoesNotPersistOverlongBrowserLastCommittedURLUnbounded() throws {
     let maximumPersistedURLLength = 2_048
     let overlongLastCommittedURL = try XCTUnwrap(
-      URL(string: "https://example.com/\(String(repeating: "a", count: maximumPersistedURLLength + 128))")
+      URL(
+        string:
+          "https://example.com/\(String(repeating: "a", count: maximumPersistedURLLength + 128))")
     )
     let currentURL = try XCTUnwrap(URL(string: "https://example.com/docs"))
     let store = WorkspaceTabStore.restoredFixture(

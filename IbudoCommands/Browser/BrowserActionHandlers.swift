@@ -9,14 +9,14 @@ public enum BrowserActionResult: Equatable, Sendable {
 
 public struct BrowserOpenURLActionRequest: Equatable, Sendable {
   public let actionID: ActionID
-  public let rawURL: String
+  public let rawURL: String?
   public let workspaceTabID: WorkspaceTabID?
   public let paneID: PaneContentID?
   public let profileID: BrowserProfileID?
 
   public init(
     actionID: ActionID,
-    rawURL: String,
+    rawURL: String? = nil,
     workspaceTabID: WorkspaceTabID? = nil,
     paneID: PaneContentID? = nil,
     profileID: BrowserProfileID? = nil
@@ -74,9 +74,17 @@ public struct BrowserActionHandlers: Sendable {
   private static func openURLRequest(from request: ActionRequest) throws
     -> BrowserOpenURLActionRequest
   {
-    guard case .string(let rawURL) = request.payload["url"],
-      !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
+    let rawURL: String?
+    switch request.payload["url"] {
+    case .string(let value):
+      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else {
+        throw BrowserActionPayloadError.invalid
+      }
+      rawURL = value
+    case nil:
+      rawURL = nil
+    default:
       throw BrowserActionPayloadError.invalid
     }
 

@@ -22,7 +22,48 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
     let browserPane = try XCTUnwrap(runtime.browserPanes().first)
     XCTAssertEqual(browserPane.browserContext?.currentURL?.absoluteString, "https://example.com")
-    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, browserPane.id)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, browserPane.id)
+  }
+
+  func testBrowserOpenURLWithoutURLCreatesFocusedEmptyPaneWithoutRuntimeHandle() throws {
+    let runtime = try Self.runtime()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+    let browserPane = try XCTUnwrap(runtime.browserPanes().first)
+    XCTAssertNil(browserPane.browserContext?.currentURL)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, browserPane.id)
+
+    _ = runtime.browserPaneContentRenderer()(
+      PaneContentRenderRequest(
+        paneContentID: browserPane.id,
+        displayIndex: browserPane.displayIndex,
+        title: browserPane.effectiveTitle,
+        kind: browserPane.kind,
+        paneContent: browserPane,
+        isKeyboardFocused: true
+      )
+    )
+
+    XCTAssertFalse(runtime.browserRuntimeStore.activePaneContentIDs.contains(browserPane.id))
+  }
+
+  func testBrowserOpenURLRejectsBlankExplicitURLWithoutCreatingEmptyPane() throws {
+    let runtime = try Self.runtime()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string(" ")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertFailureDiagnostic(result, "invalid_browser_open_url_payload")
+    XCTAssertTrue(runtime.browserPanes().isEmpty)
   }
 
   func testBrowserOpenURLTargetsExistingBrowserPaneWithoutCreatingDuplicate() throws {
@@ -283,8 +324,8 @@ private func XCTAssertFailureDiagnostic(
   XCTAssertEqual(failure.diagnostic.diagnosticCode, diagnosticCode, file: file, line: line)
 }
 
-private extension IbudoRuntime {
-  func browserPanes() -> [PaneContentRecord] {
+extension IbudoRuntime {
+  fileprivate func browserPanes() -> [PaneContentRecord] {
     workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .browser } ?? []
   }
 }

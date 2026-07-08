@@ -712,10 +712,21 @@ extension IbudoApp {
 
   @ViewBuilder
   fileprivate var openBrowserMenuButton: some View {
-    Button("Open Browser...") {
-      dispatchOpenBrowserMenuAction()
+    let title = Self.menuTitle(
+      "New Browser Pane",
+      for: "browser.open_url",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let descriptor = Self.nativeMenuShortcutDescriptor(
+      for: "browser.open_url",
+      shortcutMap: runtime?.commandRoutingRuntime.shortcutMap
+    )
+    let button = Button(title) {
+      dispatchNewBrowserPaneMenuAction()
     }
-    .disabled(runtime == nil)
+
+    Self.applyNativeMenuShortcut(button, descriptor: descriptor)
+      .disabled(runtime == nil)
   }
 
   fileprivate var viewMenuCommands: some View {
@@ -887,7 +898,7 @@ extension IbudoApp {
     )
   }
 
-  fileprivate func dispatchOpenBrowserMenuAction() {
+  fileprivate func dispatchNewBrowserPaneMenuAction() {
     if CommandRoutingLaunchBootstrap.consumeKeyboardMenuFallbackIfHandled(NSApp.currentEvent) {
       return
     }
@@ -898,9 +909,7 @@ extension IbudoApp {
       return
     }
     let context = AppShellRouteContextProvider.currentActionContext()
-    guard let request = browserOpenURLRequest(context: context) else {
-      return
-    }
+    let request = ActionRequest(id: "browser.open_url")
     _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
       request,
       context: context,
@@ -1048,31 +1057,6 @@ extension IbudoApp {
       payload["workspace_tab_id"] = .string(tabID.rawValue)
     }
     return ActionRequest(id: "pane.rename", payload: payload)
-  }
-
-  fileprivate func browserOpenURLRequest(context: ActionContextSnapshot) -> ActionRequest? {
-    let alert = NSAlert()
-    alert.messageText = "Open Browser"
-    alert.informativeText = "Enter a URL."
-    alert.addButton(withTitle: "Open")
-    alert.addButton(withTitle: "Cancel")
-    let field = NSTextField(string: "")
-    field.placeholderString = "https://example.com"
-    field.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
-    alert.accessoryView = field
-    guard alert.runModal() == .alertFirstButtonReturn else {
-      return nil
-    }
-    let url = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !url.isEmpty else {
-      return nil
-    }
-
-    var payload: [String: ActionPayload] = ["url": .string(url)]
-    if let tabID = context.workspaceTab?.id {
-      payload["workspace_tab_id"] = .string(tabID.rawValue)
-    }
-    return ActionRequest(id: "browser.open_url", payload: payload)
   }
 
   static func menuShortcutSuffix(

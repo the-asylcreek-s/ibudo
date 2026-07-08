@@ -20,7 +20,11 @@ struct BrowserOpenURLRuntimeActions {
     context: ActionContextSnapshot
   ) -> BrowserActionResult {
     let profileID = request.profileID ?? .default
-    let trimmedURL = request.rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let rawURL = request.rawURL else {
+      return openEmptyBrowserPane(profileID: profileID, request: request, context: context)
+    }
+
+    let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
     let policyResult = BrowserURLPolicy.resolve(
       trimmedURL,
       isEmptyNewPane: trimmedURL == "about:blank"
@@ -63,7 +67,8 @@ struct BrowserOpenURLRuntimeActions {
         pane,
         in: owner.tabStore,
         tabID: tabID,
-        context: BrowserPaneContext(currentURL: url, profileID: pane.browserContext?.profileID ?? .default),
+        context: BrowserPaneContext(
+          currentURL: url, profileID: pane.browserContext?.profileID ?? .default),
         persistenceReason: "browser.navigate"
       )
       runtimeStore.handle(for: paneContentID)?.navigate(to: url)
@@ -134,6 +139,99 @@ struct BrowserOpenURLRuntimeActions {
     )
   }
 
+  private func openEmptyBrowserPane(
+    profileID: BrowserProfileID,
+    request: BrowserOpenURLActionRequest,
+    context: ActionContextSnapshot
+  ) -> BrowserActionResult {
+    let browserContext = BrowserPaneContext(profileID: profileID)
+
+    if let paneID = request.paneID {
+      return focusTargetPane(
+        paneID,
+        request: request,
+        actionContext: context
+      )
+    }
+
+    guard let targetTab = targetTab(for: request, context: context) else {
+      return .unavailable(Self.missingWorkspaceTab())
+    }
+
+    let result: WorkspaceTabBrowserCreateResult
+    if let surface = surfaceForTab(targetTab.id),
+      let paneContent = targetTab.store.reserveBrowserPaneContent(
+        context: browserContext,
+        in: targetTab.id
+      )
+    {
+      switch surface.performAppendPaneContent(paneContent) {
+      case .succeeded:
+        result = .created(paneContent.id)
+      case .unavailable(let reason), .rejected(let reason):
+        result = .layoutRejected(reason)
+      }
+    } else {
+      result = targetTab.store.createBrowserPane(context: browserContext, in: targetTab.id)
+    }
+
+    return handleCreateResult(
+      result,
+      actionID: request.actionID,
+      tabID: targetTab.id,
+      context: context
+    )
+  }
+
+  private func focusTargetPane(
+    _ paneID: PaneContentID,
+    request: BrowserOpenURLActionRequest,
+    actionContext: ActionContextSnapshot
+  ) -> BrowserActionResult {
+    guard
+      let owner = workspaceStore.workspace(containingPaneContentID: paneID),
+      let ownerTabID = owner.workspaceTabID
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Browser pane target is no longer available.",
+          diagnosticCode: "browser_target_missing"
+        ))
+    }
+
+    if let requestedTabID = request.workspaceTabID, requestedTabID != ownerTabID {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Browser pane target is not in the requested workspace tab.",
+          diagnosticCode: "browser_target_missing"
+        ))
+    }
+
+    guard let pane = pane(ownerPaneID: paneID, in: owner.tabStore, tabID: ownerTabID) else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Browser pane target is no longer available.",
+          diagnosticCode: "browser_target_missing"
+        ))
+    }
+
+    guard pane.kind == .browser else {
+      return failed(
+        request.actionID,
+        "Target pane is not a browser pane.",
+        "browser_target_not_browser"
+      )
+    }
+
+    _ = owner.tabStore.focusPaneContent(paneID, in: ownerTabID)
+    return handleCreateResult(
+      .focusedExisting(paneID),
+      actionID: request.actionID,
+      tabID: ownerTabID,
+      context: actionContext
+    )
+  }
+
   private func navigateTargetPane(
     _ paneID: PaneContentID,
     context browserContext: BrowserPaneContext,
@@ -198,8 +296,8 @@ struct BrowserOpenURLRuntimeActions {
     case .created(let paneID), .focusedExisting(let paneID):
       if let pane = browserPane(paneID, in: workspaceStore.selectedTabStore, tabID: tabID)
         ?? workspaceStore.workspace(containingTabID: tabID)?.tabStore.tabs
-          .first(where: { $0.id == tabID })?
-          .paneContents.first(where: { $0.id == paneID && $0.kind == .browser })
+        .first(where: { $0.id == tabID })?
+        .paneContents.first(where: { $0.id == paneID && $0.kind == .browser })
       {
         surfaceForTab(tabID)?.updatePaneContent(pane)
         if let url = pane.browserContext?.currentURL {
@@ -255,7 +353,8 @@ struct BrowserOpenURLRuntimeActions {
     for request: BrowserOpenURLActionRequest,
     context: ActionContextSnapshot
   ) -> (id: WorkspaceTabID, store: WorkspaceTabStore)? {
-    let targetTabID = request.workspaceTabID ?? context.workspaceTab?.id
+    let targetTabID =
+      request.workspaceTabID ?? context.workspaceTab?.id
       ?? workspaceStore.selectedTabStore.selectedTabID
     guard let owner = workspaceStore.workspace(containingTabID: targetTabID) else {
       return nil

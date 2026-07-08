@@ -509,7 +509,7 @@ public enum BuiltInActions {
   ])
 
   private static let browserOpenURLPayloadSchema = ActionPayloadSchema(fields: [
-    "url": ActionPayloadField(.string),
+    "url": ActionPayloadField(.string, required: false),
     "workspace_tab_id": ActionPayloadField(.string, required: false),
     "pane_id": ActionPayloadField(.string, required: false),
     "profile_id": ActionPayloadField(.string, required: false),
@@ -711,7 +711,7 @@ public enum BuiltInActions {
     [
       descriptor(
         id: "browser.open_url",
-        title: "Open URL in Browser",
+        title: "New Browser Pane",
         category: .browser,
         context: .workspaceTab,
         payloadSchema: browserOpenURLPayloadSchema,
