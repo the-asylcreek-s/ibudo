@@ -29,13 +29,15 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     )
 
     let visibleStartedScopes = await harness.watcher.startedScopes()
-    XCTAssertEqual(visibleStartedScopes, [
-      try .treeRoot(
-        workspaceID: "workspace-1",
-        workspaceTabID: "tab-1",
-        rootPath: "/workspace",
-        sourcePaneContentID: "pane-terminal")
-    ])
+    XCTAssertEqual(
+      visibleStartedScopes,
+      [
+        try .treeRoot(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          rootPath: "/workspace",
+          sourcePaneContentID: "pane-terminal")
+      ])
   }
 
   func testVisibleFilesPanelRefreshesRootBeforeStartingWatcher() async throws {
@@ -49,10 +51,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     )
 
     let events = await harness.events.values()
-    XCTAssertEqual(events, [
-      "tree:/workspace",
-      "watch:treeRoot:/workspace",
-    ])
+    XCTAssertEqual(
+      events,
+      [
+        "tree:/workspace",
+        "watch:treeRoot:/workspace",
+      ])
   }
 
   func testRootRetargetStopsOldWatcherAndStartsNewWatcher() async throws {
@@ -70,17 +74,21 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     )
 
     let stoppedScopes = await harness.watcher.stoppedScopes()
-    XCTAssertEqual(stoppedScopes, [
-      try .treeRoot(
-        workspaceID: "workspace-1",
-        workspaceTabID: "tab-1",
-        rootPath: "/workspace/one",
-        sourcePaneContentID: "pane-terminal")
-    ])
+    XCTAssertEqual(
+      stoppedScopes,
+      [
+        try .treeRoot(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          rootPath: "/workspace/one",
+          sourcePaneContentID: "pane-terminal")
+      ])
     let startedRootPaths = await harness.watcher.startedScopes().map(\.watchRootPath)
-    XCTAssertEqual(startedRootPaths, [
-      "/workspace/one", "/workspace/two",
-    ])
+    XCTAssertEqual(
+      startedRootPaths,
+      [
+        "/workspace/one", "/workspace/two",
+      ])
   }
 
   func testChangedFileEventRefreshesOnlyAffectedLoadedParentDirectory() async throws {
@@ -157,10 +165,43 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.events.waitForCount(2)
 
     let events = await harness.events.values()
-    XCTAssertEqual(Set(events), Set([
-      "tree:/workspace",
-      "tree:/workspace/Sources",
-    ]))
+    XCTAssertEqual(
+      Set(events),
+      Set([
+        "tree:/workspace",
+        "tree:/workspace/Sources",
+      ]))
+  }
+
+  func testBroadRescanConsumesTreeEventOnceForFileSearchIntake() async throws {
+    let harness = FileWatchCoordinatorHarness()
+    let panel = try fileTreePanel(
+      rootPath: "/workspace",
+      loadedDirectories: ["/workspace", "/workspace/Sources", "/workspace/Tests"],
+      expandedEntryIDs: ["Sources"]
+    )
+    await harness.watchFilesPanel(panel)
+    await harness.events.removeAll()
+    let scopes = await harness.watcher.startedScopes()
+    let scope = try XCTUnwrap(scopes.last)
+
+    try await harness.watcher.emit(
+      .rescan,
+      changedPaths: ["/workspace"],
+      scope: scope
+    )
+    await harness.events.waitForCount(2)
+    await harness.yieldCoordinatorWork()
+
+    let events = await harness.events.values()
+    XCTAssertEqual(
+      Set(events),
+      Set([
+        "tree:/workspace",
+        "tree:/workspace/Sources",
+      ]))
+    XCTAssertEqual(harness.treeConsumptions.kinds(), [.rescan])
+    XCTAssertEqual(harness.treeConsumptions.rootPaths(), ["/workspace"])
   }
 
   func testFocusedPreviewPaneStartsWatcherAndRefreshesThroughPaneID() async throws {
@@ -184,14 +225,16 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.yieldCoordinatorWork()
 
     let startedScopes = await harness.watcher.startedScopes()
-    XCTAssertEqual(startedScopes, [
-      try .previewPane(
-        workspaceID: "workspace-1",
-        workspaceTabID: "tab-1",
-        paneID: "pane-preview",
-        context: preview.context,
-        recoveryRootPath: "/workspace")
-    ])
+    XCTAssertEqual(
+      startedScopes,
+      [
+        try .previewPane(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          paneID: "pane-preview",
+          context: preview.context,
+          recoveryRootPath: "/workspace")
+      ])
     let events = await harness.events.values()
     XCTAssertEqual(events, ["preview:pane-preview"])
   }
@@ -272,10 +315,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.events.waitForCount(2)
 
     let events = await harness.events.values()
-    XCTAssertEqual(events, [
-      "tree:/workspace",
-      "tree:/workspace",
-    ])
+    XCTAssertEqual(
+      events,
+      [
+        "tree:/workspace",
+        "tree:/workspace",
+      ])
   }
 
   func testDrainKeyTrackingClearsAfterCoalescedRefreshCompletes() async throws {
@@ -320,10 +365,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.coordinator.refreshPreviewImmediately(paneID: "pane-preview")
 
     let events = await harness.events.values()
-    XCTAssertEqual(events, [
-      "tree:/workspace",
-      "preview:pane-preview",
-    ])
+    XCTAssertEqual(
+      events,
+      [
+        "tree:/workspace",
+        "preview:pane-preview",
+      ])
   }
 
   func testPreviewBecomingFocusedRefreshesBeforeStartingWatcher() async throws {
@@ -337,10 +384,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     )
 
     let events = await harness.events.values()
-    XCTAssertEqual(events, [
-      "preview:pane-preview",
-      "watch:previewPane:/workspace",
-    ])
+    XCTAssertEqual(
+      events,
+      [
+        "preview:pane-preview",
+        "watch:previewPane:/workspace",
+      ])
   }
 
   func testStaleWatcherEventsAreDiscardedAfterRetargetAndShutdown() async throws {
@@ -355,7 +404,8 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     )
     await harness.events.removeAll()
 
-    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/one/a.txt"], scope: oldScope)
+    try await harness.watcher.emit(
+      .changed, changedPaths: ["/workspace/one/a.txt"], scope: oldScope)
     for _ in 0..<5 {
       await Task.yield()
     }
@@ -450,10 +500,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     let scopes = await harness.watcher.startedScopes()
     let events = await harness.events.values()
     XCTAssertEqual(scopes.count, 1)
-    XCTAssertEqual(events, [
-      "tree:/workspace",
-      "watch:treeRoot:/workspace",
-    ])
+    XCTAssertEqual(
+      events,
+      [
+        "tree:/workspace",
+        "watch:treeRoot:/workspace",
+      ])
   }
 
   func testBackgroundFilesPanelStopsSelectedTabWatcherBeforeBootstrapWiring()
@@ -691,18 +743,21 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
 
     await loader.enqueue(.text("old"))
     await model.load()
-    XCTAssertEqual(model.content, .text(LocalFilePreviewTextContent(text: "old", totalByteCount: 3)))
+    XCTAssertEqual(
+      model.content, .text(LocalFilePreviewTextContent(text: "old", totalByteCount: 3)))
 
     let refreshTask = Task { @MainActor in
       await model.refresh()
     }
     await loader.waitForPendingRequest()
     XCTAssertEqual(model.state.requestIdentity?.paneID, "pane-preview")
-    XCTAssertEqual(model.content, .text(LocalFilePreviewTextContent(text: "old", totalByteCount: 3)))
+    XCTAssertEqual(
+      model.content, .text(LocalFilePreviewTextContent(text: "old", totalByteCount: 3)))
 
     await loader.completePending(.text("new"))
     _ = await refreshTask.value
-    XCTAssertEqual(model.content, .text(LocalFilePreviewTextContent(text: "new", totalByteCount: 3)))
+    XCTAssertEqual(
+      model.content, .text(LocalFilePreviewTextContent(text: "new", totalByteCount: 3)))
 
     await loader.enqueue(.missing)
     await model.refresh()
@@ -890,10 +945,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.yieldCoordinatorWork()
 
     activities = await harness.activityEvents.values()
-    XCTAssertEqual(activities.map(\.eventType), [
-      "file_tree.watcher.failed",
-      "file_tree.watcher.failed",
-    ])
+    XCTAssertEqual(
+      activities.map(\.eventType),
+      [
+        "file_tree.watcher.failed",
+        "file_tree.watcher.failed",
+      ])
   }
 
   func testPreviewWatcherFailureActivityIsPaneScopedRedactedAndDedupedUntilRestart()
@@ -974,10 +1031,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.yieldCoordinatorWork()
 
     activities = await harness.activityEvents.values()
-    XCTAssertEqual(activities.map(\.eventType), [
-      "file_preview.watcher.failed",
-      "file_preview.watcher.failed",
-    ])
+    XCTAssertEqual(
+      activities.map(\.eventType),
+      [
+        "file_preview.watcher.failed",
+        "file_preview.watcher.failed",
+      ])
     XCTAssertEqual(activities.last?.diagnosticCode, "file_watch.preview_stream_failed")
   }
 
@@ -1014,10 +1073,12 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.yieldCoordinatorWork()
 
     var activities = await harness.activityEvents.values()
-    XCTAssertEqual(activities.map(\.eventType), [
-      "file_tree.watcher.refresh_failed",
-      "file_preview.watcher.refresh_failed",
-    ])
+    XCTAssertEqual(
+      activities.map(\.eventType),
+      [
+        "file_tree.watcher.refresh_failed",
+        "file_preview.watcher.refresh_failed",
+      ])
     XCTAssertEqual(activities.first?.context.scopeType, .panel)
     XCTAssertEqual(activities.last?.context.scopeType, .pane)
     XCTAssertEqual(activities.last?.context.paneKind, .filePreview)
@@ -1033,10 +1094,27 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     await harness.yieldCoordinatorWork()
 
     activities = await harness.activityEvents.values()
-    XCTAssertEqual(activities.map(\.eventType), [
-      "file_tree.watcher.refresh_failed",
-      "file_preview.watcher.refresh_failed",
-    ])
+    XCTAssertEqual(
+      activities.map(\.eventType),
+      [
+        "file_tree.watcher.refresh_failed",
+        "file_preview.watcher.refresh_failed",
+      ])
+  }
+
+  func testFailedCurrentTreeRefreshStillConsumesEventForFileSearchIntake() async throws {
+    let harness = FileWatchCoordinatorHarness(treeRefreshResult: false)
+    await harness.watchFilesPanel(try fileTreePanel(rootPath: "/workspace"))
+    await harness.events.removeAll()
+    let treeScopes = await harness.watcher.startedScopes()
+    let treeScope = try XCTUnwrap(treeScopes.last)
+
+    try await harness.watcher.emit(.changed, changedPaths: ["/workspace/a.txt"], scope: treeScope)
+    await harness.events.waitForCount(1)
+    await harness.yieldCoordinatorWork()
+
+    XCTAssertEqual(harness.treeConsumptions.kinds(), [.changed])
+    XCTAssertEqual(harness.treeConsumptions.rootPaths(), ["/workspace"])
   }
 }
 
@@ -1085,9 +1163,10 @@ private func fileTreePanel(
   )
   let listing = FileTreeDirectoryListing(entries: [], isLimited: false, totalEntryCount: 0)
   let directories = loadedDirectories ?? [rootPath]
-  let states = Dictionary(uniqueKeysWithValues: directories.map {
-    ($0, FileTreeDirectoryState.loaded(listing, identity))
-  })
+  let states = Dictionary(
+    uniqueKeysWithValues: directories.map {
+      ($0, FileTreeDirectoryState.loaded(listing, identity))
+    })
   return FileTreePanelState(
     rootContext: rootContext,
     directoryState: .loaded(listing, identity),
@@ -1127,6 +1206,7 @@ private final class FileWatchCoordinatorHarness {
   let events = RecordedRefreshEvents()
   let traceRecords = RecordedTraceEvents()
   let activityEvents = RecordedActivityEvents()
+  let treeConsumptions = RecordedTreeConsumptions()
   let coordinator: FileWatchRefreshCoordinator
 
   init(
@@ -1147,6 +1227,9 @@ private final class FileWatchCoordinatorHarness {
       previewRefresh: { [events] paneID in
         _ = await events.recordPreview(paneID)
         return previewRefreshResult
+      },
+      treeEventConsumed: { [treeConsumptions] scope, event in
+        treeConsumptions.record(scope: scope, event: event)
       },
       watchStarted: { [events] scope in
         await events.recordWatch(scope)
@@ -1186,6 +1269,23 @@ private final class FileWatchCoordinatorHarness {
       await Task.yield()
     }
     return coordinator.pendingDrainKeyCountForTests >= count
+  }
+}
+
+@MainActor
+private final class RecordedTreeConsumptions {
+  private var consumed: [(LocalFileWatchScope, LocalFileWatchEvent)] = []
+
+  func record(scope: LocalFileWatchScope, event: LocalFileWatchEvent) {
+    consumed.append((scope, event))
+  }
+
+  func kinds() -> [LocalFileWatchEventKind] {
+    consumed.map(\.1.kind)
+  }
+
+  func rootPaths() -> [String] {
+    consumed.map(\.0.watchRootPath)
   }
 }
 
@@ -1235,12 +1335,14 @@ private actor RecordingFileWatchStarter {
     diagnosticCode: String = "file_watch.test_failure",
     message: String = "Test failure."
   ) {
-    continuations[scope]?.yield(.failure(LocalFileWatchFailure(
-      scope: scope,
-      reason: reason,
-      diagnosticCode: diagnosticCode,
-      message: message
-    )))
+    continuations[scope]?.yield(
+      .failure(
+        LocalFileWatchFailure(
+          scope: scope,
+          reason: reason,
+          diagnosticCode: diagnosticCode,
+          message: message
+        )))
   }
 
   func finish(_ scope: LocalFileWatchScope) {

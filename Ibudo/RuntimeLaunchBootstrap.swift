@@ -177,6 +177,7 @@ final class IbudoRuntime {
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let filePreviewRuntimeStore: FilePreviewRuntimeStore
   let fileTreeRuntimeStore: FileTreeRuntimeStore
+  let fileSearchRuntimeStore: FileSearchRuntimeStore
   let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
@@ -234,6 +235,7 @@ final class IbudoRuntime {
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
     fileTreeRuntimeStore: FileTreeRuntimeStore,
+    fileSearchRuntimeStore: FileSearchRuntimeStore,
     gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
@@ -275,6 +277,7 @@ final class IbudoRuntime {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.filePreviewRuntimeStore = filePreviewRuntimeStore
     self.fileTreeRuntimeStore = fileTreeRuntimeStore
+    self.fileSearchRuntimeStore = fileSearchRuntimeStore
     self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
@@ -2193,6 +2196,7 @@ final class IbudoRuntime {
   func applicationWillTerminate() {
     localControlEndpoint?.stop()
     fileWatchRefreshCoordinator.stop()
+    fileSearchRuntimeStore.stop()
     sessionPersistenceCoordinator?.flushForAppTermination()
   }
 
@@ -2271,15 +2275,42 @@ final class IbudoRuntime {
   }
 
   func reconcileFileTreeRuntimes() async {
+    let context = currentActionContext()
+    let liveTabIDs = Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     await fileTreeRuntimeStore.reconcileSelectedTab(
-      context: currentActionContext(),
-      liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
+      context: context,
+      liveTabIDs: liveTabIDs
+    )
+    await fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: (context.workspaceTab?.id).flatMap {
+        fileTreeRuntimeStore.model(for: $0)?.state
+      },
+      liveTabIDs: liveTabIDs
     )
   }
 
   func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
     let targetTabID = tabID ?? workspaceTabStore.selectedTabID
     fileTreeRuntimeStore.model(for: targetTabID)?.select(entryID)
+  }
+
+  func fileTreePanelSearchSnapshot(tabID: WorkspaceTabID? = nil) -> FileTreePanelSearchSnapshot? {
+    let targetTabID = tabID ?? workspaceTabStore.selectedTabID
+    guard let snapshot = fileSearchRuntimeStore.currentRootSnapshot(for: targetTabID) else {
+      return nil
+    }
+    return FileTreePanelSearchSnapshot(
+      rootPath: snapshot.root.rootPath,
+      status: snapshot.status,
+      query: snapshot.query,
+      results: snapshot.results
+    )
+  }
+
+  func updateFileTreePanelSearchQuery(_ query: FileSearchQuery, tabID: WorkspaceTabID? = nil) {
+    let targetTabID = tabID ?? workspaceTabStore.selectedTabID
+    fileSearchRuntimeStore.searchCurrentRoot(tabID: targetTabID, query: query)
   }
 
   func scheduleFileTreeRuntimeReconcile() {
@@ -3437,32 +3468,32 @@ enum RuntimeLaunchBootstrap {
       )
       let filePreviewContextUpdateHandler: @MainActor (FilePreviewRuntimeContextUpdate) -> Void = {
         update in
-          guard
-            let owner = resolvedWorkspaceStore().workspace(containingPaneContentID: update.paneID),
-            owner.workspaceID == update.workspaceID,
-            owner.workspaceTabID == update.tabID,
-            let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
-            let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
-            pane.kind == .filePreview,
-            pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
-          else {
-            return
-          }
-
-          var updatedPane = pane
-          updatedPane.filePreviewContext = update.context
-          guard
-            case .replaced = owner.tabStore.replacePaneContent(
-              pane.id,
-              with: updatedPane,
-              in: tab.id
-            )
-          else {
-            return
-          }
-          sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
-          runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+        guard
+          let owner = resolvedWorkspaceStore().workspace(containingPaneContentID: update.paneID),
+          owner.workspaceID == update.workspaceID,
+          owner.workspaceTabID == update.tabID,
+          let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
+          let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
+          pane.kind == .filePreview,
+          pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
+        else {
+          return
         }
+
+        var updatedPane = pane
+        updatedPane.filePreviewContext = update.context
+        guard
+          case .replaced = owner.tabStore.replacePaneContent(
+            pane.id,
+            with: updatedPane,
+            in: tab.id
+          )
+        else {
+          return
+        }
+        sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
+        runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+      }
       let filePreviewRuntimeStore =
         localFilePreviewLoader.map {
           FilePreviewRuntimeStore(
@@ -3549,6 +3580,13 @@ enum RuntimeLaunchBootstrap {
           repositoryResolver: GitRepositoryResolver(),
           traceRecorder: runtimeTraceRecorder
         )
+      let fileSearchRuntimeStore = FileSearchRuntimeStore(
+        indexStore: FileSearchIndexStore(database: database),
+        recordActivity: { draft in
+          _ = try? activityEventStore.append(draft)
+        },
+        traceRecorder: runtimeTraceRecorder
+      )
       let localFileWatchStarter =
         localFileWatchStarter ?? { scope in
           await LocalFileWatchService().startWatching(scope)
@@ -3563,6 +3601,12 @@ enum RuntimeLaunchBootstrap {
         },
         previewRefresh: { [filePreviewRuntimeStore] paneID in
           await filePreviewRuntimeStore.refresh(paneID: paneID)
+        },
+        treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
+          fileSearchRuntimeStore.markActiveRootStaleAndRebuild(
+            scope: scope,
+            reason: event.kind.rawValue
+          )
         },
         trace: { name, attributes, status in
           let span = runtimeTraceRecorder.startSpan(
@@ -4031,6 +4075,42 @@ enum RuntimeLaunchBootstrap {
           return recordFileTreeActionResult(result, target, context)
         }
       )
+      let fileSearchDiagnosticActions = FileSearchDiagnosticActionHandlers(
+        rebuildIndexes: { target, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              FileSearchDiagnosticActionHandlers.failure(
+                target.actionID,
+                "File search diagnostics must run on the main thread.",
+                "file_search_diagnostics_off_main_thread"
+              ))
+          }
+          return MainActor.assumeIsolated {
+            fileSearchRuntimeStore.rebuildCurrentRoot(
+              actionID: target.actionID,
+              target: target,
+              context: context
+            )
+          }
+        },
+        resetFileSearchIndex: { target, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              FileSearchDiagnosticActionHandlers.failure(
+                target.actionID,
+                "File search diagnostics must run on the main thread.",
+                "file_search_diagnostics_off_main_thread"
+              ))
+          }
+          return MainActor.assumeIsolated {
+            fileSearchRuntimeStore.resetCurrentRoot(
+              actionID: target.actionID,
+              target: target,
+              context: context
+            )
+          }
+        }
+      )
       let nvimActions = NvimActionHandlers(
         openFileAvailability: { request, context in
           guard Thread.isMainThread else {
@@ -4301,6 +4381,7 @@ enum RuntimeLaunchBootstrap {
         browserActions: browserActions,
         filePreviewActions: filePreviewActions,
         fileTreeActions: fileTreeActions,
+        fileSearchDiagnosticActions: fileSearchDiagnosticActions,
         nvimActions: nvimActions,
         tmuxActions: TmuxActionHandlers(
           selectSession: { request, context in
@@ -4984,6 +5065,7 @@ enum RuntimeLaunchBootstrap {
         controllerBox: controllerBox,
         runtimeBox: runtimeBox,
         snippetsProvider: { runtimeBox.runtime?.snippets ?? initialSnippetState.snippets },
+        fileSearchRuntimeStore: fileSearchRuntimeStore,
         usageScoreCache: usageScoreCache,
         recorder: recorder,
         focusTransitionCoordinator: focusTransitionCoordinator,
@@ -5017,6 +5099,7 @@ enum RuntimeLaunchBootstrap {
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         filePreviewRuntimeStore: filePreviewRuntimeStore,
         fileTreeRuntimeStore: fileTreeRuntimeStore,
+        fileSearchRuntimeStore: fileSearchRuntimeStore,
         gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
         fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
         browserRuntimeStore: browserRuntimeStore,
@@ -6548,6 +6631,7 @@ enum RuntimeLaunchBootstrap {
     controllerBox: CommandPaletteControllerBox,
     runtimeBox: IbudoRuntimeBox,
     snippetsProvider: @escaping @MainActor () -> [Snippet],
+    fileSearchRuntimeStore: FileSearchRuntimeStore,
     usageScoreCache: CommandUsageScoreCache,
     recorder: AppLifecycleRecording,
     focusTransitionCoordinator: FocusTransitionCoordinator,
@@ -6588,10 +6672,25 @@ enum RuntimeLaunchBootstrap {
         )
         usageScoreCache.warmIfNeeded()
         let scores = usageScoreCache.scores
+        let fileRows: [RootSearchRow]
+        if query.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          fileRows = []
+        } else if let tabID = capturedContext.workspaceTab?.id,
+          let candidates = fileSearchRuntimeStore.currentRootSearchCandidates(
+            for: tabID,
+            matching: query.rawValue
+          )
+        {
+          fileRows = FileSearchRootSearchSource(root: candidates.root, records: candidates.records)
+            .rows(context: context)
+        } else {
+          fileRows = []
+        }
         let rows =
           source.rows(context: context)
           + tmuxSource.rows(context: context)
           + SnippetRootSearchSource(snippets: snippetsProvider()).rows(context: context)
+          + fileRows
         let sections = engine.search(query, rows: rows, usage: scores, context: context, limit: 50)
           .sections
         let rowCount = sections.reduce(0) { count, section in

@@ -15,6 +15,7 @@ extension ActionRegistry {
       browserActions: .unavailable,
       filePreviewActions: .unavailable,
       fileTreeActions: .unavailable,
+      fileSearchDiagnosticActions: .unavailable,
       nvimActions: .unavailable,
       tmuxActions: .unavailable,
       gitActions: .unavailable,
@@ -34,6 +35,7 @@ extension ActionRegistry {
     browserActions: BrowserActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     fileTreeActions: FileTreeActionHandlers = .unavailable,
+    fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
@@ -53,6 +55,7 @@ extension ActionRegistry {
         browserActions: browserActions,
         filePreviewActions: filePreviewActions,
         fileTreeActions: fileTreeActions,
+        fileSearchDiagnosticActions: fileSearchDiagnosticActions,
         nvimActions: nvimActions,
         tmuxActions: tmuxActions,
         gitActions: gitActions,
@@ -152,6 +155,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       fileTreeActions: fileTreeActions
+    )
+  }
+
+  public static func builtIns(
+    fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      fileSearchDiagnosticActions: fileSearchDiagnosticActions
     )
   }
 
@@ -372,6 +385,7 @@ public enum BuiltInActions {
     browserActions: .unavailable,
     filePreviewActions: .unavailable,
     fileTreeActions: .unavailable,
+    fileSearchDiagnosticActions: .unavailable,
     nvimActions: .unavailable,
     tmuxActions: .unavailable,
     gitActions: .unavailable,
@@ -390,6 +404,7 @@ public enum BuiltInActions {
     browserActions: BrowserActionHandlers = .unavailable,
     filePreviewActions: FilePreviewActionHandlers = .unavailable,
     fileTreeActions: FileTreeActionHandlers = .unavailable,
+    fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
@@ -408,6 +423,7 @@ public enum BuiltInActions {
       browserActions: browserActions,
       filePreviewActions: filePreviewActions,
       fileTreeActions: fileTreeActions,
+      fileSearchDiagnosticActions: fileSearchDiagnosticActions,
       nvimActions: nvimActions,
       tmuxActions: tmuxActions,
       gitActions: gitActions,
@@ -439,6 +455,7 @@ public enum BuiltInActions {
     browserActions: BrowserActionHandlers,
     filePreviewActions: FilePreviewActionHandlers,
     fileTreeActions: FileTreeActionHandlers,
+    fileSearchDiagnosticActions: FileSearchDiagnosticActionHandlers,
     nvimActions: NvimActionHandlers,
     tmuxActions: TmuxActionHandlers,
     gitActions: GitActionHandlers,
@@ -459,6 +476,7 @@ public enum BuiltInActions {
       + browserDescriptors(actions: browserActions)
       + filePreviewDescriptors(actions: filePreviewActions)
       + fileTreeDescriptors(actions: fileTreeActions)
+      + fileSearchDiagnosticDescriptors(actions: fileSearchDiagnosticActions)
       + NvimActionHandlers.descriptors(actions: nvimActions)
       + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
@@ -959,6 +977,31 @@ public enum BuiltInActions {
         availability: { _, _ in .available },
         handler: actions.resetSessionRestore
       )
+    ]
+  }
+
+  private static func fileSearchDiagnosticDescriptors(
+    actions: FileSearchDiagnosticActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "diagnostics.rebuild_indexes",
+        title: "Rebuild Indexes",
+        category: .diagnostics,
+        context: .workspaceTab,
+        recordsActivity: true,
+        availability: actions.rebuildIndexesAvailability,
+        handler: { request, context, _ in actions.rebuildIndexes(request, context) }
+      ),
+      descriptor(
+        id: "diagnostics.reset_file_search_index",
+        title: "Reset File Search Index",
+        category: .diagnostics,
+        context: .workspaceTab,
+        recordsActivity: true,
+        availability: actions.resetFileSearchIndexAvailability,
+        handler: { request, context, _ in actions.resetFileSearchIndex(request, context) }
+      ),
     ]
   }
 

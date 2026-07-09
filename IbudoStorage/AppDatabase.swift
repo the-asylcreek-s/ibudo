@@ -17,4 +17,8 @@ public final class AppDatabase: @unchecked Sendable {
       try db.tableExists(tableName)
     }
   }
+
+  public func close() throws {
+    try queue.close()
+  }
 }

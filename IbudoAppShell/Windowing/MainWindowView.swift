@@ -24,8 +24,10 @@ public struct MainWindowView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelState: () -> FileTreePanelState
+  private let fileTreePanelSearchSnapshot: () -> FileTreePanelSearchSnapshot?
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
+  private let updateFileTreeSearchQuery: (FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -64,10 +66,12 @@ public struct MainWindowView: View {
     fileTreePanelState: @escaping () -> FileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
     },
+    fileTreePanelSearchSnapshot: @escaping () -> FileTreePanelSearchSnapshot? = { nil },
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
+    updateFileTreeSearchQuery: @escaping (FileSearchQuery) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -117,8 +121,10 @@ public struct MainWindowView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelState = fileTreePanelState
+    self.fileTreePanelSearchSnapshot = fileTreePanelSearchSnapshot
     self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
+    self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
@@ -148,8 +154,10 @@ public struct MainWindowView: View {
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
           fileTreePanelState: fileTreePanelState,
+          fileTreePanelSearchSnapshot: fileTreePanelSearchSnapshot,
           gitPanelState: gitPanelState,
           selectFileTreeEntry: selectFileTreeEntry,
+          updateFileTreeSearchQuery: updateFileTreeSearchQuery,
           snippets: snippets,
           snippetsLoadState: snippetsLoadState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,

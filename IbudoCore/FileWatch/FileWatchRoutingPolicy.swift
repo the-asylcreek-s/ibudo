@@ -162,16 +162,17 @@ public enum FileWatchRoutingPolicy {
       }
     }
 
-    return FileWatchTreeRoutingDecision(refreshKeys: unique(directoryPaths).map { directoryPath in
-      FileWatchTreeRefreshKey(
-        validatedWorkspaceID: scope.workspaceID,
-        validatedWorkspaceTabID: scope.workspaceTabID,
-        validatedPanelMode: .files,
-        validatedRootPath: scope.rootPath,
-        validatedDirectoryPath: directoryPath,
-        validatedSourcePaneContentID: scope.sourcePaneContentID
-      )
-    })
+    return FileWatchTreeRoutingDecision(
+      refreshKeys: unique(directoryPaths).map { directoryPath in
+        FileWatchTreeRefreshKey(
+          validatedWorkspaceID: scope.workspaceID,
+          validatedWorkspaceTabID: scope.workspaceTabID,
+          validatedPanelMode: .files,
+          validatedRootPath: scope.rootPath,
+          validatedDirectoryPath: directoryPath,
+          validatedSourcePaneContentID: scope.sourcePaneContentID
+        )
+      })
   }
 
   public static func routePreviewEvent(
@@ -293,12 +294,13 @@ public enum FileWatchRoutingPolicy {
   }
 
   private static func loadedDirectoryPaths(in panelState: FileTreePanelState) -> Set<String> {
-    Set(panelState.directoryStates.compactMap { directoryPath, state in
-      if case .loaded = state {
-        return directoryPath
-      }
-      return nil
-    })
+    Set(
+      panelState.directoryStates.compactMap { directoryPath, state in
+        if case .loaded = state {
+          return directoryPath
+        }
+        return nil
+      })
   }
 
   private static func absolutePath(rootPath: String, entryID: FileTreeEntryID) -> String {

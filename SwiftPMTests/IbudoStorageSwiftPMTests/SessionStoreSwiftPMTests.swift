@@ -354,15 +354,33 @@ struct SessionStoreSwiftPMTests {
           "INSERT INTO github_cache (cache_key, payload, expires_at, updated_at) VALUES (?, ?, ?, ?)",
         arguments: ["gh-1", "{}", "2026-01-02T00:00:00Z", "2026-01-01T00:00:00Z"]
       )
-      try db.execute(
-        sql: "INSERT INTO file_tree_index (id, root_path, payload, updated_at) VALUES (?, ?, ?, ?)",
-        arguments: ["tree-1", "/repo", "{}", "2026-01-01T00:00:00Z"]
-      )
-      try db.execute(
-        sql: "INSERT INTO search_records (id, scope, payload, updated_at) VALUES (?, ?, ?, ?)",
-        arguments: ["search-1", "repo", "{}", "2026-01-01T00:00:00Z"]
-      )
     }
+    let root = try FileSearchRootIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: "/repo",
+      sourcePaneContentID: "pane-1"
+    )
+    let generation = root.indexGeneration
+    let store = FileSearchIndexStore(database: database)
+    try store.upsertRootStatus(
+      root: root,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      generation: generation,
+      contentRevision: root.contentRevision
+    )
+    try store.replaceRecords(
+      root: root,
+      generation: generation,
+      records: [
+        try FileSearchRecord(
+          rootPath: "/repo",
+          absolutePath: "/repo/README.md",
+          kind: .file,
+          generation: generation
+        )
+      ]
+    )
   }
 
   private func migratedDatabaseWithoutWorkspaceSessionSchema() throws -> AppDatabase {

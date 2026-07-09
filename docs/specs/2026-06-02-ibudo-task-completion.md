@@ -91,7 +91,7 @@ Status values:
 | `terminal-context.05` | Tool Pane Navigation And Helper Integration | Terminal Context | Complete | `docs/specs/2026-07-05-ibudo-terminal-context-05-design.md`; `docs/plans/2026-07-05-ibudo-terminal-context-05.md`; `docs/specs/2026-07-05-ibudo-terminal-context-05-completion.md` |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-03-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-03.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-03-completion.md` |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-04-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-04.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-04-completion.md` |
-| `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
+| `file-preview.05` | Local Search And File Index | File Tree and Preview | Complete | Design: `docs/specs/2026-07-09-ibudo-file-preview-05-design.md`; Plan: `docs/plans/2026-07-09-ibudo-file-preview-05.md`; Completion: `docs/specs/2026-07-09-ibudo-file-preview-05-completion.md` |
 | `git-changes.02` | Focused Repo Resolution | Git and Changes | Complete | Design: `docs/specs/2026-07-08-ibudo-git-changes-02-design.md`; Plan: `docs/plans/2026-07-08-ibudo-git-changes-02.md`; Completion: `docs/specs/2026-07-08-ibudo-git-changes-02-completion.md` |
 | `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
 | `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Not started |  |

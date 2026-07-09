@@ -19,6 +19,50 @@ public enum FileTreePanelContent: Equatable, Sendable {
   case rows(limited: Bool, totalEntryCount: Int)
 }
 
+public enum FileTreePanelSearchContent: Equatable, Sendable {
+  case inactive
+  case message(title: String, detail: String?)
+  case results(limited: Bool, totalResultCount: Int)
+}
+
+public struct FileTreePanelSearchSnapshot: Equatable, Sendable {
+  public let rootPath: String
+  public let status: FileSearchIndexStatus
+  public let query: FileSearchQuery
+  public let results: [FileSearchResult]
+
+  public init(
+    rootPath: String,
+    status: FileSearchIndexStatus,
+    query: FileSearchQuery,
+    results: [FileSearchResult]
+  ) {
+    self.rootPath = rootPath
+    self.status = status
+    self.query = query
+    self.results = results
+  }
+}
+
+public struct FileTreePanelSearchReissueToken: Equatable, Sendable {
+  public let rootPath: String?
+  public let filters: FileTreeFilters
+  public let snapshotRootPath: String?
+  public let snapshotStatus: FileSearchIndexStatus?
+
+  public init(
+    rootPath: String?,
+    filters: FileTreeFilters,
+    snapshotRootPath: String?,
+    snapshotStatus: FileSearchIndexStatus?
+  ) {
+    self.rootPath = rootPath
+    self.filters = filters
+    self.snapshotRootPath = snapshotRootPath
+    self.snapshotStatus = snapshotStatus
+  }
+}
+
 public struct FileTreePanelRow: Equatable, Identifiable, Sendable {
   public let id: FileTreeEntryID
   public let entry: FileTreeEntry
@@ -82,6 +126,56 @@ public struct FileTreePanelRow: Equatable, Identifiable, Sendable {
   }
 }
 
+public struct FileTreePanelSearchRow: Equatable, Identifiable, Sendable {
+  public let id: FileSearchRecordID
+  public let result: FileSearchResult
+  public let basename: String
+  public let relativePath: String
+  public let absolutePath: String
+  public let rootPath: String
+  public let isContainer: Bool
+  public let symbolName: String
+  public let metadata: String?
+
+  public init(result: FileSearchResult) {
+    let record = result.record
+    self.id = record.id
+    self.result = result
+    self.basename = record.basename
+    self.relativePath = record.relativePath
+    self.absolutePath = record.absolutePath
+    self.rootPath = record.rootPath
+    self.isContainer = FileTreePolicy.isContainerKind(record.kind)
+    self.symbolName = Self.symbolName(for: record.kind)
+    self.metadata = Self.metadata(for: record)
+  }
+
+  private static func symbolName(for kind: FileTreeEntryKind) -> String {
+    switch kind {
+    case .directory:
+      "folder"
+    case .package:
+      "shippingbox"
+    case .symlink:
+      "arrow.trianglehead.branch"
+    case .file:
+      "doc"
+    case .unknown:
+      "questionmark.square"
+    }
+  }
+
+  private static func metadata(for record: FileSearchRecord) -> String? {
+    if record.isStaticNoise {
+      return "noise"
+    }
+    guard let byteSize = record.byteSize, !FileTreePolicy.isContainerKind(record.kind) else {
+      return nil
+    }
+    return ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+  }
+}
+
 public enum FileTreePanelRowChildState: Equatable, Sendable {
   case none
   case unloaded
@@ -96,11 +190,15 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public let header: FileTreePanelHeader?
   public let visibleRows: [FileTreePanelRow]
   public let content: FileTreePanelContent
+  public let searchSnapshot: FileTreePanelSearchSnapshot?
 
   public init(
-    state: FileTreePanelState = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    state: FileTreePanelState = FileTreePanelState(
+      directoryState: .unavailable(.noTerminalContext)),
+    searchSnapshot: FileTreePanelSearchSnapshot? = nil
   ) {
     self.state = state
+    self.searchSnapshot = searchSnapshot
     self.header = state.rootContext.map(Self.header)
 
     switch state.directoryState {
@@ -159,6 +257,77 @@ public struct FileTreePanelModel: Equatable, Sendable {
     visibleRows.first { $0.id == id }
   }
 
+  public func visibleSearchRows(for viewState: FileTreePanelViewState) -> [FileTreePanelSearchRow] {
+    guard viewState.hasActiveSearch else {
+      return []
+    }
+    return (currentSearchSnapshot(for: viewState)?.results ?? []).map(
+      FileTreePanelSearchRow.init(result:))
+  }
+
+  public func searchContent(for viewState: FileTreePanelViewState) -> FileTreePanelSearchContent {
+    guard viewState.hasActiveSearch else {
+      return .inactive
+    }
+    guard let searchSnapshot = currentSearchSnapshot(for: viewState) else {
+      if self.searchSnapshot != nil {
+        return .message(title: "Searching files", detail: nil)
+      }
+      return .message(title: "Search unavailable", detail: nil)
+    }
+    let rows = visibleSearchRows(for: viewState)
+    switch searchSnapshot.status {
+    case .idle, .queued, .indexing:
+      if rows.isEmpty {
+        return .message(title: "Indexing files", detail: nil)
+      }
+      return .results(limited: false, totalResultCount: rows.count)
+    case .ready:
+      if rows.isEmpty {
+        return .message(title: "No results", detail: nil)
+      }
+      return .results(limited: false, totalResultCount: rows.count)
+    case .stale:
+      if rows.isEmpty {
+        return .message(title: "Stale results", detail: "Index refresh pending")
+      }
+      return .results(limited: false, totalResultCount: rows.count)
+    case .limited:
+      if rows.isEmpty {
+        return .message(title: "No results", detail: "Index limited")
+      }
+      return .results(limited: true, totalResultCount: rows.count)
+    case .failed(let reason, _):
+      if !rows.isEmpty {
+        return .results(limited: false, totalResultCount: rows.count)
+      }
+      return .message(title: "Search failed", detail: Self.display(reason))
+    case .unavailable(let reason):
+      return .message(title: Self.title(reason), detail: Self.detail(reason))
+    }
+  }
+
+  public func searchStatusLabel(for viewState: FileTreePanelViewState) -> String? {
+    guard viewState.hasActiveSearch, let searchSnapshot = currentSearchSnapshot(for: viewState)
+    else {
+      return nil
+    }
+    switch searchSnapshot.status {
+    case .queued, .indexing:
+      return "Indexing"
+    case .stale:
+      return "Stale"
+    case .limited:
+      return "Limited"
+    case .failed:
+      return "Failed"
+    case .unavailable:
+      return "Unavailable"
+    case .idle, .ready:
+      return nil
+    }
+  }
+
   public func refreshRequest(for row: FileTreePanelRow? = nil) -> ActionRequest {
     guard let row else {
       return ActionRequest(id: "file_tree.refresh")
@@ -173,6 +342,30 @@ public struct FileTreePanelModel: Equatable, Sendable {
       payload["root_path"] = .string(rootPath)
     }
     return ActionRequest(id: "file_tree.open_preview", payload: payload)
+  }
+
+  public func openPreviewRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    ActionRequest(
+      id: "file_preview.open",
+      payload: [
+        "path": .string(row.absolutePath),
+        "root_path": .string(row.rootPath),
+      ]
+    )
+  }
+
+  public func searchReissueToken(
+    for viewState: FileTreePanelViewState
+  ) -> FileTreePanelSearchReissueToken? {
+    guard viewState.hasActiveSearch else {
+      return nil
+    }
+    return FileTreePanelSearchReissueToken(
+      rootPath: state.rootContext?.rootPath,
+      filters: state.filters,
+      snapshotRootPath: searchSnapshot?.rootPath,
+      snapshotStatus: searchSnapshot?.status
+    )
   }
 
   public func openInNvimRequest(
@@ -220,6 +413,18 @@ public struct FileTreePanelModel: Equatable, Sendable {
 
   public func toggleNoiseRequest() -> ActionRequest {
     ActionRequest(id: "file_tree.toggle_noise")
+  }
+
+  private func currentSearchSnapshot(
+    for viewState: FileTreePanelViewState
+  ) -> FileTreePanelSearchSnapshot? {
+    guard searchSnapshot?.rootPath == state.rootContext?.rootPath else {
+      return nil
+    }
+    guard searchSnapshot?.query == viewState.searchQueryRequest(model: self) else {
+      return nil
+    }
+    return searchSnapshot
   }
 
   private static func header(_ context: FileTreeRootContext) -> FileTreePanelHeader {
@@ -311,6 +516,29 @@ public struct FileTreePanelModel: Equatable, Sendable {
     }
   }
 
+  private static func title(_ reason: FileSearchUnavailableReason) -> String {
+    switch reason {
+    case .noSelectedRoot:
+      "Search unavailable"
+    case .remoteUnavailable:
+      "Remote unavailable"
+    case .invalidPath:
+      "Invalid path"
+    case .missing:
+      "Folder missing"
+    case .unreadable:
+      "Folder unreadable"
+    case .notDirectory:
+      "Not a folder"
+    case .outsideRoot:
+      "Outside root"
+    case .storageUnavailable:
+      "Search unavailable"
+    case .staleResult:
+      "Search unavailable"
+    }
+  }
+
   private static func detail(_ reason: FileTreeUnavailableReason) -> String? {
     switch reason {
     case .noTerminalContext:
@@ -332,6 +560,27 @@ public struct FileTreePanelModel: Equatable, Sendable {
     }
   }
 
+  private static func detail(_ reason: FileSearchUnavailableReason) -> String? {
+    switch reason {
+    case .noSelectedRoot:
+      "No local Files root is selected."
+    case .remoteUnavailable:
+      "Remote file search is not available yet."
+    case .invalidPath:
+      "The terminal path is not a valid local folder."
+    case .missing:
+      "The terminal folder no longer exists."
+    case .unreadable:
+      "The terminal folder cannot be read."
+    case .notDirectory:
+      "The terminal path is not a folder."
+    case .outsideRoot, .staleResult:
+      nil
+    case .storageUnavailable:
+      "The file index is unavailable."
+    }
+  }
+
   private static func display(_ reason: FileTreeFailureReason) -> String {
     switch reason {
     case .invalidPath:
@@ -346,6 +595,29 @@ public struct FileTreePanelModel: Equatable, Sendable {
       "Outside root"
     case .failedListing:
       "Listing failed"
+    case .staleResult:
+      "Stale result"
+    case .unknown:
+      "Unknown error"
+    }
+  }
+
+  private static func display(_ reason: FileSearchFailureReason) -> String {
+    switch reason {
+    case .invalidPath:
+      "Invalid path"
+    case .missing:
+      "Missing"
+    case .unreadable:
+      "Unreadable"
+    case .notDirectory:
+      "Not a folder"
+    case .outsideRoot:
+      "Outside root"
+    case .failedIndexing:
+      "Indexing failed"
+    case .failedQuery:
+      "Query failed"
     case .staleResult:
       "Stale result"
     case .unknown:
@@ -382,15 +654,30 @@ public struct FileTreePanelViewState: Equatable, Sendable {
   public var selectedEntryID: FileTreeEntryID?
   public var expandedEntryIDs: Set<FileTreeEntryID>
   public var lastLocalIntent: FileTreePanelLocalIntent
+  public var searchQuery: String
 
   public init(
     selectedEntryID: FileTreeEntryID? = nil,
     expandedEntryIDs: Set<FileTreeEntryID> = [],
-    lastLocalIntent: FileTreePanelLocalIntent = .none
+    lastLocalIntent: FileTreePanelLocalIntent = .none,
+    searchQuery: String = ""
   ) {
     self.selectedEntryID = selectedEntryID
     self.expandedEntryIDs = expandedEntryIDs
     self.lastLocalIntent = lastLocalIntent
+    self.searchQuery = searchQuery
+  }
+
+  public var hasActiveSearch: Bool {
+    !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  public func searchQueryRequest(model: FileTreePanelModel) -> FileSearchQuery {
+    FileSearchQuery(
+      rawText: searchQuery,
+      includeHidden: model.state.filters.showHiddenDotfiles,
+      includeStaticNoise: model.state.filters.showStaticNoise
+    )
   }
 
   @discardableResult

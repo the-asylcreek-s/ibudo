@@ -204,6 +204,52 @@ struct RootSearchEngineSwiftPMTests {
   }
 
   @Test
+  func nilActionIDRowsAreNotRecentRows() {
+    let rows = [
+      RootSearchRow(
+        id: "file:/workspace:README.md",
+        kind: .file,
+        title: "README.md",
+        subtitle: "README.md",
+        category: "Files",
+        typeLabel: RootSearchResultKind.file.typeLabel,
+        actionID: nil,
+        context: .workspaceTab,
+        shortcutLabel: nil,
+        primaryAction: RootSearchAction(
+          title: "Open File",
+          actionID: "file_preview.open",
+          enabled: true
+        ),
+        secondaryActions: []
+      ),
+      Self.row(
+        id: "action:diagnostics.copy_action_context",
+        title: "Copy Action Context",
+        category: "System",
+        actionID: "diagnostics.copy_action_context"
+      ),
+    ]
+
+    let result = RootSearchEngine().search(
+      RootSearchQuery(""),
+      rows: rows,
+      usage: [
+        "": 100,
+        "diagnostics.copy_action_context": 10,
+      ],
+      context: .empty,
+      limit: 10
+    )
+
+    expectEqual(result.sections.first?.title, "Recent")
+    expectEqual(
+      result.sections.first?.rows.map(\.id),
+      ["action:diagnostics.copy_action_context"]
+    )
+  }
+
+  @Test
   func rowsCarryPrimaryAndSecondaryActionMetadata() {
     let value = Self.row(
       id: "action:diagnostics.copy_action_context",

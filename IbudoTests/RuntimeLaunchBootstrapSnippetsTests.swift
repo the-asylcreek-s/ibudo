@@ -466,7 +466,8 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     let stopped = await watcher.waitForStoppedCount(1)
     XCTAssertEqual(stopped.count, 1)
-    XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
+    XCTAssertEqual(
+      runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
     XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.isVisible, true)
   }
 

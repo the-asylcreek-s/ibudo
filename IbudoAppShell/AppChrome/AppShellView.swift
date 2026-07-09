@@ -15,8 +15,10 @@ struct AppShellView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelState: () -> FileTreePanelState
+  private let fileTreePanelSearchSnapshot: () -> FileTreePanelSearchSnapshot?
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
+  private let updateFileTreeSearchQuery: (FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -62,10 +64,12 @@ struct AppShellView: View {
     self.fileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
     }
+    self.fileTreePanelSearchSnapshot = { nil }
     self.gitPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
     self.selectFileTreeEntry = { _ in }
+    self.updateFileTreeSearchQuery = { _ in }
     self.snippets = { [] }
     self.snippetsLoadState = { .idle }
     self.dispatchWorkspaceTabAction = { _ in
@@ -125,10 +129,12 @@ struct AppShellView: View {
     fileTreePanelState: @escaping () -> FileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
     },
+    fileTreePanelSearchSnapshot: @escaping () -> FileTreePanelSearchSnapshot? = { nil },
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
+    updateFileTreeSearchQuery: @escaping (FileSearchQuery) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -183,8 +189,10 @@ struct AppShellView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelState = fileTreePanelState
+    self.fileTreePanelSearchSnapshot = fileTreePanelSearchSnapshot
     self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
+    self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
@@ -324,9 +332,13 @@ struct AppShellView: View {
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
       sidebarPresentation: rightSidebarState(),
-      fileTreeModel: FileTreePanelModel(state: fileTreePanelState()),
+      fileTreeModel: FileTreePanelModel(
+        state: fileTreePanelState(),
+        searchSnapshot: fileTreePanelSearchSnapshot()
+      ),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
+      updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitModel: GitPanelModel(state: gitPanelState()),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       snippetsState: $snippetsPanelState,

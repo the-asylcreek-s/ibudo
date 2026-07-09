@@ -230,7 +230,7 @@ public final class CommandPaletteController {
       return
     }
 
-    dispatchAction(action, context: context)
+    dispatchAction(action, context: context, sourceRow: selectedRow)
   }
 
   public func runActionListSelected() {
@@ -242,10 +242,14 @@ public final class CommandPaletteController {
       return
     }
 
-    dispatchAction(rows[actionListSelectedIndex].action, context: context)
+    dispatchAction(rows[actionListSelectedIndex].action, context: context, sourceRow: actionListRow)
   }
 
-  private func dispatchAction(_ action: RootSearchAction, context: ActionContextSnapshot) {
+  private func dispatchAction(
+    _ action: RootSearchAction,
+    context: ActionContextSnapshot,
+    sourceRow: RootSearchRow?
+  ) {
     guard let actionID = action.actionID else {
       return
     }
@@ -266,7 +270,8 @@ public final class CommandPaletteController {
         focusRestorationHandle: preservedFocusRestorationHandle,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
-        preservedResults: preservedResults
+        preservedResults: preservedResults,
+        sourceRow: sourceRow
       )
       return
     }
@@ -282,7 +287,8 @@ public final class CommandPaletteController {
         focusRestorationHandle: preservedFocusRestorationHandle,
         preservedQuery: preservedQuery,
         preservedSelectedIndex: preservedSelectedIndex,
-        preservedResults: preservedResults
+        preservedResults: preservedResults,
+        sourceRow: sourceRow
       )
     }
   }
@@ -293,11 +299,12 @@ public final class CommandPaletteController {
     focusRestorationHandle: FocusRestorationHandle?,
     preservedQuery: String,
     preservedSelectedIndex: Int,
-    preservedResults: RootSearchResult
+    preservedResults: RootSearchResult,
+    sourceRow: RootSearchRow?
   ) {
     switch dispatch(request, context, .none) {
     case .succeeded(let receipt):
-      recordUsage(receipt.actionID)
+      recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
       restoreCapturedFocus(
         context: context,
         handle: focusRestorationHandle,
@@ -322,7 +329,7 @@ public final class CommandPaletteController {
       }
       switch dispatch(request, context, .confirmed(prompt.id)) {
       case .succeeded(let receipt):
-        recordUsage(receipt.actionID)
+        recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
         restoreCapturedFocus(
           context: context,
           handle: focusRestorationHandle,
@@ -344,6 +351,13 @@ public final class CommandPaletteController {
         focusRestorationHandle: focusRestorationHandle)
       feedback = failure.message
     }
+  }
+
+  private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
+    guard sourceRow?.kind != .file else {
+      return
+    }
+    recordUsage(actionID)
   }
 
   public func openActionList() {

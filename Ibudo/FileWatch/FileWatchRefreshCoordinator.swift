@@ -18,13 +18,16 @@ final class FileWatchRefreshCoordinator {
   typealias StartWatching = @Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription
   typealias TreeRefresh = @MainActor @Sendable (WorkspaceTabID, String) async -> Bool
   typealias PreviewRefresh = @MainActor @Sendable (PaneContentID) async -> Bool
+  typealias TreeEventConsumed =
+    @MainActor @Sendable (LocalFileWatchScope, LocalFileWatchEvent) -> Void
   typealias ActionContextProvider = @MainActor @Sendable () -> ActionContextSnapshot
   typealias TreePanelStateProvider = @MainActor @Sendable () -> FileTreePanelState?
   typealias PreviewCandidateProvider = @MainActor @Sendable (PaneContentID) -> PreviewCandidate?
   typealias WatchStarted = @Sendable (LocalFileWatchScope) async -> Void
-  typealias Trace = @MainActor @Sendable (
-    String, [String: RuntimeTraceAttributeValue], RuntimeTraceStatus
-  ) async -> Void
+  typealias Trace =
+    @MainActor @Sendable (
+      String, [String: RuntimeTraceAttributeValue], RuntimeTraceStatus
+    ) async -> Void
   typealias ActivityRecorder = @MainActor @Sendable (ActivityEventDraft) async -> Void
 
   private struct ActiveWatch {
@@ -41,6 +44,7 @@ final class FileWatchRefreshCoordinator {
   private let startWatching: StartWatching
   private let treeRefresh: TreeRefresh
   private let previewRefresh: PreviewRefresh
+  private let treeEventConsumed: TreeEventConsumed
   private let watchStarted: WatchStarted
   private let trace: Trace
   private let recordActivity: ActivityRecorder
@@ -52,6 +56,8 @@ final class FileWatchRefreshCoordinator {
   private var currentTreePanelStateProvider: TreePanelStateProvider = { nil }
   private var currentPreviewCandidateProvider: PreviewCandidateProvider = { _ in nil }
   private var pendingDrainGenerations: [FileWatchRefreshKey: Int] = [:]
+  private var pendingTreeEventRefreshCounts: [LocalFileWatchEvent: Int] = [:]
+  private var consumedTreeEvents: Set<LocalFileWatchEvent> = []
   private var failureActivityKeys: Set<FailureActivityKey> = []
 
   init(
@@ -60,6 +66,7 @@ final class FileWatchRefreshCoordinator {
     scheduler: any FileWatchCoalescerScheduler = TaskFileWatchScheduler(),
     treeRefresh: @escaping TreeRefresh,
     previewRefresh: @escaping PreviewRefresh,
+    treeEventConsumed: @escaping TreeEventConsumed = { _, _ in },
     watchStarted: @escaping WatchStarted = { _ in },
     trace: @escaping Trace = { _, _, _ in },
     recordActivity: @escaping ActivityRecorder = { _ in }
@@ -67,10 +74,12 @@ final class FileWatchRefreshCoordinator {
     self.startWatching = startWatching
     self.treeRefresh = treeRefresh
     self.previewRefresh = previewRefresh
+    self.treeEventConsumed = treeEventConsumed
     self.watchStarted = watchStarted
     self.trace = trace
     self.recordActivity = recordActivity
-    self.coalescer = FileWatchCoalescer(throttle: throttle, scheduler: scheduler) { [weak self]
+    self.coalescer = FileWatchCoalescer(throttle: throttle, scheduler: scheduler) {
+      [weak self]
       key, event in
       await self?.refresh(key, event: event)
     }
@@ -170,11 +179,11 @@ final class FileWatchRefreshCoordinator {
     }
   }
 
-#if DEBUG
-  var pendingDrainKeyCountForTests: Int {
-    pendingDrainGenerations.count
-  }
-#endif
+  #if DEBUG
+    var pendingDrainKeyCountForTests: Int {
+      pendingDrainGenerations.count
+    }
+  #endif
 
   private func markPendingDrain(_ key: FileWatchRefreshKey) {
     pendingDrainGenerations[key, default: 0] += 1
@@ -191,23 +200,22 @@ final class FileWatchRefreshCoordinator {
     pendingDrainGenerations = pendingDrainGenerations.filter { key, _ in
       switch (key, scope) {
       case (.treeDirectory(let key), .treeRoot(let scope)):
-        return !(
-          key.workspaceID == scope.workspaceID
-            && key.workspaceTabID == scope.workspaceTabID
-            && key.rootPath == scope.rootPath
-            && key.sourcePaneContentID == scope.sourcePaneContentID
-        )
+        return
+          !(key.workspaceID == scope.workspaceID
+          && key.workspaceTabID == scope.workspaceTabID
+          && key.rootPath == scope.rootPath
+          && key.sourcePaneContentID == scope.sourcePaneContentID)
       case (.previewPane(let key), .previewPane(let scope)):
-        return !(
-          key.workspaceID == scope.workspaceID
-            && key.workspaceTabID == scope.workspaceTabID
-            && key.paneID == scope.paneID
-            && key.location == scope.context.location
-        )
+        return
+          !(key.workspaceID == scope.workspaceID
+          && key.workspaceTabID == scope.workspaceTabID
+          && key.paneID == scope.paneID
+          && key.location == scope.context.location)
       default:
         return true
       }
     }
+    clearTreeEventConsumptions(for: scope)
   }
 
   private func drainGeneration(for key: FileWatchRefreshKey) -> Int? {
@@ -245,10 +253,12 @@ final class FileWatchRefreshCoordinator {
     contextProvider: ActionContextProvider,
     previewCandidate: PreviewCandidateProvider
   ) async {
-    guard let watchTarget = previewWatchTarget(
-      context: contextProvider(),
-      previewCandidate: previewCandidate
-    ) else {
+    guard
+      let watchTarget = previewWatchTarget(
+        context: contextProvider(),
+        previewCandidate: previewCandidate
+      )
+    else {
       stopPreviewWatch()
       return
     }
@@ -276,7 +286,8 @@ final class FileWatchRefreshCoordinator {
     previewCandidate: PreviewCandidateProvider
   ) -> (candidate: PreviewCandidate, scope: LocalFileWatchScope)? {
     guard
-      let candidate = selectedPreviewCandidate(context: context, previewCandidate: previewCandidate),
+      let candidate = selectedPreviewCandidate(
+        context: context, previewCandidate: previewCandidate),
       candidate.isClosed == false,
       let scope = try? LocalFileWatchScope.previewPane(
         workspaceID: candidate.workspaceID,
@@ -447,6 +458,9 @@ final class FileWatchRefreshCoordinator {
         return
       }
       let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: currentTreePanelState)
+      if !decision.refreshKeys.isEmpty {
+        pendingTreeEventRefreshCounts[event, default: 0] += decision.refreshKeys.count
+      }
       for key in decision.refreshKeys {
         await submit(.treeDirectory(key), event: event)
       }
@@ -491,6 +505,9 @@ final class FileWatchRefreshCoordinator {
 
     switch key {
     case .treeDirectory(let key):
+      defer {
+        finishTreeEventRefresh(event)
+      }
       guard
         case .treeRoot(let scope) = event.scope,
         currentTreePanelState(matching: event.scope) != nil,
@@ -531,6 +548,7 @@ final class FileWatchRefreshCoordinator {
         refreshKey: .treeDirectory(key),
         startedAt: startedAt
       )
+      consumeTreeEventOnce(scope: event.scope, event: event)
     case .previewPane(let key):
       guard
         case .previewPane(let scope) = event.scope,
@@ -700,10 +718,40 @@ final class FileWatchRefreshCoordinator {
       status
     )
   }
+
+  private func consumeTreeEventOnce(scope: LocalFileWatchScope, event: LocalFileWatchEvent) {
+    guard !consumedTreeEvents.contains(event) else {
+      return
+    }
+    consumedTreeEvents.insert(event)
+    treeEventConsumed(scope, event)
+  }
+
+  private func finishTreeEventRefresh(_ event: LocalFileWatchEvent) {
+    guard let count = pendingTreeEventRefreshCounts[event] else {
+      consumedTreeEvents.remove(event)
+      return
+    }
+    if count <= 1 {
+      pendingTreeEventRefreshCounts[event] = nil
+      consumedTreeEvents.remove(event)
+      return
+    }
+    pendingTreeEventRefreshCounts[event] = count - 1
+  }
+
+  private func clearTreeEventConsumptions(for scope: LocalFileWatchScope) {
+    pendingTreeEventRefreshCounts = pendingTreeEventRefreshCounts.filter { event, _ in
+      event.scope != scope
+    }
+    consumedTreeEvents = consumedTreeEvents.filter { event in
+      event.scope != scope
+    }
+  }
 }
 
-private extension LocalFileWatchScope {
-  var watcherFailureEventType: String {
+extension LocalFileWatchScope {
+  fileprivate var watcherFailureEventType: String {
     switch self {
     case .treeRoot:
       return "file_tree.watcher.failed"
@@ -712,7 +760,7 @@ private extension LocalFileWatchScope {
     }
   }
 
-  var refreshFailureEventType: String {
+  fileprivate var refreshFailureEventType: String {
     switch self {
     case .treeRoot:
       return "file_tree.watcher.refresh_failed"
@@ -721,7 +769,7 @@ private extension LocalFileWatchScope {
     }
   }
 
-  var watcherFailureSummary: String {
+  fileprivate var watcherFailureSummary: String {
     switch self {
     case .treeRoot:
       return "Files watcher failed."
@@ -730,7 +778,7 @@ private extension LocalFileWatchScope {
     }
   }
 
-  var refreshFailureSummary: String {
+  fileprivate var refreshFailureSummary: String {
     switch self {
     case .treeRoot:
       return "Files watcher refresh failed."

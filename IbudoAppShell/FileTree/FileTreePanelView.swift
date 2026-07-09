@@ -7,36 +7,72 @@ struct FileTreePanelView: View {
   @Binding var state: FileTreePanelViewState
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectEntry: (FileTreeEntryID?) -> Void
+  let updateSearchQuery: (FileSearchQuery) -> Void
 
   var body: some View {
     VStack(spacing: 0) {
       FileTreePanelToolbar(
         model: model,
+        searchQuery: $state.searchQuery,
         refresh: { _ = dispatch(model.refreshRequest()) },
         toggleDotfiles: { _ = dispatch(model.toggleDotfilesRequest()) },
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
       )
 
-      switch model.content {
-      case .message(let title, let detail):
-        FileTreePanelMessage(title: title, detail: detail)
-      case .rows(let limited, let totalEntryCount):
-        FileTreePanelRows(
-          model: model,
-          state: $state,
-          dispatch: dispatch,
-          selectEntry: selectEntry,
-          limited: limited,
-          totalEntryCount: totalEntryCount
-        )
+      if state.hasActiveSearch {
+        switch model.searchContent(for: state) {
+        case .inactive:
+          EmptyView()
+        case .message(let title, let detail):
+          FileTreePanelMessage(title: title, detail: detail)
+        case .results(let limited, let totalResultCount):
+          FileTreePanelSearchRows(
+            model: model,
+            state: state,
+            dispatch: dispatch,
+            limited: limited,
+            totalResultCount: totalResultCount
+          )
+        }
+      } else {
+        switch model.content {
+        case .message(let title, let detail):
+          FileTreePanelMessage(title: title, detail: detail)
+        case .rows(let limited, let totalEntryCount):
+          FileTreePanelRows(
+            model: model,
+            state: $state,
+            dispatch: dispatch,
+            selectEntry: selectEntry,
+            limited: limited,
+            totalEntryCount: totalEntryCount
+          )
+        }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .onChange(of: state.searchQuery) { _, _ in
+      updateActiveSearchQuery()
+    }
+    .onChange(of: model.state.filters) { _, _ in
+      updateActiveSearchQuery()
+    }
+    .onChange(of: model.searchReissueToken(for: state)) { _, _ in
+      updateActiveSearchQuery()
+    }
+  }
+
+  private func updateActiveSearchQuery() {
+    guard state.hasActiveSearch else {
+      return
+    }
+    updateSearchQuery(state.searchQueryRequest(model: model))
   }
 }
 
 private struct FileTreePanelToolbar: View {
   let model: FileTreePanelModel
+  @Binding var searchQuery: String
   let refresh: () -> Void
   let toggleDotfiles: () -> Void
   let toggleNoise: () -> Void
@@ -75,6 +111,23 @@ private struct FileTreePanelToolbar: View {
       }
 
       HStack(spacing: 6) {
+        HStack(spacing: 5) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .frame(width: 12)
+
+          TextField("Search", text: $searchQuery)
+            .textFieldStyle(.plain)
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(AppChromeStyle.primaryText)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .frame(height: AppChromeStyle.smallControlHeight)
+        .background(AppChromeStyle.disabledControlFill)
+        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+
         FileTreePanelFilterButton(
           title: "Dot",
           isActive: model.state.filters.showHiddenDotfiles,
@@ -93,6 +146,76 @@ private struct FileTreePanelToolbar: View {
     .overlay(alignment: .bottom) {
       SeparatorLine(axis: .horizontal)
     }
+  }
+}
+
+private struct FileTreePanelSearchRows: View {
+  let model: FileTreePanelModel
+  let state: FileTreePanelViewState
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+  let limited: Bool
+  let totalResultCount: Int
+
+  var body: some View {
+    ScrollView {
+      LazyVStack(spacing: 0) {
+        if let label = model.searchStatusLabel(for: state) {
+          FileTreePanelSearchStatusRow(label: label)
+        }
+
+        if limited {
+          FileTreePanelSearchLimitRow(totalResultCount: totalResultCount)
+        }
+
+        ForEach(model.visibleSearchRows(for: state)) { row in
+          FileTreePanelSearchRowView(row: row) {
+            guard !row.isContainer else {
+              return
+            }
+            _ = dispatch(model.openPreviewRequest(for: row))
+          }
+        }
+      }
+    }
+  }
+}
+
+private struct FileTreePanelSearchRowView: View {
+  let row: FileTreePanelSearchRow
+  let primaryAction: () -> Void
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Image(systemName: row.symbolName)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+        .frame(width: 16)
+
+      VStack(alignment: .leading, spacing: 1) {
+        Text(row.basename)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.primaryText)
+          .lineLimit(1)
+
+        Text(row.relativePath)
+          .font(AppChromeStyle.bodyFont(size: 10))
+          .foregroundStyle(AppChromeStyle.tertiaryText)
+          .lineLimit(1)
+      }
+
+      Spacer(minLength: 0)
+
+      if let metadata = row.metadata {
+        Text(metadata)
+          .font(AppChromeStyle.bodyFont(size: 10))
+          .foregroundStyle(AppChromeStyle.tertiaryText)
+          .lineLimit(1)
+      }
+    }
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .frame(height: 32)
+    .contentShape(Rectangle())
+    .onTapGesture(perform: primaryAction)
   }
 }
 
@@ -358,6 +481,34 @@ private struct FileTreePanelLimitRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, AppChromeStyle.innerPadding)
       .frame(height: 26)
+      .background(AppChromeStyle.disabledControlFill)
+  }
+}
+
+private struct FileTreePanelSearchStatusRow: View {
+  let label: String
+
+  var body: some View {
+    Text(label)
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .foregroundStyle(AppChromeStyle.tertiaryText)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, AppChromeStyle.innerPadding)
+      .frame(height: 24)
+      .background(AppChromeStyle.disabledControlFill)
+  }
+}
+
+private struct FileTreePanelSearchLimitRow: View {
+  let totalResultCount: Int
+
+  var body: some View {
+    Text("\(totalResultCount) results limited")
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .foregroundStyle(AppChromeStyle.tertiaryText)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, AppChromeStyle.innerPadding)
+      .frame(height: 24)
       .background(AppChromeStyle.disabledControlFill)
   }
 }

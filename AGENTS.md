@@ -1,5 +1,6 @@
 - Do not write useless tests
 - Tests tend to take at least 2 minutes to run
+- When spawning subagents, never set `service_tier`; leave it unset.
 - Run all Swift/Xcode commands with outside of your sandbox. This includes direct `swift`, `swift-format`, `swiftlint`, `xcodebuild`, and `xcodegen` invocations, plus any `just` recipe in `justfile` that wraps them.
 - Use -enableCodeCoverage NO when running any test
 - Use the shared DerivedData path from `justfile` for Xcode workflows. Do not put reusable build state in `/private/tmp`.

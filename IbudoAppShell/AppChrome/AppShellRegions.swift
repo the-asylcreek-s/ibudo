@@ -508,6 +508,7 @@ struct RightSidebarView: View {
   let fileTreeModel: FileTreePanelModel
   @Binding var fileTreeState: FileTreePanelViewState
   let selectFileTreeEntry: (FileTreeEntryID?) -> Void
+  let updateFileTreeSearchQuery: (FileSearchQuery) -> Void
   let gitModel: GitPanelModel
   let snippetsModel: SnippetsPanelModel
   @Binding var snippetsState: SnippetsPanelState
@@ -523,7 +524,8 @@ struct RightSidebarView: View {
           model: fileTreeModel,
           state: $fileTreeState,
           dispatch: dispatchFileTreeAction,
-          selectEntry: selectFileTreeEntry
+          selectEntry: selectFileTreeEntry,
+          updateSearchQuery: updateFileTreeSearchQuery
         )
       } else if sidebarPresentation.rendersGitPanel(activeMode: activeMode.id) {
         GitPanelView(

@@ -81,10 +81,12 @@ public struct LocalFilePreviewWatchScope: Sendable, Codable, Equatable, Hashable
   ) throws {
     let normalizedRecoveryRoot = try LocalFileWatchPathPolicy.validateLocalAbsolutePath(
       recoveryRootPath)
-    guard LocalFileWatchPathPolicy.isLexicallyContained(
-      path: context.location.path,
-      root: normalizedRecoveryRoot
-    ) else {
+    guard
+      LocalFileWatchPathPolicy.isLexicallyContained(
+        path: context.location.path,
+        root: normalizedRecoveryRoot
+      )
+    else {
       throw LocalFileWatchValidationError.outsideRoot
     }
 
@@ -152,12 +154,13 @@ public enum LocalFileWatchScope: Sendable, Codable, Equatable, Hashable {
     rootPath: String,
     sourcePaneContentID: PaneContentID
   ) throws -> LocalFileWatchScope {
-    try .treeRoot(LocalFileTreeWatchScope(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      rootPath: rootPath,
-      sourcePaneContentID: sourcePaneContentID
-    ))
+    try .treeRoot(
+      LocalFileTreeWatchScope(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        rootPath: rootPath,
+        sourcePaneContentID: sourcePaneContentID
+      ))
   }
 
   public static func previewPane(
@@ -167,13 +170,14 @@ public enum LocalFileWatchScope: Sendable, Codable, Equatable, Hashable {
     context: FilePreviewPaneContext,
     recoveryRootPath: String
   ) throws -> LocalFileWatchScope {
-    try .previewPane(LocalFilePreviewWatchScope(
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      paneID: paneID,
-      context: context,
-      recoveryRootPath: recoveryRootPath
-    ))
+    try .previewPane(
+      LocalFilePreviewWatchScope(
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneID: paneID,
+        context: context,
+        recoveryRootPath: recoveryRootPath
+      ))
   }
 
   public var workspaceID: WorkspaceID {
@@ -347,9 +351,7 @@ enum LocalFileWatchPathPolicy {
 extension LocalFilePreviewWatchScope {
   func implicates(_ path: String) -> Bool {
     path == watchedFilePath
-      || (
-        LocalFileWatchPathPolicy.isLexicallyContained(path: path, root: recoveryRootPath)
-          && LocalFileWatchPathPolicy.isLexicallyContained(path: watchedFilePath, root: path)
-      )
+      || (LocalFileWatchPathPolicy.isLexicallyContained(path: path, root: recoveryRootPath)
+        && LocalFileWatchPathPolicy.isLexicallyContained(path: watchedFilePath, root: path))
   }
 }

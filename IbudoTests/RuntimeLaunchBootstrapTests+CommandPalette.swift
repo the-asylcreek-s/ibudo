@@ -201,6 +201,73 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+  func testCommandPaletteIncludesCurrentRootFileRows() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    let fileURL = rootURL.appendingPathComponent("NeedleFile.swift")
+    try "struct NeedleFile {}".write(to: fileURL, atomically: true, encoding: .utf8)
+    let database = try Self.migratedDatabase()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let context = runtime.currentActionContext()
+    let workspaceID = try XCTUnwrap(context.workspace?.id)
+    let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
+    let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
+    let rootContext = try FileTreeRootContext(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: sourcePaneID
+    )
+
+    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: [workspaceTabID]
+    )
+    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+      runtime: runtime,
+      tabID: workspaceTabID
+    )
+    let snapshot = try XCTUnwrap(maybeSnapshot)
+    XCTAssertEqual(snapshot.root.rootPath, rootURL.path)
+
+    runtime.commandPaletteController.open(context: context)
+    runtime.commandPaletteController.updateQuery("NeedleFile")
+    let row = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
+
+    XCTAssertEqual(row.kind, .file)
+    XCTAssertEqual(row.actionID, nil)
+    XCTAssertEqual(row.primaryAction.actionID, "file_preview.open")
+    XCTAssertEqual(
+      row.primaryAction.payload,
+      [
+        "path": .string(fileURL.path),
+        "root_path": .string(rootURL.path),
+      ]
+    )
+
+    runtime.commandPaletteController.runSelected()
+
+    let previewPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
+    )
+    XCTAssertEqual(previewPane.filePreviewContext?.location.path, fileURL.path)
+    XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
+
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("copy_action_context")
+    runtime.commandPaletteController.runSelected()
+
+    XCTAssertNotNil(
+      try runtime.commandUsageStore.usageEntry(actionID: "diagnostics.copy_action_context")
+    )
+  }
+
   func testPaletteRootSearchUsesComposerSurfaceWithoutDroppingTerminalTarget() throws {
     let terminalPane = PaneActionContext(
       id: "pane-1",
@@ -507,6 +574,22 @@ extension RuntimeLaunchBootstrapTests {
       diagnostics: []
     )
   }
+}
+
+@MainActor
+private func waitForCommandPaletteFileSearchSnapshot(
+  runtime: IbudoRuntime,
+  tabID: WorkspaceTabID
+) async -> FileSearchRuntimeSnapshot? {
+  for _ in 0..<100 {
+    if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
+      snapshot.records.contains(where: { $0.basename == "NeedleFile.swift" })
+    {
+      return snapshot
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }
 
 @MainActor

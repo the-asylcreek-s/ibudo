@@ -386,6 +386,7 @@ targets:
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
           - FileWatchProductionSmokeTests.swift
           - FileWatchRefreshCoordinatorTests.swift
+          - FileSearchRuntimeTests.swift
           - FilePreviewLocalServiceTests.swift
           - FilePreviewRuntimeModelTests.swift
           - LocalControlEndpointTests.swift
@@ -484,6 +485,7 @@ targets:
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FileWatchProductionSmokeTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
+      - IbudoTests/FileSearchRuntimeTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/GitPanelViewTests.swift

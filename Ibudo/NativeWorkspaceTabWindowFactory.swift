@@ -191,8 +191,14 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         request.runtime.fileTreeRuntimeStore.model(for: request.workspaceTabID)?.state
           ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
       },
+      fileTreePanelSearchSnapshot: {
+        request.runtime.fileTreePanelSearchSnapshot(tabID: request.workspaceTabID)
+      },
       selectFileTreeEntry: { entryID in
         request.runtime.selectFileTreeEntry(entryID, tabID: request.workspaceTabID)
+      },
+      updateFileTreeSearchQuery: { query in
+        request.runtime.updateFileTreePanelSearchQuery(query, tabID: request.workspaceTabID)
       },
       dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
       focusTransitionCoordinator: request.runtime.focusTransitionCoordinator,

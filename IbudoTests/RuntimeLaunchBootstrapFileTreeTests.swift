@@ -1948,12 +1948,13 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
     let started = await watcher.waitForStartedCount(2)
-    XCTAssertTrue(started.contains {
-      guard case .previewPane(let scope) = $0 else {
-        return false
-      }
-      return scope.paneID == previewPane.id && scope.watchedFilePath == file.path
-    })
+    XCTAssertTrue(
+      started.contains {
+        guard case .previewPane(let scope) = $0 else {
+          return false
+        }
+        return scope.paneID == previewPane.id && scope.watchedFilePath == file.path
+      })
   }
 
   func testFilesWatcherRoutesAgainstChildDirectoryLoadedAfterWatcherStart() async throws {
@@ -2069,12 +2070,14 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     await runtime.reconcileFileWatchSubscriptions()
 
     let firstStart = await watcher.waitForStartedCount(1)
-    XCTAssertEqual(firstStart.last, try LocalFileWatchScope.treeRoot(
-      workspaceID: WorkspaceStore.defaultWorkspaceID,
-      workspaceTabID: "tab-1",
-      rootPath: directory.path,
-      sourcePaneContentID: "pane-1"
-    ))
+    XCTAssertEqual(
+      firstStart.last,
+      try LocalFileWatchScope.treeRoot(
+        workspaceID: WorkspaceStore.defaultWorkspaceID,
+        workspaceTabID: "tab-1",
+        rootPath: directory.path,
+        sourcePaneContentID: "pane-1"
+      ))
     let orderedEvents = await order.events()
     XCTAssertEqual(
       Array(orderedEvents.suffix(2)),
@@ -2147,6 +2150,109 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       return splitPane.id
     }
     return splitPane.id
+  }
+
+  func testFileSearchRuntimeReconcilesAfterSelectedFileTreeRoot() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let file = directory.appendingPathComponent("README.md")
+    try "readme".write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    do {
+      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        configuration: nil,
+        database: database,
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+        copyToPasteboard: { _ in },
+        defaultTerminalCWD: directory.path
+      )
+
+      await runtime.reconcileFileTreeRuntimes()
+      let tabID = runtime.workspaceTabStore.selectedTabID
+      let fileTreeRoot = try XCTUnwrap(
+        runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext)
+      let snapshot = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+
+      XCTAssertEqual(snapshot?.root.rootPath, fileTreeRoot.rootPath)
+      XCTAssertEqual(snapshot?.root.rootGeneration, fileTreeRoot.contextGeneration)
+      XCTAssertEqual(snapshot?.records.map(\.relativePath), ["README.md"])
+      runtime.fileSearchRuntimeStore.stop()
+    }
+    try? database.close()
+    try? FileManager.default.removeItem(at: databaseURL)
+  }
+
+  func testFileTreePanelSearchQueryUpdatesSelectedRootSnapshot() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let readme = directory.appendingPathComponent("README.md")
+    let hidden = directory.appendingPathComponent(".secret")
+    try "readme".write(to: readme, atomically: true, encoding: .utf8)
+    try "secret".write(to: hidden, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    do {
+      _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+      let runtime = try RuntimeLaunchBootstrap.runtime(
+        configuration: nil,
+        database: database,
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+        copyToPasteboard: { _ in },
+        defaultTerminalCWD: directory.path
+      )
+
+      await runtime.reconcileFileTreeRuntimes()
+      let tabID = runtime.workspaceTabStore.selectedTabID
+      _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+
+      runtime.updateFileTreePanelSearchQuery(
+        FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false)
+      )
+      var snapshot = await waitForFileSearchQuerySnapshot(
+        runtime: runtime,
+        tabID: tabID,
+        query: "read"
+      )
+
+      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), ["README.md"])
+      XCTAssertEqual(
+        runtime.fileTreePanelSearchSnapshot()?.results.map(\.record.relativePath),
+        [
+          "README.md"
+        ])
+      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "read")
+      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, false)
+
+      runtime.updateFileTreePanelSearchQuery(
+        FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false)
+      )
+      snapshot = await waitForFileSearchQuerySnapshot(
+        runtime: runtime, tabID: tabID, query: "secret")
+      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
+
+      runtime.updateFileTreePanelSearchQuery(
+        FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false)
+      )
+      snapshot = await waitForFileSearchQuerySnapshot(
+        runtime: runtime,
+        tabID: tabID,
+        query: "secret",
+        includeHidden: true
+      )
+      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [".secret"])
+      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "secret")
+      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, true)
+
+      runtime.fileSearchRuntimeStore.stop()
+    }
+    try? database.close()
+    try? FileManager.default.removeItem(at: databaseURL)
   }
 }
 
@@ -2324,7 +2430,8 @@ private actor RuntimeFileWatchStarter {
     }
     started.append(scope)
     await order.record("watch:\(scope.runtimeTestDescription)")
-    return RuntimeRecordingLocalFileWatchSubscription(scope: scope, stream: stream) { [weak self] scope in
+    return RuntimeRecordingLocalFileWatchSubscription(scope: scope, stream: stream) {
+      [weak self] scope in
       Task {
         await self?.stop(scope)
       }
@@ -2547,6 +2654,43 @@ private func waitForDirectoryPaths(
     try? await Task.sleep(nanoseconds: 20_000_000)
   }
   return await loader.directoryPaths()
+}
+
+@MainActor
+private func waitForFileSearchSnapshot(
+  runtime: IbudoRuntime,
+  tabID: WorkspaceTabID
+) async -> FileSearchRuntimeSnapshot? {
+  for _ in 0..<100 {
+    if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
+      !snapshot.records.isEmpty
+    {
+      return snapshot
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+}
+
+@MainActor
+private func waitForFileSearchQuerySnapshot(
+  runtime: IbudoRuntime,
+  tabID: WorkspaceTabID,
+  query: String,
+  includeHidden: Bool = false,
+  includeStaticNoise: Bool = false
+) async -> FileSearchRuntimeSnapshot? {
+  for _ in 0..<100 {
+    if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
+      snapshot.query.rawText == query,
+      snapshot.query.includeHidden == includeHidden,
+      snapshot.query.includeStaticNoise == includeStaticNoise
+    {
+      return snapshot
+    }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+  }
+  return runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
 }
 
 private func assertFileTreeFailure(

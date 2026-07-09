@@ -529,6 +529,9 @@ struct IbudoApp: App {
           return runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
             .state ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
         },
+        fileTreePanelSearchSnapshot: {
+          runtime?.fileTreePanelSearchSnapshot()
+        },
         gitPanelState: {
           guard
             let runtime,
@@ -542,6 +545,9 @@ struct IbudoApp: App {
         },
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)
+        },
+        updateFileTreeSearchQuery: { query in
+          runtime?.updateFileTreePanelSearchQuery(query)
         },
         snippets: { runtime?.snippets ?? [] },
         snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
