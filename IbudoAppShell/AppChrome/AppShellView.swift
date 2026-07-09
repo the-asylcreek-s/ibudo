@@ -470,6 +470,22 @@ struct AppShellView: View {
       return
     }
 
+    if mode.id == .git {
+      let transition = rightSidebarState().runtimeModeSelectionTransition(
+        for: .git,
+        localMode: activeSidebarMode.id,
+        localInspectorPresented: inspectorPresented
+      )
+      if transition.dispatchesRuntimeToggle {
+        GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+      }
+      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
+      inspectorPresented = transition.localInspectorPresented
+      sidebarPresentationRevision += 1
+      recordRightSidebarPresentation(isRightSidebarPresented)
+      return
+    }
+
     activeSidebarMode = mode
     inspectorPresented = true
     sidebarPresentationRevision += 1

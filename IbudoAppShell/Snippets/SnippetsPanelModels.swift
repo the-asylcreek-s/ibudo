@@ -9,7 +9,7 @@ public enum SnippetsPanelLoadState: Equatable, Sendable {
   case failed(String)
 }
 
-public struct RightSidebarSnippetsSelectionTransition: Equatable, Sendable {
+public struct RightSidebarRuntimeModeSelectionTransition: Equatable, Sendable {
   public let localMode: PanelModeID
   public let localInspectorPresented: Bool
   public let dispatchesRuntimeToggle: Bool
@@ -24,6 +24,9 @@ public struct RightSidebarSnippetsSelectionTransition: Equatable, Sendable {
     self.dispatchesRuntimeToggle = dispatchesRuntimeToggle
   }
 }
+
+public typealias RightSidebarSnippetsSelectionTransition =
+  RightSidebarRuntimeModeSelectionTransition
 
 public struct RightSidebarPresentationState: Equatable, Sendable {
   public var activeMode: PanelModeID
@@ -43,7 +46,7 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
   }
 
   public func rendersGitPanel(activeMode renderedMode: PanelModeID) -> Bool {
-    renderedMode == .git
+    isVisible && activeMode == .git && renderedMode == .git
   }
 
   public func isInspectorPresented(
@@ -58,8 +61,8 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     localInspectorPresented: Bool
   ) -> PanelModeID? {
     if localInspectorPresented {
-      if localMode == .snippets {
-        return isVisible && activeMode == .snippets ? .snippets : nil
+      if localMode == .snippets || localMode == .git {
+        return isVisible ? activeMode : nil
       }
       return localMode
     }
@@ -71,15 +74,27 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     localMode: PanelModeID,
     localInspectorPresented: Bool
   ) -> RightSidebarSnippetsSelectionTransition {
-    let snippetsAreMasked =
-      isVisible && activeMode == .snippets
-      && presentedMode(localMode: localMode, localInspectorPresented: localInspectorPresented)
-        != .snippets
+    runtimeModeSelectionTransition(
+      for: .snippets,
+      localMode: localMode,
+      localInspectorPresented: localInspectorPresented
+    )
+  }
 
-    return RightSidebarSnippetsSelectionTransition(
-      localMode: .snippets,
+  public func runtimeModeSelectionTransition(
+    for mode: PanelModeID,
+    localMode: PanelModeID,
+    localInspectorPresented: Bool
+  ) -> RightSidebarRuntimeModeSelectionTransition {
+    let modeIsMasked =
+      isVisible && activeMode == mode
+      && presentedMode(localMode: localMode, localInspectorPresented: localInspectorPresented)
+        != mode
+
+    return RightSidebarRuntimeModeSelectionTransition(
+      localMode: mode,
       localInspectorPresented: false,
-      dispatchesRuntimeToggle: !snippetsAreMasked
+      dispatchesRuntimeToggle: !modeIsMasked
     )
   }
 }
@@ -492,6 +507,14 @@ public struct FilesSidebarEntrypoint: Equatable, Sendable {
 
   public func toggle(dispatch: (ActionRequest) -> ActionDispatchResult) {
     _ = dispatch(ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
+  }
+}
+
+public struct GitSidebarEntrypoint: Equatable, Sendable {
+  public init() {}
+
+  public func toggle(dispatch: (ActionRequest) -> ActionDispatchResult) {
+    _ = dispatch(ActionRequest(id: "workspace_tab.toggle_git_sidebar"))
   }
 }
 

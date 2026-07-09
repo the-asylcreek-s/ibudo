@@ -58,7 +58,7 @@ private struct GitPanelToolbar: View {
 
   var body: some View {
     HStack(spacing: 8) {
-      Image(systemName: "point.3.connected.trianglepath.dotted")
+      Image(systemName: "plusminus")
         .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
         .foregroundStyle(AppChromeStyle.secondaryText)
 

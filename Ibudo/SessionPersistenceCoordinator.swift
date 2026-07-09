@@ -668,6 +668,7 @@ private struct DurableSessionActionPolicy {
     "workspace_tab.close",
     "workspace_tab.toggle_snippets_sidebar",
     "workspace_tab.toggle_files_sidebar",
+    "workspace_tab.toggle_git_sidebar",
     "pane.split_right",
     "pane.split_down",
     "pane.close",

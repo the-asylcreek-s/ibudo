@@ -11,6 +11,31 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
+  func testGitSidebarEntrypointPersistsVisibleGitPanelForActionContext() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+
+    XCTAssertNil(runtime.currentActionContext().activePanelMode)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "workspace_tab.toggle_git_sidebar"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar"))
+    )
+
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.activeMode, .git)
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+    XCTAssertEqual(runtime.currentActionContext().activePanelMode, .git)
+    let resolved = await waitUntilGitContext {
+      runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
+        .state.resolvedContext?.repoRoot == canonicalPath(repo)
+    }
+    XCTAssertTrue(resolved)
+  }
+
   func testFreshRuntimeCreationSchedulesFocusedGitReconcileForSelectedTerminal() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
