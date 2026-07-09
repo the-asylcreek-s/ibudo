@@ -15,6 +15,9 @@ struct FilePreviewRuntimePaneStateAdapter {
     case .idle:
       return .idle
     case .loading:
+      if let resolution = model.readyResolutionForPendingRefresh {
+        return readyState(resolution: resolution, content: model.content)
+      }
       return .loading
     case .ready(let resolution, _):
       return readyState(resolution: resolution, content: model.content)

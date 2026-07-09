@@ -9,6 +9,11 @@ typealias FileTreeRuntimeLoader =
 typealias FileTreeRuntimeListingFailureObserver =
   @MainActor @Sendable (LocalFileTreeListResult) -> Void
 
+private struct FileTreeRuntimeLoadResult: Equatable {
+  var accepted: Bool
+  var loadedSuccessfully: Bool
+}
+
 struct FileTreeRuntimeTarget: Equatable, Sendable {
   var workspaceID: WorkspaceID
   var workspaceTabID: WorkspaceTabID
@@ -137,6 +142,11 @@ final class FileTreeRuntimeModel {
     await load(directoryPath: path)
   }
 
+  @discardableResult
+  func refreshForFileWatch(path: String) async -> Bool {
+    await loadForFileWatch(directoryPath: path)
+  }
+
   func close() {
     isClosed = true
     target = nil
@@ -241,8 +251,16 @@ final class FileTreeRuntimeModel {
   }
 
   private func load(directoryPath: String) async -> Bool {
+    await loadResult(directoryPath: directoryPath).accepted
+  }
+
+  private func loadForFileWatch(directoryPath: String) async -> Bool {
+    await loadResult(directoryPath: directoryPath).loadedSuccessfully
+  }
+
+  private func loadResult(directoryPath: String) async -> FileTreeRuntimeLoadResult {
     guard let rootContext = state.rootContext else {
-      return false
+      return FileTreeRuntimeLoadResult(accepted: false, loadedSuccessfully: false)
     }
 
     let requestID = FileTreeRequestID(UUID().uuidString)
@@ -260,7 +278,7 @@ final class FileTreeRuntimeModel {
       )
     } catch {
       state.directoryState = .unavailable(.invalidPath)
-      return false
+      return FileTreeRuntimeLoadResult(accepted: false, loadedSuccessfully: false)
     }
 
     let request = LocalFileTreeListRequest(
@@ -274,7 +292,12 @@ final class FileTreeRuntimeModel {
       state.directoryState = .loading(identity)
     }
     traceLoadStarted(request)
-    return apply(await loader(request))
+    let result = await loader(request)
+    let accepted = apply(result)
+    return FileTreeRuntimeLoadResult(
+      accepted: accepted,
+      loadedSuccessfully: accepted && result.loadedSuccessfully
+    )
   }
 
   private func traceLoadStarted(_ request: LocalFileTreeListRequest) {
@@ -632,6 +655,15 @@ final class FileTreeRuntimeModel {
       category: .asyncService,
       attributes: attributes
     ).finish()
+  }
+}
+
+private extension LocalFileTreeListResult {
+  var loadedSuccessfully: Bool {
+    if case .loaded = state {
+      return true
+    }
+    return false
   }
 }
 
