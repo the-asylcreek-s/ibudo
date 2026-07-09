@@ -257,7 +257,40 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
     XCTAssertEqual(previewPane.filePreviewContext?.location.path, fileURL.path)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
+      previewPane.id
+    )
+    XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, previewPane.id)
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
+
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: rootURL.path,
+        instanceID: "nvim-1",
+        rpcAddress: "/tmp/ibudo-nvim.sock",
+        nvimCapabilities: [
+          .openFileInCurrentWindow,
+          .openFileInVerticalSplit,
+          .openFileInHorizontalSplit,
+        ],
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+      ),
+      for: sourcePaneID
+    )
+
+    runtime.commandPaletteController.open(context: runtime.currentActionContext())
+    runtime.commandPaletteController.updateQuery("NeedleFile")
+    let nvimRow = try XCTUnwrap(runtime.commandPaletteController.flatRows.first)
+
+    XCTAssertEqual(nvimRow.primaryAction.actionID, "tool.nvim.open_file")
+    XCTAssertEqual(
+      nvimRow.secondaryActions.prefix(2).map(\.title),
+      ["Open in nvim - Vertical Split", "Open in nvim - Horizontal Split"]
+    )
+    runtime.commandPaletteController.close()
 
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("copy_action_context")

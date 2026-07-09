@@ -1,11 +1,137 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
+import SwiftUI
 import XCTest
 
 @testable import IbudoAppShell
 
 @MainActor
 final class FileTreePanelViewTests: XCTestCase {
+  func testSearchLayoutUsesApprovedHeightAndSpacing() {
+    XCTAssertEqual(FileTreePanelSearchLayout.rowHeight, 42)
+    XCTAssertEqual(FileTreePanelSearchLayout.textSpacing, 3)
+    XCTAssertEqual(FileTreePanelSearchLayout.rowSpacing, 4)
+    XCTAssertEqual(FileTreePanelSearchLayout.placeholderOpacity, 0.40)
+  }
+
+  func testSearchFieldUsesTertiaryPlaceholderColor() throws {
+    let field = FileTreePanelNSTextField()
+    field.placeholderString = "Search"
+    field.applyThemeStyling()
+
+    let color = try XCTUnwrap(
+      field.placeholderAttributedString?.attribute(
+        .foregroundColor,
+        at: 0,
+        effectiveRange: nil
+      ) as? NSColor
+    )
+    XCTAssertEqual(
+      color,
+      IbudoTheme.nsForeground.withAlphaComponent(FileTreePanelSearchLayout.placeholderOpacity)
+    )
+  }
+
+  func testSearchFieldCoordinatorRoutesMoveAndSubmitCommands() {
+    var moves: [Int] = []
+    var submitCount = 0
+    let field = FileTreePanelSearchField(
+      text: .constant("query"),
+      blurRequestToken: 0,
+      onTextChange: { _ in },
+      onSubmit: { submitCount += 1 },
+      onMoveSelection: { moves.append($0) }
+    )
+    let coordinator = field.makeCoordinator()
+    let control = NSTextField()
+    let textView = NSTextView()
+
+    XCTAssertTrue(
+      coordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveUp(_:))
+      )
+    )
+    XCTAssertTrue(
+      coordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveDown(_:))
+      )
+    )
+    XCTAssertTrue(
+      coordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.insertNewline(_:))
+      )
+    )
+    XCTAssertEqual(moves, [-1, 1])
+    XCTAssertEqual(submitCount, 1)
+  }
+
+  func testSearchFieldCoordinatorResignsOnlyForNewBlurRequest() {
+    let field = FileTreePanelSearchField(
+      text: .constant("query"),
+      blurRequestToken: 0,
+      onTextChange: { _ in },
+      onSubmit: {},
+      onMoveSelection: { _ in }
+    )
+    var resignCount = 0
+    let coordinator = FileTreePanelSearchField.Coordinator(
+      parent: field,
+      resignFirstResponder: { _ in
+        resignCount += 1
+        return true
+      }
+    )
+    let textField = FileTreePanelNSTextField()
+
+    XCTAssertFalse(coordinator.handleBlurRequest(0, field: textField))
+    XCTAssertEqual(resignCount, 0)
+    XCTAssertTrue(coordinator.handleBlurRequest(1, field: textField))
+    XCTAssertEqual(resignCount, 1)
+    XCTAssertFalse(coordinator.handleBlurRequest(1, field: textField))
+    XCTAssertEqual(resignCount, 1)
+  }
+
+  func testSearchActivationReleasesFocusOnlyAfterSuccessfulOpen() {
+    XCTAssertTrue(
+      FileTreePanelSearchActivation.shouldReleaseFocus(
+        after: ActionDispatchResult.succeeded(
+          ActionDispatchReceipt(actionID: "file_preview.open")
+        )
+      )
+    )
+    XCTAssertFalse(
+      FileTreePanelSearchActivation.shouldReleaseFocus(
+        after: ActionDispatchResult.unavailable(
+          ActionUnavailable(reason: "Unavailable", diagnosticCode: "unavailable")
+        )
+      )
+    )
+    XCTAssertFalse(
+      FileTreePanelSearchActivation.shouldReleaseFocus(
+        after: ActionDispatchResult.failed(
+          ActionDispatchFailure(
+            message: "Failed",
+            diagnostic: ActionDispatchDiagnostic(
+              actionID: "file_preview.open",
+              domain: .fileTree,
+              severity: .error,
+              recovery: .retryable,
+              message: "Failed",
+              diagnosticCode: "failed"
+            )
+          )
+        )
+      )
+    )
+  }
+
   func testRootHeaderUsesBasenameHomeRelativeTooltipAndSourcePaneDetail() throws {
     let model = FileTreePanelModel(state: try panelState(rootPath: "/Users/asyl/Documents/ibudo"))
 
@@ -506,6 +632,214 @@ final class FileTreePanelViewTests: XCTestCase {
         payload: ["path": .string("/repo/README.md"), "root_path": .string("/repo")]
       )
     )
+  }
+
+  func testSearchSelectionMovesDownAndClampsAtLastResult() throws {
+    let first = try searchResult(rootPath: "/repo", absolutePath: "/repo/First.swift")
+    let second = try searchResult(rootPath: "/repo", absolutePath: "/repo/Second.swift")
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 2)),
+        query: FileSearchQuery(rawText: "swift"),
+        results: [first, second]
+      )
+    )
+    var state = FileTreePanelViewState(searchQuery: "swift")
+    let rows = model.visibleSearchRows(for: state)
+
+    XCTAssertEqual(state.moveSearchSelection(by: 1, model: model), rows[0].id)
+    XCTAssertEqual(state.moveSearchSelection(by: 1, model: model), rows[1].id)
+    XCTAssertEqual(state.moveSearchSelection(by: 1, model: model), rows[1].id)
+  }
+
+  func testSearchProjectionExcludesContainerResults() throws {
+    let file = try searchResult(rootPath: "/repo", absolutePath: "/repo/File.swift")
+    let directory = try searchResult(
+      rootPath: "/repo",
+      absolutePath: "/repo/Folder",
+      kind: .directory
+    )
+    let package = try searchResult(
+      rootPath: "/repo",
+      absolutePath: "/repo/Bundle.app",
+      kind: .package
+    )
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 3)),
+        query: FileSearchQuery(rawText: "file"),
+        results: [directory, file, package]
+      )
+    )
+    let state = FileTreePanelViewState(searchQuery: "file")
+
+    XCTAssertEqual(model.visibleSearchRows(for: state).map(\.id), [file.record.id])
+    XCTAssertEqual(
+      model.searchContent(for: state),
+      .results(limited: false, totalResultCount: 1)
+    )
+  }
+
+  func testSearchRowPrimaryAndFileActionsTargetSourceNvimPane() throws {
+    let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/File.swift")
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo", sourcePaneHasNvimContext: true),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "file"),
+        results: [result]
+      )
+    )
+    let row = try XCTUnwrap(
+      model.visibleSearchRows(for: FileTreePanelViewState(searchQuery: "file")).first
+    )
+
+    XCTAssertEqual(
+      model.primaryOpenRequest(for: row),
+      ActionRequest(
+        id: "tool.nvim.open_file",
+        payload: [
+          "path": .string("/repo/File.swift"),
+          "mode": .string("current_window"),
+          "pane_id": .string("pane"),
+        ]
+      )
+    )
+    XCTAssertEqual(
+      model.openInNvimRequest(for: row, mode: .verticalSplit)?.payload,
+      [
+        "path": .string("/repo/File.swift"),
+        "mode": .string("vertical_split"),
+        "pane_id": .string("pane"),
+      ]
+    )
+    XCTAssertEqual(
+      model.copyPathRequest(for: row),
+      ActionRequest(id: "file_tree.copy_path", payload: ["path": .string("/repo/File.swift")])
+    )
+    XCTAssertEqual(
+      model.copyRelativePathRequest(for: row),
+      ActionRequest(
+        id: "file_tree.copy_relative_path",
+        payload: ["path": .string("/repo/File.swift"), "root_path": .string("/repo")]
+      )
+    )
+    XCTAssertEqual(
+      model.revealInFinderRequest(for: row),
+      ActionRequest(
+        id: "file_tree.reveal_in_finder", payload: ["path": .string("/repo/File.swift")])
+    )
+    XCTAssertEqual(
+      model.openExternallyRequest(for: row),
+      ActionRequest(id: "file_tree.open_externally", payload: ["path": .string("/repo/File.swift")])
+    )
+  }
+
+  func testSearchRowPrimaryFallsBackToPreviewWithoutNvim() throws {
+    let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/File.swift")
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "file"),
+        results: [result]
+      )
+    )
+    let row = try XCTUnwrap(
+      model.visibleSearchRows(for: FileTreePanelViewState(searchQuery: "file")).first
+    )
+
+    XCTAssertEqual(model.primaryOpenRequest(for: row), model.openPreviewRequest(for: row))
+  }
+
+  func testSearchSelectionMovesUpFromNoSelectionToLastResult() throws {
+    let first = try searchResult(rootPath: "/repo", absolutePath: "/repo/First.swift")
+    let second = try searchResult(rootPath: "/repo", absolutePath: "/repo/Second.swift")
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 2)),
+        query: FileSearchQuery(rawText: "swift"),
+        results: [first, second]
+      )
+    )
+    var state = FileTreePanelViewState(searchQuery: "swift")
+
+    XCTAssertEqual(
+      state.moveSearchSelection(by: -1, model: model),
+      model.visibleSearchRows(for: state).last?.id
+    )
+  }
+
+  func testSearchSelectionReconcilePreservesExistingIDOrFallsBackToFirstResult() throws {
+    let first = try searchResult(rootPath: "/repo", absolutePath: "/repo/First.swift")
+    let second = try searchResult(rootPath: "/repo", absolutePath: "/repo/Second.swift")
+    let initialModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 2)),
+        query: FileSearchQuery(rawText: "swift"),
+        results: [first, second]
+      )
+    )
+    var state = FileTreePanelViewState(
+      selectedSearchResultID: second.record.id,
+      searchQuery: "swift"
+    )
+
+    XCTAssertEqual(state.reconcileSearchSelection(model: initialModel), second.record.id)
+
+    let refreshedModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "swift"),
+        results: [first]
+      )
+    )
+
+    XCTAssertEqual(state.reconcileSearchSelection(model: refreshedModel), first.record.id)
+  }
+
+  func testClearingSearchSelectionPreservesTreeSelectionAndReturnBuildsPreviewRequest() throws {
+    let treeFile = try entry(rootPath: "/repo", absolutePath: "/repo/Tree.swift", kind: .file)
+    let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/Result.swift")
+    let model = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo", entries: [treeFile]),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "result"),
+        results: [result]
+      )
+    )
+    var state = FileTreePanelViewState(
+      selectedEntryID: treeFile.id,
+      selectedSearchResultID: result.record.id,
+      searchQuery: "result"
+    )
+
+    XCTAssertEqual(
+      state.selectedSearchResultPrimaryAction(model: model),
+      ActionRequest(
+        id: "file_preview.open",
+        payload: ["path": .string("/repo/Result.swift"), "root_path": .string("/repo")]
+      )
+    )
+
+    state.searchQuery = ""
+    XCTAssertNil(state.reconcileSearchSelection(model: model))
+    XCTAssertNil(state.selectedSearchResultID)
+    XCTAssertEqual(state.selectedEntryID, treeFile.id)
   }
 
   func testSearchQueryHonorsCurrentTreeFilterFlags() throws {

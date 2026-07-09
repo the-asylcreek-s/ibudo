@@ -23,7 +23,7 @@ struct FileSearchRootSearchSourceSwiftPMTests {
     expectEqual(row.typeLabel, "File")
     expectEqual(row.actionID, nil)
     expectEqual(row.context, .workspaceTab)
-    expectEqual(row.primaryAction.title, "Open File")
+    expectEqual(row.primaryAction.title, "Open Preview")
     expectEqual(row.primaryAction.actionID, "file_preview.open")
     expectEqual(
       row.primaryAction.payload,
@@ -35,7 +35,7 @@ struct FileSearchRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func fileRowsOmitUnsafeSecondaryActions() throws {
+  func fileRowsExposeOrderedSafeSecondaryActionsWithoutNvim() throws {
     let row = try #require(
       FileSearchRootSearchSource(
         root: try Self.root(path: "/workspace"),
@@ -43,7 +43,118 @@ struct FileSearchRootSearchSourceSwiftPMTests {
       ).rows(context: .empty).first
     )
 
-    expectEqual(row.secondaryActions, [])
+    expectEqual(row.primaryAction.title, "Open Preview")
+    expectEqual(row.primaryAction.actionID, "file_preview.open")
+    expectEqual(
+      row.secondaryActions.map(\.title),
+      ["Copy Path", "Copy Relative Path", "Reveal in Finder", "Open Externally"]
+    )
+    expectEqual(
+      row.secondaryActions.map(\.actionID),
+      [
+        "file_tree.copy_path",
+        "file_tree.copy_relative_path",
+        "file_tree.reveal_in_finder",
+        "file_tree.open_externally",
+      ]
+    )
+    let copyRelative = try #require(
+      row.secondaryActions.first { $0.actionID == "file_tree.copy_relative_path" }
+    )
+    expectEqual(
+      copyRelative.payload,
+      [
+        "path": .string("/workspace/README.md"),
+        "root_path": .string("/workspace"),
+      ]
+    )
+  }
+
+  @Test
+  func availableLastTerminalLikeNvimBecomesPrimaryAndTargetsCapturedPane() throws {
+    let row = try #require(
+      FileSearchRootSearchSource(
+        root: try Self.root(path: "/workspace"),
+        records: [try Self.record(rootPath: "/workspace", path: "/workspace/README.md")]
+      ).rows(context: Self.nvimContext(paneID: "pane-nvim")).first
+    )
+
+    expectEqual(row.primaryAction.title, "Open in nvim - Current Window")
+    expectEqual(row.primaryAction.actionID, "tool.nvim.open_file")
+    expectEqual(
+      row.primaryAction.payload,
+      [
+        "path": .string("/workspace/README.md"),
+        "mode": .string(NvimOpenFileMode.currentWindow.rawValue),
+        "pane_id": .string("pane-nvim"),
+      ]
+    )
+    expectEqual(
+      row.secondaryActions.map(\.title),
+      [
+        "Open in nvim - Vertical Split",
+        "Open in nvim - Horizontal Split",
+        "Open Preview",
+        "Copy Path",
+        "Copy Relative Path",
+        "Reveal in Finder",
+        "Open Externally",
+      ]
+    )
+    expectEqual(
+      row.secondaryActions.prefix(2).compactMap(\.payload),
+      [
+        [
+          "path": .string("/workspace/README.md"),
+          "mode": .string(NvimOpenFileMode.verticalSplit.rawValue),
+          "pane_id": .string("pane-nvim"),
+        ],
+        [
+          "path": .string("/workspace/README.md"),
+          "mode": .string(NvimOpenFileMode.horizontalSplit.rawValue),
+          "pane_id": .string("pane-nvim"),
+        ],
+      ]
+    )
+  }
+
+  @Test
+  func nvimActionsRespectSupportedOpenModes() throws {
+    let currentOnlyRow = try #require(
+      FileSearchRootSearchSource(
+        root: try Self.root(path: "/workspace"),
+        records: [try Self.record(rootPath: "/workspace", path: "/workspace/README.md")]
+      ).rows(
+        context: Self.nvimContext(
+          paneID: "pane-nvim",
+          supportedOpenModes: [.currentWindow]
+        )
+      ).first
+    )
+
+    expectEqual(currentOnlyRow.primaryAction.title, "Open in nvim - Current Window")
+    expectEqual(
+      currentOnlyRow.secondaryActions.map(\.title),
+      ["Open Preview", "Copy Path", "Copy Relative Path", "Reveal in Finder", "Open Externally"]
+    )
+
+    let splitOnlyRow = try #require(
+      FileSearchRootSearchSource(
+        root: try Self.root(path: "/workspace"),
+        records: [try Self.record(rootPath: "/workspace", path: "/workspace/README.md")]
+      ).rows(
+        context: Self.nvimContext(
+          paneID: "pane-nvim",
+          supportedOpenModes: [.verticalSplit]
+        )
+      ).first
+    )
+
+    expectEqual(splitOnlyRow.primaryAction.title, "Open Preview")
+    expectEqual(
+      splitOnlyRow.secondaryActions.map(\.title),
+      ["Copy Path", "Copy Relative Path", "Reveal in Finder", "Open Externally"]
+    )
   }
 
   @Test
@@ -124,6 +235,41 @@ struct FileSearchRootSearchSourceSwiftPMTests {
 
   private static func ids(_ result: RootSearchResult) -> [String] {
     result.sections.flatMap(\.rows).map(\.id)
+  }
+
+  private static func nvimContext(
+    paneID: PaneContentID,
+    supportedOpenModes: [NvimOpenFileMode] = [
+      .currentWindow, .verticalSplit, .horizontalSplit,
+    ]
+  ) -> RootSearchContext {
+    let resolved = ResolvedTerminalContextSnapshot(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      paneContentID: paneID,
+      paneKind: .terminal,
+      resolvedAt: Date(timeIntervalSince1970: 1),
+      localCWD: "/workspace",
+      cwdSource: .nvimPlugin,
+      nvim: NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/workspace",
+        instanceID: "nvim-1",
+        supportedOpenModes: supportedOpenModes
+      )
+    )
+    return RootSearchContext(
+      capturedActionContext: ActionContextSnapshot(
+        lastTerminalLikePane: TerminalLikeActionContext(
+          id: paneID,
+          localCWD: "/workspace",
+          resolvedTerminalContext: resolved
+        ),
+        activePanelMode: .files
+      ),
+      activeContexts: [.fileTreePanel, .terminalPane],
+      paletteOpen: true
+    )
   }
 
   private static func root(path: String) throws -> FileSearchRootIdentity {

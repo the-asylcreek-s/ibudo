@@ -261,8 +261,9 @@ public struct FileTreePanelModel: Equatable, Sendable {
     guard viewState.hasActiveSearch else {
       return []
     }
-    return (currentSearchSnapshot(for: viewState)?.results ?? []).map(
-      FileTreePanelSearchRow.init(result:))
+    return (currentSearchSnapshot(for: viewState)?.results ?? [])
+      .map(FileTreePanelSearchRow.init(result:))
+      .filter { !$0.isContainer }
   }
 
   public func searchContent(for viewState: FileTreePanelViewState) -> FileTreePanelSearchContent {
@@ -354,6 +355,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
     )
   }
 
+  public func primaryOpenRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    openInNvimRequest(for: row, mode: .currentWindow) ?? openPreviewRequest(for: row)
+  }
+
   public func searchReissueToken(
     for viewState: FileTreePanelViewState
   ) -> FileTreePanelSearchReissueToken? {
@@ -385,8 +390,29 @@ public struct FileTreePanelModel: Equatable, Sendable {
     )
   }
 
+  public func openInNvimRequest(
+    for row: FileTreePanelSearchRow,
+    mode: NvimOpenFileMode
+  ) -> ActionRequest? {
+    guard hasNvimOpenActions, let rootContext = state.rootContext else {
+      return nil
+    }
+    return ActionRequest(
+      id: "tool.nvim.open_file",
+      payload: [
+        "path": .string(row.absolutePath),
+        "mode": .string(mode.rawValue),
+        "pane_id": .string(rootContext.sourcePaneContentID.rawValue),
+      ]
+    )
+  }
+
   public func copyPathRequest(for row: FileTreePanelRow) -> ActionRequest {
     ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(row.entry.absolutePath)])
+  }
+
+  public func copyPathRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    ActionRequest(id: "file_tree.copy_path", payload: ["path": .string(row.absolutePath)])
   }
 
   public func copyRelativePathRequest(for row: FileTreePanelRow) -> ActionRequest {
@@ -397,14 +423,34 @@ public struct FileTreePanelModel: Equatable, Sendable {
     return ActionRequest(id: "file_tree.copy_relative_path", payload: payload)
   }
 
+  public func copyRelativePathRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    ActionRequest(
+      id: "file_tree.copy_relative_path",
+      payload: [
+        "path": .string(row.absolutePath),
+        "root_path": .string(row.rootPath),
+      ]
+    )
+  }
+
   public func revealInFinderRequest(for row: FileTreePanelRow) -> ActionRequest {
     ActionRequest(
       id: "file_tree.reveal_in_finder", payload: ["path": .string(row.entry.absolutePath)])
   }
 
+  public func revealInFinderRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    ActionRequest(
+      id: "file_tree.reveal_in_finder", payload: ["path": .string(row.absolutePath)])
+  }
+
   public func openExternallyRequest(for row: FileTreePanelRow) -> ActionRequest {
     ActionRequest(
       id: "file_tree.open_externally", payload: ["path": .string(row.entry.absolutePath)])
+  }
+
+  public func openExternallyRequest(for row: FileTreePanelSearchRow) -> ActionRequest {
+    ActionRequest(
+      id: "file_tree.open_externally", payload: ["path": .string(row.absolutePath)])
   }
 
   public func toggleDotfilesRequest() -> ActionRequest {
@@ -652,17 +698,20 @@ public enum FileTreePanelLocalIntent: Equatable, Sendable {
 
 public struct FileTreePanelViewState: Equatable, Sendable {
   public var selectedEntryID: FileTreeEntryID?
+  public var selectedSearchResultID: FileSearchRecordID?
   public var expandedEntryIDs: Set<FileTreeEntryID>
   public var lastLocalIntent: FileTreePanelLocalIntent
   public var searchQuery: String
 
   public init(
     selectedEntryID: FileTreeEntryID? = nil,
+    selectedSearchResultID: FileSearchRecordID? = nil,
     expandedEntryIDs: Set<FileTreeEntryID> = [],
     lastLocalIntent: FileTreePanelLocalIntent = .none,
     searchQuery: String = ""
   ) {
     self.selectedEntryID = selectedEntryID
+    self.selectedSearchResultID = selectedSearchResultID
     self.expandedEntryIDs = expandedEntryIDs
     self.lastLocalIntent = lastLocalIntent
     self.searchQuery = searchQuery
@@ -678,6 +727,75 @@ public struct FileTreePanelViewState: Equatable, Sendable {
       includeHidden: model.state.filters.showHiddenDotfiles,
       includeStaticNoise: model.state.filters.showStaticNoise
     )
+  }
+
+  @discardableResult
+  public mutating func reconcileSearchSelection(
+    model: FileTreePanelModel
+  ) -> FileSearchRecordID? {
+    guard hasActiveSearch else {
+      selectedSearchResultID = nil
+      return nil
+    }
+    let rows = model.visibleSearchRows(for: self)
+    guard !rows.isEmpty else {
+      selectedSearchResultID = nil
+      return nil
+    }
+    if let selectedSearchResultID, rows.contains(where: { $0.id == selectedSearchResultID }) {
+      return selectedSearchResultID
+    }
+    selectedSearchResultID = rows[0].id
+    return selectedSearchResultID
+  }
+
+  @discardableResult
+  public mutating func moveSearchSelection(
+    by offset: Int,
+    model: FileTreePanelModel
+  ) -> FileSearchRecordID? {
+    let rows = model.visibleSearchRows(for: self)
+    guard !rows.isEmpty else {
+      selectedSearchResultID = nil
+      return nil
+    }
+    let currentIndex = selectedSearchResultID.flatMap { selectedID in
+      rows.firstIndex { $0.id == selectedID }
+    }
+    let nextIndex: Int
+    if let currentIndex {
+      nextIndex = min(max(currentIndex + offset, 0), rows.count - 1)
+    } else {
+      nextIndex = offset < 0 ? rows.count - 1 : 0
+    }
+    selectedSearchResultID = rows[nextIndex].id
+    return selectedSearchResultID
+  }
+
+  @discardableResult
+  public mutating func selectSearchResult(
+    _ rowID: FileSearchRecordID,
+    model: FileTreePanelModel
+  ) -> FileSearchRecordID? {
+    guard model.visibleSearchRows(for: self).contains(where: { $0.id == rowID }) else {
+      return nil
+    }
+    selectedSearchResultID = rowID
+    return rowID
+  }
+
+  public func selectedSearchResultPrimaryAction(
+    model: FileTreePanelModel
+  ) -> ActionRequest? {
+    guard
+      let selectedSearchResultID,
+      let row = model.visibleSearchRows(for: self).first(where: {
+        $0.id == selectedSearchResultID
+      })
+    else {
+      return nil
+    }
+    return model.primaryOpenRequest(for: row)
   }
 
   @discardableResult

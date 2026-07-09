@@ -1,6 +1,132 @@
+import AppKit
 import IbudoCommands
 import IbudoCore
 import SwiftUI
+
+enum FileTreePanelSearchLayout {
+  static let rowHeight: CGFloat = 42
+  static let textSpacing: CGFloat = 3
+  static let rowSpacing: CGFloat = 4
+  static let placeholderOpacity: CGFloat = 0.40
+}
+
+struct FileTreePanelSearchField: NSViewRepresentable {
+  @Binding var text: String
+  let blurRequestToken: Int
+  let onTextChange: (String) -> Void
+  let onSubmit: () -> Void
+  let onMoveSelection: (Int) -> Void
+
+  func makeNSView(context: Context) -> NSTextField {
+    let field = FileTreePanelNSTextField()
+    field.delegate = context.coordinator
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.placeholderString = "Search"
+    field.applyThemeStyling()
+    return field
+  }
+
+  func updateNSView(_ nsView: NSTextField, context: Context) {
+    context.coordinator.parent = self
+    if nsView.stringValue != text {
+      nsView.stringValue = text
+    }
+    (nsView as? FileTreePanelNSTextField)?.applyThemeStyling()
+    context.coordinator.handleBlurRequest(blurRequestToken, field: nsView)
+  }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(parent: self)
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, NSTextFieldDelegate {
+    var parent: FileTreePanelSearchField
+    private var handledBlurRequestToken: Int
+    private let resignFirstResponder: (NSTextField) -> Bool
+
+    init(
+      parent: FileTreePanelSearchField,
+      resignFirstResponder: @escaping (NSTextField) -> Bool = { field in
+        guard field.currentEditor() != nil, let window = field.window else {
+          return false
+        }
+        return window.makeFirstResponder(nil)
+      }
+    ) {
+      self.parent = parent
+      self.handledBlurRequestToken = parent.blurRequestToken
+      self.resignFirstResponder = resignFirstResponder
+    }
+
+    @discardableResult
+    func handleBlurRequest(_ token: Int, field: NSTextField) -> Bool {
+      guard token != handledBlurRequestToken else {
+        return false
+      }
+      handledBlurRequestToken = token
+      return resignFirstResponder(field)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+      guard let field = notification.object as? NSTextField else {
+        return
+      }
+      parent.text = field.stringValue
+      parent.onTextChange(field.stringValue)
+    }
+
+    func control(
+      _ control: NSControl,
+      textView: NSTextView,
+      doCommandBy commandSelector: Selector
+    ) -> Bool {
+      switch commandSelector {
+      case #selector(NSResponder.insertNewline(_:)):
+        parent.onSubmit()
+        return true
+      case #selector(NSResponder.moveUp(_:)):
+        parent.onMoveSelection(-1)
+        return true
+      case #selector(NSResponder.moveDown(_:)):
+        parent.onMoveSelection(1)
+        return true
+      default:
+        return false
+      }
+    }
+  }
+}
+
+enum FileTreePanelSearchActivation {
+  static func shouldReleaseFocus(after result: ActionDispatchResult) -> Bool {
+    if case .succeeded = result {
+      return true
+    }
+    return false
+  }
+}
+
+final class FileTreePanelNSTextField: NSTextField {
+  func applyThemeStyling() {
+    font = IbudoTheme.uiFont(size: 11, weight: .regular)
+    textColor = IbudoTheme.nsForeground.withAlphaComponent(0.90)
+    guard let placeholderString, let font else {
+      return
+    }
+    placeholderAttributedString = NSAttributedString(
+      string: placeholderString,
+      attributes: [
+        .font: font,
+        .foregroundColor: IbudoTheme.nsForeground.withAlphaComponent(
+          FileTreePanelSearchLayout.placeholderOpacity
+        ),
+      ]
+    )
+  }
+}
 
 struct FileTreePanelView: View {
   let model: FileTreePanelModel
@@ -8,12 +134,16 @@ struct FileTreePanelView: View {
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectEntry: (FileTreeEntryID?) -> Void
   let updateSearchQuery: (FileSearchQuery) -> Void
+  @State private var searchBlurRequestToken = 0
 
   var body: some View {
     VStack(spacing: 0) {
       FileTreePanelToolbar(
         model: model,
         searchQuery: $state.searchQuery,
+        searchBlurRequestToken: searchBlurRequestToken,
+        moveSearchSelection: moveSearchSelection,
+        submitSearchSelection: submitSearchSelection,
         refresh: { _ = dispatch(model.refreshRequest()) },
         toggleDotfiles: { _ = dispatch(model.toggleDotfilesRequest()) },
         toggleNoise: { _ = dispatch(model.toggleNoiseRequest()) }
@@ -28,8 +158,9 @@ struct FileTreePanelView: View {
         case .results(let limited, let totalResultCount):
           FileTreePanelSearchRows(
             model: model,
-            state: state,
+            state: $state,
             dispatch: dispatch,
+            dispatchOpen: dispatchSearchOpen,
             limited: limited,
             totalResultCount: totalResultCount
           )
@@ -52,6 +183,7 @@ struct FileTreePanelView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onChange(of: state.searchQuery) { _, _ in
+      state.reconcileSearchSelection(model: model)
       updateActiveSearchQuery()
     }
     .onChange(of: model.state.filters) { _, _ in
@@ -59,6 +191,9 @@ struct FileTreePanelView: View {
     }
     .onChange(of: model.searchReissueToken(for: state)) { _, _ in
       updateActiveSearchQuery()
+    }
+    .onChange(of: model.visibleSearchRows(for: state).map(\.id)) { _, _ in
+      state.reconcileSearchSelection(model: model)
     }
   }
 
@@ -68,11 +203,32 @@ struct FileTreePanelView: View {
     }
     updateSearchQuery(state.searchQueryRequest(model: model))
   }
+
+  private func moveSearchSelection(_ offset: Int) {
+    state.moveSearchSelection(by: offset, model: model)
+  }
+
+  private func submitSearchSelection() {
+    guard let request = state.selectedSearchResultPrimaryAction(model: model) else {
+      return
+    }
+    dispatchSearchOpen(request)
+  }
+
+  private func dispatchSearchOpen(_ request: ActionRequest) {
+    let result = dispatch(request)
+    if FileTreePanelSearchActivation.shouldReleaseFocus(after: result) {
+      searchBlurRequestToken += 1
+    }
+  }
 }
 
 private struct FileTreePanelToolbar: View {
   let model: FileTreePanelModel
   @Binding var searchQuery: String
+  let searchBlurRequestToken: Int
+  let moveSearchSelection: (Int) -> Void
+  let submitSearchSelection: () -> Void
   let refresh: () -> Void
   let toggleDotfiles: () -> Void
   let toggleNoise: () -> Void
@@ -117,11 +273,14 @@ private struct FileTreePanelToolbar: View {
             .foregroundStyle(AppChromeStyle.tertiaryText)
             .frame(width: 12)
 
-          TextField("Search", text: $searchQuery)
-            .textFieldStyle(.plain)
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(AppChromeStyle.primaryText)
-            .lineLimit(1)
+          FileTreePanelSearchField(
+            text: $searchQuery,
+            blurRequestToken: searchBlurRequestToken,
+            onTextChange: { _ in },
+            onSubmit: submitSearchSelection,
+            onMoveSelection: moveSearchSelection
+          )
+          .frame(height: AppChromeStyle.smallControlHeight)
         }
         .padding(.horizontal, 7)
         .frame(height: AppChromeStyle.smallControlHeight)
@@ -151,37 +310,109 @@ private struct FileTreePanelToolbar: View {
 
 private struct FileTreePanelSearchRows: View {
   let model: FileTreePanelModel
-  let state: FileTreePanelViewState
+  @Binding var state: FileTreePanelViewState
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let dispatchOpen: (ActionRequest) -> Void
   let limited: Bool
   let totalResultCount: Int
 
   var body: some View {
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        if let label = model.searchStatusLabel(for: state) {
-          FileTreePanelSearchStatusRow(label: label)
-        }
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          if let label = model.searchStatusLabel(for: state) {
+            FileTreePanelSearchStatusRow(label: label)
+          }
 
-        if limited {
-          FileTreePanelSearchLimitRow(totalResultCount: totalResultCount)
-        }
+          if limited {
+            FileTreePanelSearchLimitRow(totalResultCount: totalResultCount)
+          }
 
-        ForEach(model.visibleSearchRows(for: state)) { row in
-          FileTreePanelSearchRowView(row: row) {
-            guard !row.isContainer else {
-              return
+          LazyVStack(spacing: FileTreePanelSearchLayout.rowSpacing) {
+            ForEach(model.visibleSearchRows(for: state)) { row in
+              FileTreePanelSearchRowView(
+                row: row,
+                isSelected: state.selectedSearchResultID == row.id
+              ) {
+                state.selectSearchResult(row.id, model: model)
+                dispatchOpen(model.primaryOpenRequest(for: row))
+              }
+              .id(row.id)
+              .contextMenu {
+                FileTreePanelSearchContextMenu(
+                  row: row,
+                  model: model,
+                  dispatch: dispatch,
+                  dispatchOpen: dispatchOpen
+                )
+              }
             }
-            _ = dispatch(model.openPreviewRequest(for: row))
           }
         }
+      }
+      .onChange(of: state.selectedSearchResultID) { _, selectedID in
+        guard let selectedID else {
+          return
+        }
+        proxy.scrollTo(selectedID, anchor: .center)
       }
     }
   }
 }
 
+private struct FileTreePanelSearchContextMenu: View {
+  let row: FileTreePanelSearchRow
+  let model: FileTreePanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+  let dispatchOpen: (ActionRequest) -> Void
+
+  var body: some View {
+    Button("Open Preview") {
+      dispatchOpen(model.openPreviewRequest(for: row))
+    }
+    if model.hasNvimOpenActions {
+      Menu("Open in nvim") {
+        Button("Current Window") {
+          dispatchOpenInNvim(.currentWindow)
+        }
+        Button("Vertical Split") {
+          dispatchOpenInNvim(.verticalSplit)
+        }
+        Button("Horizontal Split") {
+          dispatchOpenInNvim(.horizontalSplit)
+        }
+      }
+    }
+    Button("Copy Path") {
+      _ = dispatch(model.copyPathRequest(for: row))
+    }
+    Button("Copy Relative Path") {
+      _ = dispatch(model.copyRelativePathRequest(for: row))
+    }
+    Divider()
+    Button("Reveal in Finder") {
+      _ = dispatch(model.revealInFinderRequest(for: row))
+    }
+    Button("Open Externally") {
+      _ = dispatch(model.openExternallyRequest(for: row))
+    }
+    Divider()
+    Button("Refresh") {
+      _ = dispatch(model.refreshRequest())
+    }
+  }
+
+  private func dispatchOpenInNvim(_ mode: NvimOpenFileMode) {
+    guard let request = model.openInNvimRequest(for: row, mode: mode) else {
+      return
+    }
+    dispatchOpen(request)
+  }
+}
+
 private struct FileTreePanelSearchRowView: View {
   let row: FileTreePanelSearchRow
+  let isSelected: Bool
   let primaryAction: () -> Void
 
   var body: some View {
@@ -191,7 +422,7 @@ private struct FileTreePanelSearchRowView: View {
         .foregroundStyle(row.isContainer ? IbudoTheme.accent : AppChromeStyle.secondaryText)
         .frame(width: 16)
 
-      VStack(alignment: .leading, spacing: 1) {
+      VStack(alignment: .leading, spacing: FileTreePanelSearchLayout.textSpacing) {
         Text(row.basename)
           .font(AppChromeStyle.bodyFont(size: 12))
           .foregroundStyle(AppChromeStyle.primaryText)
@@ -213,7 +444,12 @@ private struct FileTreePanelSearchRowView: View {
       }
     }
     .padding(.horizontal, AppChromeStyle.innerPadding)
-    .frame(height: 32)
+    .frame(height: FileTreePanelSearchLayout.rowHeight)
+    .background(
+      RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+        .fill(isSelected ? AppChromeStyle.selectedFill : Color.clear)
+    )
+    .padding(.horizontal, 4)
     .contentShape(Rectangle())
     .onTapGesture(perform: primaryAction)
   }
