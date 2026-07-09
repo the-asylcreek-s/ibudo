@@ -568,6 +568,50 @@ public final class WorkspaceTabStore {
     }
   }
 
+  @discardableResult
+  public func createOrFocusChangesPane(
+    context: ChangesPaneContext?,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabChangesPaneCreateResult {
+    let targetTabID = tabID ?? selectedTabID
+    guard let context else {
+      return .invalidContext
+    }
+    guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
+      return .tabNotFound(targetTabID)
+    }
+
+    if let existingPane = tab.paneContents.first(where: {
+      $0.kind == .changes && $0.changesContext == context
+    }) {
+      switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
+      case .focused, .unchanged:
+        return .focusedExisting(existingPane.id)
+      case .tabNotFound(let tabID):
+        return .tabNotFound(tabID)
+      case .notFound:
+        return .layoutRejected("changes_focus_missing")
+      case .restored, .cleared:
+        return .layoutRejected("changes_focus_rejected")
+      }
+    }
+
+    let pane = makeChangesPaneContent(context: context, in: targetTabID)
+    var snapshot = tab.layoutState
+    snapshot.appendContent(pane.id, now: now)
+
+    switch applyBonsplitLayoutSnapshot(snapshot, to: targetTabID, appendingPaneContent: pane, now: now)
+    {
+    case .applied:
+      return .created(pane.id)
+    case .rejected(let reason):
+      return .layoutRejected(reason)
+    case .tabNotFound(let tabID):
+      return .tabNotFound(tabID)
+    }
+  }
+
   public func reserveSSHTerminalPaneContent(
     hostIntent: SSHHostIntent,
     in tabID: WorkspaceTabID? = nil
@@ -599,6 +643,17 @@ public final class WorkspaceTabStore {
       return nil
     }
     return makeBrowserPaneContent(context: context, in: targetTabID)
+  }
+
+  public func reserveChangesPaneContent(
+    context: ChangesPaneContext,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
+    let targetTabID = tabID ?? selectedTabID
+    guard tabs.contains(where: { $0.id == targetTabID }) else {
+      return nil
+    }
+    return makeChangesPaneContent(context: context, in: targetTabID)
   }
 
   func replaceFocusedTerminalContext(_ context: TerminalPaneContext) {
@@ -1605,6 +1660,20 @@ extension WorkspaceTabStore {
       kind: .browser,
       browserContext: context,
       fallbackTitle: "Browser \(displayIndex)"
+    )
+  }
+
+  private func makeChangesPaneContent(
+    context: ChangesPaneContext,
+    in tabID: WorkspaceTabID
+  ) -> PaneContentRecord {
+    let displayIndex = nextPaneDisplayIndex(for: tabID)
+    return PaneContentRecord(
+      id: nextFreshPaneContentID(),
+      displayIndex: displayIndex,
+      kind: .changes,
+      changesContext: context,
+      fallbackTitle: "Changes \(displayIndex)"
     )
   }
 }

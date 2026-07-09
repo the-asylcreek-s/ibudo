@@ -373,7 +373,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var browserContext: SessionBrowserPaneContextPayloadV1?
   var browserContextDecodeFailed: Bool
   var filePreviewContext: FilePreviewPaneContext?
-  var changesContext: EmptySessionPaneContextPayloadV1?
+  var changesContext: ChangesPaneContext?
   var capturedPanelContext: EmptySessionPaneContextPayloadV1?
   var createdAt: Date
   var updatedAt: Date
@@ -390,7 +390,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     sanitizedEnvironmentOverrides: [String: String],
     browserContext: SessionBrowserPaneContextPayloadV1?,
     filePreviewContext: FilePreviewPaneContext?,
-    changesContext: EmptySessionPaneContextPayloadV1?,
+    changesContext: ChangesPaneContext?,
     capturedPanelContext: EmptySessionPaneContextPayloadV1?,
     createdAt: Date,
     updatedAt: Date
@@ -440,7 +440,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
       filePreviewContext: pane.kind == .filePreview
         ? pane.filePreviewContext.map(FilePreviewSessionContextSanitizer.sanitized)
         : nil,
-      changesContext: nil,
+      changesContext: pane.kind == .changes ? pane.changesContext : nil,
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)
@@ -517,10 +517,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
       FilePreviewPaneContext.self,
       forKey: .filePreviewContext
     )
-    changesContext = try container.decodeIfPresent(
-      EmptySessionPaneContextPayloadV1.self,
-      forKey: .changesContext
-    )
+    changesContext = try Self.decodeChangesContext(from: container)
     capturedPanelContext = try container.decodeIfPresent(
       EmptySessionPaneContextPayloadV1.self,
       forKey: .capturedPanelContext
@@ -546,6 +543,28 @@ struct SessionPanePayloadV1: Codable, Equatable {
     try container.encodeIfPresent(capturedPanelContext, forKey: .capturedPanelContext)
     try container.encode(createdAt, forKey: .createdAt)
     try container.encode(updatedAt, forKey: .updatedAt)
+  }
+
+  private static func decodeChangesContext(
+    from container: KeyedDecodingContainer<CodingKeys>
+  ) throws -> ChangesPaneContext? {
+    guard container.contains(.changesContext),
+      !(try container.decodeNil(forKey: .changesContext))
+    else {
+      return nil
+    }
+    guard
+      let legacyContainer = try? container.nestedContainer(
+        keyedBy: EmptyCheckCodingKey.self,
+        forKey: .changesContext
+      )
+    else {
+      return nil
+    }
+    guard !legacyContainer.allKeys.isEmpty else {
+      return nil
+    }
+    return try? container.decode(ChangesPaneContext.self, forKey: .changesContext)
   }
 }
 
@@ -575,6 +594,21 @@ enum SessionEnvironmentSanitizer {
 }
 
 struct EmptySessionPaneContextPayloadV1: Codable, Equatable {
+}
+
+private struct EmptyCheckCodingKey: CodingKey {
+  var stringValue: String
+  var intValue: Int?
+
+  init?(stringValue: String) {
+    self.stringValue = stringValue
+    intValue = nil
+  }
+
+  init?(intValue: Int) {
+    stringValue = String(intValue)
+    self.intValue = intValue
+  }
 }
 
 struct SessionBrowserPaneContextPayloadV1: Codable, Equatable {

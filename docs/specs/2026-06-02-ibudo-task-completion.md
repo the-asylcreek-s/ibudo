@@ -92,7 +92,7 @@ Status values:
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-03-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-03.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-03-completion.md` |
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
-| `git-changes.02` | Focused Repo Resolution | Git and Changes | Not started |  |
+| `git-changes.02` | Focused Repo Resolution | Git and Changes | Complete | Design: `docs/specs/2026-07-08-ibudo-git-changes-02-design.md`; Plan: `docs/plans/2026-07-08-ibudo-git-changes-02.md`; Completion: `docs/specs/2026-07-08-ibudo-git-changes-02-completion.md` |
 | `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
 | `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Not started |  |
 | `git-changes.05` | Changes Pane | Git and Changes | Not started |  |

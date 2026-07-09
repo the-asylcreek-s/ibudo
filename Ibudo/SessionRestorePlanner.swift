@@ -432,6 +432,27 @@ struct SessionRestorePlanner {
         ),
         false
       )
+    case .changes:
+      guard let changesContext = payload.changesContext else {
+        warn(
+          "missing_changes_context",
+          "Changes pane payload is missing captured repo context",
+          recordID,
+          &warnings
+        )
+        return nil
+      }
+      return (
+        PaneContentRecord(
+          id: paneID,
+          displayIndex: position,
+          kind: .changes,
+          changesContext: changesContext,
+          titleOverride: nil,
+          fallbackTitle: payload.generatedTitle
+        ),
+        false
+      )
     default:
       warn(
         "unsupported_pane_kind", "Pane kind is not restored in this version", recordID, &warnings)

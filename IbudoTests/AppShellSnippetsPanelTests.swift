@@ -310,6 +310,21 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
+  func testRightSidebarRendersGitForLocalGitModeSelection() {
+    XCTAssertTrue(
+      RightSidebarPresentationState()
+        .rendersGitPanel(activeMode: .git)
+    )
+    XCTAssertTrue(
+      RightSidebarPresentationState(activeMode: .files, isVisible: true)
+        .rendersGitPanel(activeMode: .git)
+    )
+    XCTAssertFalse(
+      RightSidebarPresentationState(activeMode: .git, isVisible: true)
+        .rendersGitPanel(activeMode: .files)
+    )
+  }
+
   func testRightSidebarDefaultPresentationKeepsInspectorClosed() {
     let state = RightSidebarPresentationState()
 

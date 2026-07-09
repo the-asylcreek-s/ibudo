@@ -24,6 +24,7 @@ public struct MainWindowView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelState: () -> FileTreePanelState
+  private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
@@ -62,6 +63,9 @@ public struct MainWindowView: View {
     },
     fileTreePanelState: @escaping () -> FileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    },
+    gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
+      .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
@@ -113,6 +117,7 @@ public struct MainWindowView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelState = fileTreePanelState
+    self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -143,6 +148,7 @@ public struct MainWindowView: View {
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
           fileTreePanelState: fileTreePanelState,
+          gitPanelState: gitPanelState,
           selectFileTreeEntry: selectFileTreeEntry,
           snippets: snippets,
           snippetsLoadState: snippetsLoadState,

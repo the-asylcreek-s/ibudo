@@ -40,6 +40,7 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("file_preview.reveal_in_finder"))
     expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
     expectTrue(registeredActionIDs.contains("browser.open_url"))
+    expectTrue(registeredActionIDs.contains("git.open_changes"))
   }
 
   @Test
@@ -246,6 +247,18 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(descriptor.requiresConfirmation)
     expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
     expectTrue(descriptor.recordsActivity)
+  }
+
+  @Test
+  func gitOpenChangesHasExpectedContextPayloadAndSideEffects() throws {
+    let descriptor = try #require(try ActionRegistry.builtIns().descriptor(for: "git.open_changes"))
+
+    expectEqual(descriptor.category, .git)
+    expectEqual(descriptor.context, .gitPanel)
+    expectEqual(descriptor.payloadSchema, .empty)
+    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
+    expectTrue(descriptor.requiresConfirmation == false)
+    expectTrue(descriptor.recordsActivity == false)
   }
 
   @Test

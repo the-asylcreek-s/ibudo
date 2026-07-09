@@ -386,12 +386,14 @@ targets:
           - FilePreviewLocalServiceTests.swift
           - FilePreviewRuntimeModelTests.swift
           - LocalControlEndpointTests.swift
+          - GitPanelViewTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapBrowserTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapFileTreeTests.swift
+          - RuntimeLaunchBootstrapGitContextTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNavigationTests.swift
           - RuntimeLaunchBootstrapPortsTests.swift
@@ -419,9 +421,10 @@ targets:
           - WindowAppearancePlanTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
-          - SessionSnapshotProjectionTests.swift
-          - SessionRestorePlannerTests.swift
-          - TestSupport/SessionRestoreFixture.swift
+      - Ibudo/SessionPayloads.swift
+      - Ibudo/SessionSnapshotProjection.swift
+      - Ibudo/SessionRestorePlan.swift
+      - Ibudo/SessionRestorePlanner.swift
     settings:
       groups:
         - unit_test_settings
@@ -478,11 +481,13 @@ targets:
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
+      - IbudoTests/GitPanelViewTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFilePreviewTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNavigationTests.swift
       - IbudoTests/RuntimeLaunchBootstrapPortsTests.swift
@@ -501,8 +506,6 @@ targets:
       - IbudoTests/IbudoAppSessionRestoreTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
-      - IbudoTests/SessionSnapshotProjectionTests.swift
-      - IbudoTests/SessionRestorePlannerTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift

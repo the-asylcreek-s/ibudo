@@ -448,3 +448,83 @@ public struct GitContractError: Error, Sendable, Codable, Equatable {
     self.redactedCommandSummary = redactedCommandSummary
   }
 }
+
+extension GitAvailabilityReason {
+  public var focusedRepoUnavailableReason: GitFocusedRepoUnavailableReason {
+    switch self {
+    case .gitUnavailable:
+      .gitUnavailable
+    case .pathNotAbsolute:
+      .pathNotAbsolute
+    case .pathMissing:
+      .pathMissing
+    case .notARepository:
+      .notARepository
+    case .repoUnavailable, .operationBusy:
+      .repoUnavailable
+    case .remoteGitUnavailable:
+      .remoteGitUnavailable
+    }
+  }
+}
+
+extension GitErrorCode {
+  public var focusedRepoUnavailableReason: GitFocusedRepoUnavailableReason {
+    switch self {
+    case .gitUnavailable:
+      .gitUnavailable
+    case .pathNotAbsolute:
+      .pathNotAbsolute
+    case .pathMissing:
+      .pathMissing
+    case .notARepository:
+      .notARepository
+    case .repoUnavailable, .commandFailed, .parseFailed, .timeout, .cancelled, .operationBusy:
+      .repoUnavailable
+    case .staleResult:
+      .staleResult
+    case .remoteGitUnavailable:
+      .remoteGitUnavailable
+    }
+  }
+}
+
+extension GitContractError {
+  public var focusedRepoUnavailableReason: GitFocusedRepoUnavailableReason {
+    if operationFamily == .refresh && code.isGenericRefreshFailure {
+      return .refreshFailed
+    }
+    return code.focusedRepoUnavailableReason
+  }
+
+  public var focusedRepoUnavailableReasonForRefreshContext: GitFocusedRepoUnavailableReason {
+    if code.isGenericRefreshFailure && operationFamily.isRefreshReadFamily {
+      return .refreshFailed
+    }
+    return focusedRepoUnavailableReason
+  }
+}
+
+extension GitErrorCode {
+  fileprivate var isGenericRefreshFailure: Bool {
+    switch self {
+    case .repoUnavailable, .commandFailed, .parseFailed, .timeout, .cancelled:
+      true
+    case .gitUnavailable, .pathNotAbsolute, .pathMissing, .notARepository, .staleResult,
+      .remoteGitUnavailable, .operationBusy:
+      false
+    }
+  }
+}
+
+extension Optional where Wrapped == GitOperationFamily {
+  fileprivate var isRefreshReadFamily: Bool {
+    switch self {
+    case .some(.refresh), .some(.status), .some(.history), .some(.stash), .none:
+      true
+    case .some(.diff), .some(.stage), .some(.unstage), .some(.discard), .some(.commit),
+      .some(.branch), .some(.remote):
+      false
+    }
+  }
+}

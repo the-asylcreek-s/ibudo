@@ -62,6 +62,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
   public var sshTerminalContext: SSHTerminalPaneContext?
   public var filePreviewContext: FilePreviewPaneContext?
   public var browserContext: BrowserPaneContext?
+  public var changesContext: ChangesPaneContext?
   public var titleOverride: String?
   public var fallbackTitle: String
 
@@ -78,6 +79,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
       ?? terminalContext?.titleMetadata.programTitle
       ?? sshTerminalContext?.titleMetadata.programTitle
       ?? filePreviewDefaultTitle
+      ?? changesDefaultTitle
       ?? fallbackTitle
   }
 
@@ -90,6 +92,15 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     return basename.isEmpty ? nil : basename
   }
 
+  private var changesDefaultTitle: String? {
+    guard kind == .changes, let repoRoot = changesContext?.repoRoot else {
+      return nil
+    }
+
+    let basename = (repoRoot as NSString).lastPathComponent
+    return basename.isEmpty ? "Changes" : "Changes \(basename)"
+  }
+
   public init(
     id: PaneContentID,
     displayIndex: Int,
@@ -98,6 +109,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     sshTerminalContext: SSHTerminalPaneContext? = nil,
     filePreviewContext: FilePreviewPaneContext? = nil,
     browserContext: BrowserPaneContext? = nil,
+    changesContext: ChangesPaneContext? = nil,
     titleOverride: String? = nil,
     fallbackTitle: String
   ) {
@@ -108,6 +120,7 @@ public struct PaneContentRecord: Equatable, Sendable, Identifiable {
     self.sshTerminalContext = sshTerminalContext
     self.filePreviewContext = filePreviewContext
     self.browserContext = browserContext
+    self.changesContext = changesContext
     self.titleOverride = titleOverride
     self.fallbackTitle = fallbackTitle
   }
@@ -128,6 +141,14 @@ public enum WorkspaceTabSSHTerminalCreateResult: Equatable, Sendable {
 }
 
 public enum WorkspaceTabBrowserCreateResult: Equatable, Sendable {
+  case created(PaneContentID)
+  case focusedExisting(PaneContentID)
+  case tabNotFound(WorkspaceTabID)
+  case invalidContext
+  case layoutRejected(String)
+}
+
+public enum WorkspaceTabChangesPaneCreateResult: Equatable, Sendable {
   case created(PaneContentID)
   case focusedExisting(PaneContentID)
   case tabNotFound(WorkspaceTabID)

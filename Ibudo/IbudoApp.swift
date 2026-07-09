@@ -529,6 +529,17 @@ struct IbudoApp: App {
           return runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
             .state ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
         },
+        gitPanelState: {
+          guard
+            let runtime,
+            let state = runtime.gitFocusedRepoRuntimeStore.model(
+              for: runtime.workspaceTabStore.selectedTabID
+            )?.state
+          else {
+            return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+          }
+          return GitFocusedRepoPanelState(state: state)
+        },
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)
         },

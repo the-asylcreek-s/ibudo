@@ -16,7 +16,7 @@ public enum PaneKind: String, CaseIterable, Sendable {
   }
 }
 
-public enum PanelModeID: String, CaseIterable, Equatable, Hashable, Sendable {
+public enum PanelModeID: String, CaseIterable, Equatable, Hashable, Sendable, Codable {
   case files
   case git
   case snippets

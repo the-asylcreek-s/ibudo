@@ -42,6 +42,10 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     isVisible && activeMode == .files && renderedMode == .files
   }
 
+  public func rendersGitPanel(activeMode renderedMode: PanelModeID) -> Bool {
+    renderedMode == .git
+  }
+
   public func isInspectorPresented(
     localInspectorPresented: Bool,
     localMode: PanelModeID

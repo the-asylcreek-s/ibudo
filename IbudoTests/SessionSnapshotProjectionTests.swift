@@ -473,6 +473,67 @@ final class SessionSnapshotProjectionTests: XCTestCase {
     XCTAssertFalse(payloadJSON.contains("transient failure"))
   }
 
+  func testProjectionPersistsTypedChangesPaneContext() throws {
+    let context = ChangesPaneContext(
+      repoRoot: "/repo/../repo",
+      sourceWorkspaceID: WorkspaceStore.defaultWorkspaceID,
+      sourceWorkspaceTabID: "tab-a",
+      sourcePaneContentID: "pane-terminal",
+      selectedFile: "Sources/App.swift"
+    )
+    let store = WorkspaceTabStore.restoredFixture(
+      paneContents: [
+        PaneContentRecord(
+          id: "pane-changes",
+          displayIndex: 1,
+          kind: .changes,
+          changesContext: context,
+          fallbackTitle: "Changes 1"
+        )
+      ],
+      layoutState: WorkspaceTabLayoutState(
+        root: .leaf(slotID: "slot-changes"),
+        selectedSlotID: "slot-changes",
+        slotRecords: [WorkspaceTabStore.slot(id: "slot-changes", contentIDs: ["pane-changes"])]
+      ),
+      focusState: WorkspaceTabFocusState(
+        selectedPaneContentID: "pane-changes",
+        lastFocusedTerminalLikePaneContentID: nil,
+        focusHistory: ["pane-changes"]
+      )
+    )
+
+    let snapshot = try SessionSnapshotProjection().snapshot(
+      from: store,
+      selectedWindowID: "main-window",
+      now: Date(timeIntervalSince1970: 1)
+    )
+    let payloadJSON = try XCTUnwrap(snapshot.paneTabs.first?.payload)
+    let object = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
+    )
+    let changesContext = try XCTUnwrap(object["changesContext"] as? [String: Any])
+    let payload = try projectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: Data(payloadJSON.utf8)
+    )
+
+    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.changes.rawValue)
+    XCTAssertEqual(object["kind"] as? String, PaneKind.changes.rawValue)
+    XCTAssertEqual(changesContext["repoRoot"] as? String, "/repo")
+    XCTAssertEqual((changesContext["repositoryID"] as? [String: Any])?["root"] as? String, "/repo")
+    XCTAssertEqual(changesContext["sourceWorkspaceID"] as? String, "base")
+    XCTAssertEqual(changesContext["sourceWorkspaceTabID"] as? String, "tab-a")
+    XCTAssertEqual(changesContext["sourcePaneContentID"] as? String, "pane-terminal")
+    XCTAssertEqual(changesContext["openedFromPanelMode"] as? String, "git")
+    XCTAssertEqual(changesContext["selectedFile"] as? String, "Sources/App.swift")
+    XCTAssertEqual(changesContext["diffMode"] as? String, "working_tree_combined")
+    XCTAssertEqual(changesContext["displayMode"] as? String, "unified")
+    XCTAssertEqual(payload.changesContext, context)
+    XCTAssertNil(payload.terminalContext)
+    XCTAssertNil(payload.sshTerminalContext)
+  }
+
   func testProjectionDoesNotPersistOverlongBrowserLastCommittedURLUnbounded() throws {
     let maximumPersistedURLLength = 2_048
     let overlongLastCommittedURL = try XCTUnwrap(

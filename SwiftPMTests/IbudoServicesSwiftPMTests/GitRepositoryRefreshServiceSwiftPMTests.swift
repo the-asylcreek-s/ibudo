@@ -166,6 +166,32 @@ struct GitRepositoryRefreshServiceSwiftPMTests {
     #expect(model.pendingRefreshes.isEmpty)
   }
 
+  @Test
+  func genericRefreshStatusFailureMapsToFocusedRefreshFailedInRefreshContext() async throws {
+    let directory = try RefreshTemporaryDirectory()
+    defer { try? directory.remove() }
+    let repoRoot = directory.url.path
+    let runner = FixedGitCommandRunner(
+      result: GitCommandResult(
+        stdout: Data(),
+        stderr: Data("fatal: transient read failure".utf8),
+        exitCode: 1,
+        commandSummary: "git -C \(repoRoot) status",
+        stderrPreview: "fatal: transient read failure"
+      )
+    )
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: repoRoot)
+    let error = try #require(outcome.error)
+
+    #expect(error.code == .repoUnavailable)
+    #expect(error.operationFamily == .status)
+    #expect(error.focusedRepoUnavailableReason == .repoUnavailable)
+    #expect(error.focusedRepoUnavailableReasonForRefreshContext == .refreshFailed)
+  }
+
   private static func attributes(from sink: RefreshTraceLineSink) throws -> [String: Any] {
     let line = try #require(sink.lines.first)
     let object = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])

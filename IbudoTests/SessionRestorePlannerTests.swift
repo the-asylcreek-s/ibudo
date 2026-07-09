@@ -937,6 +937,76 @@ final class SessionRestorePlannerTests: XCTestCase {
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })
   }
 
+  func testPlannerRestoresTypedChangesPaneContext() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    let changesContext = ChangesPaneContext(
+      repoRoot: "/repo/../repo",
+      sourceWorkspaceID: WorkspaceStore.defaultWorkspaceID,
+      sourceWorkspaceTabID: "tab-a",
+      sourcePaneContentID: "pane-terminal",
+      selectedFile: "Package.swift"
+    )
+    let rows = try SessionRestoreFixture.legacyFlatRows(
+      selectedTabID: "tab-a",
+      tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-changes")],
+      panes: [
+        changesPanePayload(
+          id: "pane-changes",
+          tabID: "tab-a",
+          changesContext: changesContext
+        )
+      ],
+      layouts: [
+        SessionRestoreFixture.layoutPayload(
+          tabID: "tab-a", paneIDs: ["pane-changes"], slotIDs: ["slot-changes"])
+      ]
+    )
+
+    let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+    let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
+    XCTAssertEqual(pane.kind, PaneKind.changes)
+    XCTAssertEqual(pane.changesContext, changesContext)
+    XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
+    XCTAssertTrue(plan.restoredSSHTerminalPaneIDs.isEmpty)
+    XCTAssertFalse(plan.warnings.contains { $0.recordID == "pane-changes" })
+  }
+
+  func testPlannerDoesNotInventChangesContextForMissingNullOrLegacyEmptyPayloads() throws {
+    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
+    for payloadValue in [Optional<Any>.none, NSNull(), [:]] {
+      var rows = try SessionRestoreFixture.legacyFlatRows(
+        selectedTabID: "tab-a",
+        tabs: [SessionRestoreFixture.tabPayload(id: "tab-a", focusedPaneID: "pane-changes")],
+        panes: [
+          SessionRestoreFixture.panePayload(
+            id: "pane-changes",
+            tabID: "tab-a",
+            kind: .changes,
+            generatedTitle: "Changes 1",
+            terminalContext: nil
+          )
+        ],
+        layouts: [
+          SessionRestoreFixture.layoutPayload(
+            tabID: "tab-a", paneIDs: ["pane-changes"], slotIDs: ["slot-changes"])
+        ]
+      )
+      rows.paneTabs[0] = try changesPaneRow(
+        id: "pane-changes",
+        tabID: "tab-a",
+        changesContextValue: payloadValue
+      )
+
+      let plan = try planner.plan(from: rows, restoreOnStartup: .lastSession)
+
+      XCTAssertEqual(try restoredWorkspace(plan).tabs[0].paneContents.map(\.kind), [.terminal])
+      XCTAssertTrue(plan.warnings.contains { $0.code == "missing_changes_context" })
+      XCTAssertTrue(
+        try restoredWorkspace(plan).tabs[0].paneContents.allSatisfy { $0.changesContext == nil })
+    }
+  }
+
   func testPlannerKeepsInvalidBrowserContextFirstClassWithoutDefaultProfileFallback() throws {
     let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
     let tabID = WorkspaceTabID("tab-a")
@@ -2054,6 +2124,74 @@ final class SessionRestorePlannerTests: XCTestCase {
       workspaceTabID: tabID.rawValue,
       position: 1,
       kind: PaneKind.browser.rawValue,
+      payload: String(decoding: payloadData, as: UTF8.self),
+      updatedAt: SessionRestoreFixture.now
+    )
+  }
+
+  private func changesPanePayload(
+    id: PaneContentID,
+    tabID: WorkspaceTabID,
+    changesContext: ChangesPaneContext
+  ) -> SessionPanePayloadV1 {
+    SessionPanePayloadV1(
+      version: 1,
+      workspaceTabID: tabID.rawValue,
+      paneContentID: id.rawValue,
+      kind: PaneKind.changes.rawValue,
+      generatedTitle: "Changes 1",
+      lastProgramTitle: nil,
+      terminalContext: nil,
+      sshTerminalContext: nil,
+      sanitizedEnvironmentOverrides: [:],
+      browserContext: nil,
+      filePreviewContext: nil,
+      changesContext: changesContext,
+      capturedPanelContext: nil,
+      createdAt: SessionRestoreFixture.now,
+      updatedAt: SessionRestoreFixture.now
+    )
+  }
+
+  private func changesPaneRow(
+    id: PaneContentID,
+    tabID: WorkspaceTabID,
+    changesContext: ChangesPaneContext
+  ) throws -> SessionPaneTabRow {
+    try changesPaneRow(
+      id: id,
+      tabID: tabID,
+      changesContextValue: JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(changesContext)
+      )
+    )
+  }
+
+  private func changesPaneRow(
+    id: PaneContentID,
+    tabID: WorkspaceTabID,
+    changesContextValue: Any?
+  ) throws -> SessionPaneTabRow {
+    let payload = SessionRestoreFixture.panePayload(
+      id: id,
+      tabID: tabID,
+      kind: .changes,
+      generatedTitle: "Changes 1",
+      terminalContext: nil
+    )
+    let data = try JSONEncoder().encode(payload)
+    var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    if let changesContextValue {
+      object["changesContext"] = changesContextValue
+    } else {
+      object.removeValue(forKey: "changesContext")
+    }
+    let payloadData = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    return SessionPaneTabRow(
+      id: id.rawValue,
+      workspaceTabID: tabID.rawValue,
+      position: 1,
+      kind: PaneKind.changes.rawValue,
       payload: String(decoding: payloadData, as: UTF8.self),
       updatedAt: SessionRestoreFixture.now
     )

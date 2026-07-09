@@ -146,6 +146,33 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     XCTAssertEqual(event.spanID, spanID)
   }
 
+  func testDispatchTraceBoundsRepoPathAttribute() throws {
+    let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
+    let lines = TraceTestLineSink()
+    let repoPath = "/Users/example/" + String(repeating: "private-repo-segment/", count: 20)
+
+    _ = RuntimeLaunchBootstrap.dispatchWithTrace(
+      ActionRequest(id: "diagnostics.copy_action_context"),
+      context: ActionContextSnapshot(
+        workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: ""),
+        repo: RepoActionContext(root: repoPath)
+      ),
+      runtime: commandRouting,
+      source: "menu",
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue),
+        recorder: InMemoryLifecycleRecorder()
+      )
+    )
+
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+    let recordedRepoPath = try XCTUnwrap(attributes["context.repo_path"] as? String)
+    XCTAssertNotEqual(recordedRepoPath, repoPath)
+    XCTAssertLessThanOrEqual(recordedRepoPath.count, 160)
+    XCTAssertFalse(lines.joined.contains(repoPath))
+  }
+
   func testDispatchWithTraceAppendFailureRecordsActivityEventAppendFailed() throws {
     let commandRouting = try Self.commandRoutingWithUnavailableCopyAction()
     let lines = TraceTestLineSink()

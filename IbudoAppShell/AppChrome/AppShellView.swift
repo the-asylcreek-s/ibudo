@@ -15,6 +15,7 @@ struct AppShellView: View {
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelState: () -> FileTreePanelState
+  private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
@@ -60,6 +61,9 @@ struct AppShellView: View {
     self.rightSidebarState = { RightSidebarPresentationState() }
     self.fileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    }
+    self.gitPanelState = {
+      .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
     self.selectFileTreeEntry = { _ in }
     self.snippets = { [] }
@@ -121,6 +125,9 @@ struct AppShellView: View {
     fileTreePanelState: @escaping () -> FileTreePanelState = {
       FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
     },
+    gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
+      .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+    },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
@@ -176,6 +183,7 @@ struct AppShellView: View {
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelState = fileTreePanelState
+    self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -319,9 +327,11 @@ struct AppShellView: View {
       fileTreeModel: FileTreePanelModel(state: fileTreePanelState()),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
+      gitModel: GitPanelModel(state: gitPanelState()),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       snippetsState: $snippetsPanelState,
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
+      dispatchGitAction: dispatchWorkspaceTabAction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets
     )

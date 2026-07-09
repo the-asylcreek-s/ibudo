@@ -307,11 +307,25 @@ enum ActivityLaunchRecorder {
       paneIndexAtCreation: targetPane?.index,
       paneKind: targetPane?.kind,
       paneTitle: targetPane?.title,
-      cwd: targetPane?.localCWD ?? context.lastTerminalLikePane?.localCWD,
-      repoPath: context.repo?.root,
-      remoteContext: targetPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD,
+      cwd: boundedContextPath(targetPane?.localCWD ?? context.lastTerminalLikePane?.localCWD),
+      repoPath: boundedContextPath(context.repo?.root),
+      remoteContext: boundedContextPath(
+        targetPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD
+      ),
       scopeType: scopeType,
       scopeID: scopeID
     )
+  }
+
+  private static func boundedContextPath(_ path: String?) -> String? {
+    path.map(boundedContextPath)
+  }
+
+  private static func boundedContextPath(_ path: String) -> String {
+    let value = path.hasPrefix("/") ? URL(fileURLWithPath: path).standardizedFileURL.path : path
+    guard value.count > 160 else {
+      return value
+    }
+    return "..." + value.suffix(157)
   }
 }

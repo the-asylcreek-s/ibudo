@@ -318,6 +318,31 @@ final class ActivityLaunchRecorderTests: XCTestCase {
     XCTAssertEqual(draft.context.cwd, "/tmp/fallback/pane")
   }
 
+  func testActionContextSnapshotBoundsRepoAndRemoteContextPaths() {
+    let repoPath = "/Users/example/" + String(repeating: "private-repo-segment/", count: 20)
+    let remotePath = "ssh://prod/" + String(repeating: "private-remote-segment/", count: 20)
+    let context = ActionContextSnapshot(
+      lastTerminalLikePane: TerminalLikeActionContext(
+        id: "fallback-pane",
+        localCWD: "/tmp/fallback/pane",
+        remoteCWD: remotePath
+      ),
+      repo: RepoActionContext(root: repoPath)
+    )
+
+    let draft = ActivityLaunchRecorder.draft(
+      forUnavailableActionID: "git.commit",
+      reason: "No staged changes",
+      diagnosticCode: "missing_staged_changes",
+      context: context
+    )
+
+    XCTAssertNotEqual(draft.context.repoPath, repoPath)
+    XCTAssertNotEqual(draft.context.remoteContext, remotePath)
+    XCTAssertLessThanOrEqual(draft.context.repoPath?.count ?? 0, 160)
+    XCTAssertLessThanOrEqual(draft.context.remoteContext?.count ?? 0, 160)
+  }
+
   func testActionContextWithoutFocusedPaneUsesWorkspaceTabScope() {
     let context = ActionContextSnapshot(
       workspaceTab: WorkspaceTabContext(id: "workspace-tab", index: 1, title: "Workspace")

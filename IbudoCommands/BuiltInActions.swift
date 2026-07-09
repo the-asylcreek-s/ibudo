@@ -17,6 +17,7 @@ extension ActionRegistry {
       fileTreeActions: .unavailable,
       nvimActions: .unavailable,
       tmuxActions: .unavailable,
+      gitActions: .unavailable,
       snippetActions: .unavailable
     )
   }
@@ -35,6 +36,7 @@ extension ActionRegistry {
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
+    gitActions: GitActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -53,6 +55,7 @@ extension ActionRegistry {
         fileTreeActions: fileTreeActions,
         nvimActions: nvimActions,
         tmuxActions: tmuxActions,
+        gitActions: gitActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))
@@ -175,6 +178,16 @@ extension ActionRegistry {
       shellActions: .unavailable,
       workspaceActions: .unavailable,
       tmuxActions: tmuxActions
+    )
+  }
+
+  public static func builtIns(
+    gitActions: GitActionHandlers
+  ) throws -> ActionRegistry {
+    try builtIns(
+      shellActions: .unavailable,
+      workspaceActions: .unavailable,
+      gitActions: gitActions
     )
   }
 }
@@ -361,6 +374,7 @@ public enum BuiltInActions {
     fileTreeActions: .unavailable,
     nvimActions: .unavailable,
     tmuxActions: .unavailable,
+    gitActions: .unavailable,
     snippetActions: .unavailable
   )
 
@@ -378,6 +392,7 @@ public enum BuiltInActions {
     fileTreeActions: FileTreeActionHandlers = .unavailable,
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
+    gitActions: GitActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) -> [ActionDescriptor] {
@@ -395,6 +410,7 @@ public enum BuiltInActions {
       fileTreeActions: fileTreeActions,
       nvimActions: nvimActions,
       tmuxActions: tmuxActions,
+      gitActions: gitActions,
       sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
       snippetActions: snippetActions
     )
@@ -425,6 +441,7 @@ public enum BuiltInActions {
     fileTreeActions: FileTreeActionHandlers,
     nvimActions: NvimActionHandlers,
     tmuxActions: TmuxActionHandlers,
+    gitActions: GitActionHandlers,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers,
     snippetActions: SnippetActionHandlers
   ) -> [ActionDescriptor] {
@@ -446,7 +463,7 @@ public enum BuiltInActions {
       + TmuxActionHandlers.descriptors(actions: tmuxActions)
       + sessionRestoreDiagnosticDescriptors(actions: sessionRestoreDiagnosticActions)
       + snippetDescriptors(actions: snippetActions)
-      + gitDescriptors()
+      + gitDescriptors(actions: gitActions)
   }
 
   private static func commandPaletteDescriptors(
@@ -1098,8 +1115,17 @@ public enum BuiltInActions {
       ))
   }
 
-  private static func gitDescriptors() -> [ActionDescriptor] {
+  private static func gitDescriptors(actions: GitActionHandlers) -> [ActionDescriptor] {
     [
+      descriptor(
+        id: "git.open_changes",
+        title: "Open Changes",
+        category: .git,
+        context: .gitPanel,
+        sideEffects: [.mutatesSession],
+        availability: actions.openChangesAvailability,
+        handler: { request, context, _ in actions.openChanges(request, context) }
+      ),
       descriptor(
         id: "git.commit",
         title: "Commit",
