@@ -800,6 +800,41 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
     XCTAssertFalse(String(describing: eventReceived.attributes).contains("a.txt"))
   }
 
+  func testPreviewWatcherRefreshEmitsPreviewSpecificRuntimeTrace() async throws {
+    let harness = FileWatchCoordinatorHarness()
+    let preview = try previewCandidate(path: "/workspace/README.md", paneID: "pane-preview")
+
+    await harness.coordinator.reconcile(
+      context: actionContext(keyboardOwnerPane: pane("pane-preview", kind: .filePreview)),
+      fileTreePanelState: nil,
+      previewCandidate: { $0 == "pane-preview" ? preview : nil }
+    )
+    await harness.events.removeAll()
+    let previewScopes = await harness.watcher.startedScopes()
+    let previewScope = try XCTUnwrap(previewScopes.last)
+
+    try await harness.watcher.emit(
+      .changed,
+      changedPaths: ["/workspace/README.md"],
+      scope: previewScope
+    )
+    await harness.events.waitForCount(1)
+    await harness.yieldCoordinatorWork()
+
+    let previewTraceRecord = await harness.traceRecords.record(
+      named: "file.preview.refresh_completed")
+    let previewTrace = try XCTUnwrap(previewTraceRecord)
+    XCTAssertEqual(previewTrace.status, .succeeded)
+    XCTAssertEqual(previewTrace.attributes["workspace.id"], .string("workspace-1"))
+    XCTAssertEqual(previewTrace.attributes["workspace_tab.id"], .string("tab-1"))
+    XCTAssertEqual(previewTrace.attributes["scope.type"], .string("pane"))
+    XCTAssertEqual(previewTrace.attributes["pane.id"], .string("pane-preview"))
+    XCTAssertEqual(previewTrace.attributes["refresh.key"], .string("preview_pane"))
+    XCTAssertEqual(previewTrace.attributes["event.kind"], .string("changed"))
+    XCTAssertEqual(previewTrace.attributes["changed_path.count"], .number(1))
+    XCTAssertFalse(String(describing: previewTrace.attributes).contains("README.md"))
+  }
+
   func testCoalescedRefreshAndStaleDiscardEmitRuntimeTraces() async throws {
     let harness = FileWatchCoordinatorHarness()
     await harness.watchFilesPanel(try fileTreePanel(rootPath: "/workspace"))

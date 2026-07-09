@@ -592,6 +592,15 @@ final class FileWatchRefreshCoordinator {
         refreshKey: refreshKey,
         durationMS: durationMS
       )
+      if case .previewPane = refreshKey {
+        await recordTrace(
+          "file.preview.refresh_completed",
+          scope: scope,
+          event: event,
+          refreshKey: refreshKey,
+          durationMS: durationMS
+        )
+      }
       return
     }
 
