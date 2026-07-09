@@ -658,8 +658,8 @@ final class FileTreeRuntimeModel {
   }
 }
 
-private extension LocalFileTreeListResult {
-  var loadedSuccessfully: Bool {
+extension LocalFileTreeListResult {
+  fileprivate var loadedSuccessfully: Bool {
     if case .loaded = state {
       return true
     }

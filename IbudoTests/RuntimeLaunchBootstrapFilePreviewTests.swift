@@ -1227,13 +1227,15 @@ final class RuntimeLaunchBootstrapFilePreviewTests: XCTestCase {
 
     let started = await watcher.waitForStartedCount(1)
     let context = try XCTUnwrap(previewPane.filePreviewContext)
-    XCTAssertEqual(started.last, try LocalFileWatchScope.previewPane(
-      workspaceID: WorkspaceStore.defaultWorkspaceID,
-      workspaceTabID: "tab-1",
-      paneID: previewPane.id,
-      context: context,
-      recoveryRootPath: directory.path
-    ))
+    XCTAssertEqual(
+      started.last,
+      try LocalFileWatchScope.previewPane(
+        workspaceID: WorkspaceStore.defaultWorkspaceID,
+        workspaceTabID: "tab-1",
+        paneID: previewPane.id,
+        context: context,
+        recoveryRootPath: directory.path
+      ))
     let orderedEvents = await order.events()
     XCTAssertEqual(
       Array(orderedEvents.suffix(2)),
@@ -2021,12 +2023,13 @@ private actor SequencedFilePreviewLoader {
       return
     }
     let pendingRequest = pending.remove(at: index)
-    pendingRequest.continuation.resume(returning: FilePreviewRuntimeLoadResult(
-      request: request,
-      resolution: resolution,
-      metadata: metadata,
-      content: content
-    ))
+    pendingRequest.continuation.resume(
+      returning: FilePreviewRuntimeLoadResult(
+        request: request,
+        resolution: resolution,
+        metadata: metadata,
+        content: content
+      ))
   }
 
   private func resumeReadyWaiters() {

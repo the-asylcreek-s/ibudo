@@ -16,6 +16,8 @@ struct AppShellView: View {
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelState: () -> FileTreePanelState
   private let gitPanelState: () -> GitFocusedRepoPanelState
+  private let gitPanelTransientState: () -> GitPanelTransientState
+  private let updateGitCommitDraft: (String) -> Void
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
@@ -65,6 +67,8 @@ struct AppShellView: View {
     self.gitPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
+    self.gitPanelTransientState = { GitPanelTransientState() }
+    self.updateGitCommitDraft = { _ in }
     self.selectFileTreeEntry = { _ in }
     self.snippets = { [] }
     self.snippetsLoadState = { .idle }
@@ -128,6 +132,8 @@ struct AppShellView: View {
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
+    gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
+    updateGitCommitDraft: @escaping (String) -> Void = { _ in },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
@@ -184,6 +190,8 @@ struct AppShellView: View {
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelState = fileTreePanelState
     self.gitPanelState = gitPanelState
+    self.gitPanelTransientState = gitPanelTransientState
+    self.updateGitCommitDraft = updateGitCommitDraft
     self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -327,11 +335,12 @@ struct AppShellView: View {
       fileTreeModel: FileTreePanelModel(state: fileTreePanelState()),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
-      gitModel: GitPanelModel(state: gitPanelState()),
+      gitModel: GitPanelModel(state: gitPanelState(), transient: gitPanelTransientState()),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       snippetsState: $snippetsPanelState,
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchGitAction: dispatchWorkspaceTabAction,
+      updateGitCommitDraft: updateGitCommitDraft,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets
     )

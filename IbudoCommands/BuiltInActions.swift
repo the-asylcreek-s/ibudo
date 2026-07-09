@@ -1122,18 +1122,56 @@ public enum BuiltInActions {
         title: "Open Changes",
         category: .git,
         context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "path": ActionPayloadField(.string, required: false)
+        ]),
         sideEffects: [.mutatesSession],
         availability: actions.openChangesAvailability,
         handler: { request, context, _ in actions.openChanges(request, context) }
+      ),
+      descriptor(
+        id: "git.refresh",
+        title: "Refresh Git",
+        category: .git,
+        context: .gitPanel,
+        recordsActivity: true,
+        availability: actions.refreshAvailability,
+        handler: { request, context, _ in actions.refresh(request, context) }
+      ),
+      descriptor(
+        id: "git.stage_file",
+        title: "Stage File",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: ["path": ActionPayloadField(.string)]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.stageFileAvailability,
+        handler: { request, context, _ in actions.stageFile(request, context) }
+      ),
+      descriptor(
+        id: "git.unstage_file",
+        title: "Unstage File",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: ["path": ActionPayloadField(.string)]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.unstageFileAvailability,
+        handler: { request, context, _ in actions.unstageFile(request, context) }
       ),
       descriptor(
         id: "git.commit",
         title: "Commit",
         category: .git,
         context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "message": ActionPayloadField(.string, required: false)
+        ]),
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
-        availability: gitCommitAvailability
+        availability: actions.commitAvailability,
+        handler: { request, context, _ in actions.commit(request, context) }
       ),
       descriptor(
         id: "git.discard_selected",
@@ -1154,47 +1192,11 @@ public enum BuiltInActions {
     ]
   }
 
-  private static let gitCommitAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard let repo = context.repo else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
-        ))
-    }
-    guard repo.hasStagedChanges else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No staged changes are available to commit.",
-          diagnosticCode: "missing_staged_changes"
-        ))
-    }
+  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, _ in
     return .unavailable(
       ActionUnavailable(
-        reason: "Git runtime is not available yet.",
-        diagnosticCode: "missing_git_runtime"
-      ))
-  }
-
-  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard let repo = context.repo else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
-        ))
-    }
-    guard repo.selectedTarget != nil else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git change is selected.",
-          diagnosticCode: "missing_git_selection"
-        ))
-    }
-    return .unavailable(
-      ActionUnavailable(
-        reason: "Git runtime is not available yet.",
-        diagnosticCode: "missing_git_runtime"
+        reason: "Discarding Git changes is outside the current Git sidebar contract.",
+        diagnosticCode: "git_discard_unavailable"
       ))
   }
 

@@ -540,6 +540,38 @@ struct IbudoApp: App {
           }
           return GitFocusedRepoPanelState(state: state)
         },
+        gitPanelTransientState: {
+          guard
+            let runtime,
+            let model = runtime.gitFocusedRepoRuntimeStore.model(
+              for: runtime.workspaceTabStore.selectedTabID
+            )
+          else {
+            return GitPanelTransientState()
+          }
+          return GitPanelTransientState(
+            commitDraft: model.commitDraft,
+            pendingRowOperations: model.pendingRowOperations.mapValues {
+              GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
+            },
+            inlineFailure: model.lastInlineFailure.map {
+              GitPanelInlineFailure(
+                actionID: $0.actionID,
+                message: $0.message,
+                recovery: $0.recovery
+              )
+            }
+          )
+        },
+        updateGitCommitDraft: { draft in
+          guard let runtime else {
+            return
+          }
+          _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+            draft,
+            context: currentActionContext()
+          )
+        },
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)
         },

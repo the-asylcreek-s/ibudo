@@ -93,7 +93,7 @@ Status values:
 | `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-04-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-04.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-04-completion.md` |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
 | `git-changes.02` | Focused Repo Resolution | Git and Changes | Complete | Design: `docs/specs/2026-07-08-ibudo-git-changes-02-design.md`; Plan: `docs/plans/2026-07-08-ibudo-git-changes-02.md`; Completion: `docs/specs/2026-07-08-ibudo-git-changes-02-completion.md` |
-| `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
+| `git-changes.03` | Git Sidebar Panel | Git and Changes | Complete | Design: `docs/specs/2026-07-09-ibudo-git-changes-03-design.md`; Plan: `docs/plans/2026-07-09-ibudo-git-changes-03.md`; Completion: `docs/specs/2026-07-09-ibudo-git-changes-03-completion.md` |
 | `git-changes.04` | Reusable Diff Renderer Host | Git and Changes | Not started |  |
 | `git-changes.05` | Changes Pane | Git and Changes | Not started |  |
 | `ports.01` | Local Port Detection Service | Ports | Complete | `docs/specs/2026-07-07-ibudo-ports-01-design.md`; `docs/plans/2026-07-07-ibudo-ports-01.md`; `docs/specs/2026-07-07-ibudo-ports-01-completion.md` |

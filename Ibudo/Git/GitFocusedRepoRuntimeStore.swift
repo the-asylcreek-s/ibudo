@@ -11,24 +11,130 @@ import Observation
 final class GitFocusedRepoRuntimeStore {
   private var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
+  @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
+  @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
+  @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
 
   init(
     repositoryResolver: GitRepositoryResolver = GitRepositoryResolver(),
+    repositoryRefreshService: GitRepositoryRefreshService,
+    repositoryMutationService: GitRepositoryMutationService,
     traceRecorder: RuntimeTraceRecorder?
   ) {
     self.resolver = { path, requestID in
       await repositoryResolver.resolve(path: path, requestID: requestID)
     }
+    self.refresher = { request in
+      await repositoryRefreshService.refresh(
+        repoRoot: request.repoRoot,
+        operationID: request.operationID,
+        workspaceID: request.workspaceID,
+        workspaceTabID: request.workspaceTabID,
+        paneContentID: request.sourcePaneContentID,
+        panelMode: request.panelMode.rawValue,
+        diffSource: request.diffSource
+      )
+    }
+    self.stageFile = { request in
+      try await repositoryMutationService.stageFile(
+        repoRoot: request.repoRoot,
+        file: request.file,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    self.unstageFile = { request in
+      try await repositoryMutationService.unstageFile(
+        repoRoot: request.repoRoot,
+        file: request.file,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    self.commit = { request in
+      try await repositoryMutationService.commit(
+        repoRoot: request.repoRoot,
+        message: request.message,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
     self.traceRecorder = traceRecorder
+    self.recordActivity = nil
   }
 
   init(
     resolver: @escaping GitFocusedRepoRuntimeResolver,
-    traceRecorder: RuntimeTraceRecorder?
+    refresher: @escaping GitFocusedRepoRuntimeRefresher,
+    stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    commit: @escaping GitFocusedRepoRuntimeCommitMutation,
+    traceRecorder: RuntimeTraceRecorder?,
+    recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil
   ) {
     self.resolver = resolver
+    self.refresher = refresher
+    self.stageFile = stageFile
+    self.unstageFile = unstageFile
+    self.commit = commit
     self.traceRecorder = traceRecorder
+    self.recordActivity = recordActivity
+  }
+
+  func refreshFocusedRepo(context: ActionContextSnapshot) -> GitActionResult {
+    guard
+      let tabID = context.workspaceTab?.id,
+      let model = models[tabID],
+      actionContext(context, matches: model)
+    else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    model.refreshFromUserAction()
+    return .succeeded
+  }
+
+  func stageFile(path: String, context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    return model.stageFileFromUserAction(path: path)
+  }
+
+  func unstageFile(path: String, context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    return model.unstageFileFromUserAction(path: path)
+  }
+
+  func commit(message: String?, context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    return model.commitFromUserAction(message: message)
+  }
+
+  func updateCommitDraft(_ draft: String, context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    model.updateCommitDraft(draft)
+    return .succeeded
   }
 
   func model(for tabID: WorkspaceTabID) -> GitFocusedRepoRuntimeModel? {
@@ -74,7 +180,12 @@ final class GitFocusedRepoRuntimeStore {
       workspaceID: workspaceID,
       workspaceTabID: workspaceTabID,
       resolver: resolver,
-      traceRecorder: traceRecorder
+      refresher: refresher,
+      stageFile: stageFile,
+      unstageFile: unstageFile,
+      commit: commit,
+      traceRecorder: traceRecorder,
+      recordActivity: recordActivity
     )
     models[workspaceTabID] = model
     return model
@@ -141,5 +252,32 @@ final class GitFocusedRepoRuntimeStore {
       return .noLocalCWD
     }
     return .noTerminalContext
+  }
+
+  private func actionContext(
+    _ actionContext: ActionContextSnapshot,
+    matches model: GitFocusedRepoRuntimeModel
+  ) -> Bool {
+    guard
+      let repo = actionContext.repo,
+      let context = model.state.resolvedContext,
+      actionContext.workspace?.id == context.workspaceID,
+      actionContext.workspaceTab?.id == context.workspaceTabID,
+      let pane = actionContext.lastTerminalLikePane,
+      pane.id == context.sourcePaneContentID,
+      let resolved = pane.resolvedTerminalContext,
+      resolved.workspaceID == context.workspaceID,
+      resolved.workspaceTabID == context.workspaceTabID,
+      resolved.paneContentID == context.sourcePaneContentID,
+      resolved.paneKind != .sshTerminal,
+      resolved.remoteCWD == nil,
+      resolved.localCWD == context.localCWD,
+      resolved.cwdSource == context.cwdSource,
+      resolved.providerGeneration == context.terminalProviderGeneration,
+      GitRepositoryPath.canonicalRoot(repo.root) == context.repoRoot
+    else {
+      return false
+    }
+    return true
   }
 }

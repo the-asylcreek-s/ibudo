@@ -160,7 +160,8 @@ final class FileWatchProductionSmokeTests: XCTestCase {
   private func temporaryDirectory() throws -> URL {
     let base = Self.smokeBaseDirectory()
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    let directory = base
+    let directory =
+      base
       .appendingPathComponent("ibudo-file-watch-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory
@@ -180,10 +181,11 @@ final class FileWatchProductionSmokeTests: XCTestCase {
     defer { smokeDirectoryLock.unlock() }
 
     let base = smokeBaseDirectory()
-    let contents = (try? FileManager.default.contentsOfDirectory(
-      at: base,
-      includingPropertiesForKeys: nil
-    )) ?? []
+    let contents =
+      (try? FileManager.default.contentsOfDirectory(
+        at: base,
+        includingPropertiesForKeys: nil
+      )) ?? []
     if contents.isEmpty {
       try? FileManager.default.removeItem(at: base)
     }

@@ -6,73 +6,247 @@ import Testing
 @MainActor
 struct GitActionSwiftPMTests {
   @Test
-  func openChangesIsUnavailableWithoutResolvedRepoContext() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns(gitActions: .unavailable))
+  func gitActionsAreUnavailableWithoutResolvedRepoContext() throws {
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(gitActions: .unavailable))
 
-    let result = dispatcher.dispatch(
+    for request in [
       ActionRequest(id: "git.open_changes"),
-      context: ActionContextSnapshot()
-    )
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "No resolved Git repository is available for the focused context.",
-          diagnosticCode: "missing_resolved_git_context"
-        ))
-    )
+      ActionRequest(id: "git.refresh"),
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+    ] {
+      expectEqual(
+        dispatcher.dispatch(request, context: ActionContextSnapshot()),
+        .unavailable(
+          ActionUnavailable(
+            reason: "No resolved Git repository is available for the focused context.",
+            diagnosticCode: "missing_resolved_git_context"
+          ))
+      )
+    }
   }
 
   @Test
-  func openChangesDispatchesWithResolvedRepoContext() throws {
-    var openedContext: RepoActionContext?
+  func gitActionsDispatchWithResolvedRepoContextAndValidatedPayloads() throws {
+    var calls: [(ActionID, RepoActionContext)] = []
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
-        gitActions: GitActionHandlers(openChanges: { context, _ in
-          openedContext = context
-          return .succeeded
-        })
+        gitActions: GitActionHandlers(
+          openChanges: { repo, selectedPath, _ in
+            expectEqual(selectedPath, "Sources/App.swift")
+            calls.append(("git.open_changes", repo))
+            return .succeeded
+          },
+          refresh: { repo, _ in
+            calls.append(("git.refresh", repo))
+            return .succeeded
+          },
+          stageFile: { repo, path, _ in
+            expectEqual(path, "README.md")
+            calls.append(("git.stage_file", repo))
+            return .succeeded
+          },
+          unstageFile: { repo, path, _ in
+            expectEqual(path, "README.md")
+            calls.append(("git.unstage_file", repo))
+            return .succeeded
+          },
+          commit: { repo, message, _ in
+            expectEqual(message, "Update README")
+            calls.append(("git.commit", repo))
+            return .succeeded
+          }
+        )
       ))
-    let repo = RepoActionContext(root: "/tmp/repo", branch: nil)
+    let repo = RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
+    let context = ActionContextSnapshot(repo: repo)
 
-    let result = dispatcher.dispatch(
+    for request in [
+      ActionRequest(id: "git.open_changes", payload: ["path": .string("Sources/App.swift")]),
+      ActionRequest(id: "git.refresh"),
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.commit", payload: ["message": .string("  Update README  ")]),
+    ] {
+      expectEqual(
+        dispatcher.dispatch(request, context: context),
+        .succeeded(ActionDispatchReceipt(actionID: request.id))
+      )
+    }
+
+    expectEqual(
+      calls.map(\.0),
+      [
+        "git.open_changes",
+        "git.refresh",
+        "git.stage_file",
+        "git.unstage_file",
+        "git.commit",
+      ] as [ActionID])
+    expectEqual(calls.map(\.1), Array(repeating: repo, count: 5))
+  }
+
+  @Test
+  func defaultRuntimeIsUnavailableAfterPayloadAndContextChecksPass() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
+    )
+
+    for request in [
       ActionRequest(id: "git.open_changes"),
-      context: ActionContextSnapshot(repo: repo)
+      ActionRequest(id: "git.refresh"),
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+    ] {
+      expectEqual(
+        dispatcher.dispatch(request, context: context),
+        .unavailable(
+          ActionUnavailable(
+            reason: "Git runtime is not available yet.",
+            diagnosticCode: "missing_git_runtime"
+          ))
+      )
+    }
+  }
+
+  @Test
+  func pathBackedGitActionsRejectEmptyPathPayload() throws {
+    var calls: [ActionID] = []
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        gitActions: GitActionHandlers(
+          openChanges: { _, _, _ in
+            calls.append("git.open_changes")
+            return .succeeded
+          },
+          stageFile: { _, _, _ in
+            calls.append("git.stage_file")
+            return .succeeded
+          },
+          unstageFile: { _, _, _ in
+            calls.append("git.unstage_file")
+            return .succeeded
+          },
+          commit: { _, _, _ in .succeeded }
+        )
+      ))
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main")
+    )
+
+    for request in [
+      ActionRequest(id: "git.open_changes", payload: ["path": .string("")]),
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("")]),
+      ActionRequest(id: "git.unstage_file", payload: ["path": .string("")]),
+    ] {
+      expectEqual(
+        dispatcher.dispatch(request, context: context),
+        .unavailable(
+          ActionUnavailable(
+            reason: "No Git snapshot row path was provided.",
+            diagnosticCode: "missing_git_path"
+        ))
+      )
+    }
+    expectTrue(calls.isEmpty)
+  }
+
+  @Test
+  func pathBackedGitActionsPreserveLiteralPathPayloads() throws {
+    var openChangesPath: String?
+    var stagedPath = ""
+    var unstagedPath = ""
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        gitActions: GitActionHandlers(
+          openChanges: { _, selectedPath, _ in
+            openChangesPath = selectedPath
+            return .succeeded
+          },
+          stageFile: { _, path, _ in
+            stagedPath = path
+            return .succeeded
+          },
+          unstageFile: { _, path, _ in
+            unstagedPath = path
+            return .succeeded
+          },
+          commit: { _, _, _ in .succeeded }
+        )
+      ))
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
     )
 
     expectEqual(
-      result,
+      dispatcher.dispatch(
+        ActionRequest(id: "git.open_changes", payload: ["path": .string(" README.md ")]),
+        context: context
+      ),
       .succeeded(ActionDispatchReceipt(actionID: "git.open_changes"))
     )
-    expectEqual(openedContext, repo)
+    expectEqual(openChangesPath, " README.md ")
+
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "git.stage_file", payload: ["path": .string("  ")]),
+        context: context
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
+    )
+    expectEqual(stagedPath, "  ")
+
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "git.unstage_file", payload: ["path": .string("\nREADME.md\t")]),
+        context: context
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.unstage_file"))
+    )
+    expectEqual(unstagedPath, "\nREADME.md\t")
   }
 
   @Test
-  func openChangesDefaultRuntimeIsUnavailableWithResolvedRepoContext() throws {
+  func commitRequiresStagedChangesAndNonEmptyMessage() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
 
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "git.open_changes"),
-      context: ActionContextSnapshot(repo: RepoActionContext(root: "/tmp/repo"))
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+        context: ActionContextSnapshot(
+          repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: false)
+        )
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "No staged changes are available to commit.",
+          diagnosticCode: "missing_staged_changes"
+        ))
     )
 
     expectEqual(
-      result,
+      dispatcher.dispatch(
+        ActionRequest(id: "git.commit", payload: ["message": .string("  ")]),
+        context: ActionContextSnapshot(
+          repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
+        )
+      ),
       .unavailable(
         ActionUnavailable(
-          reason: "Git runtime is not available yet.",
-          diagnosticCode: "missing_git_runtime"
+          reason: "A non-empty commit message is required.",
+          diagnosticCode: "empty_commit_message"
         ))
     )
   }
 
   @Test
-  func existingGitMutationsRemainUnavailableWithResolvedRepoContext() throws {
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(
-        gitActions: GitActionHandlers(openChanges: { _, _ in .succeeded })
-      ))
+  func excludedGitWorkflowsDoNotGainRunnableHandlers() throws {
+    let registry = try ActionRegistry.builtIns()
+    let dispatcher = ActionDispatcher(registry: registry)
     let context = ActionContextSnapshot(
       repo: RepoActionContext(
         root: "/tmp/repo",
@@ -83,14 +257,27 @@ struct GitActionSwiftPMTests {
       )
     )
 
-    expectEqual(
-      dispatcher.dispatch(ActionRequest(id: "git.commit"), context: context),
-      .unavailable(
-        ActionUnavailable(
-          reason: "Git runtime is not available yet.",
-          diagnosticCode: "missing_git_runtime"
-        ))
-    )
+    for actionID in [
+      "git.stage_line",
+      "git.unstage_line",
+      "git.restore_file",
+      "git.clean",
+      "git.checkout_file",
+    ] as [ActionID] {
+      expectTrue(registry.descriptor(for: actionID) == nil)
+      guard
+        case .failed(let failure) = dispatcher.dispatch(
+          ActionRequest(id: actionID),
+          context: context
+        )
+      else {
+        Issue.record("Expected \(actionID.rawValue) to be rejected as an unknown action.")
+        continue
+      }
+      expectEqual(failure.diagnostic.actionID, actionID)
+      expectEqual(failure.diagnostic.diagnosticCode, "unknown_action")
+    }
+
     expectEqual(
       dispatcher.dispatch(
         ActionRequest(id: "git.discard_selected", payload: ["target": .string("README.md")]),
@@ -98,8 +285,8 @@ struct GitActionSwiftPMTests {
       ),
       .unavailable(
         ActionUnavailable(
-          reason: "Git runtime is not available yet.",
-          diagnosticCode: "missing_git_runtime"
+          reason: "Discarding Git changes is outside the current Git sidebar contract.",
+          diagnosticCode: "git_discard_unavailable"
         ))
     )
   }

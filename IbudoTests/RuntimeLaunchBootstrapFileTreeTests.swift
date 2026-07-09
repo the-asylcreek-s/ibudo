@@ -1948,12 +1948,13 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .filePreview }
     )
     let started = await watcher.waitForStartedCount(2)
-    XCTAssertTrue(started.contains {
-      guard case .previewPane(let scope) = $0 else {
-        return false
-      }
-      return scope.paneID == previewPane.id && scope.watchedFilePath == file.path
-    })
+    XCTAssertTrue(
+      started.contains {
+        guard case .previewPane(let scope) = $0 else {
+          return false
+        }
+        return scope.paneID == previewPane.id && scope.watchedFilePath == file.path
+      })
   }
 
   func testFilesWatcherRoutesAgainstChildDirectoryLoadedAfterWatcherStart() async throws {
@@ -2069,12 +2070,14 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     await runtime.reconcileFileWatchSubscriptions()
 
     let firstStart = await watcher.waitForStartedCount(1)
-    XCTAssertEqual(firstStart.last, try LocalFileWatchScope.treeRoot(
-      workspaceID: WorkspaceStore.defaultWorkspaceID,
-      workspaceTabID: "tab-1",
-      rootPath: directory.path,
-      sourcePaneContentID: "pane-1"
-    ))
+    XCTAssertEqual(
+      firstStart.last,
+      try LocalFileWatchScope.treeRoot(
+        workspaceID: WorkspaceStore.defaultWorkspaceID,
+        workspaceTabID: "tab-1",
+        rootPath: directory.path,
+        sourcePaneContentID: "pane-1"
+      ))
     let orderedEvents = await order.events()
     XCTAssertEqual(
       Array(orderedEvents.suffix(2)),
@@ -2324,7 +2327,8 @@ private actor RuntimeFileWatchStarter {
     }
     started.append(scope)
     await order.record("watch:\(scope.runtimeTestDescription)")
-    return RuntimeRecordingLocalFileWatchSubscription(scope: scope, stream: stream) { [weak self] scope in
+    return RuntimeRecordingLocalFileWatchSubscription(scope: scope, stream: stream) {
+      [weak self] scope in
       Task {
         await self?.stop(scope)
       }
