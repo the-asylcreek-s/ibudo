@@ -362,6 +362,7 @@ targets:
           ENABLE_TESTABILITY: YES
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
+      - sdk: CoreServices.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
   IbudoUnitTests:
@@ -383,6 +384,8 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
+          - FileWatchProductionSmokeTests.swift
+          - FileWatchRefreshCoordinatorTests.swift
           - FilePreviewLocalServiceTests.swift
           - FilePreviewRuntimeModelTests.swift
           - LocalControlEndpointTests.swift
@@ -476,6 +479,8 @@ targets:
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellSSHPickerTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
+      - IbudoTests/FileWatchProductionSmokeTests.swift
+      - IbudoTests/FileWatchRefreshCoordinatorTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
@@ -665,6 +670,8 @@ schemes:
           - test
     test:
       config: Debug
+      environmentVariables:
+        IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
       targets:
         - name: IbudoComponentTests
           parallelizable: false

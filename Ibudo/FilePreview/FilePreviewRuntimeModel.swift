@@ -16,6 +16,7 @@ final class FilePreviewRuntimeModel {
   private(set) var generation: FilePreviewRequestGeneration = .initial
   private(set) var state: FilePreviewLoadState = .idle
   private(set) var content: LocalFilePreviewContent = .empty
+  private(set) var readyResolutionForPendingRefresh: FilePreviewResolution?
   private(set) var selectedText: String?
   private(set) var currentRequestID: String?
   private(set) var isClosed = false
@@ -78,6 +79,7 @@ final class FilePreviewRuntimeModel {
     currentRequestID = nil
     state = .idle
     content = .empty
+    readyResolutionForPendingRefresh = nil
     selectedText = selectedText(from: content, selection: context.selection)
   }
 
@@ -102,6 +104,7 @@ final class FilePreviewRuntimeModel {
     currentRequestID = nil
     state = .idle
     content = .empty
+    readyResolutionForPendingRefresh = nil
     selectedText = nil
   }
 
@@ -120,8 +123,10 @@ final class FilePreviewRuntimeModel {
     switch result.resolution {
     case .text, .image, .quickLookCandidate:
       state = .ready(result.resolution, identity)
+      readyResolutionForPendingRefresh = result.resolution
     case .binary, .directory, .missing, .unreadable, .unsupported, .oversized:
       state = .failed(result.resolution, identity)
+      readyResolutionForPendingRefresh = nil
     }
 
     return true

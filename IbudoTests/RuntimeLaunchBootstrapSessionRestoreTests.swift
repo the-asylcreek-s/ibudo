@@ -182,6 +182,35 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertEqual(appliedAttributes["route.terminal_focused"] as? Bool, false)
   }
 
+  func testRestoredSelectedFilePreviewPaneStartsWatcherAfterRuntimeLaunch() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-restored-watch-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let fileURL = directory.appendingPathComponent("restored-preview.txt")
+    try "Current restored preview".write(to: fileURL, atomically: true, encoding: .utf8)
+
+    let savedRows = try Self.multiWorkspaceRowsWithFilePreview(fileURL: fileURL)
+    let watcher = SessionRestoreRecordingFileWatchStarter()
+    _ = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: savedRows,
+      localFileWatchStarter: { scope in await watcher.start(scope) }
+    )
+
+    let scopes = await watcher.waitForStartedCount(1)
+    let scope = try XCTUnwrap(scopes.first)
+    guard case .previewPane(let previewScope) = scope else {
+      return XCTFail("Expected preview watch scope, got \(scope)")
+    }
+    XCTAssertEqual(previewScope.workspaceID, SessionRestoreFixture.workspaceID)
+    XCTAssertEqual(previewScope.workspaceTabID, "tab-b")
+    XCTAssertEqual(previewScope.paneID, "pane-preview")
+    XCTAssertEqual(previewScope.context.location.path, fileURL.path)
+    XCTAssertEqual(previewScope.recoveryRootPath, directory.path)
+  }
+
   func testRestoredSelectedFilePreviewPaneReplaysBonsplitVisualKeyboardFocus() throws {
     let savedRows = try Self.multiWorkspaceRowsWithSelectedFilePreviewAndLastTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
@@ -782,7 +811,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     failedSSHTerminalPaneIDs: Set<PaneContentID> = [],
     terminalMetadataSignalsDuringPrepare: [TerminalMetadataSignal] = [],
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
-    localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil
+    localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
+    localFileWatchStarter: LocalFileWatchStarter? = nil
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -813,7 +843,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       defaultTerminalCWD: "/Users/example",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
-      localFileTreeLoader: localFileTreeLoader
+      localFileTreeLoader: localFileTreeLoader,
+      localFileWatchStarter: localFileWatchStarter
     )
     return SessionRestoreHarness(
       runtime: runtime,
@@ -1337,6 +1368,37 @@ private func projectionDecoder() -> JSONDecoder {
 
 private enum SessionRestoreTestError: Error {
   case invalidBrowserPayload
+}
+
+private actor SessionRestoreRecordingFileWatchStarter {
+  private var started: [LocalFileWatchScope] = []
+
+  func start(_ scope: LocalFileWatchScope) async -> any LocalFileWatchSubscription {
+    started.append(scope)
+    return SessionRestoreRecordingFileWatchSubscription()
+  }
+
+  func waitForStartedCount(_ count: Int) async -> [LocalFileWatchScope] {
+    for _ in 0..<50 {
+      if started.count >= count {
+        return started
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return started
+  }
+}
+
+private final class SessionRestoreRecordingFileWatchSubscription: LocalFileWatchSubscription,
+  @unchecked Sendable
+{
+  let items: AsyncStream<LocalFileWatchItem>
+
+  init() {
+    self.items = AsyncStream { _ in }
+  }
+
+  func stop() {}
 }
 
 extension TraceLineSink {

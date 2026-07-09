@@ -15,7 +15,9 @@ typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatch
 typealias WorkspaceTabStoreMutationObserver =
   @MainActor (WorkspaceTabStoreMutationNotification) -> Void
 typealias LocalFilePreviewChooser = @MainActor @Sendable (URL?) -> LocalFilePreviewChooserResult
+typealias LocalFilePreviewRuntimeLoader = FilePreviewRuntimeLoader
 typealias LocalFileTreeRuntimeLoader = FileTreeRuntimeLoader
+typealias LocalFileWatchStarter = FileWatchRefreshCoordinator.StartWatching
 typealias SnippetRuntimeLoader = @Sendable () async throws -> [Snippet]
 typealias LocalControlEndpointFactory =
   @MainActor (
@@ -175,6 +177,7 @@ final class IbudoRuntime {
   let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   let filePreviewRuntimeStore: FilePreviewRuntimeStore
   let fileTreeRuntimeStore: FileTreeRuntimeStore
+  let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
   let browserExternalURLOpener: BrowserExternalURLOpener
   let snippetStore: SnippetStore
@@ -211,6 +214,8 @@ final class IbudoRuntime {
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
   private let pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests
+  private var isReconcilingFileWatchSubscriptions = false
+  private var needsFileWatchSubscriptionReconcile = false
 
   init(
     configuration: ConfigurationBootstrapResult?,
@@ -228,6 +233,7 @@ final class IbudoRuntime {
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     filePreviewRuntimeStore: FilePreviewRuntimeStore,
     fileTreeRuntimeStore: FileTreeRuntimeStore,
+    fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
     snippetStore: SnippetStore,
@@ -267,6 +273,7 @@ final class IbudoRuntime {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.filePreviewRuntimeStore = filePreviewRuntimeStore
     self.fileTreeRuntimeStore = fileTreeRuntimeStore
+    self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
     self.snippetStore = snippetStore
@@ -352,6 +359,7 @@ final class IbudoRuntime {
         workspaceTabAction: action,
         result: .succeeded(ActionDispatchReceipt(actionID: action.id))
       ))
+    scheduleFileTreeRuntimeReconcile()
   }
 
   func selectedBonsplitSurface() -> BonsplitWorkspaceTabSurface? {
@@ -389,7 +397,8 @@ final class IbudoRuntime {
     _ paneID: PaneContentID,
     tabID explicitTabID: WorkspaceTabID? = nil,
     context: ActionContextSnapshot,
-    reason: FocusTransitionReason
+    reason: FocusTransitionReason,
+    scheduleFileWatchReconcile: Bool = true
   ) -> ActionDispatchResult {
     guard
       let tabID = explicitTabID ?? paneOwner(for: paneID)?.workspaceTabID
@@ -419,11 +428,15 @@ final class IbudoRuntime {
       refreshedTerminalLikeContext(paneID: paneID, tabID: tabID)
       ?? focusContext.lastTerminalLikePane
 
-    return focusTransitionCoordinator.focusPane(
+    let result = focusTransitionCoordinator.focusPane(
       paneID,
       context: focusContext,
       reason: reason
     )
+    if scheduleFileWatchReconcile, case .succeeded = result {
+      scheduleFileWatchSubscriptionReconcile()
+    }
+    return result
   }
 
   func restoreSelectedSessionFocus() {
@@ -2108,6 +2121,7 @@ final class IbudoRuntime {
 
   func applicationWillTerminate() {
     localControlEndpoint?.stop()
+    fileWatchRefreshCoordinator.stop()
     sessionPersistenceCoordinator?.flushForAppTermination()
   }
 
@@ -2173,9 +2187,14 @@ final class IbudoRuntime {
     )
   }
 
-  func scheduleFilePreviewRuntimeReconcile() {
+  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
     Task { @MainActor in
       await reconcileFilePreviewRuntimes()
+      if previewWatchOnly {
+        await reconcilePreviewFileWatchSubscription()
+      } else {
+        await reconcileFileWatchSubscriptions()
+      }
     }
   }
 
@@ -2194,7 +2213,125 @@ final class IbudoRuntime {
   func scheduleFileTreeRuntimeReconcile() {
     Task { @MainActor in
       await reconcileFileTreeRuntimes()
+      await reconcileFileWatchSubscriptions()
     }
+  }
+
+  func scheduleFileWatchSubscriptionReconcile() {
+    Task { @MainActor in
+      await reconcileFileWatchSubscriptions()
+    }
+  }
+
+  func reconcileFileWatchSubscriptions() async {
+    if isReconcilingFileWatchSubscriptions {
+      needsFileWatchSubscriptionReconcile = true
+      return
+    }
+
+    isReconcilingFileWatchSubscriptions = true
+    defer {
+      isReconcilingFileWatchSubscriptions = false
+    }
+    repeat {
+      needsFileWatchSubscriptionReconcile = false
+      await reconcileFileWatchSubscriptionsOnce()
+    } while needsFileWatchSubscriptionReconcile
+  }
+
+  func reconcilePreviewFileWatchSubscription() async {
+    if isReconcilingFileWatchSubscriptions {
+      needsFileWatchSubscriptionReconcile = true
+      return
+    }
+
+    isReconcilingFileWatchSubscriptions = true
+    defer {
+      isReconcilingFileWatchSubscriptions = false
+    }
+    needsFileWatchSubscriptionReconcile = false
+    await reconcilePreviewFileWatchSubscriptionOnce()
+    while needsFileWatchSubscriptionReconcile {
+      needsFileWatchSubscriptionReconcile = false
+      await reconcileFileWatchSubscriptionsOnce()
+    }
+  }
+
+  private func reconcileFileWatchSubscriptionsOnce() async {
+    let context = currentActionContext()
+    let treePanelStateTabID = context.workspaceTab?.id
+    await fileWatchRefreshCoordinator.reconcile(
+      contextProvider: { [weak self] in
+        self?.currentActionContext() ?? context
+      },
+      fileTreePanelStateProvider: { [weak self] in
+        guard let treePanelStateTabID else {
+          return nil
+        }
+        return self?.fileTreeRuntimeStore.model(for: treePanelStateTabID)?.state
+      },
+      previewCandidate: { [weak self] paneID in
+        guard let self else {
+          return nil
+        }
+        return self.fileWatchPreviewCandidate(for: paneID, context: self.currentActionContext())
+      }
+    )
+  }
+
+  private func reconcilePreviewFileWatchSubscriptionOnce() async {
+    let context = currentActionContext()
+    await fileWatchRefreshCoordinator.reconcilePreview(
+      contextProvider: { [weak self] in
+        self?.currentActionContext() ?? context
+      },
+      previewCandidate: { [weak self] paneID in
+        guard let self else {
+          return nil
+        }
+        return self.fileWatchPreviewCandidate(for: paneID, context: self.currentActionContext())
+      }
+    )
+  }
+
+  func drainFileWatchRefreshCoordinator() async {
+    await fileWatchRefreshCoordinator.drain()
+  }
+
+  private func fileWatchPreviewCandidate(
+    for paneID: PaneContentID,
+    context: ActionContextSnapshot
+  ) -> FileWatchRefreshCoordinator.PreviewCandidate? {
+    guard
+      let selectedTabID = context.workspaceTab?.id,
+      let owner = paneOwner(for: paneID),
+      owner.workspaceTabID == selectedTabID,
+      let tab = owner.tabStore.tabs.first(where: { $0.id == selectedTabID }),
+      let pane = tab.paneContents.first(where: { $0.id == paneID }),
+      pane.kind == .filePreview,
+      let paneContext = pane.filePreviewContext,
+      let model = filePreviewRuntimeStore.model(for: paneID),
+      model.isClosed == false,
+      model.context.location.matchesSameLocalFile(paneContext.location)
+    else {
+      return nil
+    }
+
+    let recoveryRootPath =
+      model.context.location.rootPath
+      ?? (model.context.location.path as NSString).deletingLastPathComponent
+    guard !recoveryRootPath.isEmpty else {
+      return nil
+    }
+
+    return FileWatchRefreshCoordinator.PreviewCandidate(
+      workspaceID: owner.workspaceID,
+      workspaceTabID: selectedTabID,
+      paneID: paneID,
+      context: model.context,
+      recoveryRootPath: recoveryRootPath,
+      isClosed: model.isClosed
+    )
   }
 
   func reconcileBrowserRuntimes() {
@@ -2781,7 +2918,9 @@ enum RuntimeLaunchBootstrap {
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     workspaceIDGenerator: WorkspaceIDGenerator = .uuid(),
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
+    localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
+    localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
       NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -2907,10 +3046,8 @@ enum RuntimeLaunchBootstrap {
         terminalConfigReloadCoordinator,
         configuration: configuration
       )
-      let filePreviewRuntimeStore = FilePreviewRuntimeStore(
-        service: LocalFilePreviewService(),
-        traceRecorder: runtimeTraceRecorder,
-        contextUpdateHandler: { update in
+      let filePreviewContextUpdateHandler: @MainActor (FilePreviewRuntimeContextUpdate) -> Void = {
+        update in
           guard
             let owner = resolvedWorkspaceStore().workspace(containingPaneContentID: update.paneID),
             owner.workspaceID == update.workspaceID,
@@ -2935,8 +3072,21 @@ enum RuntimeLaunchBootstrap {
             return
           }
           sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: "file_preview.metadata")
+          runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
         }
-      )
+      let filePreviewRuntimeStore =
+        localFilePreviewLoader.map {
+          FilePreviewRuntimeStore(
+            loader: $0,
+            traceRecorder: runtimeTraceRecorder,
+            contextUpdateHandler: filePreviewContextUpdateHandler
+          )
+        }
+        ?? FilePreviewRuntimeStore(
+          service: LocalFilePreviewService(),
+          traceRecorder: runtimeTraceRecorder,
+          contextUpdateHandler: filePreviewContextUpdateHandler
+        )
       let recordFileTreeListingFailure: FileTreeRuntimeListingFailureObserver = { result in
         let workspaceTabID = WorkspaceTabID(result.diagnostics.workspaceTabID)
         let workspaceStore = resolvedWorkspaceStore()
@@ -3002,6 +3152,33 @@ enum RuntimeLaunchBootstrap {
           traceRecorder: runtimeTraceRecorder,
           listingFailureObserver: recordFileTreeListingFailure
         )
+      let localFileWatchStarter =
+        localFileWatchStarter ?? { scope in
+          await LocalFileWatchService().startWatching(scope)
+        }
+      let fileWatchRefreshCoordinator = FileWatchRefreshCoordinator(
+        startWatching: localFileWatchStarter,
+        treeRefresh: { [fileTreeRuntimeStore] tabID, path in
+          guard let model = fileTreeRuntimeStore.model(for: tabID) else {
+            return false
+          }
+          return await model.refreshForFileWatch(path: path)
+        },
+        previewRefresh: { [filePreviewRuntimeStore] paneID in
+          await filePreviewRuntimeStore.refresh(paneID: paneID)
+        },
+        trace: { name, attributes, status in
+          let span = runtimeTraceRecorder.startSpan(
+            name: name,
+            category: .asyncService,
+            attributes: attributes
+          )
+          span.finish(status: status)
+        },
+        recordActivity: { draft in
+          _ = try? activityEventStore.append(draft)
+        }
+      )
       let browserExternalURLOpener = BrowserExternalURLOpener()
       let browserRuntimeStore = BrowserRuntimeStore(
         webViewFactory: browserWebViewFactory,
@@ -3268,7 +3445,8 @@ enum RuntimeLaunchBootstrap {
               paneID,
               tabID: targetTabID,
               context: actionContext,
-              reason: .paneFocusAction
+              reason: .paneFocusAction,
+              scheduleFileWatchReconcile: false
             )
           case .invalidContext, .tabNotFound, .layoutRejected:
             break
@@ -3580,7 +3758,8 @@ enum RuntimeLaunchBootstrap {
               paneID,
               tabID: tabID,
               context: context,
-              reason: .paneFocusAction
+              reason: .paneFocusAction,
+              scheduleFileWatchReconcile: false
             )
           },
           onFilesSidebarShown: { _, _ in
@@ -3602,6 +3781,7 @@ enum RuntimeLaunchBootstrap {
           lastPaneExitPolicy: configuration?.config.terminal.whenLastPaneExits ?? .default,
           onPaneClosed: { paneID in
             runtimeBox.runtime?.removeTerminalContextProviders(for: paneID)
+            runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
             runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
             runtimeBox.runtime?.releaseBrowserRuntime(for: paneID)
             runtimeBox.runtime?.scheduleBrowserRuntimeReconcile()
@@ -3627,7 +3807,8 @@ enum RuntimeLaunchBootstrap {
               paneID,
               tabID: tabID,
               context: context,
-              reason: reason
+              reason: reason,
+              scheduleFileWatchReconcile: false
             )
           },
           isPaneKeyboardFocused: { tabID, paneID, context in
@@ -3893,6 +4074,14 @@ enum RuntimeLaunchBootstrap {
         postDispatchObserver,
         { request, result in
           initializedSessionPersistenceCoordinator.recordDispatch(request: request, result: result)
+          if case .succeeded = result {
+            if request.id == "file_tree.open_preview" {
+              runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile(previewWatchOnly: true)
+            } else if Self.shouldReconcileFileWatchSubscriptionsAfterDispatch(request.id) {
+              runtimeBox.runtime?.scheduleFilePreviewRuntimeReconcile()
+              runtimeBox.runtime?.scheduleFileTreeRuntimeReconcile()
+            }
+          }
           recordLocalControlContextMutationIfNeeded(
             request: request,
             result: result,
@@ -4410,6 +4599,7 @@ enum RuntimeLaunchBootstrap {
         bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
         filePreviewRuntimeStore: filePreviewRuntimeStore,
         fileTreeRuntimeStore: fileTreeRuntimeStore,
+        fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
         browserRuntimeStore: browserRuntimeStore,
         browserExternalURLOpener: browserExternalURLOpener,
         snippetStore: snippetStore,
@@ -4438,6 +4628,7 @@ enum RuntimeLaunchBootstrap {
       runtime.scheduleInitialSnippetsLoad()
       if workspaceLaunchState.didApplyRestoredState {
         runtime.restoreSelectedSessionFocus()
+        runtime.scheduleFilePreviewRuntimeReconcile()
         runtime.scheduleFileTreeRuntimeReconcile()
         initializedSessionPersistenceCoordinator.finishStartupPreservation()
       }
@@ -5213,6 +5404,52 @@ enum RuntimeLaunchBootstrap {
     registry: ActionRegistry
   ) -> Bool {
     registry.descriptor(for: actionID)?.sideEffects.contains(.mutatesSession) == true
+  }
+
+  private static func shouldReconcileFileWatchSubscriptionsAfterDispatch(
+    _ actionID: ActionID
+  ) -> Bool {
+    switch actionID {
+    case "pane.focus",
+      "pane.focus_left",
+      "pane.focus_right",
+      "pane.focus_up",
+      "pane.focus_down",
+      "pane.focus_in_slot",
+      "pane.close",
+      "pane.move_to_tab",
+      "pane.split_down",
+      "pane.split_right",
+      "pane.swap",
+      "pane.move_focus",
+      "pane.goto",
+      "pane.go_back",
+      "pane.go_forward",
+      "pane.go_up",
+      "pane.go_down",
+      "pane.go_left",
+      "pane.go_right",
+      "pane.toggle_maximize",
+      "pane.unmaximize",
+      "pane.arrange_grid",
+      "pane.arrange_horizontal",
+      "pane.arrange_vertical",
+      "pane.arrange_evenly",
+      "pane.balance",
+      "file_tree.open_preview",
+      "file_preview.open",
+      "file_preview.refresh":
+      return true
+    case "workspace_tab.create",
+      "workspace_tab.select",
+      "workspace_tab.close",
+      "workspace_tab.toggle_files_sidebar",
+      "workspace_tab.toggle_snippets_sidebar",
+      "workspace_tab.goto":
+      return true
+    default:
+      return false
+    }
   }
 
   private static func defaultLocalControlEndpointFactory(

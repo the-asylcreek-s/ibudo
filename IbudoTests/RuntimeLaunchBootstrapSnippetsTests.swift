@@ -4,6 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoServices
 import IbudoTerminalRuntime
 import XCTest
 
@@ -429,6 +430,46 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     )
   }
 
+  func testSnippetEditStopsActiveFilesWatcherAfterDirectSidebarMutation() async throws {
+    let directory = try snippetsRuntimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let database = try Self.migratedSnippetsDatabase()
+    let store = SnippetStore(database: database)
+    _ = try store.create(
+      id: "edit",
+      draft: SnippetDraft(title: "Edit me", body: "body text"),
+      at: Date(timeIntervalSince1970: 1)
+    )
+    let watcher = SnippetRuntimeFileWatchStarter()
+    let runtime = try Self.runtime(
+      database: database,
+      defaultTerminalCWD: directory.path,
+      localFileWatchStarter: { scope in await watcher.start(scope) }
+    )
+
+    _ = runtime.selectedWorkspaceTabStore.showSidebarMode(
+      PanelModeID.files,
+      for: runtime.selectedWorkspaceTabStore.selectedTabID
+    )
+    await runtime.reconcileFileTreeRuntimes()
+    await runtime.reconcileFileWatchSubscriptions()
+
+    let started = await watcher.waitForStartedCount(1)
+    XCTAssertEqual(started.count, 1)
+
+    XCTAssertSucceeded(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "snippet.edit", payload: ["snippet_id": .string("edit")]),
+        context: runtime.currentActionContext()
+      )
+    )
+
+    let stopped = await watcher.waitForStoppedCount(1)
+    XCTAssertEqual(stopped.count, 1)
+    XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.activeMode, .snippets)
+    XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTab?.sidebarState.isVisible, true)
+  }
+
   private static func runtime(
     database: AppDatabase,
     copyToPasteboard: @escaping @Sendable (String) -> Void = { _ in },
@@ -437,7 +478,10 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     snippetLoader: SnippetRuntimeLoader? = nil,
-    waitForInitialSnippetLoad: Bool = true
+    waitForInitialSnippetLoad: Bool = true,
+    defaultTerminalCWD: String = "/repo",
+    localFileWatchStarter:
+      (@Sendable (LocalFileWatchScope) async -> any LocalFileWatchSubscription)? = nil
   ) throws -> IbudoRuntime {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -448,9 +492,11 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
       postDispatchObserver: postDispatchObserver,
       workspaceTabMutationObserver: workspaceTabMutationObserver,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: defaultTerminalCWD,
       terminalRuntimeAdapterFactory: { _, _, _ in
         terminalAdapter ?? RecordingPasteTerminalAdapter()
       },
+      localFileWatchStarter: localFileWatchStarter,
       snippetLoader: snippetLoader
     )
     if waitForInitialSnippetLoad {
@@ -479,6 +525,75 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     runtime.commandPaletteController.updateQuery("Deploy")
     runtime.commandPaletteController.openActionList()
   }
+}
+
+private actor SnippetRuntimeFileWatchStarter {
+  private var started: [LocalFileWatchScope] = []
+  private var stopped: [LocalFileWatchScope] = []
+
+  func start(_ scope: LocalFileWatchScope) -> any LocalFileWatchSubscription {
+    started.append(scope)
+    return SnippetRuntimeFileWatchSubscription(scope: scope) { [weak self] scope in
+      Task {
+        await self?.stop(scope)
+      }
+    }
+  }
+
+  func waitForStartedCount(_ count: Int) async -> [LocalFileWatchScope] {
+    for _ in 0..<50 {
+      if started.count >= count {
+        return started
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return started
+  }
+
+  func waitForStoppedCount(_ count: Int) async -> [LocalFileWatchScope] {
+    for _ in 0..<50 {
+      if stopped.count >= count {
+        return stopped
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return stopped
+  }
+
+  private func stop(_ scope: LocalFileWatchScope) {
+    stopped.append(scope)
+  }
+}
+
+private final class SnippetRuntimeFileWatchSubscription: LocalFileWatchSubscription,
+  @unchecked Sendable
+{
+  let items: AsyncStream<LocalFileWatchItem>
+  private let scope: LocalFileWatchScope
+  private let stopHandler: @Sendable (LocalFileWatchScope) -> Void
+
+  init(
+    scope: LocalFileWatchScope,
+    stopHandler: @escaping @Sendable (LocalFileWatchScope) -> Void
+  ) {
+    self.scope = scope
+    self.stopHandler = stopHandler
+    self.items = AsyncStream { _ in }
+  }
+
+  func stop() {
+    stopHandler(scope)
+  }
+}
+
+private func snippetsRuntimeTemporaryDirectory() throws -> URL {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent(
+      "ibudo-runtime-launch-bootstrap-snippets-\(UUID().uuidString)",
+      isDirectory: true
+    )
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  return directory
 }
 
 private actor SuspendedSnippetLoader {

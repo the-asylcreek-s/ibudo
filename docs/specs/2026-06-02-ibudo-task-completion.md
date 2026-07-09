@@ -90,7 +90,7 @@ Status values:
 | `terminal-context.04` | nvim Trusted Context And File Routing | Terminal Context | Complete | `docs/specs/2026-07-03-ibudo-terminal-context-04-design.md`; `docs/plans/2026-07-03-ibudo-terminal-context-04.md`; `docs/specs/2026-07-03-ibudo-terminal-context-04-completion.md` |
 | `terminal-context.05` | Tool Pane Navigation And Helper Integration | Terminal Context | Complete | `docs/specs/2026-07-05-ibudo-terminal-context-05-design.md`; `docs/plans/2026-07-05-ibudo-terminal-context-05.md`; `docs/specs/2026-07-05-ibudo-terminal-context-05-completion.md` |
 | `file-preview.03` | File Tree Panel Foundation | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-03-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-03.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-03-completion.md` |
-| `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Not started |  |
+| `file-preview.04` | File Watching And Preview Refresh | File Tree and Preview | Complete | Design: `docs/specs/2026-07-08-ibudo-file-preview-04-design.md`; Plan: `docs/plans/2026-07-08-ibudo-file-preview-04.md`; Completion: `docs/specs/2026-07-08-ibudo-file-preview-04-completion.md` |
 | `file-preview.05` | Local Search And File Index | File Tree and Preview | Not started |  |
 | `git-changes.02` | Focused Repo Resolution | Git and Changes | Not started |  |
 | `git-changes.03` | Git Sidebar Panel | Git and Changes | Not started |  |
