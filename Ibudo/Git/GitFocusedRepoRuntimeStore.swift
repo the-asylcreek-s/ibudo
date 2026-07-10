@@ -11,6 +11,7 @@ import Observation
 final class GitFocusedRepoRuntimeStore {
   private var models: [WorkspaceTabID: GitFocusedRepoRuntimeModel] = [:]
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
+  @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
@@ -29,9 +30,13 @@ final class GitFocusedRepoRuntimeStore {
     self.resolver = { path, requestID in
       await repositoryResolver.resolve(path: path, requestID: requestID)
     }
+    self.cacheLookup = { repoRoot in
+      await repositoryRefreshService.cachedModel(for: repoRoot)
+    }
     self.refresher = { request in
       await repositoryRefreshService.refresh(
         repoRoot: request.repoRoot,
+        slices: request.slices,
         operationID: request.operationID,
         workspaceID: request.workspaceID,
         workspaceTabID: request.workspaceTabID,
@@ -84,6 +89,7 @@ final class GitFocusedRepoRuntimeStore {
 
   init(
     resolver: @escaping GitFocusedRepoRuntimeResolver,
+    cacheLookup: @escaping GitFocusedRepoRuntimeCacheLookup,
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
@@ -94,6 +100,7 @@ final class GitFocusedRepoRuntimeStore {
     recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil
   ) {
     self.resolver = resolver
+    self.cacheLookup = cacheLookup
     self.refresher = refresher
     self.stageFile = stageFile
     self.unstageFile = unstageFile
@@ -177,8 +184,47 @@ final class GitFocusedRepoRuntimeStore {
     return .succeeded
   }
 
+  func selectPanelTab(
+    _ tab: GitFocusedRepoPanelTab,
+    context: ActionContextSnapshot
+  ) -> GitActionResult {
+    withCurrentModel(context: context) { $0.selectPanelTab(tab) }
+  }
+
+  func selectPanelPath(_ path: String?, context: ActionContextSnapshot) -> GitActionResult {
+    withCurrentModel(context: context) { $0.selectPanelPath(path) }
+  }
+
+  func setExpandedPanelNodeIDs(
+    _ nodeIDs: Set<String>,
+    context: ActionContextSnapshot
+  ) -> GitActionResult {
+    withCurrentModel(context: context) { $0.setExpandedPanelNodeIDs(nodeIDs) }
+  }
+
+  func setPanelScrollAnchor(
+    _ anchor: String?,
+    context: ActionContextSnapshot
+  ) -> GitActionResult {
+    withCurrentModel(context: context) { $0.setPanelScrollAnchor(anchor) }
+  }
+
   func model(for tabID: WorkspaceTabID) -> GitFocusedRepoRuntimeModel? {
     models[tabID]
+  }
+
+  private func withCurrentModel(
+    context: ActionContextSnapshot,
+    update: (GitFocusedRepoRuntimeModel) -> Void
+  ) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    update(model)
+    return .succeeded
   }
 
   func reconcileSelectedTab(
@@ -220,6 +266,7 @@ final class GitFocusedRepoRuntimeStore {
       workspaceID: workspaceID,
       workspaceTabID: workspaceTabID,
       resolver: resolver,
+      cacheLookup: cacheLookup,
       refresher: refresher,
       stageFile: stageFile,
       unstageFile: unstageFile,

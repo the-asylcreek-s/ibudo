@@ -541,27 +541,12 @@ struct IbudoApp: App {
           return GitFocusedRepoPanelState(state: state)
         },
         gitPanelTransientState: {
-          guard
-            let runtime,
-            let model = runtime.gitFocusedRepoRuntimeStore.model(
-              for: runtime.workspaceTabStore.selectedTabID
-            )
-          else {
+          guard let runtime else {
             return GitPanelTransientState()
           }
-          return GitPanelTransientState(
-            commitDraft: model.commitDraft,
-            pendingRowOperations: model.pendingRowOperations.mapValues {
-              GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
-            },
-            isBulkOperationPending: model.isBulkOperationPending,
-            inlineFailure: model.lastInlineFailure.map {
-              GitPanelInlineFailure(
-                actionID: $0.actionID,
-                message: $0.message,
-                recovery: $0.recovery
-              )
-            }
+          return nativeWorkspaceTabGitPanelTransientState(
+            tabID: runtime.workspaceTabStore.selectedTabID,
+            runtime: runtime
           )
         },
         updateGitCommitDraft: { draft in
@@ -572,6 +557,31 @@ struct IbudoApp: App {
             draft,
             context: currentActionContext()
           )
+        },
+        updateGitPanelInteraction: { interaction in
+          guard let runtime else {
+            return
+          }
+          let context = currentActionContext()
+          switch interaction {
+          case .selectTab(let tab):
+            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
+              tab == .history ? .history : .changes,
+              context: context
+            )
+          case .selectPath(let path):
+            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+          case .setExpandedNodeIDs(let nodeIDs):
+            _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+              nodeIDs,
+              context: context
+            )
+          case .setScrollAnchor(let anchor):
+            _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+              anchor,
+              context: context
+            )
+          }
         },
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)

@@ -3311,6 +3311,7 @@ enum RuntimeLaunchBootstrap {
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
     gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
+    gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
@@ -3564,10 +3565,15 @@ enum RuntimeLaunchBootstrap {
           ?? { path, requestID in
             await GitRepositoryResolver().resolve(path: path, requestID: requestID)
           },
+        cacheLookup: gitRepositoryCacheLookup
+          ?? { repoRoot in
+            await gitRepositoryStore.model(for: repoRoot)
+          },
         refresher: gitRepositoryRefresh
           ?? { request in
             await gitRepositoryRefreshService.refresh(
               repoRoot: request.repoRoot,
+              slices: request.slices,
               operationID: request.operationID,
               workspaceID: request.workspaceID,
               workspaceTabID: request.workspaceTabID,

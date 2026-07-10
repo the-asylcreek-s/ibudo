@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import SwiftUI
 
 struct NativeWorkspaceTabWindowRequest {
@@ -110,6 +111,7 @@ func nativeWorkspaceTabGitPanelTransientState(
   guard let model = runtime.gitFocusedRepoRuntimeStore.model(for: tabID) else {
     return GitPanelTransientState()
   }
+  let repositoryModel = model.repositoryModel
   return GitPanelTransientState(
     commitDraft: model.commitDraft,
     pendingRowOperations: model.pendingRowOperations.mapValues {
@@ -122,8 +124,45 @@ func nativeWorkspaceTabGitPanelTransientState(
         message: $0.message,
         recovery: $0.recovery
       )
-    }
+    },
+    repositoryKey: model.state.resolvedContext?.repoRoot,
+    selectedTab: model.selectedPanelTab == .history ? .history : .changes,
+    selectedPath: model.selectedPanelPath,
+    expandedNodeIDs: model.expandedPanelNodeIDs,
+    scrollAnchor: model.panelScrollAnchor,
+    isRetargeting: model.isRetargeting,
+    workingTreeRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.workingTreeRefresh,
+      isActive: model.activeRefreshSlices.contains(.workingTree),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    ),
+    historyRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.historyRefresh,
+      isActive: model.activeRefreshSlices.contains(.history),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    ),
+    stashRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.stashRefresh,
+      isActive: model.activeRefreshSlices.contains(.stash),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    )
   )
+}
+
+func gitPanelRefreshPhase(
+  _ state: GitRepositorySliceRefreshState?,
+  isActive: Bool,
+  hasSnapshot: Bool
+) -> GitPanelRefreshPhase {
+  if isActive {
+    return hasSnapshot ? .revalidating : .loading
+  }
+  switch state?.state {
+  case .loading: return .loading
+  case .revalidating: return .revalidating
+  case .failed: return .failed
+  case .idle, nil: return .idle
+  }
 }
 
 @MainActor
@@ -301,6 +340,29 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
           draft,
           context: currentActionContext()
         )
+        request.workspaceTabActionContextProjection?.refresh()
+      },
+      updateGitPanelInteraction: { interaction in
+        let context = currentActionContext()
+        switch interaction {
+        case .selectTab(let tab):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
+            tab == .history ? .history : .changes,
+            context: context
+          )
+        case .selectPath(let path):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+        case .setExpandedNodeIDs(let nodeIDs):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+            nodeIDs,
+            context: context
+          )
+        case .setScrollAnchor(let anchor):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+            anchor,
+            context: context
+          )
+        }
         request.workspaceTabActionContextProjection?.refresh()
       },
       selectFileTreeEntry: { entryID in

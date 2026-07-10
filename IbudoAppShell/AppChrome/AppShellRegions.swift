@@ -514,6 +514,7 @@ struct RightSidebarView: View {
   let dispatchFileTreeAction: (ActionRequest) -> ActionDispatchResult
   let dispatchGitAction: (ActionRequest) -> ActionDispatchResult
   let updateGitCommitDraft: (String) -> Void
+  let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let refreshSnippets: () -> Void
 
@@ -530,7 +531,8 @@ struct RightSidebarView: View {
         GitPanelView(
           model: gitModel,
           dispatch: dispatchGitAction,
-          updateCommitDraft: updateGitCommitDraft
+          updateCommitDraft: updateGitCommitDraft,
+          updateInteraction: updateGitPanelInteraction
         )
       } else if sidebarPresentation.rendersSnippetsPanel(activeMode: activeMode.id) {
         SnippetsPanelView(

@@ -5,6 +5,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
@@ -852,6 +853,88 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(requests.first?.workspaceTabID, runtime.workspaceTabStore.selectedTabID)
     XCTAssertEqual(requests.first?.paneContentID, "pane-1")
     XCTAssertEqual(requests.first?.panelMode, PanelModeID.git.rawValue)
+    let requestedSlices = await refresher.requestedSlices()
+    XCTAssertEqual(requestedSlices, [[.workingTree]])
+  }
+
+  func testConfirmedRepositoryPublishesCachedSnapshotWhileRevalidationIsPending() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let cachedSnapshot = snapshot(repoRoot: repoRoot, branch: "cached")
+    let refresher = DeferredGitRefreshService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryCacheLookup: { root in
+        guard GitRepositoryPath.canonicalRoot(root) == repoRoot else {
+          return nil
+        }
+        return GitRepositoryStoreModel(
+          repoRoot: repoRoot,
+          currentSnapshot: cachedSnapshot,
+          lastKnownGoodSnapshot: cachedSnapshot,
+          workingTreeRefresh: GitRepositorySliceRefreshState(
+            freshness: GitRepositoryStoreFreshness(lastKnownGoodUpdatedAt: Date())
+          )
+        )
+      },
+      gitRepositoryRefresh: { request in await refresher.refresh(request) }
+    )
+
+    let reconcile = Task { @MainActor in
+      await runtime.reconcileGitFocusedRepoRuntime()
+    }
+    await refresher.waitForRequestCount(1)
+
+    let context = try resolvedContext(in: runtime)
+    XCTAssertEqual(context.repoRoot, repoRoot)
+    XCTAssertEqual(context.snapshot?.branch.currentName, "cached")
+
+    await refresher.completeFirst(with: snapshot(repoRoot: repoRoot, branch: "fresh"))
+    await reconcile.value
+  }
+
+  func testCwdRetargetKeepsSafeSnapshotVisibleWhileRepositoryResolutionIsPending() async throws {
+    let repo = try makeGitRepository()
+    let subdirectory = repo.appendingPathComponent("Sources", isDirectory: true)
+    try FileManager.default.createDirectory(at: subdirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let resolver = SecondCallDeferredGitResolver(repoRoot: repoRoot)
+    let refresher = RecordingGitRefreshService(
+      snapshots: [
+        snapshot(repoRoot: repoRoot, branch: "main"),
+        snapshot(repoRoot: repoRoot, branch: "main"),
+      ]
+    )
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitFocusedRepoResolver: { path, requestID in
+        await resolver.resolve(path: path, requestID: requestID)
+      },
+      gitRepositoryRefresh: { request in await refresher.refresh(request) }
+    )
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: subdirectory.path),
+      for: paneID
+    )
+
+    let reconcile = Task { @MainActor in
+      await runtime.reconcileGitFocusedRepoRuntime()
+    }
+    await resolver.waitForDeferredRequest()
+
+    let model = try focusedGitModel(in: runtime)
+    XCTAssertTrue(model.isRetargeting)
+    XCTAssertEqual(model.state.resolvedContext?.snapshot?.branch.currentName, "main")
+    XCTAssertNil(runtime.currentActionContext().repo)
+
+    await resolver.completeDeferred()
+    await reconcile.value
   }
 
   func testManualGitRefreshUpdatesSnapshot() async throws {
@@ -890,6 +973,76 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       "Sources/App.swift")
     let refreshRequests = await refresher.requests()
     XCTAssertEqual(refreshRequests.count, 2)
+  }
+
+  func testHistorySelectionAndManualRefreshRequestOnlyRequiredSlices() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let refresher = RecordingGitRefreshService(
+      snapshots: [
+        snapshot(repoRoot: repoRoot, branch: "main"),
+        snapshot(repoRoot: repoRoot, branch: "main"),
+        snapshot(repoRoot: repoRoot, branch: "main"),
+      ]
+    )
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) }
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+
+    try focusedGitModel(in: runtime).selectPanelTab(.history)
+    var historyRequestCount = await refresher.requestedSlices().count
+    for _ in 0..<200 where historyRequestCount < 2 {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+      historyRequestCount = await refresher.requestedSlices().count
+    }
+    XCTAssertEqual(historyRequestCount, 2)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.refresh"))
+    )
+    var manualRequestCount = await refresher.requestedSlices().count
+    for _ in 0..<200 where manualRequestCount < 3 {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+      manualRequestCount = await refresher.requestedSlices().count
+    }
+    XCTAssertEqual(manualRequestCount, 3)
+    let slices = await refresher.requestedSlices()
+    XCTAssertEqual(slices[0], [.workingTree])
+    XCTAssertEqual(slices[1], [.history, .stash])
+    XCTAssertEqual(slices[2], Set(GitRepositoryRefreshSlice.allCases))
+  }
+
+  func testPanelTabSelectionInvalidatesObservation() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    model.selectPanelTab(.history)
+    let historyLoaded = await waitUntilGitContext {
+      model.activeRefreshSlices.isEmpty
+    }
+    XCTAssertTrue(historyLoaded)
+    try await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertEqual(model.selectedPanelTab, .history)
+    let invalidated = expectation(description: "Git panel presentation invalidated")
+    withObservationTracking {
+      _ = model.selectedPanelTab
+    } onChange: {
+      invalidated.fulfill()
+    }
+
+    model.selectPanelTab(.changes)
+
+    await fulfillment(of: [invalidated], timeout: 1)
+    XCTAssertEqual(model.selectedPanelTab, .changes)
   }
 
   func testStageFileDispatchesMutationAndRefreshesStatus() async throws {
@@ -1230,6 +1383,65 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
   }
 
+  func testCommitDraftRestoresPerRepositoryWhenCwdReturns() async throws {
+    let firstRepo = try makeGitRepository()
+    let secondRepo = try makeGitRepository()
+    defer {
+      try? FileManager.default.removeItem(at: firstRepo)
+      try? FileManager.default.removeItem(at: secondRepo)
+    }
+    let runtime = try makeRuntime(defaultTerminalCWD: firstRepo.path)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.lastFocusedTerminalLikePaneContentID
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    XCTAssertEqual(
+      runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+        "first draft",
+        context: runtime.currentActionContext()
+      ),
+      .succeeded
+    )
+    let firstModel = try focusedGitModel(in: runtime)
+    firstModel.selectPanelTab(.history)
+    firstModel.selectPanelPath("Sources/First.swift")
+    firstModel.setExpandedPanelNodeIDs(["section:tracked"])
+    firstModel.setPanelScrollAnchor("Sources/First.swift")
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondRepo.path),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let secondModel = try focusedGitModel(in: runtime)
+    XCTAssertEqual(secondModel.commitDraft, "")
+    XCTAssertEqual(secondModel.selectedPanelTab, .changes)
+    XCTAssertNil(secondModel.selectedPanelPath)
+    XCTAssertNil(secondModel.expandedPanelNodeIDs)
+    XCTAssertNil(secondModel.panelScrollAnchor)
+    XCTAssertEqual(
+      runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+        "second draft",
+        context: runtime.currentActionContext()
+      ),
+      .succeeded
+    )
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: firstRepo.path),
+      for: paneID
+    )
+    await runtime.reconcileGitFocusedRepoRuntime()
+
+    let restoredModel = try focusedGitModel(in: runtime)
+    XCTAssertEqual(restoredModel.commitDraft, "first draft")
+    XCTAssertEqual(restoredModel.selectedPanelTab, .history)
+    XCTAssertEqual(restoredModel.selectedPanelPath, "Sources/First.swift")
+    XCTAssertEqual(restoredModel.expandedPanelNodeIDs, ["section:tracked"])
+    XCTAssertEqual(restoredModel.panelScrollAnchor, "Sources/First.swift")
+  }
+
   func testCommitBlocksWithoutStagedChangesOrMessageAndClearsDraftOnSuccess() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -1301,6 +1513,61 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let commitRequests = await mutations.commitRequests()
     XCTAssertEqual(commitRequests.map(\.message), ["ship it"])
     XCTAssertEqual(try focusedGitModel(in: runtime).commitDraft, "")
+  }
+
+  func testCommitRefreshesHistoryOnlyWhenHistoryTabIsSelected() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let stagedSnapshot = snapshot(
+      repoRoot: repoRoot,
+      files: [
+        GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+      ]
+    )
+    let refresher = RecordingGitRefreshService(
+      snapshots: [
+        stagedSnapshot,
+        stagedSnapshot,
+        snapshot(repoRoot: repoRoot),
+      ]
+    )
+    let mutations = RecordingGitMutationService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitCommit: { request in try await mutations.commit(request) }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    try focusedGitModel(in: runtime).selectPanelTab(.history)
+    var historyRequestCount = await refresher.requestedSlices().count
+    for _ in 0..<200 where historyRequestCount < 2 {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+      historyRequestCount = await refresher.requestedSlices().count
+    }
+    XCTAssertEqual(historyRequestCount, 2)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.commit", payload: ["message": .string("ship it")]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
+    )
+    let committed = await waitUntilGitContext {
+      runtime.currentActionContext().repo?.hasStagedChanges == false
+    }
+    XCTAssertTrue(committed)
+
+    let slices = await refresher.requestedSlices()
+    XCTAssertEqual(
+      slices,
+      [
+        [.workingTree],
+        [.history, .stash],
+        [.workingTree, .history],
+      ])
   }
 
   func testDuplicateCommitWhilePendingIsRejectedBeforeSecondMutation() async throws {
@@ -1557,6 +1824,13 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertTrue(
       traceLines.lines.contains { $0.contains("\"name\":\"git.sidebar.snapshot_refreshed\"") }
     )
+    XCTAssertTrue(
+      traceLines.lines.contains {
+        $0.contains("\"name\":\"git.sidebar.snapshot_refreshed\"")
+          && $0.contains("\"refresh.slices\":\"working_tree\"")
+          && $0.contains("\"refresh.mode\":\"revalidation\"")
+      }
+    )
   }
 
   func testStaleRefreshResultUsesSidebarTraceName() async throws {
@@ -1595,6 +1869,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       }
     }
     XCTAssertTrue(staleRecorded)
+    XCTAssertTrue(
+      traceLines.lines.contains {
+        $0.contains("\"name\":\"git.sidebar.stale_result_discarded\"")
+          && $0.contains("\"stale_result.reason\":\"service_stale_result\"")
+      }
+    )
   }
 
   func testStageRejectsCapturedContextAfterSameRepoProviderGenerationChanges()
@@ -1941,6 +2221,7 @@ private func makeRuntime(
   defaultTerminalCWD: String,
   lineSink: @escaping @Sendable (String) -> Void = { _ in },
   gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
+  gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
   gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
@@ -1956,6 +2237,7 @@ private func makeRuntime(
     workspaceTabIDGenerator: workspaceTabIDGenerator,
     defaultTerminalCWD: defaultTerminalCWD,
     gitFocusedRepoResolver: gitFocusedRepoResolver,
+    gitRepositoryCacheLookup: gitRepositoryCacheLookup,
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitStageFile: gitStageFile,
     gitUnstageFile: gitUnstageFile,
@@ -2265,15 +2547,54 @@ private actor DeferredGitFocusedResolver {
   }
 }
 
+private actor SecondCallDeferredGitResolver {
+  private let repoRoot: String
+  private var callCount = 0
+  private var deferredContinuation: CheckedContinuation<GitRepositoryResolution, Never>?
+
+  init(repoRoot: String) {
+    self.repoRoot = repoRoot
+  }
+
+  func resolve(path: String, requestID: GitRequestID) async -> GitRepositoryResolution {
+    callCount += 1
+    if callCount == 1 {
+      return .resolved(root: repoRoot, originalPath: path, pathKind: .repositoryRoot)
+    }
+    return await withCheckedContinuation { continuation in
+      deferredContinuation = continuation
+    }
+  }
+
+  func waitForDeferredRequest() async {
+    while deferredContinuation == nil {
+      await Task.yield()
+    }
+  }
+
+  func completeDeferred() {
+    deferredContinuation?.resume(
+      returning: .resolved(
+        root: repoRoot,
+        originalPath: repoRoot,
+        pathKind: .directory
+      )
+    )
+    deferredContinuation = nil
+  }
+}
+
 private actor RecordingGitRefreshService {
   private var snapshots: [GitRepositorySnapshot]
   private var recordedRequests: [GitRefreshRequest] = []
+  private var sliceRequests: [Set<GitRepositoryRefreshSlice>] = []
 
   init(snapshots: [GitRepositorySnapshot]) {
     self.snapshots = snapshots
   }
 
   func refresh(_ request: GitFocusedRepoRuntimeRefreshRequest) -> GitRepositoryRefreshOutcome {
+    sliceRequests.append(request.slices)
     let snapshot = snapshots.isEmpty ? nil : snapshots.removeFirst()
     let refreshRequest = GitRefreshRequest(
       repoRoot: request.repoRoot,
@@ -2300,6 +2621,10 @@ private actor RecordingGitRefreshService {
 
   func requests() -> [GitRefreshRequest] {
     recordedRequests
+  }
+
+  func requestedSlices() -> [Set<GitRepositoryRefreshSlice>] {
+    sliceRequests
   }
 }
 
@@ -2361,6 +2686,58 @@ private actor QueueingGitRefreshService {
 
   func requests() -> [GitRefreshRequest] {
     recordedRequests
+  }
+}
+
+private actor DeferredGitRefreshService {
+  private struct Pending {
+    let request: GitFocusedRepoRuntimeRefreshRequest
+    let continuation: CheckedContinuation<GitRepositoryRefreshOutcome, Never>
+  }
+
+  private var pending: [Pending] = []
+
+  func refresh(_ request: GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
+  {
+    await withCheckedContinuation { continuation in
+      pending.append(Pending(request: request, continuation: continuation))
+    }
+  }
+
+  func waitForRequestCount(_ count: Int) async {
+    while pending.count < count {
+      await Task.yield()
+    }
+  }
+
+  func completeFirst(with snapshot: GitRepositorySnapshot) {
+    guard !pending.isEmpty else {
+      return
+    }
+    let pending = pending.removeFirst()
+    let request = GitRefreshRequest(
+      repoRoot: pending.request.repoRoot,
+      requestID: GitRequestID(UUID().uuidString),
+      refreshGeneration: 1,
+      operationID: pending.request.operationID,
+      workspaceID: pending.request.workspaceID,
+      workspaceTabID: pending.request.workspaceTabID,
+      paneContentID: pending.request.sourcePaneContentID,
+      panelMode: pending.request.panelMode.rawValue,
+      diffSource: pending.request.diffSource
+    )
+    pending.continuation.resume(
+      returning: GitRepositoryRefreshOutcome(
+        request: request,
+        snapshot: snapshot,
+        model: GitRepositoryStoreModel(
+          repoRoot: request.repoRoot,
+          currentSnapshot: snapshot,
+          lastKnownGoodSnapshot: snapshot
+        ),
+        error: nil
+      )
+    )
   }
 }
 

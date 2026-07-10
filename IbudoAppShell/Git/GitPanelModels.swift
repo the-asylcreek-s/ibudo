@@ -22,6 +22,27 @@ public enum GitPanelPendingRowOperation: String, Sendable, Equatable {
   case unstage
 }
 
+public enum GitPanelTab: String, CaseIterable, Identifiable, Sendable, Equatable {
+  case changes = "Changes"
+  case history = "History"
+
+  public var id: String { rawValue }
+}
+
+public enum GitPanelRefreshPhase: String, Sendable, Equatable {
+  case idle
+  case loading
+  case revalidating
+  case failed
+}
+
+public enum GitPanelInteraction: Sendable, Equatable {
+  case selectTab(GitPanelTab)
+  case selectPath(String?)
+  case setExpandedNodeIDs(Set<String>)
+  case setScrollAnchor(String?)
+}
+
 public struct GitPanelInlineFailure: Sendable, Equatable {
   public let actionID: ActionID
   public let message: String
@@ -39,17 +60,44 @@ public struct GitPanelTransientState: Sendable, Equatable {
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
   public let isBulkOperationPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
+  public let repositoryKey: String?
+  public let selectedTab: GitPanelTab
+  public let selectedPath: String?
+  public let expandedNodeIDs: Set<String>?
+  public let scrollAnchor: String?
+  public let isRetargeting: Bool
+  public let workingTreeRefreshPhase: GitPanelRefreshPhase
+  public let historyRefreshPhase: GitPanelRefreshPhase
+  public let stashRefreshPhase: GitPanelRefreshPhase
 
   public init(
     commitDraft: String = "",
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
     isBulkOperationPending: Bool = false,
-    inlineFailure: GitPanelInlineFailure? = nil
+    inlineFailure: GitPanelInlineFailure? = nil,
+    repositoryKey: String? = nil,
+    selectedTab: GitPanelTab = .changes,
+    selectedPath: String? = nil,
+    expandedNodeIDs: Set<String>? = nil,
+    scrollAnchor: String? = nil,
+    isRetargeting: Bool = false,
+    workingTreeRefreshPhase: GitPanelRefreshPhase = .idle,
+    historyRefreshPhase: GitPanelRefreshPhase = .idle,
+    stashRefreshPhase: GitPanelRefreshPhase = .idle
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
     self.isBulkOperationPending = isBulkOperationPending
     self.inlineFailure = inlineFailure
+    self.repositoryKey = repositoryKey
+    self.selectedTab = selectedTab
+    self.selectedPath = selectedPath
+    self.expandedNodeIDs = expandedNodeIDs
+    self.scrollAnchor = scrollAnchor
+    self.isRetargeting = isRetargeting
+    self.workingTreeRefreshPhase = workingTreeRefreshPhase
+    self.historyRefreshPhase = historyRefreshPhase
+    self.stashRefreshPhase = stashRefreshPhase
   }
 }
 
@@ -154,6 +202,15 @@ struct GitPanelModel: Equatable, Sendable {
   let deletions: Int
   let isStageAllEnabled: Bool
   let isUnstageAllEnabled: Bool
+  let repositoryKey: String?
+  let selectedTab: GitPanelTab
+  let selectedPath: String?
+  let expandedNodeIDs: Set<String>?
+  let scrollAnchor: String?
+  let isRetargeting: Bool
+  let workingTreeRefreshPhase: GitPanelRefreshPhase
+  let historyRefreshPhase: GitPanelRefreshPhase
+  let stashRefreshPhase: GitPanelRefreshPhase
 
   init(
     state: GitFocusedRepoPanelState = .unavailable(
@@ -163,6 +220,15 @@ struct GitPanelModel: Equatable, Sendable {
   ) {
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
+    repositoryKey = transient.repositoryKey
+    selectedTab = transient.selectedTab
+    selectedPath = transient.selectedPath
+    expandedNodeIDs = transient.expandedNodeIDs
+    scrollAnchor = transient.scrollAnchor
+    isRetargeting = transient.isRetargeting
+    workingTreeRefreshPhase = transient.workingTreeRefreshPhase
+    historyRefreshPhase = transient.historyRefreshPhase
+    stashRefreshPhase = transient.stashRefreshPhase
     var headerBranchTitle: String?
     var headerAheadCount = 0
     var headerBehindCount = 0
@@ -780,6 +846,69 @@ struct GitPanelModel: Equatable, Sendable {
     }
     let title = stashes.count == 1 ? "1 stash" : "\(stashes.count) stashes"
     return GitPanelStashPreview(title: title, subject: stashes.first?.subject)
+  }
+}
+
+extension GitPanelModel {
+  var isWorkingTreeRefreshing: Bool {
+    workingTreeRefreshPhase == .loading || workingTreeRefreshPhase == .revalidating
+  }
+
+  var workingTreeRefreshMessage: String? {
+    switch workingTreeRefreshPhase {
+    case .loading:
+      sections.isEmpty ? "Loading changes…" : nil
+    case .revalidating:
+      nil
+    case .failed:
+      sections.isEmpty
+        ? "Changes unavailable."
+        : "Changes refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+  var historyRefreshMessage: String? {
+    switch historyRefreshPhase {
+    case .loading:
+      "Loading history…"
+    case .revalidating:
+      "Refreshing history…"
+    case .failed:
+      recentHistory.isEmpty
+        ? "History unavailable." : "History refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+  var stashRefreshMessage: String? {
+    switch stashRefreshPhase {
+    case .loading:
+      "Loading stashes…"
+    case .revalidating:
+      "Refreshing stashes…"
+    case .failed:
+      stashPreview == nil ? "Stashes unavailable." : "Stash refresh failed. Showing cached data."
+    case .idle:
+      nil
+    }
+  }
+
+  var expandableNodeIDs: Set<String> {
+    Set(sections.map { "section:\($0.id)" })
+      .union(sections.flatMap { expandableNodeIDs(in: $0.tree) })
+  }
+
+  private func expandableNodeIDs(in nodes: [GitPanelTreeNode]) -> [String] {
+    nodes.reduce(into: []) { result, node in
+      guard node.isFolder else {
+        return
+      }
+      result.append("folder:\(node.id)")
+      result.append(contentsOf: expandableNodeIDs(in: node.children))
+    }
   }
 }
 

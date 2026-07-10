@@ -519,6 +519,50 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertFalse(model.visibleText.contains("No changes"))
   }
 
+  func testRevalidationRetainsCachedContentAndScopesHistoryFailures() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: "Sources/App.swift",
+                unstagedState: .modified,
+                bucket: .unstaged
+              )
+            ],
+            recentHistory: [
+              GitHistoryEntry(hash: "abc123", authorName: "A", subject: "Cached commit")
+            ],
+            stashes: [
+              GitStashEntry(ref: "stash@{0}", index: 0, subject: "Cached stash")
+            ]
+          )
+        )
+      ),
+      transient: GitPanelTransientState(
+        repositoryKey: "/Users/asyl/Documents/ibudo",
+        selectedTab: .history,
+        selectedPath: "Sources/App.swift",
+        expandedNodeIDs: ["section:tracked"],
+        scrollAnchor: "Sources/App.swift",
+        isRetargeting: true,
+        workingTreeRefreshPhase: .revalidating,
+        historyRefreshPhase: .failed,
+        stashRefreshPhase: .revalidating
+      )
+    )
+
+    XCTAssertEqual(model.selectedTab, .history)
+    XCTAssertTrue(model.isWorkingTreeRefreshing)
+    XCTAssertEqual(model.sections.flatMap(\.rows).map(\.path), ["Sources/App.swift"])
+    XCTAssertEqual(model.recentHistory.map(\.subject), ["Cached commit"])
+    XCTAssertEqual(model.historyRefreshMessage, "History refresh failed. Showing cached data.")
+    XCTAssertEqual(model.stashRefreshMessage, "Refreshing stashes…")
+    XCTAssertEqual(model.expandedNodeIDs, ["section:tracked"])
+    XCTAssertEqual(model.scrollAnchor, "Sources/App.swift")
+  }
+
   func testInlineFailureAndUnavailablePRAreVisibleButNonRunnable() throws {
     let model = GitPanelModel(
       state: .resolved(context(snapshot: snapshot())),

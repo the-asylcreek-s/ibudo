@@ -1,6 +1,12 @@
 import Foundation
 import IbudoCore
 
+public enum GitRepositoryRefreshSlice: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
+  case workingTree = "working_tree"
+  case history
+  case stash
+}
+
 public final class GitRepositoryRefreshService: @unchecked Sendable {
   private let repositoryStore: GitRepositoryStore
   private let commandRunner: GitCommandRunning
@@ -25,8 +31,13 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     self.maxStashCount = max(0, maxStashCount)
   }
 
+  public func cachedModel(for repoRoot: String) async -> GitRepositoryStoreModel? {
+    await repositoryStore.model(for: repoRoot)
+  }
+
   public func refresh(
     repoRoot: String,
+    slices: Set<GitRepositoryRefreshSlice> = Set(GitRepositoryRefreshSlice.allCases),
     operationID: GitOperationID? = nil,
     workspaceID: WorkspaceID? = nil,
     workspaceTabID: WorkspaceTabID? = nil,
@@ -34,24 +45,123 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
     panelMode: String? = nil,
     diffSource: String? = nil
   ) async -> GitRepositoryRefreshOutcome {
-    let request = await repositoryStore.beginRefresh(
-      repoRoot: repoRoot,
-      operationID: operationID,
-      workspaceID: workspaceID,
-      workspaceTabID: workspaceTabID,
-      paneContentID: paneContentID,
-      panelMode: panelMode,
-      diffSource: diffSource
+    let orderedSlices = GitRepositoryRefreshSlice.allCases.filter(slices.contains)
+    var latestOutcome: GitRepositoryRefreshOutcome?
+    var firstFailure: GitRepositoryRefreshOutcome?
+
+    for slice in orderedSlices {
+      let sliceSet: Set<GitRepositoryRefreshSlice> = [slice]
+      let request = await repositoryStore.beginRefresh(
+        repoRoot: repoRoot,
+        slices: sliceSet,
+        operationID: slice == .workingTree ? operationID : nil,
+        workspaceID: workspaceID,
+        workspaceTabID: workspaceTabID,
+        paneContentID: paneContentID,
+        panelMode: panelMode,
+        diffSource: diffSource
+      )
+      let result = await readSnapshot(
+        repoRoot: request.repoRoot,
+        requestID: request.requestID,
+        slices: sliceSet
+      )
+      let outcome = await repositoryStore.completeRefresh(
+        request: request,
+        result: result,
+        slices: sliceSet
+      )
+      latestOutcome = outcome
+      if outcome.error != nil, firstFailure == nil {
+        firstFailure = outcome
+      }
+      if slice == .workingTree, outcome.error != nil {
+        return outcome
+      }
+    }
+
+    if let firstFailure, let model = await repositoryStore.model(for: repoRoot) {
+      return GitRepositoryRefreshOutcome(
+        request: firstFailure.request,
+        snapshot: model.currentSnapshot,
+        model: model,
+        error: firstFailure.error
+      )
+    }
+    if let latestOutcome {
+      return latestOutcome
+    }
+
+    let request = await repositoryStore.beginRefresh(repoRoot: repoRoot, slices: [])
+    return await repositoryStore.completeRefresh(
+      request: request,
+      result: .success(
+        GitRepositorySnapshot(
+          repositoryID: GitRepositoryID(root: request.repoRoot),
+          displayName: URL(fileURLWithPath: request.repoRoot).lastPathComponent,
+          availability: GitRepositoryAvailability(state: .available)
+        )
+      ),
+      slices: []
     )
-    let result = await readSnapshot(repoRoot: request.repoRoot, requestID: request.requestID)
-    return await repositoryStore.completeRefresh(request: request, result: result)
   }
 
   private func readSnapshot(
     repoRoot: String,
-    requestID: GitRequestID
+    requestID: GitRequestID,
+    slices: Set<GitRepositoryRefreshSlice>
   ) async -> Result<GitRepositorySnapshot, GitContractError> {
-    let statusData = await runRead(
+    var branch = GitBranchSnapshot()
+    var workingTree = GitWorkingTreeSnapshot()
+    var recentHistory: [GitHistoryEntry] = []
+    var stashes: [GitStashEntry] = []
+
+    if slices.contains(.workingTree) {
+      switch await readWorkingTree(repoRoot: repoRoot, requestID: requestID) {
+      case .success(let snapshot):
+        branch = snapshot.branch
+        workingTree = snapshot.workingTree
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
+
+    if slices.contains(.history) {
+      switch await readHistory(repoRoot: repoRoot, requestID: requestID) {
+      case .success(let entries):
+        recentHistory = entries
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
+
+    if slices.contains(.stash) {
+      switch await readStashes(repoRoot: repoRoot, requestID: requestID) {
+      case .success(let entries):
+        stashes = entries
+      case .failure(let error):
+        return .failure(error)
+      }
+    }
+
+    return .success(
+      GitRepositorySnapshot(
+        repositoryID: GitRepositoryID(root: repoRoot),
+        displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
+        branch: branch,
+        workingTree: workingTree,
+        recentHistory: recentHistory,
+        stashes: stashes,
+        availability: GitRepositoryAvailability(state: .available)
+      )
+    )
+  }
+
+  private func readWorkingTree(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<(branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot), GitContractError> {
+    let result = await runRead(
       repoRoot: repoRoot,
       requestID: requestID,
       family: .status,
@@ -59,24 +169,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching",
       ]
     )
-    let statusOutput: Data
-    switch statusData {
+    switch result {
     case .success(let output):
-      statusOutput = output
+      return GitStatusParser.parseStatus(output, repoRoot: repoRoot)
     case .failure(let error):
       return .failure(error)
     }
+  }
 
-    let status = GitStatusParser.parseStatus(statusOutput, repoRoot: repoRoot)
-    let statusSnapshot: (branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot)
-    switch status {
-    case .success(let snapshot):
-      statusSnapshot = snapshot
-    case .failure(let error):
-      return .failure(error)
-    }
-
-    let historyData = await runRead(
+  private func readHistory(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<[GitHistoryEntry], GitContractError> {
+    let result = await runRead(
       repoRoot: repoRoot,
       requestID: requestID,
       family: .history,
@@ -87,24 +192,19 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "--format=\(GitParseFormat.historyPrettyFormat)",
       ]
     )
-    let historyOutput: Data
-    switch historyData {
+    switch result {
     case .success(let output):
-      historyOutput = output
+      return GitHistoryParser.parseHistory(output, repoRoot: repoRoot)
     case .failure(let error):
       return .failure(error)
     }
+  }
 
-    let history = GitHistoryParser.parseHistory(historyOutput, repoRoot: repoRoot)
-    let recentHistory: [GitHistoryEntry]
-    switch history {
-    case .success(let entries):
-      recentHistory = entries
-    case .failure(let error):
-      return .failure(error)
-    }
-
-    let stashData = await runRead(
+  private func readStashes(
+    repoRoot: String,
+    requestID: GitRequestID
+  ) async -> Result<[GitStashEntry], GitContractError> {
+    let result = await runRead(
       repoRoot: repoRoot,
       requestID: requestID,
       family: .stash,
@@ -115,34 +215,12 @@ public final class GitRepositoryRefreshService: @unchecked Sendable {
         "--max-count=\(maxStashCount)",
       ]
     )
-    let stashOutput: Data
-    switch stashData {
+    switch result {
     case .success(let output):
-      stashOutput = output
+      return GitStashParser.parseStash(output, repoRoot: repoRoot)
     case .failure(let error):
       return .failure(error)
     }
-
-    let stash = GitStashParser.parseStash(stashOutput, repoRoot: repoRoot)
-    let stashes: [GitStashEntry]
-    switch stash {
-    case .success(let entries):
-      stashes = entries
-    case .failure(let error):
-      return .failure(error)
-    }
-
-    return .success(
-      GitRepositorySnapshot(
-        repositoryID: GitRepositoryID(root: repoRoot),
-        displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
-        branch: statusSnapshot.branch,
-        workingTree: statusSnapshot.workingTree,
-        recentHistory: recentHistory,
-        stashes: stashes,
-        availability: GitRepositoryAvailability(state: .available)
-      )
-    )
   }
 
   private func runRead(

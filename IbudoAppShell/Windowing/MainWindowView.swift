@@ -27,6 +27,7 @@ public struct MainWindowView: View {
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let gitPanelTransientState: () -> GitPanelTransientState
   private let updateGitCommitDraft: (String) -> Void
+  private let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
@@ -71,6 +72,7 @@ public struct MainWindowView: View {
     },
     gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
     updateGitCommitDraft: @escaping (String) -> Void = { _ in },
+    updateGitPanelInteraction: @escaping (GitPanelInteraction) -> Void = { _ in },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
@@ -124,6 +126,7 @@ public struct MainWindowView: View {
     self.gitPanelState = gitPanelState
     self.gitPanelTransientState = gitPanelTransientState
     self.updateGitCommitDraft = updateGitCommitDraft
+    self.updateGitPanelInteraction = updateGitPanelInteraction
     self.selectFileTreeEntry = selectFileTreeEntry
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
@@ -157,6 +160,7 @@ public struct MainWindowView: View {
           gitPanelState: gitPanelState,
           gitPanelTransientState: gitPanelTransientState,
           updateGitCommitDraft: updateGitCommitDraft,
+          updateGitPanelInteraction: updateGitPanelInteraction,
           selectFileTreeEntry: selectFileTreeEntry,
           snippets: snippets,
           snippetsLoadState: snippetsLoadState,

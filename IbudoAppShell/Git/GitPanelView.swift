@@ -6,16 +6,18 @@ struct GitPanelView: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateCommitDraft: (String) -> Void
-  @State private var selectedTab = GitPanelTab.changes
+  let updateInteraction: (GitPanelInteraction) -> Void
 
   init(
     model: GitPanelModel,
     dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
-    updateCommitDraft: @escaping (String) -> Void = { _ in }
+    updateCommitDraft: @escaping (String) -> Void = { _ in },
+    updateInteraction: @escaping (GitPanelInteraction) -> Void = { _ in }
   ) {
     self.model = model
     self.dispatch = dispatch
     self.updateCommitDraft = updateCommitDraft
+    self.updateInteraction = updateInteraction
   }
 
   var body: some View {
@@ -23,28 +25,49 @@ struct GitPanelView: View {
       GitPanelHeader(model: model, dispatch: dispatch)
 
       if model.showsCommitControls {
-        GitPanelTabs(selectedTab: $selectedTab)
+        GitPanelTabs(selectedTab: model.selectedTab) { tab in
+          updateInteraction(.selectTab(tab))
+        }
       }
 
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          if model.statusTitle != "Repository ready" {
-            GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-          }
+      ScrollViewReader { scrollProxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 10) {
+            if model.statusTitle != "Repository ready" {
+              GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
+            }
 
-          if let inlineFailure = model.inlineFailure {
-            GitPanelInlineFailureView(failure: inlineFailure)
-          }
+            if let inlineFailure = model.inlineFailure {
+              GitPanelInlineFailureView(failure: inlineFailure)
+            }
 
-          switch selectedTab {
-          case .changes:
-            GitPanelTree(model: model, dispatch: dispatch)
-          case .history:
-            GitPanelHistory(model: model)
+            switch model.selectedTab {
+            case .changes:
+              if let message = model.workingTreeRefreshMessage {
+                GitPanelSectionRefreshMessage(message: message)
+              }
+              GitPanelTree(
+                model: model,
+                dispatch: dispatch,
+                updateInteraction: updateInteraction
+              )
+            case .history:
+              GitPanelHistory(model: model)
+            }
           }
+          .padding(AppChromeStyle.innerPadding)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .scrollTargetLayout()
         }
-        .padding(AppChromeStyle.innerPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
+          guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
+            return
+          }
+          updateInteraction(.setScrollAnchor(anchor))
+        }
+        .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
+        .onChange(of: model.selectedTab) { _, _ in restoreScroll(using: scrollProxy) }
+        .onAppear { restoreScroll(using: scrollProxy) }
       }
 
       if model.showsCommitControls {
@@ -61,13 +84,13 @@ struct GitPanelView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
-}
 
-private enum GitPanelTab: String, CaseIterable, Identifiable {
-  case changes = "Changes"
-  case history = "History"
-
-  var id: String { rawValue }
+  private func restoreScroll(using proxy: ScrollViewProxy) {
+    guard let anchor = model.scrollAnchor else {
+      return
+    }
+    proxy.scrollTo(anchor, anchor: .top)
+  }
 }
 
 private struct GitPanelHeader: View {
@@ -91,6 +114,7 @@ private struct GitPanelHeader: View {
           }
         } label: {
           Image(systemName: "arrow.clockwise")
+            .symbolEffect(.rotate, isActive: model.isWorkingTreeRefreshing)
             .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
@@ -164,13 +188,14 @@ private struct GitPanelHeader: View {
 }
 
 private struct GitPanelTabs: View {
-  @Binding var selectedTab: GitPanelTab
+  let selectedTab: GitPanelTab
+  let select: (GitPanelTab) -> Void
 
   var body: some View {
     HStack(spacing: 0) {
       ForEach(GitPanelTab.allCases) { tab in
         Button {
-          selectedTab = tab
+          select(tab)
         } label: {
           Text(tab.rawValue)
             .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
@@ -202,6 +227,7 @@ private struct GitPanelTabs: View {
 private struct GitPanelTree: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let updateInteraction: (GitPanelInteraction) -> Void
 
   var body: some View {
     if let cleanStateTitle = model.cleanStateTitle {
@@ -217,7 +243,12 @@ private struct GitPanelTree: View {
       }
     } else {
       ForEach(model.sections) { section in
-        GitPanelTreeSectionView(section: section, model: model, dispatch: dispatch)
+        GitPanelTreeSectionView(
+          section: section,
+          model: model,
+          dispatch: dispatch,
+          updateInteraction: updateInteraction
+        )
       }
     }
   }
@@ -227,12 +258,15 @@ private struct GitPanelTreeSectionView: View {
   let section: GitPanelSection
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
-  @State private var isExpanded = true
+  let updateInteraction: (GitPanelInteraction) -> Void
+
+  private var nodeID: String { "section:\(section.id)" }
+  private var isExpanded: Bool { model.expandedNodeIDs?.contains(nodeID) ?? true }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button {
-        isExpanded.toggle()
+        updateExpansion(nodeID: nodeID, isExpanded: !isExpanded)
       } label: {
         HStack(spacing: 6) {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -253,10 +287,26 @@ private struct GitPanelTreeSectionView: View {
 
       if isExpanded {
         ForEach(section.tree) { node in
-          GitPanelTreeNodeView(node: node, model: model, dispatch: dispatch, depth: 0)
+          GitPanelTreeNodeView(
+            node: node,
+            model: model,
+            dispatch: dispatch,
+            updateInteraction: updateInteraction,
+            depth: 0
+          )
         }
       }
     }
+  }
+
+  private func updateExpansion(nodeID: String, isExpanded: Bool) {
+    var expanded = model.expandedNodeIDs ?? model.expandableNodeIDs
+    if isExpanded {
+      expanded.insert(nodeID)
+    } else {
+      expanded.remove(nodeID)
+    }
+    updateInteraction(.setExpandedNodeIDs(expanded))
   }
 }
 
@@ -264,15 +314,18 @@ private struct GitPanelTreeNodeView: View {
   let node: GitPanelTreeNode
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
+  let updateInteraction: (GitPanelInteraction) -> Void
   let depth: Int
-  @State private var isExpanded = true
+
+  private var nodeID: String { "folder:\(node.id)" }
+  private var isExpanded: Bool { model.expandedNodeIDs?.contains(nodeID) ?? true }
 
   var body: some View {
     if node.isFolder {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 7) {
           Button {
-            isExpanded.toggle()
+            updateExpansion(isExpanded: !isExpanded)
           } label: {
             HStack(spacing: 7) {
               Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -304,6 +357,7 @@ private struct GitPanelTreeNodeView: View {
               node: child,
               model: model,
               dispatch: dispatch,
+              updateInteraction: updateInteraction,
               depth: depth + 1
             )
           }
@@ -313,6 +367,8 @@ private struct GitPanelTreeNodeView: View {
     } else if let row = node.row {
       HStack(spacing: 7) {
         Button {
+          updateInteraction(.selectPath(row.path))
+          updateInteraction(.setScrollAnchor(row.path))
           if let request = model.request(forRowPath: row.path, actionID: "git.open_changes") {
             _ = dispatch(request)
           }
@@ -335,7 +391,9 @@ private struct GitPanelTreeNodeView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .background(model.selectedPath == row.path ? AppChromeStyle.selectedTabFill : Color.clear)
         .disabled(model.request(forRowPath: row.path, actionID: "git.open_changes") == nil)
+        .id(row.path)
         .pointingHandCursor()
 
         if node.checkboxState == .unavailable {
@@ -351,6 +409,16 @@ private struct GitPanelTreeNodeView: View {
       .padding(.leading, depth == 0 ? 0 : 12)
       .frame(minHeight: 28)
     }
+  }
+
+  private func updateExpansion(isExpanded: Bool) {
+    var expanded = model.expandedNodeIDs ?? model.expandableNodeIDs
+    if isExpanded {
+      expanded.insert(nodeID)
+    } else {
+      expanded.remove(nodeID)
+    }
+    updateInteraction(.setExpandedNodeIDs(expanded))
   }
 
   private var checkbox: some View {
@@ -399,6 +467,7 @@ private struct GitPanelTreeNodeView: View {
         node: child,
         model: model,
         dispatch: dispatch,
+        updateInteraction: updateInteraction,
         depth: depth + 1
       ).descendantRows
     }
@@ -472,10 +541,26 @@ private struct GitPanelHistory: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
+      if let message = model.historyRefreshMessage {
+        GitPanelSectionRefreshMessage(message: message)
+      }
       GitPanelRecentHistory(rows: model.recentHistory)
+      if let message = model.stashRefreshMessage {
+        GitPanelSectionRefreshMessage(message: message)
+      }
       GitPanelStashPreviewView(preview: model.stashPreview)
       GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
     }
+  }
+}
+
+private struct GitPanelSectionRefreshMessage: View {
+  let message: String
+
+  var body: some View {
+    Text(message)
+      .font(AppChromeStyle.bodyFont(size: 10))
+      .foregroundStyle(AppChromeStyle.tertiaryText)
   }
 }
 
