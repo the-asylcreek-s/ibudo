@@ -2334,7 +2334,8 @@ final class IbudoRuntime {
   }
 
   func openChangesPaneFromFocusedGitContext(
-    actionContext: ActionContextSnapshot
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil
   ) -> GitActionResult {
     guard
       let workspaceTabID = actionContext.workspaceTab?.id,
@@ -2350,7 +2351,8 @@ final class IbudoRuntime {
       repositoryID: resolvedContext.repositoryID,
       sourceWorkspaceID: resolvedContext.workspaceID,
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
-      sourcePaneContentID: resolvedContext.sourcePaneContentID
+      sourcePaneContentID: resolvedContext.sourcePaneContentID,
+      selectedFile: selectedFile
     )
     switch createOrFocusChangesPane(
       context: changesContext,
@@ -3340,6 +3342,13 @@ enum RuntimeLaunchBootstrap {
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
     gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
+    gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
+    gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
+    gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+    gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+    gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
     fileTreeRevealInFinder: @escaping @MainActor @Sendable (URL) -> Bool = { url in
@@ -3572,14 +3581,86 @@ enum RuntimeLaunchBootstrap {
           traceRecorder: runtimeTraceRecorder,
           listingFailureObserver: recordFileTreeListingFailure
         )
-      let gitFocusedRepoRuntimeStore =
-        gitFocusedRepoResolver.map {
-          GitFocusedRepoRuntimeStore(resolver: $0, traceRecorder: runtimeTraceRecorder)
+      let gitRepositoryStore = GitRepositoryStore(
+        traceRecorder: AsyncServiceTraceRecorder(traceRecorder: runtimeTraceRecorder)
+      )
+      let gitOperationQueue = GitOperationQueue(repositoryStore: gitRepositoryStore)
+      let gitRepositoryRefreshService = GitRepositoryRefreshService(
+        repositoryStore: gitRepositoryStore
+      )
+      let gitRepositoryMutationService = GitRepositoryMutationService(
+        operationQueue: gitOperationQueue
+      )
+      let gitFocusedRepoRuntimeStore = GitFocusedRepoRuntimeStore(
+        resolver: gitFocusedRepoResolver
+          ?? { path, requestID in
+            await GitRepositoryResolver().resolve(path: path, requestID: requestID)
+          },
+        cacheLookup: gitRepositoryCacheLookup
+          ?? { repoRoot in
+            await gitRepositoryStore.model(for: repoRoot)
+          },
+        refresher: gitRepositoryRefresh
+          ?? { request in
+            await gitRepositoryRefreshService.refresh(
+              repoRoot: request.repoRoot,
+              slices: request.slices,
+              operationID: request.operationID,
+              workspaceID: request.workspaceID,
+              workspaceTabID: request.workspaceTabID,
+              paneContentID: request.sourcePaneContentID,
+              panelMode: request.panelMode.rawValue,
+              diffSource: request.diffSource
+            )
+          },
+        stageFile: gitStageFile
+          ?? { request in
+            try await gitRepositoryMutationService.stageFile(
+              repoRoot: request.repoRoot,
+              file: request.file,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        unstageFile: gitUnstageFile
+          ?? { request in
+            try await gitRepositoryMutationService.unstageFile(
+              repoRoot: request.repoRoot,
+              file: request.file,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        stageAll: gitStageAll
+          ?? { request in
+            try await gitRepositoryMutationService.stageAll(
+              repoRoot: request.repoRoot,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        unstageAll: gitUnstageAll
+          ?? { request in
+            try await gitRepositoryMutationService.unstageAll(
+              repoRoot: request.repoRoot,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        commit: gitCommit
+          ?? { request in
+            try await gitRepositoryMutationService.commit(
+              repoRoot: request.repoRoot,
+              message: request.message,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        traceRecorder: runtimeTraceRecorder,
+        recordActivity: { draft in
+          _ = try? activityEventStore.append(draft)
         }
-        ?? GitFocusedRepoRuntimeStore(
-          repositoryResolver: GitRepositoryResolver(),
-          traceRecorder: runtimeTraceRecorder
-        )
+      )
       let fileSearchRuntimeStore = FileSearchRuntimeStore(
         indexStore: FileSearchIndexStore(database: database),
         recordActivity: { draft in
@@ -4436,12 +4517,52 @@ enum RuntimeLaunchBootstrap {
             }
           }
         ),
-        gitActions: GitActionHandlers(openChanges: { _, context in
-          guard let runtime = runtimeBox.runtime else {
-            return .unavailable(GitActionHandlers.unavailableRuntime())
-          }
-          return runtime.openChangesPaneFromFocusedGitContext(actionContext: context)
-        }),
+        gitActions: GitActionHandlers(
+          openChanges: { _, selectedFile, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.openChangesPaneFromFocusedGitContext(
+              actionContext: context,
+              selectedFile: selectedFile
+            )
+          },
+          refresh: { _, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.refreshFocusedRepo(context: context)
+          },
+          stageAll: { _, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.stageAll(context: context)
+          },
+          unstageAll: { _, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.unstageAll(context: context)
+          },
+          stageFile: { _, path, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.stageFile(path: path, context: context)
+          },
+          unstageFile: { _, path, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.unstageFile(path: path, context: context)
+          },
+          commit: { _, message, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
+          }),
         sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers(
           resetSessionRestore: { request, context, confirmation in
             guard Thread.isMainThread else {
@@ -5950,6 +6071,7 @@ enum RuntimeLaunchBootstrap {
       "workspace_tab.close",
       "workspace_tab.toggle_files_sidebar",
       "workspace_tab.toggle_snippets_sidebar",
+      "workspace_tab.toggle_git_sidebar",
       "workspace_tab.goto":
       return true
     default:

@@ -122,6 +122,30 @@ struct EffectiveShortcutMapSwiftPMTests {
   }
 
   @Test
+  func defaultKeymapResolvesGitCommitShortcutThroughDraftBackedAction() throws {
+    let result = EffectiveShortcutMap.build(
+      keymap: .defaults,
+      registry: try ActionRegistry.builtIns()
+    )
+
+    expectEqual(result.diagnostics, [])
+    expectEqual(result.conflictDiagnostics, [])
+    expectEqual(
+      result.map.binding(for: Shortcut("cmd-return"), in: .gitPanel),
+      ResolvedShortcut(
+        context: .gitPanel,
+        shortcut: Shortcut("cmd-return"),
+        actionID: "git.commit",
+        payload: [:]
+      )
+    )
+    expectEqual(
+      result.map.binding(for: Shortcut("cmd-return"), in: .gitPanel)?.request,
+      ActionRequest(id: "git.commit")
+    )
+  }
+
+  @Test
   func paneContextsInheritPaneFocusInSlotFromWorkspaceTab() throws {
     let result = EffectiveShortcutMap.build(
       keymap: .defaults,
@@ -155,13 +179,14 @@ struct EffectiveShortcutMapSwiftPMTests {
   @Test
   func paneSpecificBindingConflictsWithWorkspaceTabPaneFocusInSlotShortcut() throws {
     let result = EffectiveShortcutMap.build(
-      keymap: IbudoKeymap(bindings: IbudoKeymap.defaults.bindings + [
-        KeymapBinding(
-          context: .terminalPane,
-          shortcut: Shortcut("ctrl-1"),
-          value: .action("terminal.clear", payload: [:])
-        )
-      ]),
+      keymap: IbudoKeymap(
+        bindings: IbudoKeymap.defaults.bindings + [
+          KeymapBinding(
+            context: .terminalPane,
+            shortcut: Shortcut("ctrl-1"),
+            value: .action("terminal.clear", payload: [:])
+          )
+        ]),
       registry: try ActionRegistry.builtIns()
     )
 
@@ -185,13 +210,14 @@ struct EffectiveShortcutMapSwiftPMTests {
   @Test
   func nonPaneContextBindingConflictsWithWorkspaceTabPaneFocusInSlotShortcut() throws {
     let result = EffectiveShortcutMap.build(
-      keymap: IbudoKeymap(bindings: IbudoKeymap.defaults.bindings + [
-        KeymapBinding(
-          context: .gitPanel,
-          shortcut: Shortcut("ctrl-1"),
-          value: .action("git.commit", payload: [:])
-        )
-      ]),
+      keymap: IbudoKeymap(
+        bindings: IbudoKeymap.defaults.bindings + [
+          KeymapBinding(
+            context: .gitPanel,
+            shortcut: Shortcut("ctrl-1"),
+            value: .action("git.commit", payload: [:])
+          )
+        ]),
       registry: try ActionRegistry.builtIns()
     )
 

@@ -295,6 +295,18 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
+  func testGitEntrypointDispatchesToggleSidebarAction() {
+    let recorder = SnippetsPanelDispatchRecorder()
+    let entrypoint = GitSidebarEntrypoint()
+
+    entrypoint.toggle(dispatch: recorder.dispatchWithoutConfirmation)
+
+    XCTAssertEqual(
+      recorder.requests,
+      [ActionRequest(id: "workspace_tab.toggle_git_sidebar")]
+    )
+  }
+
   func testRightSidebarRendersSnippetsOnlyWhenSelectedTabSidebarIsVisibleAndActive() {
     XCTAssertTrue(
       RightSidebarPresentationState(activeMode: .snippets, isVisible: true)
@@ -310,13 +322,17 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
-  func testRightSidebarRendersGitForLocalGitModeSelection() {
-    XCTAssertTrue(
+  func testRightSidebarRendersGitOnlyWhenSelectedTabSidebarIsVisibleAndActive() {
+    XCTAssertFalse(
       RightSidebarPresentationState()
         .rendersGitPanel(activeMode: .git)
     )
-    XCTAssertTrue(
+    XCTAssertFalse(
       RightSidebarPresentationState(activeMode: .files, isVisible: true)
+        .rendersGitPanel(activeMode: .git)
+    )
+    XCTAssertTrue(
+      RightSidebarPresentationState(activeMode: .git, isVisible: true)
         .rendersGitPanel(activeMode: .git)
     )
     XCTAssertFalse(
@@ -360,19 +376,19 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     XCTAssertNil(AppChromeStyle.rightSidebarMaximumWidthBudget(windowWidth: 0))
   }
 
-  func testSidebarPresentationPrefersLocalNonSnippetsOverRuntimeVisibleSnippets() {
+  func testSidebarPresentationPrefersLocalDeferredModeOverRuntimeVisibleSnippets() {
     let runtimeSnippets = RightSidebarPresentationState(activeMode: .snippets, isVisible: true)
 
     XCTAssertEqual(
-      runtimeSnippets.presentedMode(localMode: .files, localInspectorPresented: true),
-      .files
-    )
-    XCTAssertEqual(
-      runtimeSnippets.presentedMode(localMode: .git, localInspectorPresented: true),
-      .git
+      runtimeSnippets.presentedMode(localMode: .ports, localInspectorPresented: true),
+      .ports
     )
     XCTAssertEqual(
       runtimeSnippets.presentedMode(localMode: .snippets, localInspectorPresented: false),
+      .snippets
+    )
+    XCTAssertEqual(
+      runtimeSnippets.presentedMode(localMode: .git, localInspectorPresented: true),
       .snippets
     )
   }
@@ -394,16 +410,16 @@ final class AppShellSnippetsPanelTests: XCTestCase {
     )
   }
 
-  func testSnippetsSelectionSwitchesMaskedRuntimeSnippetsWithoutTogglingOff() {
+  func testRuntimeModeSelectionSwitchesMaskedRuntimeModeWithoutTogglingOff() {
     let runtimeSnippets = RightSidebarPresentationState(activeMode: .snippets, isVisible: true)
     let maskedByFiles = runtimeSnippets.snippetsSelectionTransition(
-      localMode: .files,
+      localMode: .ports,
       localInspectorPresented: true
     )
 
     XCTAssertEqual(
       maskedByFiles,
-      RightSidebarSnippetsSelectionTransition(
+      RightSidebarRuntimeModeSelectionTransition(
         localMode: .snippets,
         localInspectorPresented: false,
         dispatchesRuntimeToggle: false
@@ -418,10 +434,25 @@ final class AppShellSnippetsPanelTests: XCTestCase {
 
     let hiddenSnippets = RightSidebarPresentationState(activeMode: .snippets, isVisible: false)
       .snippetsSelectionTransition(
-        localMode: .files,
+        localMode: .ports,
         localInspectorPresented: true
       )
     XCTAssertTrue(hiddenSnippets.dispatchesRuntimeToggle)
+
+    let runtimeGit = RightSidebarPresentationState(activeMode: .git, isVisible: true)
+    let maskedGit = runtimeGit.runtimeModeSelectionTransition(
+      for: .git,
+      localMode: .ports,
+      localInspectorPresented: true
+    )
+    XCTAssertEqual(
+      maskedGit,
+      RightSidebarRuntimeModeSelectionTransition(
+        localMode: .git,
+        localInspectorPresented: false,
+        dispatchesRuntimeToggle: false
+      )
+    )
   }
 
   private func snippets() throws -> [Snippet] {

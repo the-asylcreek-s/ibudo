@@ -52,7 +52,7 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
     RightSidebarModeDescriptor(
       id: .git,
       label: "Git",
-      symbolName: "point.3.connected.trianglepath.dotted",
+      symbolName: "plusminus",
       contextStrategy: .terminalLike,
       unavailableTitle: "No repo context",
       unavailableDetail: "Focus a terminal pane inside a Git repository.",

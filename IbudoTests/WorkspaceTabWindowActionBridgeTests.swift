@@ -407,6 +407,104 @@ final class WorkspaceTabWindowActionBridgeTests: XCTestCase {
     XCTAssertEqual(surface?.workspaceTabID, "tab-1")
   }
 
+  func testDetachedGitActionDispatchUsesDetachedWorkspaceTabContext() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    var dispatchedContext: ActionContextSnapshot?
+
+    let result = nativeWorkspaceTabDispatchAction(
+      ActionRequest(id: "git.refresh"),
+      tabID: "tab-1",
+      focusedWindowID: "detached-window",
+      projection: projection,
+      fallbackContext: {
+        XCTFail("Projection should provide the detached tab context")
+        return ActionContextSnapshot()
+      }
+    ) { _, context in
+      dispatchedContext = context
+      return .succeeded(ActionDispatchReceipt(actionID: "git.refresh"))
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.refresh")))
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+    XCTAssertEqual(dispatchedContext?.workspaceTab?.id, "tab-1")
+    XCTAssertEqual(dispatchedContext?.focusedWindowID, "detached-window")
+  }
+
+  func testDetachedGitActionDispatchUsesDetachedRepoContextForRealGitHandlers() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    let repoContext = ActionContextSnapshot(
+      focusedWindowID: "detached-window",
+      workspace: WorkspaceActionContext(id: "workspace-1", index: 1, name: "Workspace"),
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "One")
+    )
+    var detachedContext = repoContext
+    detachedContext.repo = RepoActionContext(
+      root: "/repo",
+      branch: "main",
+      hasStagedChanges: true,
+      hasUnstagedChanges: true
+    )
+    let handlers = GitActionHandlers(
+      openChanges: { _, _, _ in .succeeded },
+      refresh: { repo, context in
+        XCTAssertEqual(repo.root, "/repo")
+        XCTAssertEqual(context.workspaceTab?.id, "tab-1")
+        XCTAssertEqual(context.focusedWindowID, "detached-window")
+        return .succeeded
+      }
+    )
+
+    let result = nativeWorkspaceTabDispatchAction(
+      ActionRequest(id: "git.refresh"),
+      tabID: "tab-1",
+      focusedWindowID: "detached-window",
+      projection: projection,
+      tabRuntimeContext: { detachedContext },
+      fallbackContext: {
+        XCTFail("Detached Git actions should use the tab runtime context")
+        return ActionContextSnapshot()
+      }
+    ) { request, context in
+      handlers.refresh(request, context)
+    }
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.refresh")))
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+  }
+
+  func testDetachedGitCommitDraftUsesDetachedRepoContext() {
+    let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
+    _ = store.createTab()
+    let projection = WorkspaceTabActionContextProjection(workspaceTabStore: store)
+    var detachedContext = ActionContextSnapshot(
+      focusedWindowID: "detached-window",
+      workspace: WorkspaceActionContext(id: "workspace-1", index: 1, name: "Workspace"),
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 1, title: "One")
+    )
+    detachedContext.repo = RepoActionContext(root: "/repo")
+
+    let context = nativeWorkspaceTabActionContext(
+      tabID: "tab-1",
+      focusedWindowID: "detached-window",
+      projection: projection,
+      tabRuntimeContext: { detachedContext },
+      fallbackContext: {
+        XCTFail("Detached commit drafts should use the tab runtime context")
+        return ActionContextSnapshot()
+      }
+    )
+
+    XCTAssertEqual(context.workspaceTab?.id, "tab-1")
+    XCTAssertEqual(context.focusedWindowID, "detached-window")
+    XCTAssertEqual(context.repo?.root, "/repo")
+    XCTAssertEqual(store.selectedTabID, "tab-2")
+  }
+
   private static func window() -> NSWindow {
     NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),

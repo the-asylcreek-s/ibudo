@@ -41,6 +41,10 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("file_preview.open_externally"))
     expectTrue(registeredActionIDs.contains("browser.open_url"))
     expectTrue(registeredActionIDs.contains("git.open_changes"))
+    expectTrue(registeredActionIDs.contains("git.refresh"))
+    expectTrue(registeredActionIDs.contains("git.stage_file"))
+    expectTrue(registeredActionIDs.contains("git.unstage_file"))
+    expectTrue(registeredActionIDs.contains("git.commit"))
   }
 
   @Test
@@ -197,7 +201,8 @@ struct BuiltInActionCatalogSwiftPMTests {
       expectEqual(descriptor.context, .fileTreePanel)
     }
 
-    expectEqual(refresh.payloadSchema.fields, ["path": ActionPayloadField(.string, required: false)])
+    expectEqual(
+      refresh.payloadSchema.fields, ["path": ActionPayloadField(.string, required: false)])
     expectTrue(refresh.sideEffects.isEmpty)
 
     for descriptor in [copyPath, reveal, openExternal] {
@@ -240,25 +245,108 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func gitDiscardRequiresConfirmationAndMutatesExternalStateAndRecordsActivity() throws {
+  func gitDiscardRemainsUnavailableAndDestructiveWorkflowsAreAbsent() throws {
     let descriptor = try #require(
       try ActionRegistry.builtIns().descriptor(for: "git.discard_selected"))
 
     expectTrue(descriptor.requiresConfirmation)
     expectTrue(descriptor.sideEffects.contains(.mutatesExternalState))
     expectTrue(descriptor.recordsActivity)
+
+    for actionID in [
+      "git.stage_line",
+      "git.unstage_line",
+      "git.restore_file",
+      "git.clean",
+      "git.checkout_file",
+    ] as [ActionID] {
+      expectTrue(try ActionRegistry.builtIns().descriptor(for: actionID) == nil)
+    }
   }
 
   @Test
-  func gitOpenChangesHasExpectedContextPayloadAndSideEffects() throws {
-    let descriptor = try #require(try ActionRegistry.builtIns().descriptor(for: "git.open_changes"))
+  func gitActionsHaveExpectedDescriptorsPayloadsAndSideEffects() throws {
+    let registry = try ActionRegistry.builtIns()
+    let openChanges = try #require(registry.descriptor(for: "git.open_changes"))
+    let refresh = try #require(registry.descriptor(for: "git.refresh"))
+    let stageFile = try #require(registry.descriptor(for: "git.stage_file"))
+    let unstageFile = try #require(registry.descriptor(for: "git.unstage_file"))
+    let commit = try #require(registry.descriptor(for: "git.commit"))
 
-    expectEqual(descriptor.category, .git)
-    expectEqual(descriptor.context, .gitPanel)
-    expectEqual(descriptor.payloadSchema, .empty)
-    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
-    expectTrue(descriptor.requiresConfirmation == false)
-    expectTrue(descriptor.recordsActivity == false)
+    expectEqual(openChanges.title, "Open Changes")
+    expectEqual(refresh.title, "Refresh Git")
+    expectEqual(stageFile.title, "Stage File")
+    expectEqual(unstageFile.title, "Unstage File")
+    expectEqual(commit.title, "Commit")
+
+    for descriptor in [openChanges, refresh, stageFile, unstageFile, commit] {
+      expectEqual(descriptor.category, .git)
+      expectEqual(descriptor.context, .gitPanel)
+      expectFalse(descriptor.requiresConfirmation)
+    }
+
+    expectEqual(
+      openChanges.payloadSchema.fields,
+      ["path": ActionPayloadField(.string, required: false)]
+    )
+    expectEqual(refresh.payloadSchema, .empty)
+    expectEqual(
+      stageFile.payloadSchema.fields,
+      ["path": ActionPayloadField(.string)]
+    )
+    expectEqual(
+      unstageFile.payloadSchema.fields,
+      ["path": ActionPayloadField(.string)]
+    )
+    expectEqual(
+      commit.payloadSchema.fields,
+      ["message": ActionPayloadField(.string, required: false)]
+    )
+
+    expectTrue(openChanges.sideEffects.contains(.mutatesSession))
+    expectTrue(refresh.sideEffects.isEmpty)
+    expectTrue(stageFile.sideEffects.contains(.mutatesExternalState))
+    expectTrue(unstageFile.sideEffects.contains(.mutatesExternalState))
+    expectTrue(commit.sideEffects.contains(.mutatesExternalState))
+
+    expectFalse(openChanges.recordsActivity)
+    expectTrue(refresh.recordsActivity)
+    expectTrue(stageFile.recordsActivity)
+    expectTrue(unstageFile.recordsActivity)
+    expectTrue(commit.recordsActivity)
+  }
+
+  @Test
+  func gitActionPayloadValidationRequiresSnapshotPathAndAllowsDraftBackedCommit() throws {
+    let registry = try ActionRegistry.builtIns()
+
+    Self.assertValid(registry.validate(ActionRequest(id: "git.open_changes")))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "git.open_changes", payload: ["path": .string("README.md")])
+      ))
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "git.stage_file")),
+      .missingRequiredPayload(actionID: "git.stage_file", key: "path")
+    )
+    Self.assertInvalid(
+      registry.validate(ActionRequest(id: "git.unstage_file")),
+      .missingRequiredPayload(actionID: "git.unstage_file", key: "path")
+    )
+    Self.assertValid(registry.validate(ActionRequest(id: "git.commit")))
+
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")])
+      ))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")])
+      ))
+    Self.assertValid(
+      registry.validate(
+        ActionRequest(id: "git.commit", payload: ["message": .string("Update README")])
+      ))
   }
 
   @Test
@@ -266,14 +354,15 @@ struct BuiltInActionCatalogSwiftPMTests {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
 
     let result = dispatcher.dispatch(
-      ActionRequest(id: "git.commit"), context: ActionContextSnapshot())
+      ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+      context: ActionContextSnapshot())
 
     expectEqual(
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
+          reason: "No resolved Git repository is available for the focused context.",
+          diagnosticCode: "missing_resolved_git_context"
         ))
     )
   }
@@ -285,7 +374,10 @@ struct BuiltInActionCatalogSwiftPMTests {
       repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: false)
     )
 
-    let result = dispatcher.dispatch(ActionRequest(id: "git.commit"), context: context)
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+      context: context
+    )
 
     expectEqual(
       result,
@@ -298,13 +390,60 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
+  func gitCommitIsUnavailableWithEmptyMessage() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
+    )
+
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "git.commit", payload: ["message": .string("  \n")]),
+      context: context
+    )
+
+    expectEqual(
+      result,
+      .unavailable(
+        ActionUnavailable(
+          reason: "A non-empty commit message is required.",
+          diagnosticCode: "empty_commit_message"
+        ))
+    )
+  }
+
+  @Test
+  func gitStageAndUnstageAreUnavailableWithEmptyPath() throws {
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
+    let context = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main")
+    )
+
+    for request in [
+      ActionRequest(id: "git.stage_file", payload: ["path": .string("")]),
+      ActionRequest(id: "git.unstage_file", payload: ["path": .string("")]),
+    ] {
+      expectEqual(
+        dispatcher.dispatch(request, context: context),
+        .unavailable(
+          ActionUnavailable(
+            reason: "No Git snapshot row path was provided.",
+            diagnosticCode: "missing_git_path"
+          ))
+      )
+    }
+  }
+
+  @Test
   func gitCommitIsRuntimeUnavailableWithRepoAndStagedChanges() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let context = ActionContextSnapshot(
       repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasStagedChanges: true)
     )
 
-    let result = dispatcher.dispatch(ActionRequest(id: "git.commit"), context: context)
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
+      context: context
+    )
 
     expectEqual(
       result,
@@ -329,37 +468,14 @@ struct BuiltInActionCatalogSwiftPMTests {
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
+          reason: "Discarding Git changes is outside the current Git sidebar contract.",
+          diagnosticCode: "git_discard_unavailable"
         ))
     )
   }
 
   @Test
-  func gitDiscardIsUnavailableWithoutSelectedTarget() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let context = ActionContextSnapshot(
-      activePanelMode: .git,
-      repo: RepoActionContext(root: "/tmp/repo", branch: "main", hasUnstagedChanges: true)
-    )
-
-    let result = dispatcher.dispatch(
-      ActionRequest(id: "git.discard_selected", payload: ["target": .string("selection")]),
-      context: context
-    )
-
-    expectEqual(
-      result,
-      .unavailable(
-        ActionUnavailable(
-          reason: "No Git change is selected.",
-          diagnosticCode: "missing_git_selection"
-        ))
-    )
-  }
-
-  @Test
-  func gitDiscardIsRuntimeUnavailableWhenRepoAndTargetExist() throws {
+  func gitDiscardIsUnavailableEvenWithSelectedTarget() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
     let context = ActionContextSnapshot(
       activePanelMode: .git,
@@ -380,8 +496,8 @@ struct BuiltInActionCatalogSwiftPMTests {
       result,
       .unavailable(
         ActionUnavailable(
-          reason: "Git runtime is not available yet.",
-          diagnosticCode: "missing_git_runtime"
+          reason: "Discarding Git changes is outside the current Git sidebar contract.",
+          diagnosticCode: "git_discard_unavailable"
         ))
     )
   }

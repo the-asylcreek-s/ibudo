@@ -1,0 +1,291 @@
+import Foundation
+import IbudoCore
+
+public final class GitRepositoryMutationService: @unchecked Sendable {
+  private let commandRunner: GitCommandRunning
+  private let operationQueue: GitOperationQueue
+  private let diagnostics: GitDiagnostics?
+  private let timeout: TimeInterval
+
+  public init(
+    commandRunner: GitCommandRunning = GitProcessCommandRunner(),
+    operationQueue: GitOperationQueue,
+    diagnostics: GitDiagnostics? = nil,
+    timeout: TimeInterval = 5
+  ) {
+    self.commandRunner = commandRunner
+    self.operationQueue = operationQueue
+    self.diagnostics = diagnostics
+    self.timeout = timeout
+  }
+
+  public func stageFile(
+    repoRoot: String,
+    file: GitChangedFile,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    let pathspecs = try Self.validatedPathspecs(file: file, repoRoot: canonicalRoot, family: .stage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .stage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["--literal-pathspecs", "add", "--"] + pathspecs,
+      refreshDomains: [.status]
+    )
+  }
+
+  public func unstageFile(
+    repoRoot: String,
+    file: GitChangedFile,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    let pathspecs = try Self.validatedPathspecs(
+      file: file, repoRoot: canonicalRoot, family: .unstage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .unstage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["--literal-pathspecs", "reset", "--"] + pathspecs,
+      refreshDomains: [.status]
+    )
+  }
+
+  public func stageAll(
+    repoRoot: String,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .stage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["add", "--all"],
+      refreshDomains: [.status]
+    )
+  }
+
+  public func unstageAll(
+    repoRoot: String,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .unstage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["reset", "--"],
+      refreshDomains: [.status]
+    )
+  }
+
+  public func commit(
+    repoRoot: String,
+    message: String,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .commit)
+    let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmedMessage.isEmpty == false else {
+      throw Self.contractError(
+        repoRoot: canonicalRoot,
+        family: .commit,
+        diagnosticCode: "git_commit_message_empty",
+        message: "Git commit requires a non-empty message."
+      )
+    }
+
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .commit,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["commit", "--message", trimmedMessage],
+      refreshDomains: [.branch, .status, .history]
+    )
+  }
+
+  private func runMutation(
+    repoRoot: String,
+    family: GitOperationFamily,
+    operationID: GitOperationID,
+    requestID: GitRequestID,
+    arguments: [String],
+    refreshDomains: Set<GitOperationRefreshDomain>
+  ) async throws -> GitOperationCompletion {
+    let request = GitOperationRequest(
+      operationID: operationID,
+      family: family,
+      repoRoot: repoRoot,
+      requestID: requestID,
+      retrySuitability: .notRetryable
+    )
+
+    return try await operationQueue.enqueue(request) {
+      [commandRunner, diagnostics, timeout] context in
+      let commandRequest = GitCommandRequest(
+        repoRoot: context.request.repoRoot,
+        arguments: arguments,
+        timeout: timeout,
+        requestID: requestID
+      )
+      let result = await commandRunner.run(commandRequest)
+      guard result.succeeded else {
+        let error = Self.commandError(result, repoRoot: context.request.repoRoot, family: family)
+        diagnostics?.recordCommandFailure(error)
+        throw error
+      }
+      return GitOperationCompletion(refreshDomains: refreshDomains)
+    }
+  }
+
+  private static func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
+    -> String
+  {
+    guard repoRoot.isEmpty == false else {
+      throw contractError(
+        repoRoot: nil,
+        family: family,
+        diagnosticCode: "git_repo_root_invalid",
+        message: "Git mutation requires an absolute repository root."
+      )
+    }
+
+    guard (repoRoot as NSString).isAbsolutePath else {
+      throw contractError(
+        repoRoot: nil,
+        family: family,
+        diagnosticCode: "git_repo_root_invalid",
+        message: "Git mutation requires an absolute repository root."
+      )
+    }
+    let url = URL(fileURLWithPath: repoRoot)
+    return url.resolvingSymlinksInPath().standardizedFileURL.path
+  }
+
+  private static func validatedPathspecs(
+    file: GitChangedFile,
+    repoRoot: String,
+    family: GitOperationFamily
+  ) throws -> [String] {
+    var pathspecs: [String] = []
+    if file.status == .renamed || file.stagedState == .renamed || file.unstagedState == .renamed
+      || file.oldPath != nil
+    {
+      if let oldPath = file.oldPath {
+        pathspecs.append(try validatedFilePath(oldPath, repoRoot: repoRoot, family: family))
+      }
+    }
+    let currentPath = try validatedFilePath(file.path, repoRoot: repoRoot, family: family)
+    if pathspecs.contains(currentPath) == false {
+      pathspecs.append(currentPath)
+    }
+    return pathspecs
+  }
+
+  private static func validatedFilePath(
+    _ path: String,
+    repoRoot: String,
+    family: GitOperationFamily
+  ) throws -> String {
+    let invalid =
+      path.isEmpty
+      || path.contains("\0")
+      || (path as NSString).isAbsolutePath
+      || path.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+    guard invalid == false else {
+      throw contractError(
+        repoRoot: repoRoot,
+        originalPath: path,
+        family: family,
+        diagnosticCode: "git_invalid_pathspec",
+        message: "Git file mutation requires a repository-relative file path."
+      )
+    }
+    return path
+  }
+
+  private static func commandError(
+    _ result: GitCommandResult,
+    repoRoot: String,
+    family: GitOperationFamily
+  ) -> GitContractError {
+    if result.cancelled {
+      return GitContractError(
+        code: .cancelled,
+        repoRoot: repoRoot,
+        operationFamily: family,
+        diagnosticCode: "git_\(family.rawValue)_cancelled",
+        retrySuitability: .retryable,
+        message: "Git \(family.rawValue) mutation was cancelled.",
+        redactedCommandSummary: result.commandSummary
+      )
+    }
+
+    if result.timedOut {
+      return GitContractError(
+        code: .timeout,
+        repoRoot: repoRoot,
+        operationFamily: family,
+        diagnosticCode: "git_\(family.rawValue)_timeout",
+        retrySuitability: .retryable,
+        message: "Git \(family.rawValue) mutation timed out.",
+        redactedCommandSummary: result.commandSummary
+      )
+    }
+
+    if result.exitCode == 127 {
+      return GitContractError(
+        code: .gitUnavailable,
+        repoRoot: repoRoot,
+        operationFamily: family,
+        diagnosticCode: "git_unavailable",
+        retrySuitability: .retryAfterUserAction,
+        message: "Local Git executable is unavailable.",
+        redactedCommandSummary: result.commandSummary
+      )
+    }
+
+    return GitContractError(
+      code: .commandFailed,
+      repoRoot: repoRoot,
+      operationFamily: family,
+      diagnosticCode: "git_\(family.rawValue)_failed",
+      retrySuitability: .retryable,
+      message: GitDiagnosticText.domainMessage(
+        result.stderrPreview.isEmpty
+          ? "Git \(family.rawValue) mutation failed." : result.stderrPreview
+      ),
+      redactedCommandSummary: result.commandSummary
+    )
+  }
+
+  private static func contractError(
+    repoRoot: String?,
+    originalPath: String? = nil,
+    family: GitOperationFamily,
+    diagnosticCode: String,
+    message: String
+  ) -> GitContractError {
+    GitContractError(
+      code: .commandFailed,
+      repoRoot: repoRoot,
+      originalPath: originalPath,
+      operationFamily: family,
+      diagnosticCode: diagnosticCode,
+      retrySuitability: .notRetryable,
+      message: GitDiagnosticText.domainMessage(message),
+      redactedCommandSummary: nil
+    )
+  }
+}

@@ -328,6 +328,31 @@ struct ActionRootSearchSourceSwiftPMTests {
   }
 
   @Test
+  func injectedToggleGitSidebarCanBecomeAWorkspaceTabActionRow() throws {
+    let registry = try ActionRegistry.builtIns(
+      workspaceTabActions: workspaceTabHandlers(
+        toggleSnippetsSidebarAvailability: { _, _ in
+          .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+        },
+        toggleSnippetsSidebar: actionRootSearchWorkspaceTabUnavailableHandler,
+        toggleFilesSidebarAvailability: { _, _ in
+          .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+        },
+        toggleFilesSidebar: actionRootSearchWorkspaceTabUnavailableHandler,
+        toggleGitSidebarAvailability: { _, _ in .available },
+        toggleGitSidebar: { request, _, _ in
+          .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      )
+    )
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let actionIDs = source.rows(context: RootSearchContext.empty).compactMap(\.actionID)
+
+    expectTrue(actionIDs.contains("workspace_tab.toggle_git_sidebar"))
+  }
+
+  @Test
   func payloadFreeWorkspaceActionsAreVisibleAndRequiredPayloadWorkspaceActionsAreHidden() throws {
     let registry = try ActionRegistry.builtIns(workspaceActions: workspaceHandlers())
     let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
@@ -516,7 +541,13 @@ private func workspaceTabHandlers(
   toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
   toggleSnippetsSidebar: @escaping ActionHandler,
   toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-  toggleFilesSidebar: @escaping ActionHandler
+  toggleFilesSidebar: @escaping ActionHandler,
+  toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+    .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+  },
+  toggleGitSidebar: @escaping ActionHandler = { _, _, _ in
+    .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+  }
 ) -> WorkspaceTabActionHandlers {
   WorkspaceTabActionHandlers(
     create: actionRootSearchWorkspaceTabUnavailableHandler,
@@ -526,7 +557,9 @@ private func workspaceTabHandlers(
     toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
     toggleSnippetsSidebar: toggleSnippetsSidebar,
     toggleFilesSidebarAvailability: toggleFilesSidebarAvailability,
-    toggleFilesSidebar: toggleFilesSidebar
+    toggleFilesSidebar: toggleFilesSidebar,
+    toggleGitSidebarAvailability: toggleGitSidebarAvailability,
+    toggleGitSidebar: toggleGitSidebar
   )
 }
 

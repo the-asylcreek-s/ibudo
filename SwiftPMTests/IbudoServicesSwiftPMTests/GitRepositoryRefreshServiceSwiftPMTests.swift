@@ -7,6 +7,71 @@ import Testing
 @Suite("GitRepositoryRefreshServiceSwiftPMTests")
 struct GitRepositoryRefreshServiceSwiftPMTests {
   @Test
+  func workingTreeRefreshDoesNotReadHistoryOrStash() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "modified\n")
+    let runner = RecordingGitCommandRunner()
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+
+    let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
+
+    let snapshot = try #require(outcome.snapshot)
+    let requests = await runner.requests
+    #expect(requests.map { $0.arguments.first } == ["status"])
+    #expect(snapshot.workingTree.hasUnstagedChanges)
+    #expect(snapshot.recentHistory.isEmpty)
+    #expect(snapshot.stashes.isEmpty)
+  }
+
+  @Test
+  func workingTreeRefreshPreservesCachedHistoryAndStash() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "stashed\n")
+    try repo.git(["stash", "push", "-m", "cached stash"])
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(repositoryStore: store)
+    let initial = await service.refresh(repoRoot: repo.root.path)
+    let cachedHistory = try #require(initial.snapshot?.recentHistory)
+    let cachedStashes = try #require(initial.snapshot?.stashes)
+    try repo.write("tracked.txt", "modified\n")
+
+    let refreshed = await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
+
+    let snapshot = try #require(refreshed.snapshot)
+    #expect(snapshot.workingTree.hasUnstagedChanges)
+    #expect(snapshot.recentHistory == cachedHistory)
+    #expect(snapshot.stashes == cachedStashes)
+  }
+
+  @Test
+  func historyFailureKeepsPublishedWorkingTreeSuccess() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "modified\n")
+    let store = GitRepositoryStore()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: store,
+      commandRunner: SelectiveFailureGitCommandRunner(failingCommand: "log")
+    )
+
+    let outcome = await service.refresh(
+      repoRoot: repo.root.path,
+      slices: [.workingTree, .history]
+    )
+
+    let model = try #require(await store.model(for: repo.root.path))
+    #expect(outcome.error?.operationFamily == .history)
+    #expect(model.currentSnapshot.workingTree.hasUnstagedChanges)
+    #expect(model.workingTreeRefresh.hasSuccessfulValue)
+    #expect(model.workingTreeRefresh.state == .idle)
+    #expect(model.historyRefresh.hasSuccessfulValue == false)
+    #expect(model.historyRefresh.state == .failed)
+  }
+
+  @Test
   func refreshReadsRealRepositoryIntoStoreSnapshot() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -282,6 +347,36 @@ private actor FixedGitCommandRunner: GitCommandRunning {
 
   func run(_ request: GitCommandRequest) async -> GitCommandResult {
     result
+  }
+}
+
+private actor RecordingGitCommandRunner: GitCommandRunning {
+  private(set) var requests: [GitCommandRequest] = []
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    requests.append(request)
+    return await SynchronousGitCommandRunner().run(request)
+  }
+}
+
+private actor SelectiveFailureGitCommandRunner: GitCommandRunning {
+  let failingCommand: String
+
+  init(failingCommand: String) {
+    self.failingCommand = failingCommand
+  }
+
+  func run(_ request: GitCommandRequest) async -> GitCommandResult {
+    guard request.arguments.first == failingCommand else {
+      return await SynchronousGitCommandRunner().run(request)
+    }
+    return GitCommandResult(
+      stdout: Data(),
+      stderr: Data("forced failure".utf8),
+      exitCode: 1,
+      commandSummary: "git \(failingCommand)",
+      stderrPreview: "forced failure"
+    )
   }
 }
 

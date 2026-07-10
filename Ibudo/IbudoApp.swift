@@ -543,6 +543,49 @@ struct IbudoApp: App {
           }
           return GitFocusedRepoPanelState(state: state)
         },
+        gitPanelTransientState: {
+          guard let runtime else {
+            return GitPanelTransientState()
+          }
+          return nativeWorkspaceTabGitPanelTransientState(
+            tabID: runtime.workspaceTabStore.selectedTabID,
+            runtime: runtime
+          )
+        },
+        updateGitCommitDraft: { draft in
+          guard let runtime else {
+            return
+          }
+          _ = runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+            draft,
+            context: currentActionContext()
+          )
+        },
+        updateGitPanelInteraction: { interaction in
+          guard let runtime else {
+            return
+          }
+          let context = currentActionContext()
+          switch interaction {
+          case .selectTab(let tab):
+            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
+              tab == .history ? .history : .changes,
+              context: context
+            )
+          case .selectPath(let path):
+            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+          case .setExpandedNodeIDs(let nodeIDs):
+            _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+              nodeIDs,
+              context: context
+            )
+          case .setScrollAnchor(let anchor):
+            _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+              anchor,
+              context: context
+            )
+          }
+        },
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)
         },
