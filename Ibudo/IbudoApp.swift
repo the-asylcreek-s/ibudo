@@ -522,15 +522,8 @@ struct IbudoApp: App {
         },
         workspaceTabStripModel: workspaceTabStripModel,
         rightSidebarState: rightSidebarState,
-        fileTreePanelState: {
-          guard let runtime else {
-            return FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-          }
-          return runtime.fileTreeRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID)?
-            .state ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-        },
-        fileTreePanelSearchSnapshot: {
-          runtime?.fileTreePanelSearchSnapshot()
+        fileTreePanelPresentation: {
+          runtime?.fileTreePanelPresentation() ?? .unavailable
         },
         gitPanelState: {
           guard
@@ -546,8 +539,8 @@ struct IbudoApp: App {
         selectFileTreeEntry: { entryID in
           runtime?.selectFileTreeEntry(entryID)
         },
-        updateFileTreeSearchQuery: { query in
-          runtime?.updateFileTreePanelSearchQuery(query)
+        updateFileTreeSearchQuery: { identity, query in
+          runtime?.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
         },
         snippets: { runtime?.snippets ?? [] },
         snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },

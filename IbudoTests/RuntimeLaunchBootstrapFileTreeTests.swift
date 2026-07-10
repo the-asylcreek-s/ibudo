@@ -11,6 +11,282 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
+  func testFilesPresentationRejectsMismatchedSearchRoot() throws {
+    let treeState = try presentationPanelState(rootPath: "/repo")
+    let snapshot = try presentationSearchSnapshot(
+      rootPath: "/other",
+      status: .ready(.init(indexedCount: 1)),
+      query: FileSearchQuery(rawText: "read"),
+      results: [presentationSearchResult(rootPath: "/other", absolutePath: "/other/README.md")]
+    )
+
+    let presentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: snapshot,
+      searchWorkIdentities: []
+    )
+
+    XCTAssertNil(presentation.searchSnapshot)
+  }
+
+  func testFilesPresentationRejectsStaleSearchIdentityForSamePath() throws {
+    let treeState = try presentationPanelState(rootPath: "/repo")
+    let snapshot = FileTreePanelSearchSnapshot(
+      identity: FileTreePanelSearchIdentity(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/repo",
+        sourcePaneContentID: "old-pane",
+        rootGeneration: .initial
+      ),
+      status: .ready(.init(indexedCount: 0)),
+      query: FileSearchQuery(rawText: "read"),
+      results: []
+    )
+
+    let presentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: snapshot,
+      searchWorkIdentities: []
+    )
+
+    XCTAssertNil(presentation.searchSnapshot)
+  }
+
+  func testFilesPresentationRejectsIncompleteSearchIdentityForSamePath() throws {
+    XCTAssertNil(
+      FileTreePanelSearchIdentity.validated(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/repo",
+        sourcePaneContentID: nil,
+        rootGeneration: .initial
+      )
+    )
+  }
+
+  func testFilesPresentationAggregatesOnlyActiveRootWork() throws {
+    var treeState = try presentationPanelState(rootPath: "/repo")
+    treeState.refreshIdentities["/repo/Sources"] = try FileTreeRequestIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      panelMode: .files,
+      rootPath: "/repo",
+      directoryPath: "/repo/Sources",
+      sourcePaneContentID: "pane-1",
+      contextGeneration: .initial,
+      requestID: "request-1"
+    )
+    let activeIdentity = FileSearchPresentationWorkIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: "/repo",
+      sourcePaneContentID: "pane-1",
+      rootGeneration: .initial
+    )
+    let active = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: nil,
+      searchWorkIdentities: [activeIdentity]
+    )
+    treeState.refreshIdentities = [:]
+    let settled = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: nil,
+      searchWorkIdentities: []
+    )
+
+    XCTAssertTrue(active.isRefreshing)
+    XCTAssertFalse(settled.isRefreshing)
+  }
+
+  func testFilesPresentationIgnoresObsoleteRootSearchWork() throws {
+    let treeState = try presentationPanelState(rootPath: "/new")
+    let oldWork = FileSearchPresentationWorkIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: "/old",
+      sourcePaneContentID: "pane-1",
+      rootGeneration: .initial
+    )
+
+    let presentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: nil,
+      searchWorkIdentities: [oldWork]
+    )
+
+    XCTAssertFalse(presentation.isRefreshing)
+  }
+
+  func testFilesPresentationUsesCompactFailureOnlyWithRetainedContent() throws {
+    let cachedFile = try FileTreeEntry(
+      rootPath: "/repo", absolutePath: "/repo/README.md", kind: .file)
+    var cachedState = try presentationPanelState(rootPath: "/repo", entries: [cachedFile])
+    cachedState.refreshFailures["/repo"] = .failed(.failedListing)
+    let cached = makeFileTreePanelPresentation(
+      treeState: cachedState,
+      searchSnapshot: nil,
+      searchWorkIdentities: []
+    )
+
+    let identity = try FileTreeRequestIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      panelMode: .files,
+      rootPath: "/repo",
+      directoryPath: "/repo",
+      sourcePaneContentID: "pane-1",
+      contextGeneration: .initial,
+      requestID: "request-2"
+    )
+    var uncachedState = try presentationPanelState(rootPath: "/repo", entries: [])
+    uncachedState.directoryState = .failed(.failedListing, identity)
+    let uncached = makeFileTreePanelPresentation(
+      treeState: uncachedState,
+      searchSnapshot: nil,
+      searchWorkIdentities: []
+    )
+
+    XCTAssertNotNil(cached.compactFailure)
+    let cachedSearchResult = try presentationSearchResult(
+      rootPath: "/repo",
+      absolutePath: "/repo/Search.md"
+    )
+    let recoveredSearch = makeFileTreePanelPresentation(
+      treeState: cachedState,
+      searchSnapshot: try presentationSearchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "search"),
+        results: [cachedSearchResult]
+      ),
+      searchWorkIdentities: []
+    )
+    XCTAssertNotNil(recoveredSearch.compactFailure)
+    XCTAssertNil(uncached.compactFailure)
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: uncached).content,
+      .message(title: "Unable to load files", detail: "Listing failed")
+    )
+  }
+
+  func testAcceptedEmptySearchFailureRetainsNoResultsUntilRecovery() throws {
+    let treeState = try presentationPanelState(rootPath: "/repo")
+    let query = FileSearchQuery(rawText: "missing")
+    let identity = FileTreePanelSearchIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: "/repo",
+      sourcePaneContentID: "pane-1",
+      rootGeneration: .initial
+    )
+    let failed = FileTreePanelSearchSnapshot(
+      identity: identity,
+      status: .failed(.failedQuery, nil),
+      query: query,
+      results: [],
+      hasAcceptedQueryPresentation: true
+    )
+    let failedPresentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: failed,
+      searchWorkIdentities: []
+    )
+    let state = FileTreePanelViewState(searchQuery: "missing")
+
+    XCTAssertNotNil(failedPresentation.compactFailure)
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: failedPresentation).searchContent(for: state),
+      .message(title: "No results", detail: nil)
+    )
+
+    let recovered = FileTreePanelSearchSnapshot(
+      identity: identity,
+      status: .ready(.init(indexedCount: 1)),
+      query: query,
+      results: [],
+      hasAcceptedQueryPresentation: true
+    )
+    let recoveredPresentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: recovered,
+      searchWorkIdentities: []
+    )
+    XCTAssertNil(recoveredPresentation.compactFailure)
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: recoveredPresentation).searchContent(for: state),
+      .message(title: "No results", detail: nil)
+    )
+  }
+
+  func testAcceptedSearchPresentationSurvivesStoredSnapshotFailure() throws {
+    let treeState = try presentationPanelState(rootPath: "/repo")
+    let identity = FileTreePanelSearchIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: "/repo",
+      sourcePaneContentID: "pane-1",
+      rootGeneration: .initial
+    )
+    let query = FileSearchQuery(rawText: "read")
+    let result = try presentationSearchResult(
+      rootPath: "/repo",
+      absolutePath: "/repo/README.md"
+    )
+    let acceptedRows = FileTreePanelSearchSnapshot(
+      identity: identity,
+      status: .unavailable(.storageUnavailable),
+      query: query,
+      results: [result],
+      hasAcceptedQueryPresentation: true
+    )
+    let rowsPresentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: acceptedRows,
+      searchWorkIdentities: []
+    )
+    let state = FileTreePanelViewState(searchQuery: "read")
+
+    XCTAssertNotNil(rowsPresentation.compactFailure)
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: rowsPresentation).searchContent(for: state),
+      .results(limited: false, totalResultCount: 1)
+    )
+
+    let acceptedEmpty = FileTreePanelSearchSnapshot(
+      identity: identity,
+      status: .unavailable(.storageUnavailable),
+      query: query,
+      results: [],
+      hasAcceptedQueryPresentation: true
+    )
+    let emptyPresentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: acceptedEmpty,
+      searchWorkIdentities: []
+    )
+    XCTAssertNotNil(emptyPresentation.compactFailure)
+    XCTAssertEqual(
+      FileTreePanelModel(presentation: emptyPresentation).searchContent(for: state),
+      .message(title: "No results", detail: nil)
+    )
+
+    let firstFailure = FileTreePanelSearchSnapshot(
+      identity: identity,
+      status: .unavailable(.storageUnavailable),
+      query: query,
+      results: [],
+      hasAcceptedQueryPresentation: false
+    )
+    let firstFailurePresentation = makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: firstFailure,
+      searchWorkIdentities: []
+    )
+    XCTAssertNil(firstFailurePresentation.compactFailure)
+  }
+
   func testFilesSidebarEntrypointPersistsVisibleFilesPanelForActionContext() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -951,6 +1227,1319 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     XCTAssertEqual(model.state.selectedEntryID, "src/nested")
   }
 
+  func testRootRefreshKeepsAcceptedListingVisibleWhileLoaderIsSuspended() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRequest = try XCTUnwrap(receivedInitialRequest)
+    await loader.finish(
+      initialRequest,
+      state: loadedState(for: initialRequest, childName: "cached.txt")
+    )
+    let initialLoadAccepted = await initialLoad.value
+    XCTAssertTrue(initialLoadAccepted)
+
+    let refresh = Task { @MainActor in await model.refresh(path: directory.path) }
+    let receivedRefreshRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRequest.requestID
+    )
+    let refreshRequest = try XCTUnwrap(receivedRefreshRequest)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
+    XCTAssertEqual(
+      model.state.refreshIdentities[directory.path]?.requestID,
+      refreshRequest.requestID
+    )
+
+    await loader.finish(
+      refreshRequest,
+      state: loadedState(for: refreshRequest, childName: "fresh.txt")
+    )
+    let refreshAccepted = await refresh.value
+    XCTAssertTrue(refreshAccepted)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["fresh.txt"])
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
+  }
+
+  func testHeaderRefreshRecoversVisibleExpandedChildFailureAfterRootSettles() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let childPath = directory.appendingPathComponent("Sources", isDirectory: true).path
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+
+    let initialReconciliation = Task { @MainActor in
+      await runtime.reconcileFileTreeRuntimes()
+    }
+    let receivedInitialRootRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(
+        for: initialRootRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    await initialReconciliation.value
+
+    let model = try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: tabID))
+    model.toggleExpansion("Sources")
+    let initialChildLoad = Task { @MainActor in await model.refresh(path: childPath) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: childPath)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Cached.swift")
+    )
+    let initialChildAccepted = await initialChildLoad.value
+    XCTAssertTrue(initialChildAccepted)
+
+    let failedWatcherRefresh = Task {
+      @MainActor in await model.refreshForFileWatch(path: childPath)
+    }
+    let receivedFailedChildRequest = await loader.waitForRequest(
+      directoryPath: childPath,
+      excluding: initialChildRequest.requestID
+    )
+    let failedChildRequest = try XCTUnwrap(receivedFailedChildRequest)
+    await loader.finish(
+      failedChildRequest,
+      state: .failed(.failedListing, try XCTUnwrap(failedChildRequest.identity))
+    )
+    let failedWatcherAccepted = await failedWatcherRefresh.value
+    XCTAssertFalse(failedWatcherAccepted)
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[childPath]),
+      ["Cached.swift"]
+    )
+    XCTAssertNotNil(runtime.fileTreePanelPresentation().compactFailure)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+    let receivedRootRetryRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let rootRetryRequest = try XCTUnwrap(receivedRootRetryRequest)
+    let prematureChildRetry = await loader.pendingRequest(
+      directoryPath: childPath,
+      excluding: failedChildRequest.requestID
+    )
+    XCTAssertNil(prematureChildRetry)
+    XCTAssertTrue(runtime.fileTreePanelPresentation().isRefreshing)
+
+    await loader.finish(
+      rootRetryRequest,
+      state: loadedState(for: rootRetryRequest, childName: "Sources", kind: .directory)
+    )
+    let receivedChildRetryRequest = await loader.waitForRequest(
+      directoryPath: childPath,
+      excluding: failedChildRequest.requestID
+    )
+    let childRetryRequest = try XCTUnwrap(receivedChildRetryRequest)
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
+    XCTAssertEqual(
+      model.state.refreshIdentities[childPath]?.requestID,
+      childRetryRequest.requestID
+    )
+    XCTAssertNotNil(runtime.fileTreePanelPresentation().compactFailure)
+    XCTAssertTrue(runtime.fileTreePanelPresentation().isRefreshing)
+
+    await loader.finish(
+      childRetryRequest,
+      state: loadedState(for: childRetryRequest, childName: "Fresh.swift")
+    )
+    let settled = await waitUntil {
+      model.state.refreshIdentities.isEmpty
+    }
+
+    XCTAssertTrue(settled)
+    XCTAssertNil(model.state.refreshFailures[childPath])
+    XCTAssertNil(runtime.fileTreePanelPresentation().compactFailure)
+    XCTAssertFalse(runtime.fileTreePanelPresentation().isRefreshing)
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[childPath]),
+      ["Fresh.swift"]
+    )
+  }
+
+  func testSuccessfulRootRefreshSelectivelyPrunesFailureForRemovedExpandedDirectory()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    let childPath = directory.appendingPathComponent("Sources", isDirectory: true).path
+    let survivingChildPath = directory.appendingPathComponent("Tests", isDirectory: true).path
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+    let childEntry = try FileTreeEntry(
+      rootPath: directory.path,
+      absolutePath: childPath,
+      kind: .directory
+    )
+    let survivingChildEntry = try FileTreeEntry(
+      rootPath: directory.path,
+      absolutePath: survivingChildPath,
+      kind: .directory
+    )
+
+    let initialRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(for: initialRootRequest, entries: [childEntry, survivingChildEntry])
+    )
+    let initialRootAccepted = await initialRootLoad.value
+    XCTAssertTrue(initialRootAccepted)
+
+    model.toggleExpansion("Sources")
+    model.select("Sources/Cached.swift")
+    let initialChildLoad = Task { @MainActor in await model.refresh(path: childPath) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: childPath)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Cached.swift")
+    )
+    let initialChildAccepted = await initialChildLoad.value
+    XCTAssertTrue(initialChildAccepted)
+
+    model.toggleExpansion("Tests")
+    let initialSurvivingChildLoad = Task {
+      @MainActor in await model.refresh(path: survivingChildPath)
+    }
+    let receivedInitialSurvivingChildRequest = await loader.waitForRequest(
+      directoryPath: survivingChildPath
+    )
+    let initialSurvivingChildRequest = try XCTUnwrap(receivedInitialSurvivingChildRequest)
+    await loader.finish(
+      initialSurvivingChildRequest,
+      state: loadedState(
+        for: initialSurvivingChildRequest,
+        childName: "CachedTest.swift"
+      )
+    )
+    let initialSurvivingChildAccepted = await initialSurvivingChildLoad.value
+    XCTAssertTrue(initialSurvivingChildAccepted)
+
+    let failedChildRefresh = Task { @MainActor in await model.refresh(path: childPath) }
+    let receivedFailedChildRequest = await loader.waitForRequest(
+      directoryPath: childPath,
+      excluding: initialChildRequest.requestID
+    )
+    let failedChildRequest = try XCTUnwrap(receivedFailedChildRequest)
+    await loader.finish(
+      failedChildRequest,
+      state: .failed(.failedListing, try XCTUnwrap(failedChildRequest.identity))
+    )
+    let failedChildAccepted = await failedChildRefresh.value
+    XCTAssertTrue(failedChildAccepted)
+
+    let failedSurvivingChildRefresh = Task {
+      @MainActor in await model.refresh(path: survivingChildPath)
+    }
+    let receivedFailedSurvivingChildRequest = await loader.waitForRequest(
+      directoryPath: survivingChildPath,
+      excluding: initialSurvivingChildRequest.requestID
+    )
+    let failedSurvivingChildRequest = try XCTUnwrap(receivedFailedSurvivingChildRequest)
+    await loader.finish(
+      failedSurvivingChildRequest,
+      state: .failed(
+        .failedListing,
+        try XCTUnwrap(failedSurvivingChildRequest.identity)
+      )
+    )
+    let failedSurvivingChildAccepted = await failedSurvivingChildRefresh.value
+    XCTAssertTrue(failedSurvivingChildAccepted)
+    XCTAssertEqual(model.state.refreshFailures[childPath], .failed(.failedListing))
+    XCTAssertEqual(
+      model.state.refreshFailures[survivingChildPath],
+      .failed(.failedListing)
+    )
+    XCTAssertNotNil(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).compactFailure
+    )
+
+    let rootRefresh = Task { @MainActor in await model.refresh(path: directory.path) }
+    let receivedRootRefreshRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let rootRefreshRequest = try XCTUnwrap(receivedRootRefreshRequest)
+    await loader.finish(
+      rootRefreshRequest,
+      state: loadedState(for: rootRefreshRequest, entries: [survivingChildEntry])
+    )
+    let rootRefreshAccepted = await rootRefresh.value
+    XCTAssertTrue(rootRefreshAccepted)
+
+    XCTAssertFalse(model.state.expandedEntryIDs.contains("Sources"))
+    XCTAssertTrue(model.state.expandedEntryIDs.contains("Tests"))
+    XCTAssertNil(model.state.selectedEntryID)
+    XCTAssertNil(model.state.refreshFailures[childPath])
+    XCTAssertEqual(
+      model.state.refreshFailures[survivingChildPath],
+      .failed(.failedListing)
+    )
+    XCTAssertNotNil(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).compactFailure
+    )
+  }
+
+  func testConcurrentRootAndChildRefreshesKeepListingsAndSettleIndependently() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let rootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(for: initialRootRequest, childName: "Sources", kind: .directory)
+    )
+    let rootLoadAccepted = await rootLoad.value
+    XCTAssertTrue(rootLoadAccepted)
+
+    let childLoad = Task { @MainActor in await model.refresh(path: child.path) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: child.path)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Cached.swift")
+    )
+    let childLoadAccepted = await childLoad.value
+    XCTAssertTrue(childLoadAccepted)
+
+    let rootRefresh = Task { @MainActor in await model.refresh(path: directory.path) }
+    let childRefresh = Task { @MainActor in await model.refresh(path: child.path) }
+    let receivedRootRefreshRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let rootRefreshRequest = try XCTUnwrap(receivedRootRefreshRequest)
+    let receivedChildRefreshRequest = await loader.waitForRequest(
+      directoryPath: child.path,
+      excluding: initialChildRequest.requestID
+    )
+    let childRefreshRequest = try XCTUnwrap(receivedChildRefreshRequest)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["Sources"])
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[child.path]),
+      ["Cached.swift"]
+    )
+    XCTAssertEqual(Set(model.state.refreshIdentities.keys), [directory.path, child.path])
+
+    await loader.finish(
+      rootRefreshRequest,
+      state: loadedState(for: rootRefreshRequest, childName: "Sources", kind: .directory)
+    )
+    let rootRefreshAccepted = await rootRefresh.value
+    XCTAssertTrue(rootRefreshAccepted)
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
+    XCTAssertEqual(
+      model.state.refreshIdentities[child.path]?.requestID,
+      childRefreshRequest.requestID
+    )
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[child.path]),
+      ["Cached.swift"]
+    )
+
+    await loader.finish(
+      childRefreshRequest,
+      state: loadedState(for: childRefreshRequest, childName: "Fresh.swift")
+    )
+    let childRefreshAccepted = await childRefresh.value
+    XCTAssertTrue(childRefreshAccepted)
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[child.path]),
+      ["Fresh.swift"]
+    )
+  }
+
+  func testWatcherChildRefreshRetainsRowsUpdatesOnlyChildAndSettlesPresentation() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let child = directory.appendingPathComponent("Sources", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let rootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedRootRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let rootRequest = try XCTUnwrap(receivedRootRequest)
+    await loader.finish(
+      rootRequest,
+      state: loadedState(for: rootRequest, childName: "Sources", kind: .directory)
+    )
+    let rootLoadAccepted = await rootLoad.value
+    XCTAssertTrue(rootLoadAccepted)
+
+    let childLoad = Task { @MainActor in await model.refresh(path: child.path) }
+    let receivedChildRequest = await loader.waitForRequest(directoryPath: child.path)
+    let childRequest = try XCTUnwrap(receivedChildRequest)
+    await loader.finish(
+      childRequest,
+      state: loadedState(for: childRequest, childName: "Cached.swift")
+    )
+    let childLoadAccepted = await childLoad.value
+    XCTAssertTrue(childLoadAccepted)
+
+    let watcherRefresh = Task {
+      @MainActor in await model.refreshForFileWatch(path: child.path)
+    }
+    let receivedWatcherRequest = await loader.waitForRequest(
+      directoryPath: child.path,
+      excluding: childRequest.requestID
+    )
+    let watcherRequest = try XCTUnwrap(receivedWatcherRequest)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["Sources"])
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[child.path]),
+      ["Cached.swift"]
+    )
+    XCTAssertEqual(Set(model.state.refreshIdentities.keys), [child.path])
+    XCTAssertTrue(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).isRefreshing
+    )
+
+    await loader.finish(
+      watcherRequest,
+      state: loadedState(for: watcherRequest, childName: "Fresh.swift")
+    )
+    let watcherRefreshAccepted = await watcherRefresh.value
+    XCTAssertTrue(watcherRefreshAccepted)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["Sources"])
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[child.path]),
+      ["Fresh.swift"]
+    )
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+    XCTAssertFalse(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).isRefreshing
+    )
+  }
+
+  func testWatcherRefreshFailureKeepsAcceptedRowsAndReturnsFalse() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRequest = try XCTUnwrap(receivedInitialRequest)
+    await loader.finish(
+      initialRequest,
+      state: loadedState(for: initialRequest, childName: "cached.txt")
+    )
+    let initialLoadAccepted = await initialLoad.value
+    XCTAssertTrue(initialLoadAccepted)
+
+    let watcherRefresh = Task {
+      @MainActor in await model.refreshForFileWatch(path: directory.path)
+    }
+    let receivedRefreshRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRequest.requestID
+    )
+    let refreshRequest = try XCTUnwrap(receivedRefreshRequest)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
+    XCTAssertEqual(
+      model.state.refreshIdentities[directory.path]?.requestID,
+      refreshRequest.requestID
+    )
+
+    await loader.finish(
+      refreshRequest,
+      state: .failed(.failedListing, try XCTUnwrap(refreshRequest.identity))
+    )
+    let watcherRefreshLoaded = await watcherRefresh.value
+    XCTAssertFalse(watcherRefreshLoaded)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
+    XCTAssertEqual(model.state.refreshFailures[directory.path], .failed(.failedListing))
+  }
+
+  func testWatcherUnavailableRefreshKeepsAcceptedRowsAndReturnsFalse() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let initialRequest = try XCTUnwrap(receivedInitialRequest)
+    await loader.finish(
+      initialRequest,
+      state: loadedState(for: initialRequest, childName: "cached.txt")
+    )
+    let initialLoadAccepted = await initialLoad.value
+    XCTAssertTrue(initialLoadAccepted)
+
+    let watcherRefresh = Task {
+      @MainActor in await model.refreshForFileWatch(path: directory.path)
+    }
+    let receivedRefreshRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRequest.requestID
+    )
+    let refreshRequest = try XCTUnwrap(receivedRefreshRequest)
+
+    await loader.finish(refreshRequest, state: .unavailable(.missing))
+    let watcherRefreshLoaded = await watcherRefresh.value
+
+    XCTAssertFalse(watcherRefreshLoaded)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
+    XCTAssertNil(model.state.refreshIdentities[directory.path])
+    XCTAssertEqual(model.state.refreshFailures[directory.path], .unavailable(.missing))
+  }
+
+  func testInitialLoadFailureStillReplacesEmptyContent() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedRequest = await loader.waitForRequest(directoryPath: directory.path)
+    let request = try XCTUnwrap(receivedRequest)
+    await loader.finish(
+      request,
+      state: .failed(.failedListing, try XCTUnwrap(request.identity))
+    )
+
+    let initialLoadAccepted = await initialLoad.value
+    XCTAssertTrue(initialLoadAccepted)
+    XCTAssertEqual(
+      model.state.directoryState,
+      .failed(.failedListing, try XCTUnwrap(request.identity))
+    )
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+    XCTAssertTrue(model.state.refreshFailures.isEmpty)
+  }
+
+  func testReturningToVisitedRootRestoresAcceptedRowsBeforeReloadCompletes() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: firstDirectory.path, loader: loader)
+
+    let firstLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedFirstRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let firstRequest = try XCTUnwrap(receivedFirstRequest)
+    await loader.finish(
+      firstRequest,
+      state: loadedState(for: firstRequest, childName: "first-cached.txt")
+    )
+    let firstLoadAccepted = await firstLoad.value
+    XCTAssertTrue(firstLoadAccepted)
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: secondDirectory.path)))
+    let secondLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedSecondRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRequest = try XCTUnwrap(receivedSecondRequest)
+    await loader.finish(
+      secondRequest,
+      state: loadedState(for: secondRequest, childName: "second-cached.txt")
+    )
+    let secondLoadAccepted = await secondLoad.value
+    XCTAssertTrue(secondLoadAccepted)
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: firstDirectory.path)))
+    guard case .loaded(_, let restoredIdentity) = model.state.directoryState else {
+      return XCTFail("Expected cached root presentation")
+    }
+    XCTAssertEqual(restoredIdentity.sourcePaneContentID, "pane-1")
+    XCTAssertEqual(restoredIdentity.contextGeneration, model.state.rootContext?.contextGeneration)
+    XCTAssertNotEqual(restoredIdentity.requestID, firstRequest.requestID)
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+    let revalidation = Task { @MainActor in await model.loadRoot() }
+    let receivedRevalidationRequest = await loader.waitForRequest(
+      directoryPath: firstDirectory.path,
+      excluding: firstRequest.requestID
+    )
+    let revalidationRequest = try XCTUnwrap(receivedRevalidationRequest)
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["first-cached.txt"])
+    XCTAssertEqual(
+      model.state.refreshIdentities[firstDirectory.path]?.requestID,
+      revalidationRequest.requestID
+    )
+
+    await loader.finish(
+      revalidationRequest,
+      state: loadedState(for: revalidationRequest, childName: "first-fresh.txt")
+    )
+    let revalidationAccepted = await revalidation.value
+    XCTAssertTrue(revalidationAccepted)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["first-fresh.txt"])
+  }
+
+  func testCollapsedChildListingIsNotRestoredWhenReturningToVisitedRoot() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    let sourcesPath = firstDirectory.appendingPathComponent("Sources", isDirectory: true).path
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: firstDirectory.path, loader: loader)
+
+    let initialRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(
+        for: initialRootRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    _ = await initialRootLoad.value
+
+    model.toggleExpansion("Sources")
+    let initialChildLoad = Task { @MainActor in await model.refresh(path: sourcesPath) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: sourcesPath)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Stale.swift")
+    )
+    _ = await initialChildLoad.value
+
+    let failedChildRefresh = Task { @MainActor in await model.refresh(path: sourcesPath) }
+    let receivedFailedChildRequest = await loader.waitForRequest(
+      directoryPath: sourcesPath,
+      excluding: initialChildRequest.requestID
+    )
+    let failedChildRequest = try XCTUnwrap(receivedFailedChildRequest)
+    await loader.finish(
+      failedChildRequest,
+      state: .failed(.failedListing, try XCTUnwrap(failedChildRequest.identity))
+    )
+    _ = await failedChildRefresh.value
+    XCTAssertEqual(model.state.refreshFailures[sourcesPath], .failed(.failedListing))
+    model.toggleExpansion("Sources")
+
+    XCTAssertNil(model.state.refreshFailures[sourcesPath])
+    XCTAssertNil(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).compactFailure
+    )
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: secondDirectory.path)))
+    let secondRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedSecondRootRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRootRequest = try XCTUnwrap(receivedSecondRootRequest)
+    await loader.finish(
+      secondRootRequest,
+      state: loadedState(for: secondRootRequest, childName: "second.txt")
+    )
+    _ = await secondRootLoad.value
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: firstDirectory.path)))
+    XCTAssertNil(loadedEntryNames(in: model.state.directoryStates[sourcesPath]))
+    XCTAssertNil(model.state.refreshFailures[sourcesPath])
+
+    model.toggleExpansion("Sources")
+    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: sourcesPath))
+    let freshChildLoad = Task { @MainActor in await model.refresh(path: sourcesPath) }
+    let receivedFreshChildRequest = await loader.waitForRequest(
+      directoryPath: sourcesPath,
+      excluding: failedChildRequest.requestID
+    )
+    let freshChildRequest = try XCTUnwrap(receivedFreshChildRequest)
+    XCTAssertNil(loadedEntryNames(in: model.state.directoryStates[sourcesPath]))
+
+    await loader.finish(
+      freshChildRequest,
+      state: loadedState(for: freshChildRequest, childName: "Fresh.swift")
+    )
+    let freshChildAccepted = await freshChildLoad.value
+    XCTAssertTrue(freshChildAccepted)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[sourcesPath]), ["Fresh.swift"])
+  }
+
+  func testHiddenExpandedDescendantIsNotRestoredOrRevalidatedAfterAncestorCollapse()
+    async throws
+  {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    let parentPath = firstDirectory.appendingPathComponent("Parent", isDirectory: true).path
+    let childPath = firstDirectory.appendingPathComponent("Parent/Child", isDirectory: true).path
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: firstDirectory.path, loader: loader)
+
+    let parentEntry = try FileTreeEntry(
+      rootPath: firstDirectory.path,
+      absolutePath: parentPath,
+      kind: .directory
+    )
+    let childEntry = try FileTreeEntry(
+      rootPath: firstDirectory.path,
+      absolutePath: childPath,
+      kind: .directory
+    )
+    let initialRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(for: initialRootRequest, entries: [parentEntry])
+    )
+    _ = await initialRootLoad.value
+
+    model.toggleExpansion("Parent")
+    let parentLoad = Task { @MainActor in await model.refresh(path: parentPath) }
+    let receivedParentRequest = await loader.waitForRequest(directoryPath: parentPath)
+    let parentRequest = try XCTUnwrap(receivedParentRequest)
+    await loader.finish(
+      parentRequest,
+      state: loadedState(for: parentRequest, entries: [childEntry])
+    )
+    _ = await parentLoad.value
+
+    model.toggleExpansion("Parent/Child")
+    let childLoad = Task { @MainActor in await model.refresh(path: childPath) }
+    let receivedChildRequest = await loader.waitForRequest(directoryPath: childPath)
+    let childRequest = try XCTUnwrap(receivedChildRequest)
+    await loader.finish(
+      childRequest,
+      state: loadedState(for: childRequest, childName: "Stale.swift")
+    )
+    _ = await childLoad.value
+
+    let failedChildRefresh = Task { @MainActor in await model.refresh(path: childPath) }
+    let receivedFailedChildRequest = await loader.waitForRequest(
+      directoryPath: childPath,
+      excluding: childRequest.requestID
+    )
+    let failedChildRequest = try XCTUnwrap(receivedFailedChildRequest)
+    await loader.finish(
+      failedChildRequest,
+      state: .failed(.failedListing, try XCTUnwrap(failedChildRequest.identity))
+    )
+    _ = await failedChildRefresh.value
+    model.toggleExpansion("Parent")
+
+    XCTAssertTrue(model.state.expandedEntryIDs.contains("Parent/Child"))
+    XCTAssertFalse(model.state.expandedEntryIDs.contains("Parent"))
+    XCTAssertNil(model.state.refreshFailures[childPath])
+    XCTAssertNil(
+      makeFileTreePanelPresentation(
+        treeState: model.state,
+        searchSnapshot: nil,
+        searchWorkIdentities: []
+      ).compactFailure
+    )
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: secondDirectory.path)))
+    let secondRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedSecondRootRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRootRequest = try XCTUnwrap(receivedSecondRootRequest)
+    await loader.finish(
+      secondRootRequest,
+      state: loadedState(for: secondRootRequest, childName: "second.txt")
+    )
+    _ = await secondRootLoad.value
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: firstDirectory.path)))
+    XCTAssertTrue(model.state.expandedEntryIDs.contains("Parent/Child"))
+    XCTAssertFalse(model.state.expandedEntryIDs.contains("Parent"))
+    XCTAssertNil(loadedEntryNames(in: model.state.directoryStates[childPath]))
+    XCTAssertNil(model.state.refreshFailures[childPath])
+
+    let restoredRootRevalidation = Task {
+      @MainActor in await model.revalidateRootAndExpandedDirectories()
+    }
+    let receivedRestoredRootRequest = await loader.waitForRequest(
+      directoryPath: firstDirectory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let restoredRootRequest = try XCTUnwrap(receivedRestoredRootRequest)
+    await loader.finish(
+      restoredRootRequest,
+      state: loadedState(for: restoredRootRequest, entries: [parentEntry])
+    )
+    let unexpectedHiddenChildRequest = await loader.waitForRequest(
+      directoryPath: childPath,
+      excluding: failedChildRequest.requestID
+    )
+    if let unexpectedHiddenChildRequest {
+      await loader.finish(
+        unexpectedHiddenChildRequest,
+        state: loadedState(for: unexpectedHiddenChildRequest, childName: "Unexpected.swift")
+      )
+    }
+    _ = await restoredRootRevalidation.value
+    XCTAssertNil(unexpectedHiddenChildRequest)
+
+    model.toggleExpansion("Parent")
+    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: parentPath))
+    let freshParentLoad = Task { @MainActor in await model.refresh(path: parentPath) }
+    let receivedFreshParentRequest = await loader.waitForRequest(
+      directoryPath: parentPath,
+      excluding: parentRequest.requestID
+    )
+    let freshParentRequest = try XCTUnwrap(receivedFreshParentRequest)
+    await loader.finish(
+      freshParentRequest,
+      state: loadedState(for: freshParentRequest, entries: [childEntry])
+    )
+    _ = await freshParentLoad.value
+    XCTAssertTrue(model.shouldLoadExpandedDirectory(path: childPath))
+  }
+
+  func testUnseenRootShowsOnlyItsInitialLoadingState() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: firstDirectory.path, loader: loader)
+
+    let firstLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedFirstRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let firstRequest = try XCTUnwrap(receivedFirstRequest)
+    await loader.finish(
+      firstRequest,
+      state: loadedState(for: firstRequest, childName: "first.txt")
+    )
+    _ = await firstLoad.value
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: secondDirectory.path)))
+    let secondLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedSecondRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRequest = try XCTUnwrap(receivedSecondRequest)
+
+    XCTAssertEqual(model.state.rootContext?.rootPath, secondDirectory.path)
+    XCTAssertEqual(model.state.directoryState, .loading(try XCTUnwrap(secondRequest.identity)))
+    XCTAssertNil(loadedEntryNames(in: model.state.directoryState))
+    XCTAssertNil(model.state.directoryStates[firstDirectory.path])
+
+    await loader.finish(
+      secondRequest,
+      state: loadedState(for: secondRequest, childName: "second.txt")
+    )
+    _ = await secondLoad.value
+  }
+
+  func testSourcePaneAndGenerationRetargetRejectsLateSameRootResult() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let firstLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedFirstRequest = await loader.waitForRequest(rootPath: directory.path)
+    let firstRequest = try XCTUnwrap(receivedFirstRequest)
+
+    XCTAssertTrue(
+      model.retarget(
+        FileTreeRuntimeTarget(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          sourcePaneContentID: "pane-2",
+          sourcePaneTitle: nil,
+          sourcePaneIndex: nil,
+          rootPath: directory.path,
+          providerGeneration: 2
+        )
+      )
+    )
+    let secondLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedSecondRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: firstRequest.requestID
+    )
+    let secondRequest = try XCTUnwrap(receivedSecondRequest)
+
+    await loader.finish(
+      firstRequest,
+      state: loadedState(for: firstRequest, childName: "late.txt")
+    )
+    let firstAccepted = await firstLoad.value
+    XCTAssertFalse(firstAccepted)
+    XCTAssertEqual(model.state.rootContext?.sourcePaneContentID, "pane-2")
+    XCTAssertNotEqual(loadedEntryNames(in: model.state.directoryState), ["late.txt"])
+
+    await loader.finish(
+      secondRequest,
+      state: loadedState(for: secondRequest, childName: "accepted.txt")
+    )
+    let secondAccepted = await secondLoad.value
+    XCTAssertTrue(secondAccepted)
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["accepted.txt"])
+    XCTAssertEqual(
+      model.state.directoryState.requestIdentity?.contextGeneration,
+      model.state.rootContext?.contextGeneration
+    )
+  }
+
+  func testSameRootSourcePaneRetargetRebindsAcceptedPresentationIdentity() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRequest = await loader.waitForRequest(rootPath: directory.path)
+    let initialRequest = try XCTUnwrap(receivedInitialRequest)
+    await loader.finish(
+      initialRequest,
+      state: loadedState(for: initialRequest, childName: "cached.txt")
+    )
+    _ = await initialLoad.value
+
+    XCTAssertTrue(
+      model.retarget(
+        FileTreeRuntimeTarget(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          sourcePaneContentID: "pane-2",
+          sourcePaneTitle: nil,
+          sourcePaneIndex: nil,
+          rootPath: directory.path,
+          providerGeneration: 2
+        )
+      )
+    )
+
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryState), ["cached.txt"])
+    XCTAssertEqual(model.state.directoryState.requestIdentity?.sourcePaneContentID, "pane-2")
+    XCTAssertEqual(
+      model.state.directoryState.requestIdentity?.contextGeneration,
+      model.state.rootContext?.contextGeneration
+    )
+    XCTAssertNotEqual(
+      model.state.directoryState.requestIdentity?.requestID,
+      initialRequest.requestID
+    )
+    XCTAssertTrue(model.state.refreshIdentities.isEmpty)
+  }
+
+  func testRootSnapshotRestoresSelectionFiltersAndRefreshFailure() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: firstDirectory.path, loader: loader)
+
+    let firstLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedFirstRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let firstRequest = try XCTUnwrap(receivedFirstRequest)
+    await loader.finish(
+      firstRequest,
+      state: loadedState(for: firstRequest, childName: ".selected.txt")
+    )
+    _ = await firstLoad.value
+    model.select(".selected.txt")
+    model.toggleDotfiles()
+    model.toggleStaticNoise()
+
+    let failedRefresh = Task { @MainActor in await model.refresh(path: firstDirectory.path) }
+    let receivedFailedRequest = await loader.waitForRequest(
+      directoryPath: firstDirectory.path,
+      excluding: firstRequest.requestID
+    )
+    let failedRequest = try XCTUnwrap(receivedFailedRequest)
+    await loader.finish(
+      failedRequest,
+      state: .failed(.failedListing, try XCTUnwrap(failedRequest.identity))
+    )
+    _ = await failedRefresh.value
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: secondDirectory.path)))
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: firstDirectory.path)))
+
+    XCTAssertEqual(model.state.selectedEntryID, ".selected.txt")
+    XCTAssertEqual(
+      model.state.filters,
+      FileTreeFilters(showHiddenDotfiles: true, showStaticNoise: true)
+    )
+    XCTAssertEqual(
+      model.state.refreshFailures[firstDirectory.path],
+      .failed(.failedListing)
+    )
+  }
+
+  func testRestoredExpandedDirectoryRevalidatesAfterAcceptedRoot() async throws {
+    let firstDirectory = try runtimeTemporaryDirectory()
+    let secondDirectory = try runtimeTemporaryDirectory()
+    let sourcesPath = firstDirectory.appendingPathComponent("Sources", isDirectory: true).path
+    defer {
+      try? FileManager.default.removeItem(at: firstDirectory)
+      try? FileManager.default.removeItem(at: secondDirectory)
+    }
+    let loader = SuspendedFileTreeLoader()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: firstDirectory.path,
+      localFileTreeLoader: { request in await loader.load(request) }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+
+    let initialRootLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
+    let receivedInitialRootRequest = await loader.waitForRequest(rootPath: firstDirectory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(
+        for: initialRootRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    await initialRootLoad.value
+
+    let model = try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: tabID))
+    model.toggleExpansion("Sources")
+    let initialChildLoad = Task { @MainActor in await model.refresh(path: sourcesPath) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: sourcesPath)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Cached.swift")
+    )
+    let initialChildAccepted = await initialChildLoad.value
+    XCTAssertTrue(initialChildAccepted)
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: secondDirectory.path), for: paneID)
+    let receivedSecondRootRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRootRequest = try XCTUnwrap(receivedSecondRootRequest)
+    await loader.finish(
+      secondRootRequest,
+      state: loadedState(for: secondRootRequest, childName: "second.txt")
+    )
+    let secondRootAccepted = await waitUntil {
+      loadedEntryNames(in: model.state.directoryState) == ["second.txt"]
+    }
+    XCTAssertTrue(secondRootAccepted)
+
+    runtime.recordNvimTerminalContextProvider(
+      localProvider(workingDirectory: firstDirectory.path), for: paneID)
+    let receivedRestoredRootRequest = await loader.waitForRequest(
+      directoryPath: firstDirectory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let restoredRootRequest = try XCTUnwrap(receivedRestoredRootRequest)
+
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[sourcesPath]),
+      ["Cached.swift"]
+    )
+    let childRequestBeforeRootAcceptance = await loader.pendingRequest(
+      directoryPath: sourcesPath,
+      excluding: initialChildRequest.requestID
+    )
+    XCTAssertNil(childRequestBeforeRootAcceptance)
+
+    await loader.finish(
+      restoredRootRequest,
+      state: loadedState(
+        for: restoredRootRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    let receivedChildRevalidationRequest = await loader.waitForRequest(
+      directoryPath: sourcesPath,
+      excluding: initialChildRequest.requestID
+    )
+    let childRevalidationRequest = try XCTUnwrap(receivedChildRevalidationRequest)
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryStates[sourcesPath]),
+      ["Cached.swift"]
+    )
+
+    await loader.finish(
+      childRevalidationRequest,
+      state: loadedState(for: childRevalidationRequest, childName: "Fresh.swift")
+    )
+    let childRevalidationAccepted = await waitUntil {
+      loadedEntryNames(in: model.state.directoryStates[sourcesPath]) == ["Fresh.swift"]
+    }
+    XCTAssertTrue(childRevalidationAccepted)
+  }
+
+  func testObsoleteExpandedRevalidationStopsBeforeStartingAnotherChild() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    let firstChildPath = directory.appendingPathComponent("First", isDirectory: true).path
+    let secondChildPath = directory.appendingPathComponent("Second", isDirectory: true).path
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let rootEntries = try [firstChildPath, secondChildPath].map {
+      try FileTreeEntry(rootPath: directory.path, absolutePath: $0, kind: .directory)
+    }
+    let initialRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(rootPath: directory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(for: initialRootRequest, entries: rootEntries)
+    )
+    _ = await initialRootLoad.value
+
+    model.toggleExpansion("First")
+    model.toggleExpansion("Second")
+    let initialFirstLoad = Task { @MainActor in await model.refresh(path: firstChildPath) }
+    let receivedInitialFirstRequest = await loader.waitForRequest(directoryPath: firstChildPath)
+    let initialFirstRequest = try XCTUnwrap(receivedInitialFirstRequest)
+    await loader.finish(
+      initialFirstRequest,
+      state: loadedState(for: initialFirstRequest, childName: "First.swift")
+    )
+    _ = await initialFirstLoad.value
+    let initialSecondLoad = Task { @MainActor in await model.refresh(path: secondChildPath) }
+    let receivedInitialSecondRequest = await loader.waitForRequest(directoryPath: secondChildPath)
+    let initialSecondRequest = try XCTUnwrap(receivedInitialSecondRequest)
+    await loader.finish(
+      initialSecondRequest,
+      state: loadedState(for: initialSecondRequest, childName: "Second.swift")
+    )
+    _ = await initialSecondLoad.value
+
+    let obsoleteRevalidation = Task {
+      @MainActor in await model.revalidateRootAndExpandedDirectories()
+    }
+    let receivedRootRevalidationRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let rootRevalidationRequest = try XCTUnwrap(receivedRootRevalidationRequest)
+    await loader.finish(
+      rootRevalidationRequest,
+      state: loadedState(for: rootRevalidationRequest, entries: rootEntries)
+    )
+    let receivedFirstRevalidationRequest = await loader.waitForRequest(
+      directoryPath: firstChildPath,
+      excluding: initialFirstRequest.requestID
+    )
+    let firstRevalidationRequest = try XCTUnwrap(receivedFirstRevalidationRequest)
+
+    XCTAssertTrue(
+      model.retarget(
+        FileTreeRuntimeTarget(
+          workspaceID: "workspace-1",
+          workspaceTabID: "tab-1",
+          sourcePaneContentID: "pane-2",
+          sourcePaneTitle: nil,
+          sourcePaneIndex: nil,
+          rootPath: directory.path,
+          providerGeneration: 2
+        )
+      )
+    )
+    await loader.finish(
+      firstRevalidationRequest,
+      state: loadedState(for: firstRevalidationRequest, childName: "Late.swift")
+    )
+
+    let unexpectedSecondRequest = await loader.waitForRequest(
+      directoryPath: secondChildPath,
+      excluding: initialSecondRequest.requestID
+    )
+    if let unexpectedSecondRequest {
+      await loader.finish(
+        unexpectedSecondRequest,
+        state: loadedState(for: unexpectedSecondRequest, childName: "Unexpected.swift")
+      )
+    }
+    _ = await obsoleteRevalidation.value
+
+    XCTAssertNil(unexpectedSecondRequest)
+  }
+
+  func testDisplayMetadataUpdateDuringRootRevalidationStillReloadsExpandedDirectory()
+    async throws
+  {
+    let directory = try runtimeTemporaryDirectory()
+    let sourcesPath = directory.appendingPathComponent("Sources", isDirectory: true).path
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let loader = SuspendedFileTreeLoader()
+    let model = fileTreeRuntimeModel(rootPath: directory.path, loader: loader)
+
+    let initialRootLoad = Task { @MainActor in await model.loadRoot() }
+    let receivedInitialRootRequest = await loader.waitForRequest(rootPath: directory.path)
+    let initialRootRequest = try XCTUnwrap(receivedInitialRootRequest)
+    await loader.finish(
+      initialRootRequest,
+      state: loadedState(
+        for: initialRootRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    _ = await initialRootLoad.value
+    model.toggleExpansion("Sources")
+
+    let initialChildLoad = Task { @MainActor in await model.refresh(path: sourcesPath) }
+    let receivedInitialChildRequest = await loader.waitForRequest(directoryPath: sourcesPath)
+    let initialChildRequest = try XCTUnwrap(receivedInitialChildRequest)
+    await loader.finish(
+      initialChildRequest,
+      state: loadedState(for: initialChildRequest, childName: "Cached.swift")
+    )
+    _ = await initialChildLoad.value
+
+    let revalidation = Task {
+      @MainActor in await model.revalidateRootAndExpandedDirectories()
+    }
+    let receivedRootRevalidationRequest = await loader.waitForRequest(
+      directoryPath: directory.path,
+      excluding: initialRootRequest.requestID
+    )
+    let rootRevalidationRequest = try XCTUnwrap(receivedRootRevalidationRequest)
+    let displayOnlyTarget = FileTreeRuntimeTarget(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      sourcePaneTitle: "updated",
+      sourcePaneIndex: 2,
+      rootPath: directory.path,
+      providerGeneration: 1
+    )
+    XCTAssertFalse(model.retarget(displayOnlyTarget))
+
+    await loader.finish(
+      rootRevalidationRequest,
+      state: loadedState(
+        for: rootRevalidationRequest,
+        childName: "Sources",
+        kind: .directory
+      )
+    )
+    let receivedChildRevalidationRequest = await loader.waitForRequest(
+      directoryPath: sourcesPath,
+      excluding: initialChildRequest.requestID
+    )
+    let childRevalidationRequest = try XCTUnwrap(receivedChildRevalidationRequest)
+    await loader.finish(
+      childRevalidationRequest,
+      state: loadedState(for: childRevalidationRequest, childName: "Fresh.swift")
+    )
+    let accepted = await revalidation.value
+
+    XCTAssertTrue(accepted)
+    XCTAssertEqual(model.state.rootContext?.sourcePaneTitle, "updated")
+    XCTAssertEqual(loadedEntryNames(in: model.state.directoryStates[sourcesPath]), ["Fresh.swift"])
+  }
+
+  func testRootSnapshotCacheEvictsLeastRecentlyUsedInactiveRootAndCloseClearsIt() async throws {
+    let directories = try (0..<9).map { _ in try runtimeTemporaryDirectory() }
+    defer {
+      for directory in directories {
+        try? FileManager.default.removeItem(at: directory)
+      }
+    }
+    let model = FileTreeRuntimeModel(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      loader: { request in
+        LocalFileTreeListResult(
+          identity: request.identity,
+          state: loadedState(
+            for: request,
+            childName: URL(fileURLWithPath: request.rootPath).lastPathComponent
+          ),
+          diagnostics: diagnostics(for: request, state: .loaded)
+        )
+      },
+      traceRecorder: nil
+    )
+
+    for directory in directories {
+      XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: directory.path)))
+      let rootAccepted = await model.loadRoot()
+      XCTAssertTrue(rootAccepted)
+    }
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: directories[0].path)))
+    XCTAssertEqual(model.state.directoryState, .idle)
+
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: directories[8].path)))
+    XCTAssertEqual(
+      loadedEntryNames(in: model.state.directoryState),
+      [directories[8].lastPathComponent]
+    )
+
+    model.close()
+    XCTAssertTrue(model.retarget(fileTreeTarget(rootPath: directories[8].path)))
+    XCTAssertEqual(model.state.directoryState, .idle)
+  }
+
   func testDirectoryRefreshFallsBackSelectionToNearestExistingAncestorWhenSelectedChildVanishes()
     async throws
   {
@@ -1105,6 +2694,210 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     XCTAssertEqual(directoryPaths, [directory.path, directory.path, child.path])
     assertFileTreeFailure(missingResult, code: "file_tree_path_missing")
     assertFileTreeFailure(fileResult, code: "file_tree_path_not_directory")
+  }
+
+  func testFileTreeRefreshActionRetriesFailedActiveRootSearch() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    try "readme".write(
+      to: directory.appendingPathComponent("README.md"),
+      atomically: true,
+      encoding: .utf8
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let query = FileSearchQuery(rawText: "missing")
+    let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
+    runtime.updateFileTreePanelSearchQuery(query, expectedIdentity: identity)
+    _ = await waitForFileSearchQuerySnapshot(
+      runtime: runtime,
+      tabID: tabID,
+      query: "missing"
+    )
+    let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
+    let root = try XCTUnwrap(model.rootIdentity)
+    XCTAssertTrue(
+      model.applyIndexResult(
+        root: root,
+        status: .ready(.init(indexedCount: model.records.count)),
+        records: model.records
+      )
+    )
+    let cachedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    XCTAssertTrue(
+      model.applySearchResult(
+        requestIdentity: cachedRequest,
+        query: query,
+        status: .ready(.init(indexedCount: model.records.count)),
+        results: []
+      )
+    )
+    let failedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    XCTAssertTrue(model.applySearchFailure(requestIdentity: failedRequest, query: query))
+    XCTAssertEqual(model.results, [])
+    XCTAssertTrue(model.hasAcceptedQueryPresentation)
+    XCTAssertEqual(model.status, .failed(.failedQuery, nil))
+    XCTAssertNotNil(runtime.fileTreePanelPresentation().searchSnapshot)
+    XCTAssertNotNil(runtime.fileTreePanelPresentation().compactFailure)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh"),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+
+    let recovered = await waitUntil {
+      guard
+        let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID)
+      else {
+        return false
+      }
+      if case .failed = snapshot.status {
+        return false
+      }
+      return !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
+    }
+    XCTAssertTrue(recovered)
+    XCTAssertNil(runtime.fileTreePanelPresentation().compactFailure)
+  }
+
+  func testFileTreeRefreshDoesNotRetryFailedSearchFromObsoleteSamePathIdentity() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    let treeModel = try XCTUnwrap(runtime.fileTreeRuntimeStore.model(for: tabID))
+    let searchModel = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
+    let oldSearchRoot = try XCTUnwrap(searchModel.rootIdentity)
+    let query = FileSearchQuery(rawText: "read")
+    XCTAssertTrue(
+      searchModel.applyIndexResult(
+        root: oldSearchRoot,
+        status: .ready(.init()),
+        records: searchModel.records
+      )
+    )
+    let failedRequest = try XCTUnwrap(
+      searchModel.beginSearch(root: oldSearchRoot, query: query))
+    XCTAssertTrue(
+      searchModel.applySearchFailure(requestIdentity: failedRequest, query: query))
+    let oldQueryGeneration = searchModel.queryGeneration
+    let workspaceID = try XCTUnwrap(runtime.currentActionContext().workspace?.id)
+    let newPaneID = PaneContentID("replacement-pane")
+    XCTAssertTrue(
+      treeModel.retarget(
+        FileTreeRuntimeTarget(
+          workspaceID: workspaceID,
+          workspaceTabID: tabID,
+          sourcePaneContentID: newPaneID,
+          rootPath: directory.path,
+          providerGeneration: 99
+        )
+      )
+    )
+    var context = runtime.currentActionContext()
+    context.lastTerminalLikePane = TerminalLikeActionContext(
+      id: newPaneID,
+      localCWD: directory.path,
+      resolvedTerminalContext: ResolvedTerminalContextSnapshot(
+        workspaceID: workspaceID,
+        workspaceTabID: tabID,
+        paneContentID: newPaneID,
+        paneKind: .terminal,
+        resolvedAt: Date(),
+        localCWD: directory.path,
+        providerGeneration: 99,
+        cwdSource: .shellReported
+      )
+    )
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "file_tree.refresh"),
+        context: context
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+    )
+    XCTAssertEqual(searchModel.queryGeneration, oldQueryGeneration)
+  }
+
+  func testRepeatedFileTreeRefreshDeduplicatesActiveFailedQueryRetry() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let searcher = SuspendedFileSearchRuntimeSearcher()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path,
+      fileSearchRuntimeSearcher: { root, query, _ in
+        await searcher.search(root: root, query: query)
+      }
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = runtime.workspaceTabStore.showSidebarMode(.files, for: tabID)
+    await runtime.reconcileFileTreeRuntimes()
+    _ = await waitUntil {
+      !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
+    }
+    let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: tabID))
+    let root = try XCTUnwrap(model.rootIdentity)
+    let query = FileSearchQuery(rawText: "missing")
+    XCTAssertTrue(
+      model.applyIndexResult(root: root, status: .ready(.init()), records: model.records))
+    let acceptedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    XCTAssertTrue(
+      model.applySearchResult(
+        requestIdentity: acceptedRequest,
+        query: query,
+        status: .ready(.init()),
+        results: []
+      )
+    )
+    let failedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    XCTAssertTrue(model.applySearchFailure(requestIdentity: failedRequest, query: query))
+
+    for _ in 0..<2 {
+      XCTAssertEqual(
+        runtime.actionDispatcher.dispatch(
+          ActionRequest(id: "file_tree.refresh"),
+          context: runtime.currentActionContext()
+        ),
+        .succeeded(ActionDispatchReceipt(actionID: "file_tree.refresh"))
+      )
+    }
+
+    await searcher.waitForStartCount(1)
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    let startCount = await searcher.startCount()
+    XCTAssertEqual(startCount, 1)
+    XCTAssertTrue(runtime.fileTreePanelPresentation().isRefreshing)
+
+    await searcher.finish()
+    let settled = await waitUntil {
+      !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
+    }
+    XCTAssertTrue(settled)
   }
 
   func testFileTreeCopyActionsWritePlainPathStrings() async throws {
@@ -2210,9 +4003,11 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       await runtime.reconcileFileTreeRuntimes()
       let tabID = runtime.workspaceTabStore.selectedTabID
       _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+      let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
 
       runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false)
+        FileSearchQuery(rawText: "read", includeHidden: false, includeStaticNoise: false),
+        expectedIdentity: identity
       )
       var snapshot = await waitForFileSearchQuerySnapshot(
         runtime: runtime,
@@ -2230,14 +4025,16 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, false)
 
       runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false)
+        FileSearchQuery(rawText: "secret", includeHidden: false, includeStaticNoise: false),
+        expectedIdentity: identity
       )
       snapshot = await waitForFileSearchQuerySnapshot(
         runtime: runtime, tabID: tabID, query: "secret")
       XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
 
       runtime.updateFileTreePanelSearchQuery(
-        FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false)
+        FileSearchQuery(rawText: "secret", includeHidden: true, includeStaticNoise: false),
+        expectedIdentity: identity
       )
       snapshot = await waitForFileSearchQuerySnapshot(
         runtime: runtime,
@@ -2253,6 +4050,84 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     }
     try? database.close()
     try? FileManager.default.removeItem(at: databaseURL)
+  }
+
+  func testFileTreePanelSearchQueryRequiresExactExpectedIdentity() async throws {
+    let directory = try runtimeTemporaryDirectory()
+    try "readme".write(
+      to: directory.appendingPathComponent("README.md"),
+      atomically: true,
+      encoding: .utf8
+    )
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      defaultTerminalCWD: directory.path
+    )
+
+    await runtime.reconcileFileTreeRuntimes()
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    _ = await waitForFileSearchSnapshot(runtime: runtime, tabID: tabID)
+    let identity = try XCTUnwrap(runtime.fileTreePanelPresentation().searchSnapshot?.identity)
+    let staleIdentities = [
+      FileTreePanelSearchIdentity(
+        workspaceID: "stale-workspace",
+        workspaceTabID: identity.workspaceTabID,
+        rootPath: identity.rootPath,
+        sourcePaneContentID: identity.sourcePaneContentID,
+        rootGeneration: identity.rootGeneration
+      ),
+      FileTreePanelSearchIdentity(
+        workspaceID: identity.workspaceID,
+        workspaceTabID: "stale-tab",
+        rootPath: identity.rootPath,
+        sourcePaneContentID: identity.sourcePaneContentID,
+        rootGeneration: identity.rootGeneration
+      ),
+      FileTreePanelSearchIdentity(
+        workspaceID: identity.workspaceID,
+        workspaceTabID: identity.workspaceTabID,
+        rootPath: identity.rootPath + "/stale",
+        sourcePaneContentID: identity.sourcePaneContentID,
+        rootGeneration: identity.rootGeneration
+      ),
+      FileTreePanelSearchIdentity(
+        workspaceID: identity.workspaceID,
+        workspaceTabID: identity.workspaceTabID,
+        rootPath: identity.rootPath,
+        sourcePaneContentID: "stale-pane",
+        rootGeneration: identity.rootGeneration
+      ),
+      FileTreePanelSearchIdentity(
+        workspaceID: identity.workspaceID,
+        workspaceTabID: identity.workspaceTabID,
+        rootPath: identity.rootPath,
+        sourcePaneContentID: identity.sourcePaneContentID,
+        rootGeneration: identity.rootGeneration.next()
+      ),
+    ]
+
+    for staleIdentity in staleIdentities {
+      runtime.updateFileTreePanelSearchQuery(
+        FileSearchQuery(rawText: "stale"),
+        expectedIdentity: staleIdentity
+      )
+      XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.normalizedText, "")
+    }
+
+    runtime.updateFileTreePanelSearchQuery(
+      FileSearchQuery(rawText: "read"),
+      expectedIdentity: identity
+    )
+    let snapshot = await waitForFileSearchQuerySnapshot(
+      runtime: runtime,
+      tabID: tabID,
+      query: "read"
+    )
+    XCTAssertEqual(snapshot?.query.normalizedText, "read")
   }
 }
 
@@ -2308,6 +4183,50 @@ private func loadedState(
     FileTreeDirectoryListing(entries: entries, isLimited: false, totalEntryCount: entries.count),
     identity
   )
+}
+
+@MainActor
+private func fileTreeRuntimeModel(
+  rootPath: String,
+  loader: SuspendedFileTreeLoader
+) -> FileTreeRuntimeModel {
+  let model = FileTreeRuntimeModel(
+    workspaceID: "workspace-1",
+    workspaceTabID: "tab-1",
+    loader: { request in await loader.load(request) },
+    traceRecorder: nil
+  )
+  model.retarget(
+    FileTreeRuntimeTarget(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      sourcePaneTitle: nil,
+      sourcePaneIndex: nil,
+      rootPath: rootPath,
+      providerGeneration: 1
+    )
+  )
+  return model
+}
+
+private func fileTreeTarget(rootPath: String) -> FileTreeRuntimeTarget {
+  FileTreeRuntimeTarget(
+    workspaceID: "workspace-1",
+    workspaceTabID: "tab-1",
+    sourcePaneContentID: "pane-1",
+    sourcePaneTitle: nil,
+    sourcePaneIndex: nil,
+    rootPath: rootPath,
+    providerGeneration: 1
+  )
+}
+
+private func loadedEntryNames(in state: FileTreeDirectoryState?) -> [String]? {
+  guard case .loaded(let listing, _) = state else {
+    return nil
+  }
+  return listing.entries.map(\.name)
 }
 
 @MainActor
@@ -2586,6 +4505,15 @@ private actor SuspendedFileTreeLoader {
     return nil
   }
 
+  func pendingRequest(
+    directoryPath: String,
+    excluding requestID: FileTreeRequestID? = nil
+  ) -> LocalFileTreeListRequest? {
+    pending.first(where: {
+      $0.request.directoryPath == directoryPath && $0.request.requestID != requestID
+    })?.request
+  }
+
   func finish(_ request: LocalFileTreeListRequest, state: FileTreeDirectoryState) {
     guard let index = pending.firstIndex(where: { $0.request == request }) else {
       return
@@ -2601,6 +4529,42 @@ private actor SuspendedFileTreeLoader {
   }
 }
 
+private actor SuspendedFileSearchRuntimeSearcher {
+  private var starts = 0
+  private var continuation: CheckedContinuation<Void, Never>?
+
+  func search(
+    root: FileSearchRootIdentity,
+    query: FileSearchQuery
+  ) async -> FileSearchStoredResult {
+    starts += 1
+    await withCheckedContinuation { continuation in
+      self.continuation = continuation
+    }
+    return FileSearchStoredResult(
+      root: root,
+      status: .ready(.init()),
+      query: query,
+      results: []
+    )
+  }
+
+  func waitForStartCount(_ count: Int) async {
+    for _ in 0..<100 where starts < count {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+  }
+
+  func startCount() -> Int {
+    starts
+  }
+
+  func finish() {
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
 private func diagnostics(
   for request: LocalFileTreeListRequest,
   state: LocalFileTreeResultState
@@ -2613,6 +4577,75 @@ private func diagnostics(
     isLimited: false,
     resultState: state,
     executedOnMainThread: false
+  )
+}
+
+private func presentationPanelState(
+  rootPath: String,
+  entries: [FileTreeEntry] = []
+) throws -> FileTreePanelState {
+  let context = try FileTreeRootContext(
+    workspaceID: "workspace-1",
+    workspaceTabID: "tab-1",
+    rootPath: rootPath,
+    sourcePaneContentID: "pane-1"
+  )
+  let identity = try FileTreeRequestIdentity(
+    workspaceID: "workspace-1",
+    workspaceTabID: "tab-1",
+    panelMode: .files,
+    rootPath: rootPath,
+    directoryPath: rootPath,
+    sourcePaneContentID: "pane-1",
+    contextGeneration: .initial,
+    requestID: "presentation-request"
+  )
+  let directoryState = FileTreeDirectoryState.loaded(
+    FileTreeDirectoryListing(
+      entries: entries,
+      isLimited: false,
+      totalEntryCount: entries.count
+    ),
+    identity
+  )
+  return FileTreePanelState(
+    rootContext: context,
+    directoryState: directoryState,
+    directoryStates: [rootPath: directoryState]
+  )
+}
+
+private func presentationSearchSnapshot(
+  rootPath: String,
+  status: FileSearchIndexStatus,
+  query: FileSearchQuery,
+  results: [FileSearchResult]
+) throws -> FileTreePanelSearchSnapshot {
+  FileTreePanelSearchSnapshot(
+    identity: FileTreePanelSearchIdentity(
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      rootPath: rootPath,
+      sourcePaneContentID: "pane-1",
+      rootGeneration: .initial
+    ),
+    status: status,
+    query: query,
+    results: results
+  )
+}
+
+private func presentationSearchResult(
+  rootPath: String,
+  absolutePath: String
+) throws -> FileSearchResult {
+  try FileSearchResult(
+    record: FileSearchRecord(
+      rootPath: rootPath,
+      absolutePath: absolutePath,
+      kind: .file
+    ),
+    score: 100
   )
 }
 
@@ -2684,7 +4717,8 @@ private func waitForFileSearchQuerySnapshot(
     if let snapshot = runtime.fileSearchRuntimeStore.currentRootSnapshot(for: tabID),
       snapshot.query.rawText == query,
       snapshot.query.includeHidden == includeHidden,
-      snapshot.query.includeStaticNoise == includeStaticNoise
+      snapshot.query.includeStaticNoise == includeStaticNoise,
+      !runtime.fileSearchRuntimeStore.hasActivePresentationWork(for: tabID)
     {
       return snapshot
     }

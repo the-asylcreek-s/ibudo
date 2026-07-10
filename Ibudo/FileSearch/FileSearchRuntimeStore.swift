@@ -64,6 +64,62 @@ private struct FileSearchActiveRebuild: Sendable {
   let token: Int
 }
 
+private struct FileSearchActiveSnapshotLoad: Equatable, Sendable {
+  let target: FileSearchReconciliationTarget
+  let token: Int
+  var revalidateActiveQueryAfterSnapshot: Bool
+}
+
+struct FileSearchPresentationWorkIdentity: Hashable, Sendable {
+  let workspaceID: WorkspaceID
+  let workspaceTabID: WorkspaceTabID
+  let rootPath: String
+  let sourcePaneContentID: PaneContentID
+  let rootGeneration: FileTreeContextGeneration
+
+  init(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    rootPath: String,
+    sourcePaneContentID: PaneContentID,
+    rootGeneration: FileTreeContextGeneration
+  ) {
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
+    self.rootPath = rootPath
+    self.sourcePaneContentID = sourcePaneContentID
+    self.rootGeneration = rootGeneration
+  }
+
+  init(_ root: FileSearchRootIdentity) {
+    self.init(
+      workspaceID: root.workspaceID,
+      workspaceTabID: root.workspaceTabID,
+      rootPath: root.rootPath,
+      sourcePaneContentID: root.sourcePaneContentID,
+      rootGeneration: root.rootGeneration
+    )
+  }
+
+  fileprivate init(_ target: FileSearchReconciliationTarget) {
+    self.init(
+      workspaceID: target.workspaceID,
+      workspaceTabID: target.workspaceTabID,
+      rootPath: target.rootPath,
+      sourcePaneContentID: target.sourcePaneContentID,
+      rootGeneration: target.rootGeneration
+    )
+  }
+
+  func matches(_ context: FileTreeRootContext) -> Bool {
+    workspaceID == context.workspaceID
+      && workspaceTabID == context.workspaceTabID
+      && rootPath == context.rootPath
+      && sourcePaneContentID == context.sourcePaneContentID
+      && rootGeneration == context.contextGeneration
+  }
+}
+
 private final class FileSearchRuntimeStorageGate: @unchecked Sendable {
   private let lock = NSLock()
   private var rootInvalidationEpochs: [FileSearchRootInvalidationKey: Int] = [:]
@@ -153,13 +209,18 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private var searchTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var staleMarkerTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var activeRebuilds: [WorkspaceTabID: FileSearchActiveRebuild] = [:]
+  @ObservationIgnored private var activeSnapshotLoads:
+    [WorkspaceTabID: FileSearchActiveSnapshotLoad] = [:]
+  @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
   @ObservationIgnored private var nextRebuildToken = 0
+  @ObservationIgnored private var nextSnapshotLoadToken = 0
   @ObservationIgnored private var selectedReconciliationTarget: FileSearchReconciliationTarget?
   @ObservationIgnored private let storageGate = FileSearchRuntimeStorageGate()
 
   init(
     indexStore: FileSearchIndexStore,
     indexService: LocalFileSearchIndexService = LocalFileSearchIndexService(),
+    searchIndex overrideSearchIndex: FileSearchRuntimeSearcher? = nil,
     recordActivity: FileSearchRuntimeActivityRecorder? = nil,
     traceRecorder: RuntimeTraceRecorder?
   ) {
@@ -195,9 +256,10 @@ final class FileSearchRuntimeStore {
     self.clearRoot = { root in try indexStore.clearRootScope(root: root) }
     self.markStoredStale = { root, reason in try indexStore.markStale(root: root, reason: reason) }
     self.rebuildIndex = { request in await indexService.rebuild(request) }
-    self.searchIndex = { root, query, limit in
-      try indexStore.search(root: root, query: query, limit: limit)
-    }
+    self.searchIndex =
+      overrideSearchIndex ?? { root, query, limit in
+        try indexStore.search(root: root, query: query, limit: limit)
+      }
     self.recordActivity = recordActivity
     self.traceRecorder = traceRecorder
   }
@@ -238,6 +300,26 @@ final class FileSearchRuntimeStore {
     models[tabID]?.snapshot
   }
 
+  func activePresentationWorkIdentities(for tabID: WorkspaceTabID)
+    -> Set<FileSearchPresentationWorkIdentity>
+  {
+    var identities = Set<FileSearchPresentationWorkIdentity>()
+    if let load = activeSnapshotLoads[tabID] {
+      identities.insert(FileSearchPresentationWorkIdentity(load.target))
+    }
+    if let search = activeSearches[tabID] {
+      identities.insert(FileSearchPresentationWorkIdentity(search.rootIdentity))
+    }
+    if let rebuild = activeRebuilds[tabID] {
+      identities.insert(FileSearchPresentationWorkIdentity(rebuild.root))
+    }
+    return identities
+  }
+
+  func hasActivePresentationWork(for tabID: WorkspaceTabID) -> Bool {
+    !activePresentationWorkIdentities(for: tabID).isEmpty
+  }
+
   func currentRootSearchCandidates(
     for tabID: WorkspaceTabID,
     matching rawQuery: String,
@@ -252,7 +334,8 @@ final class FileSearchRuntimeStore {
   func reconcileSelectedTab(
     context: ActionContextSnapshot,
     fileTreePanelState: FileTreePanelState?,
-    liveTabIDs: Set<WorkspaceTabID>
+    liveTabIDs: Set<WorkspaceTabID>,
+    revalidateActiveQueryAfterSnapshot: Bool = false
   ) async {
     closeRemovedModels(liveTabIDs: liveTabIDs)
 
@@ -260,16 +343,16 @@ final class FileSearchRuntimeStore {
       let workspaceID = context.workspace?.id,
       let workspaceTabID = context.workspaceTab?.id
     else {
+      deactivateSelectedModel()
       selectedWorkspaceTabID = nil
       selectedReconciliationTarget = nil
       cancelAll()
       return
     }
     guard liveTabIDs.contains(workspaceTabID) else {
-      if selectedWorkspaceTabID == workspaceTabID {
-        selectedWorkspaceTabID = nil
-        selectedReconciliationTarget = nil
-      }
+      deactivateSelectedModel()
+      selectedWorkspaceTabID = nil
+      selectedReconciliationTarget = nil
       cancelWork(for: workspaceTabID)
       return
     }
@@ -290,18 +373,52 @@ final class FileSearchRuntimeStore {
     }
 
     let previousRoot = model.rootIdentity
+    let targetActivated =
+      !model.isRootActive || previousRoot?.matches(rootContext: rootContext) != true
     if let previousRoot, !previousRoot.matches(rootContext: rootContext) {
       cancelWork(for: workspaceTabID, invalidating: previousRoot)
     }
 
     let reconciliationTarget = FileSearchReconciliationTarget(rootContext: rootContext)
+    if var activeSnapshotLoad = activeSnapshotLoads[workspaceTabID],
+      activeSnapshotLoad.target == reconciliationTarget
+    {
+      activeSnapshotLoad.revalidateActiveQueryAfterSnapshot =
+        activeSnapshotLoad.revalidateActiveQueryAfterSnapshot || revalidateActiveQueryAfterSnapshot
+      activeSnapshotLoads[workspaceTabID] = activeSnapshotLoad
+      return
+    }
+    let snapshotLoad = FileSearchActiveSnapshotLoad(
+      target: reconciliationTarget,
+      token: nextSnapshotLoadToken,
+      revalidateActiveQueryAfterSnapshot: revalidateActiveQueryAfterSnapshot
+    )
+    nextSnapshotLoadToken += 1
     selectedReconciliationTarget = reconciliationTarget
+    activeSnapshotLoads[workspaceTabID] = snapshotLoad
+    defer {
+      if activeSnapshotLoads[workspaceTabID]?.token == snapshotLoad.token {
+        activeSnapshotLoads[workspaceTabID] = nil
+      }
+    }
+
+    let activatedRoot: FileSearchRootIdentity
+    do {
+      activatedRoot = try model.retarget(rootContext: rootContext)
+    } catch {
+      cancelWork(for: workspaceTabID, invalidating: previousRoot)
+      model.markUnavailable(
+        .invalidPath, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
+      trace("file.search.root_unavailable", root: nil, status: .failed)
+      return
+    }
+    let returnedFromInactiveRoot = model.restoredInactiveRoot
 
     let snapshot: FileSearchStoredSnapshot
     do {
       snapshot = try await loadSnapshot(rootContext, FileSearchPolicy.defaultScannerRecordLimit)
     } catch {
-      guard isCurrentReconciliationTarget(reconciliationTarget) else {
+      guard isCurrentSnapshotLoad(snapshotLoad) else {
         trace(
           "file.search.result_stale_discarded",
           root: try? FileSearchRootIdentity(
@@ -315,20 +432,12 @@ final class FileSearchRuntimeStore {
         )
         return
       }
-      do {
-        let root = try model.retarget(rootContext: rootContext)
-        model.publishStored(root: root, status: .unavailable(.storageUnavailable), records: [])
-        trace("file.search.index_failed", root: root, status: .failed)
-      } catch {
-        let previousRoot = model.rootIdentity
-        cancelWork(for: workspaceTabID, invalidating: previousRoot)
-        model.markUnavailable(
-          .invalidPath, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
-        trace("file.search.root_unavailable", root: nil, status: .failed)
-      }
+      model.publishStored(
+        root: activatedRoot, status: .unavailable(.storageUnavailable), records: [])
+      trace("file.search.index_failed", root: activatedRoot, status: .failed)
       return
     }
-    guard isCurrentReconciliationTarget(reconciliationTarget) else {
+    guard isCurrentSnapshotLoad(snapshotLoad) else {
       trace("file.search.result_stale_discarded", root: snapshot.root, status: .succeeded)
       return
     }
@@ -341,7 +450,16 @@ final class FileSearchRuntimeStore {
 
     model.publishStored(root: root, status: snapshot.status, records: snapshot.records)
     trace("file.search.index_loaded", root: root, status: .succeeded)
-    if shouldRebuild(status: snapshot.status, records: snapshot.records) {
+    if targetActivated
+      || activeSnapshotLoads[workspaceTabID]?.revalidateActiveQueryAfterSnapshot == true,
+      isSearchableStatus(snapshot.status),
+      root.matches(rootContext: rootContext),
+      !model.query.normalizedText.isEmpty
+    {
+      searchCurrentRootIfInactive(tabID: workspaceTabID, root: root, query: model.query)
+    }
+    if returnedFromInactiveRoot || shouldRebuild(status: snapshot.status, records: snapshot.records)
+    {
       guard !hasActiveRebuild(for: root) else {
         return
       }
@@ -355,12 +473,20 @@ final class FileSearchRuntimeStore {
       return
     }
     searchTasks[tabID]?.cancel()
-    let requestIdentity = FileSearchRequestIdentity(
-      rootIdentity: root,
-      queryGeneration: model.advanceQueryGeneration()
-    )
+    guard let requestIdentity = model.beginSearch(root: root, query: query) else {
+      return
+    }
+    activeSearches[tabID] = requestIdentity
     trace("file.search.query_started", root: root, status: .succeeded)
     searchTasks[tabID] = Task { [searchIndex, weak self] in
+      defer {
+        Task { @MainActor [weak self] in
+          if self?.activeSearches[tabID] == requestIdentity {
+            self?.activeSearches[tabID] = nil
+            self?.searchTasks[tabID] = nil
+          }
+        }
+      }
       do {
         let result = try await searchIndex(root, query, query.limit)
         guard !Task.isCancelled else {
@@ -390,11 +516,9 @@ final class FileSearchRuntimeStore {
         await MainActor.run {
           guard
             self?.selectedWorkspaceTabID == tabID,
-            self?.models[tabID]?.applySearchResult(
+            self?.models[tabID]?.applySearchFailure(
               requestIdentity: requestIdentity,
-              query: query,
-              status: .failed(.failedQuery, nil),
-              results: []
+              query: query
             ) == true
           else {
             self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
@@ -404,6 +528,67 @@ final class FileSearchRuntimeStore {
         }
       }
     }
+  }
+
+  func retryFailedActiveRoot(
+    rootContext: FileTreeRootContext,
+    context: ActionContextSnapshot? = nil,
+    fileTreePanelState: FileTreePanelState? = nil,
+    liveTabIDs: Set<WorkspaceTabID> = []
+  ) {
+    let tabID = rootContext.workspaceTabID
+    guard
+      selectedWorkspaceTabID == tabID,
+      let model = models[tabID],
+      let root = model.rootIdentity,
+      root.matches(rootContext: rootContext)
+    else {
+      return
+    }
+    if case .failed(let reason, _) = model.status, reason == .failedQuery {
+      searchCurrentRootIfInactive(tabID: tabID, root: root, query: model.query)
+      return
+    }
+    if case .failed = model.status {
+      enqueueRebuild(root: root, reason: "file_tree_refresh_retry")
+      return
+    }
+    guard model.status == .unavailable(.storageUnavailable),
+      let context,
+      let fileTreePanelState,
+      !liveTabIDs.isEmpty
+    else {
+      return
+    }
+    Task { @MainActor [weak self] in
+      await self?.reconcileSelectedTab(
+        context: context,
+        fileTreePanelState: fileTreePanelState,
+        liveTabIDs: liveTabIDs,
+        revalidateActiveQueryAfterSnapshot: true
+      )
+    }
+  }
+
+  private func searchCurrentRootIfInactive(
+    tabID: WorkspaceTabID,
+    root: FileSearchRootIdentity,
+    query: FileSearchQuery
+  ) {
+    guard selectedWorkspaceTabID == tabID,
+      let model = models[tabID],
+      model.rootIdentity == root
+    else {
+      return
+    }
+    let currentRequest = FileSearchRequestIdentity(
+      rootIdentity: root,
+      queryGeneration: model.queryGeneration
+    )
+    guard activeSearches[tabID] != currentRequest else {
+      return
+    }
+    searchCurrentRoot(tabID: tabID, query: query)
   }
 
   func rebuildCurrentRoot(
@@ -531,6 +716,10 @@ final class FileSearchRuntimeStore {
 
   func stop() {
     cancelAll()
+    selectedWorkspaceTabID = nil
+    selectedReconciliationTarget = nil
+    activeSnapshotLoads = [:]
+    activeSearches = [:]
     for model in models.values {
       model.close()
     }
@@ -555,8 +744,17 @@ final class FileSearchRuntimeStore {
     }
     if let previousTabID = selectedWorkspaceTabID {
       cancelWork(for: previousTabID)
+      models[previousTabID]?.deactivate()
     }
     selectedWorkspaceTabID = workspaceTabID
+  }
+
+  private func deactivateSelectedModel() {
+    guard let selectedWorkspaceTabID else {
+      return
+    }
+    cancelWork(for: selectedWorkspaceTabID)
+    models[selectedWorkspaceTabID]?.deactivate()
   }
 
   private func enqueueRebuild(
@@ -876,7 +1074,7 @@ final class FileSearchRuntimeStore {
             message: nil
           )
         }
-        if !model.query.normalizedText.isEmpty {
+        if isSuccessfulIndexStatus(result.status), !model.query.normalizedText.isEmpty {
           self?.searchCurrentRoot(tabID: root.workspaceTabID, query: model.query)
         }
       }
@@ -973,8 +1171,10 @@ final class FileSearchRuntimeStore {
       && models[root.workspaceTabID]?.accepts(root) == true
   }
 
-  private func isCurrentReconciliationTarget(_ target: FileSearchReconciliationTarget) -> Bool {
-    selectedWorkspaceTabID == target.workspaceTabID && selectedReconciliationTarget == target
+  private func isCurrentSnapshotLoad(_ load: FileSearchActiveSnapshotLoad) -> Bool {
+    selectedWorkspaceTabID == load.target.workspaceTabID
+      && selectedReconciliationTarget == load.target
+      && activeSnapshotLoads[load.target.workspaceTabID]?.token == load.token
   }
 
   nonisolated private func writeStatusIfCurrent(
@@ -1026,7 +1226,12 @@ final class FileSearchRuntimeStore {
   }
 
   private func cancelAll() {
-    for tabID in Set(scanTasks.keys).union(searchTasks.keys).union(staleMarkerTasks.keys) {
+    for tabID in Set(scanTasks.keys)
+      .union(searchTasks.keys)
+      .union(staleMarkerTasks.keys)
+      .union(activeSnapshotLoads.keys)
+      .union(activeSearches.keys)
+    {
       cancelWork(for: tabID)
     }
   }
@@ -1040,6 +1245,8 @@ final class FileSearchRuntimeStore {
     scanTasks[tabID]?.cancel()
     scanTasks[tabID] = nil
     activeRebuilds[tabID] = nil
+    activeSnapshotLoads[tabID] = nil
+    activeSearches[tabID] = nil
     searchTasks[tabID]?.cancel()
     searchTasks[tabID] = nil
     staleMarkerTasks[tabID]?.cancel()
@@ -1053,6 +1260,15 @@ final class FileSearchRuntimeStore {
     case .stale:
       return true
     case .ready, .limited:
+      return false
+    }
+  }
+
+  private func isSearchableStatus(_ status: FileSearchIndexStatus) -> Bool {
+    switch status {
+    case .ready, .limited, .stale:
+      return true
+    case .idle, .queued, .indexing, .failed, .unavailable:
       return false
     }
   }

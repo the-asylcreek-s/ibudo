@@ -8,6 +8,22 @@ struct FileSearchRuntimeSnapshot: Equatable, Sendable {
   var records: [FileSearchRecord]
   var query: FileSearchQuery
   var results: [FileSearchResult]
+  var hasAcceptedQueryPresentation: Bool
+}
+
+private struct FileSearchPresentationRoot: Hashable {
+  let rootPath: String
+
+  init(_ root: FileSearchRootIdentity) {
+    rootPath = root.rootPath
+  }
+}
+
+private struct FileSearchPresentationSnapshot {
+  var query: FileSearchQuery
+  var status: FileSearchIndexStatus
+  var results: [FileSearchResult]
+  var hasAcceptedQueryPresentation: Bool
 }
 
 @MainActor
@@ -21,8 +37,14 @@ final class FileSearchRuntimeModel {
   private(set) var rootSearchCandidateRecordCache: [FileSearchRecord] = []
   private(set) var query = FileSearchQuery(rawText: "")
   private(set) var results: [FileSearchResult] = []
+  private(set) var hasAcceptedQueryPresentation = false
   private(set) var queryGeneration = FileSearchQueryGeneration.initial
   private(set) var isClosed = false
+  private(set) var isRootActive = true
+  private(set) var restoredInactiveRoot = false
+  @ObservationIgnored private var presentationSnapshots:
+    [FileSearchPresentationRoot: FileSearchPresentationSnapshot] = [:]
+  @ObservationIgnored private var presentationAccessOrder: [FileSearchPresentationRoot] = []
 
   init(workspaceID: WorkspaceID, workspaceTabID: WorkspaceTabID) {
     self.workspaceID = workspaceID
@@ -38,7 +60,8 @@ final class FileSearchRuntimeModel {
       status: status,
       records: records,
       query: query,
-      results: results
+      results: results,
+      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation
     )
   }
 
@@ -87,7 +110,10 @@ final class FileSearchRuntimeModel {
   }
 
   func retarget(rootContext: FileTreeRootContext) throws -> FileSearchRootIdentity {
-    try retarget(
+    if let rootIdentity, hasSameActiveScope(rootIdentity, rootContext) {
+      return retarget(rootIdentity: rootIdentity)
+    }
+    return try retarget(
       rootIdentity: FileSearchRootIdentity(
         workspaceID: rootContext.workspaceID,
         workspaceTabID: rootContext.workspaceTabID,
@@ -99,20 +125,39 @@ final class FileSearchRuntimeModel {
   }
 
   func retarget(rootIdentity identity: FileSearchRootIdentity) -> FileSearchRootIdentity {
+    let wasInactive = !isRootActive
     isClosed = false
+    isRootActive = true
+    restoredInactiveRoot = false
     workspaceID = identity.workspaceID
     workspaceTabID = identity.workspaceTabID
 
     if rootIdentity == identity {
+      if wasInactive {
+        restoredInactiveRoot = restorePresentation(for: identity)
+      }
       return identity
     }
 
+    if let rootIdentity, hasSameActiveScope(rootIdentity, identity) {
+      self.rootIdentity = identity
+      if wasInactive {
+        restoredInactiveRoot = restorePresentation(for: identity)
+      }
+      return identity
+    }
+
+    if !wasInactive {
+      cacheCurrentPresentation()
+    }
     queryGeneration = queryGeneration.next()
-    query = FileSearchQuery(rawText: "")
     results = []
+    hasAcceptedQueryPresentation = false
     replaceRecords([], root: identity)
     status = .idle
     rootIdentity = identity
+    restoredInactiveRoot = restorePresentation(for: identity)
+    evictInactivePresentations(activeRoot: FileSearchPresentationRoot(identity))
     return identity
   }
 
@@ -121,12 +166,32 @@ final class FileSearchRuntimeModel {
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) {
+    if isRootActive {
+      cacheCurrentPresentation()
+    }
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     rootIdentity = nil
     status = .unavailable(reason)
     clearRecords()
     results = []
+    hasAcceptedQueryPresentation = false
+    restoredInactiveRoot = false
+    isRootActive = false
+    queryGeneration = queryGeneration.next()
+  }
+
+  func deactivate() {
+    guard isRootActive, rootIdentity != nil else {
+      return
+    }
+    cacheCurrentPresentation()
+    isRootActive = false
+    restoredInactiveRoot = false
+    status = .idle
+    clearRecords()
+    results = []
+    hasAcceptedQueryPresentation = false
     queryGeneration = queryGeneration.next()
   }
 
@@ -147,8 +212,10 @@ final class FileSearchRuntimeModel {
     status = .idle
     clearRecords()
     results = []
+    hasAcceptedQueryPresentation = false
     query = FileSearchQuery(rawText: "")
     queryGeneration = queryGeneration.next()
+    removePresentation(for: root)
     return true
   }
 
@@ -223,8 +290,52 @@ final class FileSearchRuntimeModel {
       return false
     }
     self.query = query
-    self.status = status
-    self.results = results
+    switch self.status {
+    case .queued, .indexing, .stale:
+      break
+    case .idle, .ready, .limited, .failed, .unavailable:
+      self.status = status
+    }
+    self.results = Array(results.prefix(query.limit))
+    hasAcceptedQueryPresentation = true
+    cacheCurrentPresentation()
+    return true
+  }
+
+  func beginSearch(root: FileSearchRootIdentity, query: FileSearchQuery)
+    -> FileSearchRequestIdentity?
+  {
+    guard accepts(root) else {
+      return nil
+    }
+    if self.query != query {
+      results = []
+      hasAcceptedQueryPresentation = false
+    }
+    self.query = query
+    queryGeneration = queryGeneration.next()
+    cacheCurrentPresentation()
+    return FileSearchRequestIdentity(rootIdentity: root, queryGeneration: queryGeneration)
+  }
+
+  func applySearchFailure(
+    requestIdentity: FileSearchRequestIdentity,
+    query: FileSearchQuery
+  ) -> Bool {
+    guard
+      rootIdentity == requestIdentity.rootIdentity,
+      queryGeneration == requestIdentity.queryGeneration,
+      self.query == query
+    else {
+      return false
+    }
+    switch status {
+    case .queued, .indexing, .stale:
+      break
+    case .idle, .ready, .limited, .failed, .unavailable:
+      status = .failed(.failedQuery, nil)
+    }
+    cacheCurrentPresentation()
     return true
   }
 
@@ -235,15 +346,20 @@ final class FileSearchRuntimeModel {
 
   func close() {
     isClosed = true
+    isRootActive = false
     rootIdentity = nil
     status = .unavailable(.noSelectedRoot)
     clearRecords()
     results = []
+    hasAcceptedQueryPresentation = false
+    restoredInactiveRoot = false
+    presentationSnapshots = [:]
+    presentationAccessOrder = []
     queryGeneration = queryGeneration.next()
   }
 
   func accepts(_ root: FileSearchRootIdentity) -> Bool {
-    rootIdentity == root && !isClosed
+    rootIdentity == root && isRootActive && !isClosed
   }
 
   private func replaceRecords(_ records: [FileSearchRecord], root: FileSearchRootIdentity) {
@@ -254,6 +370,82 @@ final class FileSearchRuntimeModel {
   private func clearRecords() {
     records = []
     rootSearchCandidateRecordCache = []
+  }
+
+  private func cacheCurrentPresentation() {
+    guard let rootIdentity else {
+      return
+    }
+    let root = FileSearchPresentationRoot(rootIdentity)
+    presentationSnapshots[root] = FileSearchPresentationSnapshot(
+      query: query,
+      status: status,
+      results: Array(results.prefix(query.limit)),
+      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation
+    )
+    touchPresentation(root)
+    evictInactivePresentations(activeRoot: root)
+  }
+
+  private func restorePresentation(for rootIdentity: FileSearchRootIdentity) -> Bool {
+    let root = FileSearchPresentationRoot(rootIdentity)
+    guard let snapshot = presentationSnapshots[root] else {
+      return false
+    }
+    touchPresentation(root)
+    guard snapshot.query == query else {
+      return true
+    }
+    status = snapshot.status
+    results = snapshot.results.filter { $0.record.rootPath == rootIdentity.rootPath }
+    hasAcceptedQueryPresentation = snapshot.hasAcceptedQueryPresentation
+    return true
+  }
+
+  private func removePresentation(for rootIdentity: FileSearchRootIdentity) {
+    let root = FileSearchPresentationRoot(rootIdentity)
+    presentationSnapshots[root] = nil
+    presentationAccessOrder.removeAll { $0 == root }
+  }
+
+  private func touchPresentation(_ root: FileSearchPresentationRoot) {
+    presentationAccessOrder.removeAll { $0 == root }
+    presentationAccessOrder.append(root)
+  }
+
+  private func evictInactivePresentations(activeRoot: FileSearchPresentationRoot?) {
+    while presentationSnapshots.count > 8 {
+      guard
+        let index = presentationAccessOrder.firstIndex(where: {
+          $0 != activeRoot && presentationSnapshots[$0] != nil
+        })
+      else {
+        return
+      }
+      presentationSnapshots[presentationAccessOrder.remove(at: index)] = nil
+    }
+  }
+
+  private func hasSameActiveScope(
+    _ lhs: FileSearchRootIdentity,
+    _ rhs: FileSearchRootIdentity
+  ) -> Bool {
+    lhs.workspaceID == rhs.workspaceID
+      && lhs.workspaceTabID == rhs.workspaceTabID
+      && lhs.rootPath == rhs.rootPath
+      && lhs.sourcePaneContentID == rhs.sourcePaneContentID
+      && lhs.rootGeneration == rhs.rootGeneration
+  }
+
+  private func hasSameActiveScope(
+    _ root: FileSearchRootIdentity,
+    _ context: FileTreeRootContext
+  ) -> Bool {
+    root.workspaceID == context.workspaceID
+      && root.workspaceTabID == context.workspaceTabID
+      && root.rootPath == context.rootPath
+      && root.sourcePaneContentID == context.sourcePaneContentID
+      && root.rootGeneration == context.contextGeneration
   }
 
   private static func rootSearchCandidateRecords(

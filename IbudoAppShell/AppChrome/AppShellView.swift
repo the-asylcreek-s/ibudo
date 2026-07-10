@@ -14,11 +14,10 @@ struct AppShellView: View {
   private let currentBonsplitSurface: () -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
-  private let fileTreePanelState: () -> FileTreePanelState
-  private let fileTreePanelSearchSnapshot: () -> FileTreePanelSearchSnapshot?
+  private let fileTreePanelPresentation: () -> FileTreePanelPresentation
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
-  private let updateFileTreeSearchQuery: (FileSearchQuery) -> Void
+  private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -61,15 +60,12 @@ struct AppShellView: View {
     self.currentBonsplitSurface = { nil }
     self.workspaceTabStripModel = { .placeholder }
     self.rightSidebarState = { RightSidebarPresentationState() }
-    self.fileTreePanelState = {
-      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-    }
-    self.fileTreePanelSearchSnapshot = { nil }
+    self.fileTreePanelPresentation = { .unavailable }
     self.gitPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
     self.selectFileTreeEntry = { _ in }
-    self.updateFileTreeSearchQuery = { _ in }
+    self.updateFileTreeSearchQuery = { _, _ in }
     self.snippets = { [] }
     self.snippetsLoadState = { .idle }
     self.dispatchWorkspaceTabAction = { _ in
@@ -126,15 +122,14 @@ struct AppShellView: View {
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
     },
-    fileTreePanelState: @escaping () -> FileTreePanelState = {
-      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-    },
-    fileTreePanelSearchSnapshot: @escaping () -> FileTreePanelSearchSnapshot? = { nil },
+    fileTreePanelPresentation: @escaping () -> FileTreePanelPresentation = { .unavailable },
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
-    updateFileTreeSearchQuery: @escaping (FileSearchQuery) -> Void = { _ in },
+    updateFileTreeSearchQuery: @escaping (FileTreePanelSearchIdentity, FileSearchQuery) -> Void = {
+      _, _ in
+    },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -188,8 +183,7 @@ struct AppShellView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
-    self.fileTreePanelState = fileTreePanelState
-    self.fileTreePanelSearchSnapshot = fileTreePanelSearchSnapshot
+    self.fileTreePanelPresentation = fileTreePanelPresentation
     self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
@@ -332,10 +326,7 @@ struct AppShellView: View {
       modes: sidebarModes,
       activeMode: presentedSidebarMode,
       sidebarPresentation: rightSidebarState(),
-      fileTreeModel: FileTreePanelModel(
-        state: fileTreePanelState(),
-        searchSnapshot: fileTreePanelSearchSnapshot()
-      ),
+      fileTreeModel: FileTreePanelModel(presentation: fileTreePanelPresentation()),
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,

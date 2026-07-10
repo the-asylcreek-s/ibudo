@@ -2295,22 +2295,54 @@ final class IbudoRuntime {
     fileTreeRuntimeStore.model(for: targetTabID)?.select(entryID)
   }
 
-  func fileTreePanelSearchSnapshot(tabID: WorkspaceTabID? = nil) -> FileTreePanelSearchSnapshot? {
+  func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
     let targetTabID = tabID ?? workspaceTabStore.selectedTabID
-    guard let snapshot = fileSearchRuntimeStore.currentRootSnapshot(for: targetTabID) else {
-      return nil
+    let treeState =
+      fileTreeRuntimeStore.model(for: targetTabID)?.state
+      ?? FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
+    let searchSnapshot = fileSearchRuntimeStore.currentRootSnapshot(for: targetTabID).map {
+      FileTreePanelSearchSnapshot(
+        identity: FileTreePanelSearchIdentity(
+          workspaceID: $0.root.workspaceID,
+          workspaceTabID: $0.root.workspaceTabID,
+          rootPath: $0.root.rootPath,
+          sourcePaneContentID: $0.root.sourcePaneContentID,
+          rootGeneration: $0.root.rootGeneration
+        ),
+        status: $0.status,
+        query: $0.query,
+        results: $0.results,
+        hasAcceptedQueryPresentation: $0.hasAcceptedQueryPresentation
+      )
     }
-    return FileTreePanelSearchSnapshot(
-      rootPath: snapshot.root.rootPath,
-      status: snapshot.status,
-      query: snapshot.query,
-      results: snapshot.results
+    return makeFileTreePanelPresentation(
+      treeState: treeState,
+      searchSnapshot: searchSnapshot,
+      searchWorkIdentities: fileSearchRuntimeStore.activePresentationWorkIdentities(
+        for: targetTabID)
     )
   }
 
-  func updateFileTreePanelSearchQuery(_ query: FileSearchQuery, tabID: WorkspaceTabID? = nil) {
-    let targetTabID = tabID ?? workspaceTabStore.selectedTabID
-    fileSearchRuntimeStore.searchCurrentRoot(tabID: targetTabID, query: query)
+  func fileTreePanelSearchSnapshot(tabID: WorkspaceTabID? = nil) -> FileTreePanelSearchSnapshot? {
+    fileTreePanelPresentation(tabID: tabID).searchSnapshot
+  }
+
+  func updateFileTreePanelSearchQuery(
+    _ query: FileSearchQuery,
+    expectedIdentity: FileTreePanelSearchIdentity
+  ) {
+    guard
+      !Task.isCancelled,
+      expectedIdentity.workspaceTabID == workspaceTabStore.selectedTabID,
+      fileTreePanelPresentation(tabID: expectedIdentity.workspaceTabID).searchSnapshot?.identity
+        == expectedIdentity
+    else {
+      return
+    }
+    fileSearchRuntimeStore.searchCurrentRoot(
+      tabID: expectedIdentity.workspaceTabID,
+      query: query
+    )
   }
 
   func scheduleFileTreeRuntimeReconcile() {
@@ -3339,6 +3371,7 @@ enum RuntimeLaunchBootstrap {
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
+    fileSearchRuntimeSearcher: FileSearchRuntimeSearcher? = nil,
     gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
@@ -3582,6 +3615,7 @@ enum RuntimeLaunchBootstrap {
         )
       let fileSearchRuntimeStore = FileSearchRuntimeStore(
         indexStore: FileSearchIndexStore(database: database),
+        searchIndex: fileSearchRuntimeSearcher,
         recordActivity: { draft in
           _ = try? activityEventStore.append(draft)
         },
@@ -4017,6 +4051,21 @@ enum RuntimeLaunchBootstrap {
       let fileTreeActions = FileTreeActionHandlers(
         refresh: { target, context in
           let result = fileTreeRuntimeStore.refresh(target, context: context)
+          if case .succeeded = result,
+            let tabID = context.workspaceTab?.id,
+            let treeState = fileTreeRuntimeStore.model(for: tabID)?.state,
+            let rootContext = treeState.rootContext,
+            target.path == nil || target.path == rootContext.rootPath
+          {
+            fileSearchRuntimeStore.retryFailedActiveRoot(
+              rootContext: rootContext,
+              context: context,
+              fileTreePanelState: treeState,
+              liveTabIDs: Set(
+                workspaceStore?.workspaces.flatMap { $0.tabStore.tabs.map(\.id) } ?? [tabID]
+              )
+            )
+          }
           return recordFileTreeActionResult(result, target, context)
         },
         openPreview: { target, context in
@@ -7274,6 +7323,89 @@ private func fileTreeActionTarget(from request: ActionRequest) -> FileTreeAction
     path: fileTreeActionStringPayload("path", in: request.payload),
     rootPath: fileTreeActionStringPayload("root_path", in: request.payload)
   )
+}
+
+func makeFileTreePanelPresentation(
+  treeState: FileTreePanelState,
+  searchSnapshot: FileTreePanelSearchSnapshot?,
+  searchWorkIdentities: Set<FileSearchPresentationWorkIdentity>
+) -> FileTreePanelPresentation {
+  let rootContext = treeState.rootContext
+  let compatibleSearchSnapshot: FileTreePanelSearchSnapshot? = searchSnapshot.flatMap { snapshot in
+    guard let rootContext, snapshot.rootPath == rootContext.rootPath else {
+      return nil
+    }
+    guard snapshot.identity.workspaceID == rootContext.workspaceID,
+      snapshot.identity.workspaceTabID == rootContext.workspaceTabID,
+      snapshot.identity.sourcePaneContentID == rootContext.sourcePaneContentID,
+      snapshot.identity.rootGeneration == rootContext.contextGeneration
+    else {
+      return nil
+    }
+    return snapshot
+  }
+  let treeIsRefreshing =
+    !treeState.refreshIdentities.isEmpty
+    || {
+      if case .loading = treeState.directoryState {
+        return true
+      }
+      return false
+    }()
+
+  return FileTreePanelPresentation(
+    state: treeState,
+    searchSnapshot: compatibleSearchSnapshot,
+    isRefreshing: treeIsRefreshing
+      || rootContext.map { context in
+        searchWorkIdentities.contains { $0.matches(context) }
+      } == true,
+    compactFailure: fileTreePanelCompactFailure(
+      treeState: treeState,
+      searchSnapshot: compatibleSearchSnapshot
+    )
+  )
+}
+
+private func fileTreePanelCompactFailure(
+  treeState: FileTreePanelState,
+  searchSnapshot: FileTreePanelSearchSnapshot?
+) -> FileTreePanelCompactFailure? {
+  let hasRetainedTreeContent: Bool = {
+    if case .loaded = treeState.directoryState {
+      return true
+    }
+    return false
+  }()
+  let treeFailed = hasRetainedTreeContent && !treeState.refreshFailures.isEmpty
+  let searchFailed: Bool = {
+    guard let searchSnapshot, searchSnapshot.hasAcceptedQueryPresentation else {
+      return false
+    }
+    if case .failed = searchSnapshot.status {
+      return true
+    }
+    if searchSnapshot.status == .unavailable(.storageUnavailable) {
+      return true
+    }
+    return false
+  }()
+  guard treeFailed || searchFailed else {
+    return nil
+  }
+
+  let detail: String
+  switch (treeFailed, searchFailed) {
+  case (true, true):
+    detail = "Some folders and search results could not be refreshed."
+  case (true, false):
+    detail = "Some folders could not be refreshed."
+  case (false, true):
+    detail = "Search results could not be refreshed."
+  case (false, false):
+    return nil
+  }
+  return FileTreePanelCompactFailure(title: "Files refresh failed", detail: detail)
 }
 
 private func fileTreeActionStringPayload(

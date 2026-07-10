@@ -86,6 +86,11 @@ public enum FileTreeFailureReason: String, Sendable, Codable, Equatable {
   case unknown
 }
 
+public enum FileTreeRefreshFailureReason: Sendable, Codable, Equatable {
+  case failed(FileTreeFailureReason)
+  case unavailable(FileTreeUnavailableReason)
+}
+
 public enum FileTreeEntryChildState: Sendable, Codable, Equatable {
   case none
   case unloaded
@@ -568,6 +573,8 @@ public struct FileTreePanelState: Sendable, Codable, Equatable {
   public var rootContext: FileTreeRootContext?
   public var directoryState: FileTreeDirectoryState
   public var directoryStates: [String: FileTreeDirectoryState]
+  public var refreshIdentities: [String: FileTreeRequestIdentity]
+  public var refreshFailures: [String: FileTreeRefreshFailureReason]
   public var expandedEntryIDs: Set<FileTreeEntryID>
   public var selectedEntryID: FileTreeEntryID?
   public var filters: FileTreeFilters
@@ -577,6 +584,8 @@ public struct FileTreePanelState: Sendable, Codable, Equatable {
     rootContext: FileTreeRootContext? = nil,
     directoryState: FileTreeDirectoryState = .idle,
     directoryStates: [String: FileTreeDirectoryState] = [:],
+    refreshIdentities: [String: FileTreeRequestIdentity] = [:],
+    refreshFailures: [String: FileTreeRefreshFailureReason] = [:],
     expandedEntryIDs: Set<FileTreeEntryID> = [],
     selectedEntryID: FileTreeEntryID? = nil,
     filters: FileTreeFilters = FileTreeFilters(),
@@ -585,6 +594,8 @@ public struct FileTreePanelState: Sendable, Codable, Equatable {
     self.rootContext = rootContext
     self.directoryState = directoryState
     self.directoryStates = directoryStates
+    self.refreshIdentities = refreshIdentities
+    self.refreshFailures = refreshFailures
     self.expandedEntryIDs = expandedEntryIDs
     self.selectedEntryID = selectedEntryID
     self.filters = filters

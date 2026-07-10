@@ -25,41 +25,126 @@ public enum FileTreePanelSearchContent: Equatable, Sendable {
   case results(limited: Bool, totalResultCount: Int)
 }
 
-public struct FileTreePanelSearchSnapshot: Equatable, Sendable {
+public struct FileTreePanelSearchIdentity: Equatable, Sendable {
+  public let workspaceID: WorkspaceID
+  public let workspaceTabID: WorkspaceTabID
   public let rootPath: String
-  public let status: FileSearchIndexStatus
-  public let query: FileSearchQuery
-  public let results: [FileSearchResult]
+  public let sourcePaneContentID: PaneContentID
+  public let rootGeneration: FileTreeContextGeneration
 
   public init(
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
     rootPath: String,
-    status: FileSearchIndexStatus,
-    query: FileSearchQuery,
-    results: [FileSearchResult]
+    sourcePaneContentID: PaneContentID,
+    rootGeneration: FileTreeContextGeneration
   ) {
+    self.workspaceID = workspaceID
+    self.workspaceTabID = workspaceTabID
     self.rootPath = rootPath
-    self.status = status
-    self.query = query
-    self.results = results
+    self.sourcePaneContentID = sourcePaneContentID
+    self.rootGeneration = rootGeneration
+  }
+
+  public static func validated(
+    workspaceID: WorkspaceID?,
+    workspaceTabID: WorkspaceTabID?,
+    rootPath: String?,
+    sourcePaneContentID: PaneContentID?,
+    rootGeneration: FileTreeContextGeneration?
+  ) -> FileTreePanelSearchIdentity? {
+    guard
+      let workspaceID,
+      let workspaceTabID,
+      let rootPath,
+      let sourcePaneContentID,
+      let rootGeneration
+    else {
+      return nil
+    }
+    return FileTreePanelSearchIdentity(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      rootPath: rootPath,
+      sourcePaneContentID: sourcePaneContentID,
+      rootGeneration: rootGeneration
+    )
   }
 }
 
-public struct FileTreePanelSearchReissueToken: Equatable, Sendable {
-  public let rootPath: String?
-  public let filters: FileTreeFilters
-  public let snapshotRootPath: String?
-  public let snapshotStatus: FileSearchIndexStatus?
+public struct FileTreePanelSearchSnapshot: Equatable, Sendable {
+  public let identity: FileTreePanelSearchIdentity
+  public let status: FileSearchIndexStatus
+  public let query: FileSearchQuery
+  public let results: [FileSearchResult]
+  public let hasAcceptedQueryPresentation: Bool
 
   public init(
-    rootPath: String?,
-    filters: FileTreeFilters,
-    snapshotRootPath: String?,
-    snapshotStatus: FileSearchIndexStatus?
+    identity: FileTreePanelSearchIdentity,
+    status: FileSearchIndexStatus,
+    query: FileSearchQuery,
+    results: [FileSearchResult],
+    hasAcceptedQueryPresentation: Bool = false
   ) {
-    self.rootPath = rootPath
+    self.identity = identity
+    self.status = status
+    self.query = query
+    self.results = results
+    self.hasAcceptedQueryPresentation = hasAcceptedQueryPresentation
+  }
+
+  public var rootPath: String { identity.rootPath }
+}
+
+public struct FileTreePanelCompactFailure: Equatable, Sendable {
+  public let title: String
+  public let detail: String
+
+  public init(title: String, detail: String) {
+    self.title = title
+    self.detail = detail
+  }
+}
+
+public struct FileTreePanelPresentation: Equatable, Sendable {
+  public let state: FileTreePanelState
+  public let searchSnapshot: FileTreePanelSearchSnapshot?
+  public let isRefreshing: Bool
+  public let compactFailure: FileTreePanelCompactFailure?
+
+  public init(
+    state: FileTreePanelState,
+    searchSnapshot: FileTreePanelSearchSnapshot?,
+    isRefreshing: Bool,
+    compactFailure: FileTreePanelCompactFailure?
+  ) {
+    self.state = state
+    self.searchSnapshot = searchSnapshot
+    self.isRefreshing = isRefreshing
+    self.compactFailure = compactFailure
+  }
+
+  public static let unavailable = FileTreePanelPresentation(
+    state: FileTreePanelState(directoryState: .unavailable(.noTerminalContext)),
+    searchSnapshot: nil,
+    isRefreshing: false,
+    compactFailure: nil
+  )
+}
+
+public struct FileTreePanelSearchReissueToken: Equatable, Sendable {
+  public let targetIdentity: FileTreePanelSearchIdentity?
+  public let filters: FileTreeFilters
+  public let query: FileSearchQuery
+
+  public init(
+    targetIdentity: FileTreePanelSearchIdentity?,
+    filters: FileTreeFilters,
+    query: FileSearchQuery
+  ) {
+    self.targetIdentity = targetIdentity
     self.filters = filters
-    self.snapshotRootPath = snapshotRootPath
-    self.snapshotStatus = snapshotStatus
+    self.query = query
   }
 }
 
@@ -191,6 +276,8 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public let visibleRows: [FileTreePanelRow]
   public let content: FileTreePanelContent
   public let searchSnapshot: FileTreePanelSearchSnapshot?
+  public private(set) var isRefreshing: Bool
+  public private(set) var compactFailure: FileTreePanelCompactFailure?
 
   public init(
     state: FileTreePanelState = FileTreePanelState(
@@ -199,6 +286,10 @@ public struct FileTreePanelModel: Equatable, Sendable {
   ) {
     self.state = state
     self.searchSnapshot = searchSnapshot
+    self.isRefreshing =
+      Self.isInitialLoading(state.directoryState)
+      || !state.refreshIdentities.isEmpty
+    self.compactFailure = nil
     self.header = state.rootContext.map(Self.header)
 
     switch state.directoryState {
@@ -226,6 +317,12 @@ public struct FileTreePanelModel: Equatable, Sendable {
       self.visibleRows = []
       self.content = .message(title: "Files unavailable", detail: nil)
     }
+  }
+
+  public init(presentation: FileTreePanelPresentation) {
+    self.init(state: presentation.state, searchSnapshot: presentation.searchSnapshot)
+    self.isRefreshing = presentation.isRefreshing
+    self.compactFailure = presentation.compactFailure
   }
 
   public var visibleCommandIDs: [ActionID] {
@@ -271,7 +368,7 @@ public struct FileTreePanelModel: Equatable, Sendable {
       return .inactive
     }
     guard let searchSnapshot = currentSearchSnapshot(for: viewState) else {
-      if self.searchSnapshot != nil {
+      if state.rootContext != nil {
         return .message(title: "Searching files", detail: nil)
       }
       return .message(title: "Search unavailable", detail: nil)
@@ -299,11 +396,18 @@ public struct FileTreePanelModel: Equatable, Sendable {
       }
       return .results(limited: true, totalResultCount: rows.count)
     case .failed(let reason, _):
-      if !rows.isEmpty {
-        return .results(limited: false, totalResultCount: rows.count)
+      if searchSnapshot.hasAcceptedQueryPresentation {
+        return rows.isEmpty
+          ? .message(title: "No results", detail: nil)
+          : .results(limited: false, totalResultCount: rows.count)
       }
       return .message(title: "Search failed", detail: Self.display(reason))
     case .unavailable(let reason):
+      if reason == .storageUnavailable, searchSnapshot.hasAcceptedQueryPresentation {
+        return rows.isEmpty
+          ? .message(title: "No results", detail: nil)
+          : .results(limited: false, totalResultCount: rows.count)
+      }
       return .message(title: Self.title(reason), detail: Self.detail(reason))
     }
   }
@@ -362,14 +466,17 @@ public struct FileTreePanelModel: Equatable, Sendable {
   public func searchReissueToken(
     for viewState: FileTreePanelViewState
   ) -> FileTreePanelSearchReissueToken? {
-    guard viewState.hasActiveSearch else {
+    guard
+      viewState.hasActiveSearch,
+      let targetIdentity = targetSearchIdentity,
+      searchSnapshot?.identity == targetIdentity
+    else {
       return nil
     }
     return FileTreePanelSearchReissueToken(
-      rootPath: state.rootContext?.rootPath,
+      targetIdentity: targetIdentity,
       filters: state.filters,
-      snapshotRootPath: searchSnapshot?.rootPath,
-      snapshotStatus: searchSnapshot?.status
+      query: viewState.searchQueryRequest(model: self)
     )
   }
 
@@ -464,13 +571,25 @@ public struct FileTreePanelModel: Equatable, Sendable {
   private func currentSearchSnapshot(
     for viewState: FileTreePanelViewState
   ) -> FileTreePanelSearchSnapshot? {
-    guard searchSnapshot?.rootPath == state.rootContext?.rootPath else {
+    guard searchSnapshot?.identity == targetSearchIdentity else {
       return nil
     }
     guard searchSnapshot?.query == viewState.searchQueryRequest(model: self) else {
       return nil
     }
     return searchSnapshot
+  }
+
+  private var targetSearchIdentity: FileTreePanelSearchIdentity? {
+    state.rootContext.map {
+      FileTreePanelSearchIdentity(
+        workspaceID: $0.workspaceID,
+        workspaceTabID: $0.workspaceTabID,
+        rootPath: $0.rootPath,
+        sourcePaneContentID: $0.sourcePaneContentID,
+        rootGeneration: $0.contextGeneration
+      )
+    }
   }
 
   private static func header(_ context: FileTreeRootContext) -> FileTreePanelHeader {
@@ -646,6 +765,13 @@ public struct FileTreePanelModel: Equatable, Sendable {
     case .unknown:
       "Unknown error"
     }
+  }
+
+  private static func isInitialLoading(_ state: FileTreeDirectoryState) -> Bool {
+    if case .loading = state {
+      return true
+    }
+    return false
   }
 
   private static func display(_ reason: FileSearchFailureReason) -> String {

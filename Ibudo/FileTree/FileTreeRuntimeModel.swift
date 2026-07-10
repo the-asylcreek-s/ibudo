@@ -14,6 +14,14 @@ private struct FileTreeRuntimeLoadResult: Equatable {
   var loadedSuccessfully: Bool
 }
 
+private struct FileTreeRootPresentationSnapshot {
+  var directoryListings: [String: FileTreeDirectoryListing]
+  var expandedEntryIDs: Set<FileTreeEntryID>
+  var selectedEntryID: FileTreeEntryID?
+  var filters: FileTreeFilters
+  var refreshFailures: [String: FileTreeRefreshFailureReason]
+}
+
 struct FileTreeRuntimeTarget: Equatable, Sendable {
   var workspaceID: WorkspaceID
   var workspaceTabID: WorkspaceTabID
@@ -47,6 +55,8 @@ final class FileTreeRuntimeModel {
   @ObservationIgnored private var target: FileTreeRuntimeTarget?
   @ObservationIgnored private var currentRequestIdentities: [String: FileTreeRequestIdentity] = [:]
   @ObservationIgnored private var lastVisibleListingFailureKey: VisibleListingFailureKey?
+  @ObservationIgnored private var rootSnapshots: [String: FileTreeRootPresentationSnapshot] = [:]
+  @ObservationIgnored private var rootSnapshotAccessOrder: [String] = []
 
   init(
     workspaceID: WorkspaceID,
@@ -74,11 +84,15 @@ final class FileTreeRuntimeModel {
       return shouldLoadCurrentRoot
     }
 
+    cacheCurrentPresentation()
     let previousTarget = self.target
-    let rootChanged = previousTarget?.rootPath != target.rootPath
+    let normalizedRootPath = try? FileTreePolicy.validateLocalAbsolutePath(target.rootPath)
+    let rootChanged = state.rootContext?.rootPath != normalizedRootPath
     self.target = target
     currentRequestIdentities = [:]
     lastVisibleListingFailureKey = nil
+    state.refreshIdentities = [:]
+    state.refreshFailures = [:]
     state.requestGeneration = state.requestGeneration.next()
     state.rootContext = try? FileTreeRootContext(
       workspaceID: target.workspaceID,
@@ -91,15 +105,19 @@ final class FileTreeRuntimeModel {
       contextGeneration: state.requestGeneration
     )
     state.directoryState = state.rootContext == nil ? .unavailable(.invalidPath) : .idle
-    state.directoryStates = rootChanged ? [:] : retainedDirectoryStates(for: state.rootContext)
+    state.directoryStates = [:]
+    if let rootContext = state.rootContext {
+      restorePresentation(rootPath: rootContext.rootPath, rootContext: rootContext)
+    }
     traceRootState(
       state.rootContext == nil
         ? .unavailable(.invalidPath) : (previousTarget == nil ? .resolved : .retargeted),
       target: target
     )
-    if rootChanged {
+    if rootChanged, rootSnapshots[normalizedRootPath ?? ""] == nil {
       pruneTransientSelection()
     }
+    evictInactiveRootSnapshots(activeRootPath: normalizedRootPath)
     return state.rootContext != nil
   }
 
@@ -118,6 +136,7 @@ final class FileTreeRuntimeModel {
     workspaceID: WorkspaceID,
     workspaceTabID: WorkspaceTabID
   ) {
+    cacheCurrentPresentation()
     self.workspaceID = workspaceID
     self.workspaceTabID = workspaceTabID
     target = nil
@@ -126,6 +145,8 @@ final class FileTreeRuntimeModel {
     state.rootContext = nil
     state.directoryState = .unavailable(reason)
     state.directoryStates = [:]
+    state.refreshIdentities = [:]
+    state.refreshFailures = [:]
     traceRootState(.unavailable(reason), target: nil)
   }
 
@@ -135,6 +156,38 @@ final class FileTreeRuntimeModel {
       return false
     }
     return await load(directoryPath: rootContext.rootPath)
+  }
+
+  @discardableResult
+  func revalidateRootAndExpandedDirectories() async -> Bool {
+    guard let rootContext = state.rootContext else {
+      return false
+    }
+    let rootResult = await loadResult(directoryPath: rootContext.rootPath)
+    guard rootResult.loadedSuccessfully, hasSameLoadIdentity(as: rootContext) else {
+      return rootResult.accepted
+    }
+    for directoryPath in expandedDirectoryPathsForReload() {
+      guard hasSameLoadIdentity(as: rootContext) else {
+        return rootResult.accepted
+      }
+      guard shouldRevalidateCachedExpandedDirectory(path: directoryPath) else {
+        continue
+      }
+      await refresh(path: directoryPath)
+    }
+    return true
+  }
+
+  private func hasSameLoadIdentity(as rootContext: FileTreeRootContext) -> Bool {
+    guard let currentRootContext = state.rootContext else {
+      return false
+    }
+    return currentRootContext.workspaceID == rootContext.workspaceID
+      && currentRootContext.workspaceTabID == rootContext.workspaceTabID
+      && currentRootContext.rootPath == rootContext.rootPath
+      && currentRootContext.sourcePaneContentID == rootContext.sourcePaneContentID
+      && currentRootContext.contextGeneration == rootContext.contextGeneration
   }
 
   @discardableResult
@@ -152,6 +205,8 @@ final class FileTreeRuntimeModel {
     target = nil
     currentRequestIdentities = [:]
     lastVisibleListingFailureKey = nil
+    rootSnapshots = [:]
+    rootSnapshotAccessOrder = []
     state = FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
   }
 
@@ -161,6 +216,8 @@ final class FileTreeRuntimeModel {
     } else {
       state.expandedEntryIDs.insert(entryID)
     }
+    pruneInvisibleRefreshFailures()
+    cacheCurrentPresentation()
   }
 
   @discardableResult
@@ -188,16 +245,21 @@ final class FileTreeRuntimeModel {
 
   func select(_ entryID: FileTreeEntryID?) {
     state.selectedEntryID = entryID
+    cacheCurrentPresentation()
   }
 
   func invalidateLoadedChildDirectoryStates() {
     guard let rootPath = state.rootContext?.rootPath else {
       state.directoryStates = [:]
       currentRequestIdentities = [:]
+      state.refreshIdentities = [:]
+      state.refreshFailures = [:]
       return
     }
     state.directoryStates = state.directoryStates.filter { path, _ in path == rootPath }
     currentRequestIdentities = currentRequestIdentities.filter { path, _ in path == rootPath }
+    state.refreshIdentities = state.refreshIdentities.filter { path, _ in path == rootPath }
+    state.refreshFailures = state.refreshFailures.filter { path, _ in path == rootPath }
   }
 
   func expandedDirectoryPathsForReload() -> [String] {
@@ -212,42 +274,150 @@ final class FileTreeRuntimeModel {
   func isExpandedDirectoryPath(_ path: String) -> Bool {
     guard
       let rootPath = state.rootContext?.rootPath,
-      let entryID = try? FileTreePolicy.entryID(rootPath: rootPath, absolutePath: path)
+      let relativePath = try? FileTreePolicy.relativePath(
+        rootPath: rootPath,
+        absolutePath: path
+      ),
+      !relativePath.isEmpty
     else {
       return false
     }
-    return state.expandedEntryIDs.contains(entryID)
+    var ancestorPath = ""
+    for component in relativePath.split(separator: "/") {
+      ancestorPath = ancestorPath.isEmpty ? String(component) : ancestorPath + "/" + component
+      guard state.expandedEntryIDs.contains(FileTreeEntryID(ancestorPath)) else {
+        return false
+      }
+    }
+    return true
+  }
+
+  private func shouldRevalidateCachedExpandedDirectory(path: String) -> Bool {
+    guard
+      currentRequestIdentities[path] == nil,
+      isExpandedDirectoryPath(path),
+      case .loaded = state.directoryStates[path]
+    else {
+      return false
+    }
+    return true
   }
 
   @discardableResult
   func toggleDotfiles() -> Bool {
     state.filters.showHiddenDotfiles.toggle()
+    cacheCurrentPresentation()
     return true
   }
 
   @discardableResult
   func toggleStaticNoise() -> Bool {
     state.filters.showStaticNoise.toggle()
+    cacheCurrentPresentation()
     return true
   }
 
   @discardableResult
   func apply(_ result: LocalFileTreeListResult) -> Bool {
     guard let identity = result.identity, accepts(identity) else {
+      clearTransientActivity(for: result.identity)
       traceStaleResult(result.identity)
       return false
     }
 
-    state.directoryStates[identity.directoryPath] = result.state
+    let acceptedState = acceptedDirectoryState(for: result)
+    state.directoryStates[identity.directoryPath] = acceptedState
     if identity.directoryPath == identity.rootPath {
-      state.directoryState = result.state
+      state.directoryState = acceptedState
     }
     currentRequestIdentities[identity.directoryPath] = nil
+    state.refreshIdentities[identity.directoryPath] = nil
     traceLoadCompleted(result)
     traceRootUnavailableResult(result)
     recordVisibleFailure(result)
     preserveVisibleSelection(for: identity)
+    pruneInvisibleRefreshFailures()
+    cacheCurrentPresentation()
     return true
+  }
+
+  private func cacheCurrentPresentation() {
+    guard let rootContext = state.rootContext else {
+      return
+    }
+    var directoryListings: [String: FileTreeDirectoryListing] = [:]
+    for (directoryPath, directoryState) in state.directoryStates
+    where isPresentationVisibleDirectoryPath(directoryPath) {
+      guard case .loaded(let listing, _) = directoryState else {
+        continue
+      }
+      directoryListings[directoryPath] = listing
+    }
+    guard !directoryListings.isEmpty else {
+      return
+    }
+    rootSnapshots[rootContext.rootPath] = FileTreeRootPresentationSnapshot(
+      directoryListings: directoryListings,
+      expandedEntryIDs: state.expandedEntryIDs,
+      selectedEntryID: state.selectedEntryID,
+      filters: state.filters,
+      refreshFailures: state.refreshFailures.filter { directoryListings[$0.key] != nil }
+    )
+    touchRootSnapshot(rootContext.rootPath)
+    evictInactiveRootSnapshots(activeRootPath: rootContext.rootPath)
+  }
+
+  private func restorePresentation(
+    rootPath: String,
+    rootContext: FileTreeRootContext
+  ) {
+    guard let snapshot = rootSnapshots[rootPath] else {
+      return
+    }
+    var restoredDirectoryStates: [String: FileTreeDirectoryState] = [:]
+    for (directoryPath, listing) in snapshot.directoryListings {
+      guard
+        let identity = try? FileTreeRequestIdentity(
+          workspaceID: rootContext.workspaceID,
+          workspaceTabID: rootContext.workspaceTabID,
+          panelMode: .files,
+          rootPath: rootContext.rootPath,
+          directoryPath: directoryPath,
+          sourcePaneContentID: rootContext.sourcePaneContentID,
+          contextGeneration: rootContext.contextGeneration,
+          requestID: FileTreeRequestID(UUID().uuidString)
+        )
+      else {
+        continue
+      }
+      restoredDirectoryStates[directoryPath] = .loaded(listing, identity)
+    }
+    state.directoryStates = restoredDirectoryStates
+    state.directoryState = state.directoryStates[rootPath] ?? .idle
+    state.expandedEntryIDs = snapshot.expandedEntryIDs
+    state.selectedEntryID = snapshot.selectedEntryID
+    state.filters = snapshot.filters
+    state.refreshFailures = snapshot.refreshFailures
+    touchRootSnapshot(rootPath)
+  }
+
+  private func touchRootSnapshot(_ rootPath: String) {
+    rootSnapshotAccessOrder.removeAll { $0 == rootPath }
+    rootSnapshotAccessOrder.append(rootPath)
+  }
+
+  private func evictInactiveRootSnapshots(activeRootPath: String?) {
+    while rootSnapshots.count > 8 {
+      guard
+        let evictionIndex = rootSnapshotAccessOrder.firstIndex(where: {
+          $0 != activeRootPath && rootSnapshots[$0] != nil
+        })
+      else {
+        return
+      }
+      let evictedRootPath = rootSnapshotAccessOrder.remove(at: evictionIndex)
+      rootSnapshots[evictedRootPath] = nil
+    }
   }
 
   private func load(directoryPath: String) async -> Bool {
@@ -287,9 +457,12 @@ final class FileTreeRuntimeModel {
     )
 
     currentRequestIdentities[directoryPath] = identity
-    state.directoryStates[directoryPath] = .loading(identity)
-    if directoryPath == rootContext.rootPath {
-      state.directoryState = .loading(identity)
+    state.refreshIdentities[directoryPath] = identity
+    if !hasAcceptedListing(at: directoryPath) {
+      state.directoryStates[directoryPath] = .loading(identity)
+      if directoryPath == rootContext.rootPath {
+        state.directoryState = .loading(identity)
+      }
     }
     traceLoadStarted(request)
     let result = await loader(request)
@@ -497,14 +670,68 @@ final class FileTreeRuntimeModel {
     return !FileTreePolicy.isStale(resultFor: identity, current: currentRequestIdentity)
   }
 
-  private func retainedDirectoryStates(
-    for rootContext: FileTreeRootContext?
-  ) -> [String: FileTreeDirectoryState] {
-    guard let rootContext else {
-      return [:]
+  private func acceptedDirectoryState(
+    for result: LocalFileTreeListResult
+  ) -> FileTreeDirectoryState {
+    guard let identity = result.identity else {
+      return result.state
     }
-    return state.directoryStates.filter { path, _ in
-      (try? FileTreePolicy.isLexicallyContained(path: path, root: rootContext.rootPath)) == true
+    switch result.state {
+    case .loaded:
+      state.refreshFailures[identity.directoryPath] = nil
+      return result.state
+    case .failed(let reason, _):
+      if case .loaded(let listing, let acceptedIdentity) =
+        state.directoryStates[identity.directoryPath]
+      {
+        state.refreshFailures[identity.directoryPath] =
+          isPresentationVisibleDirectoryPath(identity.directoryPath) ? .failed(reason) : nil
+        return .loaded(listing, acceptedIdentity)
+      }
+      state.refreshFailures[identity.directoryPath] = nil
+      return result.state
+    case .unavailable(let reason):
+      if case .loaded(let listing, let acceptedIdentity) =
+        state.directoryStates[identity.directoryPath]
+      {
+        state.refreshFailures[identity.directoryPath] =
+          isPresentationVisibleDirectoryPath(identity.directoryPath) ? .unavailable(reason) : nil
+        return .loaded(listing, acceptedIdentity)
+      }
+      state.refreshFailures[identity.directoryPath] = nil
+      return result.state
+    case .idle, .loading:
+      state.refreshFailures[identity.directoryPath] = nil
+      return result.state
+    }
+  }
+
+  private func hasAcceptedListing(at directoryPath: String) -> Bool {
+    if case .loaded = state.directoryStates[directoryPath] {
+      return true
+    }
+    return false
+  }
+
+  private func pruneInvisibleRefreshFailures() {
+    state.refreshFailures = state.refreshFailures.filter { directoryPath, _ in
+      isPresentationVisibleDirectoryPath(directoryPath)
+    }
+  }
+
+  private func isPresentationVisibleDirectoryPath(_ directoryPath: String) -> Bool {
+    directoryPath == state.rootContext?.rootPath || isExpandedDirectoryPath(directoryPath)
+  }
+
+  private func clearTransientActivity(for identity: FileTreeRequestIdentity?) {
+    guard let identity else {
+      return
+    }
+    if state.refreshIdentities[identity.directoryPath] == identity {
+      state.refreshIdentities[identity.directoryPath] = nil
+    }
+    if currentRequestIdentities[identity.directoryPath] == identity {
+      currentRequestIdentities[identity.directoryPath] = nil
     }
   }
 

@@ -8,6 +8,64 @@ import XCTest
 
 @MainActor
 final class FileTreePanelViewTests: XCTestCase {
+  func testPresentationKeepsCompatibleCachedTreeAndSearchResults() throws {
+    let result = try searchResult(rootPath: "/repo", absolutePath: "/repo/README.md")
+    let presentation = FileTreePanelPresentation(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "read"),
+        results: [result]
+      ),
+      isRefreshing: true,
+      compactFailure: nil
+    )
+    let model = FileTreePanelModel(presentation: presentation)
+
+    XCTAssertEqual(
+      model.visibleSearchRows(for: .init(searchQuery: "read")).map(\.relativePath),
+      [
+        "README.md"
+      ])
+    XCTAssertTrue(model.isRefreshing)
+  }
+
+  func testPresentationSearchCacheMissIsPreparationAndPreservesQuery() throws {
+    let presentation = FileTreePanelPresentation(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: nil,
+      isRefreshing: true,
+      compactFailure: nil
+    )
+    let model = FileTreePanelModel(presentation: presentation)
+    let state = FileTreePanelViewState(searchQuery: "read")
+
+    XCTAssertEqual(
+      model.searchContent(for: state),
+      .message(title: "Searching files", detail: nil)
+    )
+    XCTAssertEqual(state.searchQuery, "read")
+  }
+
+  func testCompactFailureRetainsRowsAndExposesBoundedDetails() throws {
+    let file = try entry(rootPath: "/repo", absolutePath: "/repo/README.md", kind: .file)
+    let presentation = FileTreePanelPresentation(
+      state: try panelState(rootPath: "/repo", entries: [file]),
+      searchSnapshot: nil,
+      isRefreshing: false,
+      compactFailure: FileTreePanelCompactFailure(
+        title: "Files refresh failed",
+        detail: "Some folders could not be refreshed."
+      )
+    )
+    let model = FileTreePanelModel(presentation: presentation)
+
+    XCTAssertEqual(model.visibleRows.map(\.id), [file.id])
+    XCTAssertEqual(model.compactFailure?.title, "Files refresh failed")
+    XCTAssertEqual(model.compactFailure?.detail, "Some folders could not be refreshed.")
+  }
+
   func testSearchLayoutUsesApprovedHeightAndSpacing() {
     XCTAssertEqual(FileTreePanelSearchLayout.rowHeight, 42)
     XCTAssertEqual(FileTreePanelSearchLayout.textSpacing, 3)
@@ -869,9 +927,9 @@ final class FileTreePanelViewTests: XCTestCase {
     )
   }
 
-  func testActiveSearchReissueTokenTracksRootAndIndexStatusChanges() throws {
+  func testActiveSearchSynchronizationWaitsForCompatibleTargetAndIgnoresStatusChanges() throws {
     let state = FileTreePanelViewState(searchQuery: "read")
-    let queuedModel = FileTreePanelModel(
+    let initiallyCompatibleModel = FileTreePanelModel(
       state: try panelState(rootPath: "/repo"),
       searchSnapshot: try searchSnapshot(
         rootPath: "/repo",
@@ -880,35 +938,62 @@ final class FileTreePanelViewTests: XCTestCase {
         results: []
       )
     )
-    let readyModel = FileTreePanelModel(
-      state: try panelState(rootPath: "/repo"),
+    let incompatibleModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/other"),
       searchSnapshot: try searchSnapshot(
         rootPath: "/repo",
         status: .ready(.init(indexedCount: 1)),
         query: FileSearchQuery(rawText: "read"),
+        results: [try searchResult(rootPath: "/repo", absolutePath: "/repo/README.md")]
+      )
+    )
+    let sameRootOtherTabModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        workspaceTabID: "other-tab",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "read"),
+        results: [try searchResult(rootPath: "/repo", absolutePath: "/repo/README.md")]
+      )
+    )
+    let newlyCompatibleQueuedModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/other"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/other",
+        status: .queued,
+        query: FileSearchQuery(rawText: "read"),
         results: []
       )
     )
-    let otherRootModel = FileTreePanelModel(
+    let newlyCompatibleReadyModel = FileTreePanelModel(
       state: try panelState(rootPath: "/other"),
       searchSnapshot: try searchSnapshot(
-        rootPath: "/repo",
+        rootPath: "/other",
         status: .ready(.init(indexedCount: 1)),
         query: FileSearchQuery(rawText: "read"),
         results: []
       )
     )
 
-    XCTAssertNotNil(readyModel.searchReissueToken(for: state))
-    XCTAssertNotEqual(
-      queuedModel.searchReissueToken(for: state),
-      readyModel.searchReissueToken(for: state)
+    XCTAssertNotNil(initiallyCompatibleModel.searchReissueToken(for: state))
+    XCTAssertNil(incompatibleModel.searchReissueToken(for: state))
+    XCTAssertTrue(incompatibleModel.visibleSearchRows(for: state).isEmpty)
+    XCTAssertNil(sameRootOtherTabModel.searchReissueToken(for: state))
+    XCTAssertTrue(sameRootOtherTabModel.visibleSearchRows(for: state).isEmpty)
+    XCTAssertNotNil(newlyCompatibleQueuedModel.searchReissueToken(for: state))
+    XCTAssertEqual(
+      newlyCompatibleQueuedModel.searchReissueToken(for: state),
+      newlyCompatibleReadyModel.searchReissueToken(for: state)
     )
     XCTAssertNotEqual(
-      readyModel.searchReissueToken(for: state),
-      otherRootModel.searchReissueToken(for: state)
+      newlyCompatibleReadyModel.searchReissueToken(for: state),
+      newlyCompatibleReadyModel.searchReissueToken(
+        for: FileTreePanelViewState(searchQuery: "other")
+      )
     )
-    XCTAssertNil(readyModel.searchReissueToken(for: FileTreePanelViewState(searchQuery: "")))
+    XCTAssertNil(
+      newlyCompatibleReadyModel.searchReissueToken(for: FileTreePanelViewState(searchQuery: "")))
   }
 
   func testLimitedAndFailedIndexStatesAreVisibleWithoutBlankingTreeRows() throws {
@@ -929,7 +1014,8 @@ final class FileTreePanelViewTests: XCTestCase {
         rootPath: "/repo",
         status: .failed(.failedQuery, .init(indexedCount: 1)),
         query: FileSearchQuery(rawText: "read"),
-        results: [result]
+        results: [result],
+        hasAcceptedQueryPresentation: true
       )
     )
     let state = FileTreePanelViewState(searchQuery: "read")
@@ -1112,11 +1198,25 @@ final class FileTreePanelViewTests: XCTestCase {
 
   private func searchSnapshot(
     rootPath: String,
+    workspaceTabID: WorkspaceTabID = "tab",
     status: FileSearchIndexStatus,
     query: FileSearchQuery = FileSearchQuery(rawText: ""),
-    results: [FileSearchResult] = []
+    results: [FileSearchResult] = [],
+    hasAcceptedQueryPresentation: Bool = false
   ) throws -> FileTreePanelSearchSnapshot {
-    FileTreePanelSearchSnapshot(rootPath: rootPath, status: status, query: query, results: results)
+    FileTreePanelSearchSnapshot(
+      identity: FileTreePanelSearchIdentity(
+        workspaceID: "workspace",
+        workspaceTabID: workspaceTabID,
+        rootPath: rootPath,
+        sourcePaneContentID: "pane",
+        rootGeneration: .initial
+      ),
+      status: status,
+      query: query,
+      results: results,
+      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation
+    )
   }
 
   private func searchResult(

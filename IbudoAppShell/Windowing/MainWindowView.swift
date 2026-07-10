@@ -23,11 +23,10 @@ public struct MainWindowView: View {
   private let currentBonsplitSurface: (NSWindow?) -> BonsplitWorkspaceTabSurface?
   private let workspaceTabStripModel: () -> WorkspaceTabStripModel
   private let rightSidebarState: () -> RightSidebarPresentationState
-  private let fileTreePanelState: () -> FileTreePanelState
-  private let fileTreePanelSearchSnapshot: () -> FileTreePanelSearchSnapshot?
+  private let fileTreePanelPresentation: () -> FileTreePanelPresentation
   private let gitPanelState: () -> GitFocusedRepoPanelState
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
-  private let updateFileTreeSearchQuery: (FileSearchQuery) -> Void
+  private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
@@ -63,15 +62,14 @@ public struct MainWindowView: View {
     rightSidebarState: @escaping () -> RightSidebarPresentationState = {
       RightSidebarPresentationState()
     },
-    fileTreePanelState: @escaping () -> FileTreePanelState = {
-      FileTreePanelState(directoryState: .unavailable(.noTerminalContext))
-    },
-    fileTreePanelSearchSnapshot: @escaping () -> FileTreePanelSearchSnapshot? = { nil },
+    fileTreePanelPresentation: @escaping () -> FileTreePanelPresentation = { .unavailable },
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
-    updateFileTreeSearchQuery: @escaping (FileSearchQuery) -> Void = { _ in },
+    updateFileTreeSearchQuery: @escaping (FileTreePanelSearchIdentity, FileSearchQuery) -> Void = {
+      _, _ in
+    },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
@@ -120,8 +118,7 @@ public struct MainWindowView: View {
     self.currentBonsplitSurface = currentBonsplitSurface
     self.workspaceTabStripModel = workspaceTabStripModel
     self.rightSidebarState = rightSidebarState
-    self.fileTreePanelState = fileTreePanelState
-    self.fileTreePanelSearchSnapshot = fileTreePanelSearchSnapshot
+    self.fileTreePanelPresentation = fileTreePanelPresentation
     self.gitPanelState = gitPanelState
     self.selectFileTreeEntry = selectFileTreeEntry
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
@@ -153,8 +150,7 @@ public struct MainWindowView: View {
           currentBonsplitSurface: { currentBonsplitSurface(resolvedWindow?.window) },
           workspaceTabStripModel: workspaceTabStripModel,
           rightSidebarState: rightSidebarState,
-          fileTreePanelState: fileTreePanelState,
-          fileTreePanelSearchSnapshot: fileTreePanelSearchSnapshot,
+          fileTreePanelPresentation: fileTreePanelPresentation,
           gitPanelState: gitPanelState,
           selectFileTreeEntry: selectFileTreeEntry,
           updateFileTreeSearchQuery: updateFileTreeSearchQuery,

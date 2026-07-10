@@ -94,7 +94,11 @@ final class FileTreeRuntimeStore {
         return result
       }
       Task { @MainActor in
-        await model.refresh(path: path)
+        if path == rootContext.rootPath {
+          await model.revalidateRootAndExpandedDirectories()
+        } else {
+          await model.refresh(path: path)
+        }
       }
       return .succeeded
     case .failure(let result):
@@ -209,7 +213,7 @@ final class FileTreeRuntimeStore {
     guard model.retarget(target) else {
       return
     }
-    await model.loadRoot()
+    await model.revalidateRootAndExpandedDirectories()
   }
 
   private func model(

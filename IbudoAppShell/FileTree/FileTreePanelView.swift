@@ -133,10 +133,11 @@ struct FileTreePanelView: View {
   @Binding var state: FileTreePanelViewState
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let selectEntry: (FileTreeEntryID?) -> Void
-  let updateSearchQuery: (FileSearchQuery) -> Void
+  let updateSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   @State private var searchBlurRequestToken = 0
 
   var body: some View {
+    let searchReissueToken = model.searchReissueToken(for: state)
     VStack(spacing: 0) {
       FileTreePanelToolbar(
         model: model,
@@ -184,24 +185,20 @@ struct FileTreePanelView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .onChange(of: state.searchQuery) { _, _ in
       state.reconcileSearchSelection(model: model)
-      updateActiveSearchQuery()
     }
-    .onChange(of: model.state.filters) { _, _ in
-      updateActiveSearchQuery()
-    }
-    .onChange(of: model.searchReissueToken(for: state)) { _, _ in
-      updateActiveSearchQuery()
+    .task(id: searchReissueToken) {
+      guard
+        !Task.isCancelled,
+        let searchReissueToken,
+        let targetIdentity = searchReissueToken.targetIdentity
+      else {
+        return
+      }
+      updateSearchQuery(targetIdentity, searchReissueToken.query)
     }
     .onChange(of: model.visibleSearchRows(for: state).map(\.id)) { _, _ in
       state.reconcileSearchSelection(model: model)
     }
-  }
-
-  private func updateActiveSearchQuery() {
-    guard state.hasActiveSearch else {
-      return
-    }
-    updateSearchQuery(state.searchQueryRequest(model: model))
   }
 
   private func moveSearchSelection(_ offset: Int) {
@@ -257,8 +254,25 @@ private struct FileTreePanelToolbar: View {
 
         Spacer(minLength: 0)
 
+        if let failure = model.compactFailure {
+          Button(action: refresh) {
+            Image(systemName: "exclamationmark.triangle")
+              .frame(width: 20, height: 20)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.orange)
+          .accessibilityLabel(failure.title)
+          .help("\(failure.detail) Retry")
+          .pointingHandCursor()
+        }
+
         Button(action: refresh) {
           Image(systemName: "arrow.clockwise")
+            .symbolEffect(
+              .rotate,
+              options: .repeat(.continuous),
+              isActive: model.isRefreshing
+            )
             .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
