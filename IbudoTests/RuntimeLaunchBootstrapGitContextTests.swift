@@ -934,6 +934,55 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.pendingOperations, [])
   }
 
+  func testStageAllDispatchesBulkMutationAndRefreshesStatus() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let refresher = RecordingGitRefreshService(
+      snapshots: [
+        snapshot(
+          repoRoot: canonicalPath(repo),
+          files: [
+            GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
+          ]
+        ),
+        snapshot(
+          repoRoot: canonicalPath(repo),
+          files: [
+            GitChangedFile(
+              path: "README.md",
+              stagedState: .modified,
+              unstagedState: .none,
+              bucket: .staged
+            )
+          ]
+        ),
+      ]
+    )
+    let bulkCalls = GitBulkCallCounter()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitStageAll: { _ in
+        await bulkCalls.recordStageAll()
+        return GitOperationCompletion(refreshDomains: [.status])
+      }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "git.stage_all"),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "git.stage_all")))
+    let staged = await waitUntilGitContext {
+      runtime.currentActionContext().repo?.hasStagedChanges == true
+    }
+    XCTAssertTrue(staged)
+    let stageAllCount = await bulkCalls.stageAllCount()
+    XCTAssertEqual(stageAllCount, 1)
+  }
+
   func testConflictRowStageDispatchesMutationAndUnstageStaysBlocked() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
@@ -1895,6 +1944,8 @@ private func makeRuntime(
   gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+  gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+  gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil
 ) throws -> IbudoRuntime {
   try RuntimeLaunchBootstrap.runtime(
@@ -1908,6 +1959,8 @@ private func makeRuntime(
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitStageFile: gitStageFile,
     gitUnstageFile: gitUnstageFile,
+    gitStageAll: gitStageAll,
+    gitUnstageAll: gitUnstageAll,
     gitCommit: gitCommit
   )
 }
@@ -2353,6 +2406,18 @@ private actor RecordingGitMutationService {
 
   func commitRequests() -> [GitFocusedRepoRuntimeCommitRequest] {
     commits
+  }
+}
+
+private actor GitBulkCallCounter {
+  private var stageAllCalls = 0
+
+  func recordStageAll() {
+    stageAllCalls += 1
+  }
+
+  func stageAllCount() -> Int {
+    stageAllCalls
   }
 }
 

@@ -37,15 +37,18 @@ public struct GitPanelInlineFailure: Sendable, Equatable {
 public struct GitPanelTransientState: Sendable, Equatable {
   public let commitDraft: String
   public let pendingRowOperations: [String: GitPanelPendingRowOperation]
+  public let isBulkOperationPending: Bool
   public let inlineFailure: GitPanelInlineFailure?
 
   public init(
     commitDraft: String = "",
     pendingRowOperations: [String: GitPanelPendingRowOperation] = [:],
+    isBulkOperationPending: Bool = false,
     inlineFailure: GitPanelInlineFailure? = nil
   ) {
     self.commitDraft = commitDraft
     self.pendingRowOperations = pendingRowOperations
+    self.isBulkOperationPending = isBulkOperationPending
     self.inlineFailure = inlineFailure
   }
 }
@@ -64,6 +67,7 @@ struct GitPanelChangeRow: Equatable, Identifiable, Sendable {
   let path: String
   let title: String
   let detail: String?
+  let status: GitFileStatus
   let statusTitle: String
   let pendingTitle: String?
   let actionIDs: [ActionID]
@@ -73,12 +77,43 @@ struct GitPanelChangeRow: Equatable, Identifiable, Sendable {
   var isPending: Bool {
     pendingTitle != nil
   }
+
+  var statusCode: String {
+    switch status {
+    case .modified: "M"
+    case .renamed: "R"
+    case .deleted: "D"
+    case .added, .copied, .untracked: "A"
+    case .conflicted: "!"
+    case .ignored: ""
+    }
+  }
+}
+
+enum GitPanelCheckboxState: Equatable, Sendable {
+  case unchecked
+  case checked
+  case mixed
+  case unavailable
+}
+
+struct GitPanelTreeNode: Equatable, Identifiable, Sendable {
+  let id: String
+  let title: String
+  let row: GitPanelChangeRow?
+  let children: [GitPanelTreeNode]
+  let checkboxState: GitPanelCheckboxState
+
+  var isFolder: Bool {
+    row == nil
+  }
 }
 
 struct GitPanelSection: Equatable, Identifiable, Sendable {
-  let id: GitStatusBucket
+  let id: String
   let title: String
   let rows: [GitPanelChangeRow]
+  let tree: [GitPanelTreeNode]
 }
 
 struct GitPanelHistoryRow: Equatable, Identifiable, Sendable {
@@ -112,6 +147,13 @@ struct GitPanelModel: Equatable, Sendable {
   let prStateTitle: String?
   let inlineFailure: GitPanelInlineFailure?
   let showsCommitControls: Bool
+  let branchTitle: String?
+  let aheadCount: Int
+  let behindCount: Int
+  let additions: Int
+  let deletions: Int
+  let isStageAllEnabled: Bool
+  let isUnstageAllEnabled: Bool
 
   init(
     state: GitFocusedRepoPanelState = .unavailable(
@@ -121,6 +163,13 @@ struct GitPanelModel: Equatable, Sendable {
   ) {
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
+    var headerBranchTitle: String?
+    var headerAheadCount = 0
+    var headerBehindCount = 0
+    var headerAdditions = 0
+    var headerDeletions = 0
+    var stageAllEnabled = false
+    var unstageAllEnabled = false
 
     switch state {
     case .resolving(let target):
@@ -160,6 +209,21 @@ struct GitPanelModel: Equatable, Sendable {
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
       showsCommitControls = resolved.showsCommitControls
+      let snapshot = context.snapshot
+      headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
+      headerAheadCount = snapshot?.branch.aheadCount ?? 0
+      headerBehindCount = snapshot?.branch.behindCount ?? 0
+      headerAdditions = snapshot?.workingTree.changedFiles.compactMap(\.additions).reduce(0, +) ?? 0
+      headerDeletions = snapshot?.workingTree.changedFiles.compactMap(\.deletions).reduce(0, +) ?? 0
+      stageAllEnabled =
+        snapshot?.workingTree.hasUnstagedChanges == true
+        && snapshot?.workingTree.hasConflicts == false
+        && transient.pendingRowOperations.isEmpty
+        && !transient.isBulkOperationPending
+      unstageAllEnabled =
+        snapshot?.workingTree.hasStagedChanges == true
+        && transient.pendingRowOperations.isEmpty
+        && !transient.isBulkOperationPending
     case .refreshFailed(let context, _):
       let resolved = Self.resolvedContent(context: context, transient: transient)
       title = resolved.title
@@ -179,6 +243,21 @@ struct GitPanelModel: Equatable, Sendable {
       prTitle = "Create PR"
       prStateTitle = "Unavailable"
       showsCommitControls = resolved.showsCommitControls
+      let snapshot = context.snapshot
+      headerBranchTitle = Self.displayBranchTitle(snapshot?.branch)
+      headerAheadCount = snapshot?.branch.aheadCount ?? 0
+      headerBehindCount = snapshot?.branch.behindCount ?? 0
+      headerAdditions = snapshot?.workingTree.changedFiles.compactMap(\.additions).reduce(0, +) ?? 0
+      headerDeletions = snapshot?.workingTree.changedFiles.compactMap(\.deletions).reduce(0, +) ?? 0
+      stageAllEnabled =
+        snapshot?.workingTree.hasUnstagedChanges == true
+        && snapshot?.workingTree.hasConflicts == false
+        && transient.pendingRowOperations.isEmpty
+        && !transient.isBulkOperationPending
+      unstageAllEnabled =
+        snapshot?.workingTree.hasStagedChanges == true
+        && transient.pendingRowOperations.isEmpty
+        && !transient.isBulkOperationPending
     case .unavailable(let unavailable):
       title = "Git"
       let message = Self.unavailableMessage(for: unavailable.reason)
@@ -199,6 +278,13 @@ struct GitPanelModel: Equatable, Sendable {
       prStateTitle = nil
       showsCommitControls = false
     }
+    branchTitle = headerBranchTitle
+    aheadCount = headerAheadCount
+    behindCount = headerBehindCount
+    additions = headerAdditions
+    deletions = headerDeletions
+    isStageAllEnabled = stageAllEnabled
+    isUnstageAllEnabled = unstageAllEnabled
   }
 
   var visibleText: [String] {
@@ -240,6 +326,12 @@ struct GitPanelModel: Equatable, Sendable {
     if refreshTitle != nil {
       ids.append("git.refresh")
     }
+    if isStageAllEnabled {
+      ids.append("git.stage_all")
+    }
+    if isUnstageAllEnabled {
+      ids.append("git.unstage_all")
+    }
     for row in sections.flatMap(\.rows) {
       ids.append(contentsOf: row.actionIDs)
     }
@@ -259,6 +351,10 @@ struct GitPanelModel: Equatable, Sendable {
       return primaryActionTitle == nil ? nil : ActionRequest(id: "git.open_changes")
     case "git.refresh":
       return refreshTitle == nil ? nil : ActionRequest(id: "git.refresh")
+    case "git.stage_all":
+      return isStageAllEnabled ? ActionRequest(id: "git.stage_all") : nil
+    case "git.unstage_all":
+      return isUnstageAllEnabled ? ActionRequest(id: "git.unstage_all") : nil
     case "git.commit":
       guard isCommitEnabled else {
         return nil
@@ -345,12 +441,114 @@ struct GitPanelModel: Equatable, Sendable {
     for files: [GitChangedFile],
     pending: [String: GitPanelPendingRowOperation]
   ) -> [GitPanelSection] {
-    bucketOrder.compactMap { bucket in
-      let rows = files.filter { $0.bucket == bucket }.map {
-        row(for: $0, pending: pending[$0.path])
-      }
-      return rows.isEmpty ? nil : GitPanelSection(id: bucket, title: title(for: bucket), rows: rows)
+    let buckets: [(id: String, title: String, files: [GitChangedFile])] = [
+      (
+        id: "tracked",
+        title: "Tracked",
+        files: files.filter { !isUnresolvedConflict($0) && !isUntracked($0) && !isIgnored($0) }
+      ),
+      (
+        id: "untracked",
+        title: "Untracked",
+        files: files.filter { !isUnresolvedConflict($0) && isUntracked($0) }
+      ),
+      (
+        id: "conflicts",
+        title: "Conflicts",
+        files: files.filter(isUnresolvedConflict)
+      ),
+    ]
+
+    return buckets.compactMap { bucket in
+      let rows = bucket.files
+        .sorted { $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending }
+        .map { row(for: $0, pending: pending[$0.path]) }
+      return rows.isEmpty
+        ? nil
+        : GitPanelSection(
+          id: bucket.id,
+          title: bucket.title,
+          rows: rows,
+          tree: treeNodes(rows: rows)
+        )
     }
+  }
+
+  private static func treeNodes(
+    rows: [GitPanelChangeRow],
+    depth: Int = 0,
+    parentPath: String = ""
+  ) -> [GitPanelTreeNode] {
+    let grouped = Dictionary(grouping: rows) { row in
+      let components = row.path.split(separator: "/", omittingEmptySubsequences: true)
+      return depth < components.count ? String(components[depth]) : row.path
+    }
+
+    return grouped.compactMap { component, groupedRows in
+      let path = parentPath.isEmpty ? component : "\(parentPath)/\(component)"
+      if groupedRows.count == 1,
+        groupedRows[0].path.split(separator: "/", omittingEmptySubsequences: true).count == depth
+          + 1
+      {
+        let row = groupedRows[0]
+        return GitPanelTreeNode(
+          id: row.path,
+          title: component,
+          row: row,
+          children: [],
+          checkboxState: checkboxState(for: row)
+        )
+      }
+
+      let children = treeNodes(
+        rows: groupedRows,
+        depth: depth + 1,
+        parentPath: path
+      )
+      return GitPanelTreeNode(
+        id: path,
+        title: component,
+        row: nil,
+        children: children,
+        checkboxState: folderCheckboxState(children: children)
+      )
+    }
+    .sorted { lhs, rhs in
+      if lhs.isFolder != rhs.isFolder {
+        return lhs.isFolder
+      }
+      return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+    }
+  }
+
+  private static func checkboxState(for row: GitPanelChangeRow) -> GitPanelCheckboxState {
+    if row.canStage && row.canUnstage {
+      return .mixed
+    }
+    if row.canUnstage {
+      return .checked
+    }
+    if row.canStage {
+      return .unchecked
+    }
+    return .unavailable
+  }
+
+  private static func folderCheckboxState(
+    children: [GitPanelTreeNode]
+  ) -> GitPanelCheckboxState {
+    let states = children.flatMap(leafCheckboxStates).filter { $0 != .unavailable }
+    guard let first = states.first else {
+      return .unavailable
+    }
+    return states.allSatisfy { $0 == first } ? first : .mixed
+  }
+
+  private static func leafCheckboxStates(_ node: GitPanelTreeNode) -> [GitPanelCheckboxState] {
+    if node.isFolder {
+      return node.children.flatMap(leafCheckboxStates)
+    }
+    return [node.checkboxState]
   }
 
   private static func row(
@@ -358,8 +556,8 @@ struct GitPanelModel: Equatable, Sendable {
     pending: GitPanelPendingRowOperation?
   ) -> GitPanelChangeRow {
     let pendingTitle = pending.map { $0 == .stage ? "Staging" : "Unstaging" }
-    let canStage = pending == nil && stageable(file)
-    let canUnstage = pending == nil && unstageable(file)
+    let canStage = pending == nil && !isUnresolvedConflict(file) && stageable(file)
+    let canUnstage = pending == nil && !isUnresolvedConflict(file) && unstageable(file)
     var actions: [ActionID] = []
     if canUnstage {
       actions.append("git.unstage_file")
@@ -372,6 +570,7 @@ struct GitPanelModel: Equatable, Sendable {
       path: file.path,
       title: title(for: file),
       detail: detail(for: file),
+      status: file.status,
       statusTitle: statusTitle(for: file),
       pendingTitle: pendingTitle,
       actionIDs: actions,
@@ -382,7 +581,7 @@ struct GitPanelModel: Equatable, Sendable {
 
   private static func rows(for context: GitFocusedRepoContext) -> [GitPanelRow] {
     var rows = [GitPanelRow(label: "Root", value: homeRelativePath(context.repoRoot))]
-    if let branchName = branchTitle(context.snapshot?.branch), !branchName.isEmpty {
+    if let branchName = displayBranchTitle(context.snapshot?.branch), !branchName.isEmpty {
       rows.append(GitPanelRow(label: "Branch", value: branchName))
     }
     if let upstream = context.snapshot?.branch.upstreamName, !upstream.isEmpty {
@@ -439,10 +638,6 @@ struct GitPanelModel: Equatable, Sendable {
     case .refreshFailed:
       ("Repository metadata unavailable", "Git context is not available for the focused folder.")
     }
-  }
-
-  private static var bucketOrder: [GitStatusBucket] {
-    [.staged, .unstaged, .untracked, .conflicted, .renamed, .deleted, .partiallyStaged]
   }
 
   private static func title(for bucket: GitStatusBucket) -> String {
@@ -510,14 +705,30 @@ struct GitPanelModel: Equatable, Sendable {
   }
 
   private static func hasConflictState(_ file: GitChangedFile) -> Bool {
+    isUnresolvedConflict(file)
+  }
+
+  private static func isUnresolvedConflict(_ file: GitChangedFile) -> Bool {
     file.status == .conflicted
       || file.stagedState == .conflicted
       || file.unstagedState == .conflicted
-      || file.bucket == .conflicted
       || file.conflict != nil
   }
 
-  private static func branchTitle(_ branch: GitBranchSnapshot?) -> String? {
+  private static func isUntracked(_ file: GitChangedFile) -> Bool {
+    file.status == .untracked
+      || file.unstagedState == .untracked
+      || file.bucket == .untracked
+  }
+
+  private static func isIgnored(_ file: GitChangedFile) -> Bool {
+    file.status == .ignored
+      || file.stagedState == .ignored
+      || file.unstagedState == .ignored
+      || file.bucket == .ignored
+  }
+
+  private static func displayBranchTitle(_ branch: GitBranchSnapshot?) -> String? {
     guard let branch else {
       return nil
     }

@@ -12,6 +12,10 @@ public struct GitActionHandlers: Sendable {
   public let openChanges: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let refreshAvailability: ActionAvailabilityEvaluator
   public let refresh: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let stageAllAvailability: ActionAvailabilityEvaluator
+  public let stageAll: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let unstageAllAvailability: ActionAvailabilityEvaluator
+  public let unstageAll: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let stageFileAvailability: ActionAvailabilityEvaluator
   public let stageFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let unstageFileAvailability: ActionAvailabilityEvaluator
@@ -26,6 +30,14 @@ public struct GitActionHandlers: Sendable {
       GitActionResult,
     refreshAvailability: @escaping ActionAvailabilityEvaluator = Self.resolvedRepoAvailability,
     refresh:
+      @escaping @MainActor @Sendable (RepoActionContext, ActionContextSnapshot) ->
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    stageAllAvailability: @escaping ActionAvailabilityEvaluator = Self.stageAllAvailability,
+    stageAll:
+      @escaping @MainActor @Sendable (RepoActionContext, ActionContextSnapshot) ->
+      GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
+    unstageAllAvailability: @escaping ActionAvailabilityEvaluator = Self.unstageAllAvailability,
+    unstageAll:
       @escaping @MainActor @Sendable (RepoActionContext, ActionContextSnapshot) ->
       GitActionResult = { _, _ in .unavailable(unavailableRuntime()) },
     stageFileAvailability: @escaping ActionAvailabilityEvaluator = Self.pathPayloadAvailability,
@@ -80,6 +92,38 @@ public struct GitActionHandlers: Sendable {
         )
       }
       return Self.dispatch(request.id, MainActor.assumeIsolated { refresh(repo, context) })
+    }
+    self.stageAllAvailability = stageAllAvailability
+    self.stageAll = { request, context in
+      if let result = Self.unavailableResult(stageAllAvailability(request, context)) {
+        return result
+      }
+      guard let repo = context.repo else {
+        return .unavailable(Self.missingResolvedRepo())
+      }
+      guard Thread.isMainThread else {
+        return .failed(
+          Self.failure(
+            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
+        )
+      }
+      return Self.dispatch(request.id, MainActor.assumeIsolated { stageAll(repo, context) })
+    }
+    self.unstageAllAvailability = unstageAllAvailability
+    self.unstageAll = { request, context in
+      if let result = Self.unavailableResult(unstageAllAvailability(request, context)) {
+        return result
+      }
+      guard let repo = context.repo else {
+        return .unavailable(Self.missingResolvedRepo())
+      }
+      guard Thread.isMainThread else {
+        return .failed(
+          Self.failure(
+            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
+        )
+      }
+      return Self.dispatch(request.id, MainActor.assumeIsolated { unstageAll(repo, context) })
     }
     self.stageFileAvailability = stageFileAvailability
     self.stageFile = { request, context in
@@ -149,6 +193,8 @@ public struct GitActionHandlers: Sendable {
     openChangesAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
     openChanges: { _, _, _ in .unavailable(unavailableRuntime()) },
     refreshAvailability: unavailableRuntimeAvailability(Self.resolvedRepoAvailability),
+    stageAllAvailability: unavailableRuntimeAvailability(Self.stageAllAvailability),
+    unstageAllAvailability: unavailableRuntimeAvailability(Self.unstageAllAvailability),
     stageFileAvailability: unavailableRuntimeAvailability(Self.pathPayloadAvailability),
     unstageFileAvailability: unavailableRuntimeAvailability(Self.pathPayloadAvailability),
     commitAvailability: unavailableRuntimeAvailability(Self.commitPayloadAvailability)
@@ -167,6 +213,26 @@ public struct GitActionHandlers: Sendable {
     }
     guard stringPayload("path", in: request) != nil else {
       return .unavailable(missingGitPath())
+    }
+    return .available
+  }
+
+  public static let stageAllAvailability: ActionAvailabilityEvaluator = { _, context in
+    guard let repo = context.repo else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard repo.hasUnstagedChanges else {
+      return .unavailable(missingUnstagedChanges())
+    }
+    return .available
+  }
+
+  public static let unstageAllAvailability: ActionAvailabilityEvaluator = { _, context in
+    guard let repo = context.repo else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard repo.hasStagedChanges else {
+      return .unavailable(missingStagedChangesToUnstage())
     }
     return .available
   }
@@ -247,6 +313,20 @@ public struct GitActionHandlers: Sendable {
   public static func missingStagedChanges() -> ActionUnavailable {
     ActionUnavailable(
       reason: "No staged changes are available to commit.",
+      diagnosticCode: "missing_staged_changes"
+    )
+  }
+
+  public static func missingUnstagedChanges() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "No unstaged changes are available to stage.",
+      diagnosticCode: "missing_unstaged_changes"
+    )
+  }
+
+  public static func missingStagedChangesToUnstage() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "No staged changes are available to unstage.",
       diagnosticCode: "missing_staged_changes"
     )
   }

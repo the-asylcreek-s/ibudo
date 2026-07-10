@@ -6,6 +6,215 @@ import XCTest
 
 @MainActor
 final class GitPanelViewTests: XCTestCase {
+  func testWorkingTreeUsesStableTrackedUntrackedAndConflictBuckets() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: "staged.swift",
+                stagedState: .modified,
+                bucket: .staged
+              ),
+              GitChangedFile(
+                path: "unstaged.swift",
+                unstagedState: .modified,
+                bucket: .unstaged
+              ),
+              GitChangedFile(
+                path: "partial.swift",
+                stagedState: .modified,
+                unstagedState: .modified,
+                bucket: .partiallyStaged
+              ),
+              GitChangedFile(
+                path: "new.swift",
+                status: .untracked,
+                unstagedState: .untracked,
+                bucket: .untracked
+              ),
+              GitChangedFile(
+                path: "conflict.swift",
+                status: .conflicted,
+                stagedState: .conflicted,
+                unstagedState: .conflicted,
+                bucket: .conflicted,
+                conflict: GitFileConflict(kind: .bothModified)
+              ),
+              GitChangedFile(
+                path: "resolved.swift",
+                status: .modified,
+                unstagedState: .modified,
+                bucket: .conflicted
+              ),
+            ]
+          )
+        )
+      )
+    )
+
+    XCTAssertEqual(model.sections.map(\.title), ["Tracked", "Untracked", "Conflicts"])
+    XCTAssertEqual(
+      model.sections.first { $0.title == "Tracked" }?.rows.map(\.path),
+      ["partial.swift", "resolved.swift", "staged.swift", "unstaged.swift"]
+    )
+    XCTAssertEqual(
+      model.sections.first { $0.title == "Untracked" }?.rows.map(\.path),
+      ["new.swift"]
+    )
+    XCTAssertEqual(
+      model.sections.first { $0.title == "Conflicts" }?.rows.map(\.path),
+      ["conflict.swift"]
+    )
+    XCTAssertEqual(
+      model.row(path: "partial.swift")?.actionIDs, ["git.unstage_file", "git.stage_file"])
+    XCTAssertEqual(model.row(path: "conflict.swift")?.actionIDs, [])
+  }
+
+  func testIgnoredFilesAreExcludedFromVisualBuckets() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: ".build",
+                status: .ignored,
+                unstagedState: .ignored,
+                bucket: .ignored
+              ),
+              GitChangedFile(
+                path: "Sources/App.swift",
+                unstagedState: .modified,
+                bucket: .unstaged
+              ),
+            ]
+          )
+        )
+      )
+    )
+
+    XCTAssertNil(model.row(path: ".build"))
+    XCTAssertEqual(model.sections.map(\.title), ["Tracked"])
+    XCTAssertEqual(model.sections.flatMap(\.rows).map(\.path), ["Sources/App.swift"])
+  }
+
+  func testChangeRowsExposeGitStatusLetters() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(path: "modified.swift", status: .modified, bucket: .unstaged),
+              GitChangedFile(path: "renamed.swift", status: .renamed, bucket: .unstaged),
+              GitChangedFile(path: "deleted.swift", status: .deleted, bucket: .unstaged),
+              GitChangedFile(path: "added.swift", status: .added, bucket: .unstaged),
+              GitChangedFile(path: "untracked.swift", status: .untracked, bucket: .untracked),
+            ]
+          )
+        )
+      )
+    )
+
+    XCTAssertEqual(model.row(path: "modified.swift")?.statusCode, "M")
+    XCTAssertEqual(model.row(path: "renamed.swift")?.statusCode, "R")
+    XCTAssertEqual(model.row(path: "deleted.swift")?.statusCode, "D")
+    XCTAssertEqual(model.row(path: "added.swift")?.statusCode, "A")
+    XCTAssertEqual(model.row(path: "untracked.swift")?.statusCode, "A")
+  }
+
+  func testTrackedBucketBuildsFolderTreeWithDerivedCheckboxState() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: "Sources/Git/Staged.swift",
+                stagedState: .modified,
+                unstagedState: .none,
+                bucket: .staged
+              ),
+              GitChangedFile(
+                path: "Sources/Git/Unstaged.swift",
+                unstagedState: .modified,
+                bucket: .unstaged
+              ),
+              GitChangedFile(
+                path: "README.md",
+                stagedState: .modified,
+                unstagedState: .modified,
+                bucket: .partiallyStaged
+              ),
+            ]
+          )
+        )
+      )
+    )
+
+    let tracked = try XCTUnwrap(model.sections.first { $0.id == "tracked" })
+    XCTAssertEqual(tracked.tree.map(\.title), ["Sources", "README.md"])
+
+    let sources = try XCTUnwrap(tracked.tree.first)
+    XCTAssertTrue(sources.isFolder)
+    XCTAssertEqual(sources.checkboxState, .mixed)
+    XCTAssertEqual(sources.children.map(\.title), ["Git"])
+
+    let git = try XCTUnwrap(sources.children.first)
+    XCTAssertEqual(git.checkboxState, .mixed)
+    XCTAssertEqual(git.children.map(\.title), ["Staged.swift", "Unstaged.swift"])
+    XCTAssertEqual(git.children.map(\.checkboxState), [.checked, .unchecked])
+
+    let readme = try XCTUnwrap(tracked.tree.last)
+    XCTAssertFalse(readme.isFolder)
+    XCTAssertEqual(readme.checkboxState, .mixed)
+  }
+
+  func testHeaderSummaryAndBulkActionsUseLatestSafeSnapshot() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            branch: GitBranchSnapshot(
+              currentName: "dev",
+              upstreamName: "origin/dev",
+              aheadCount: 3,
+              behindCount: 2
+            ),
+            changedFiles: [
+              GitChangedFile(
+                path: "staged.swift",
+                stagedState: .modified,
+                unstagedState: .none,
+                bucket: .staged,
+                additions: 4,
+                deletions: 1
+              ),
+              GitChangedFile(
+                path: "unstaged.swift",
+                unstagedState: .modified,
+                bucket: .unstaged,
+                additions: 3,
+                deletions: 2
+              ),
+            ]
+          )
+        )
+      )
+    )
+
+    XCTAssertEqual(model.branchTitle, "dev")
+    XCTAssertEqual(model.aheadCount, 3)
+    XCTAssertEqual(model.behindCount, 2)
+    XCTAssertEqual(model.additions, 7)
+    XCTAssertEqual(model.deletions, 3)
+    XCTAssertTrue(model.isStageAllEnabled)
+    XCTAssertTrue(model.isUnstageAllEnabled)
+    XCTAssertEqual(model.request(for: "git.stage_all"), ActionRequest(id: "git.stage_all"))
+    XCTAssertEqual(model.request(for: "git.unstage_all"), ActionRequest(id: "git.unstage_all"))
+  }
+
   func testResolvedRepoExposesCompactGitSidebarContent() throws {
     let model = GitPanelModel(
       state: .resolved(
@@ -92,7 +301,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertTrue(model.visibleText.contains("Ready"))
     XCTAssertEqual(
       model.sections.map(\.title),
-      ["Staged", "Unstaged", "Untracked", "Conflicted", "Renamed", "Deleted", "Partially Staged"]
+      ["Tracked", "Untracked", "Conflicts"]
     )
     XCTAssertTrue(model.visibleText.contains("Sources/App.swift"))
     XCTAssertTrue(model.visibleText.contains("+4 -1"))
@@ -108,7 +317,10 @@ final class GitPanelViewTests: XCTestCase {
 
     XCTAssertEqual(
       model.visibleActionIDs,
-      ["git.open_changes", "git.refresh", "git.unstage_file", "git.stage_file", "git.commit"]
+      [
+        "git.open_changes", "git.refresh", "git.unstage_all", "git.stage_file",
+        "git.unstage_file", "git.commit",
+      ]
     )
     XCTAssertEqual(
       model.request(for: "git.commit"),
@@ -180,7 +392,7 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertNil(model.request(forRowPath: "missing.swift", actionID: "git.open_changes"))
   }
 
-  func testConflictedBucketRowsExposeStageWithoutDestructiveActions() throws {
+  func testUnresolvedConflictHidesStagingWhileResolvedFileMovesToTracked() throws {
     let model = GitPanelModel(
       state: .resolved(
         context(
@@ -207,17 +419,26 @@ final class GitPanelViewTests: XCTestCase {
       )
     )
 
-    for path in ["bucket-conflict.swift", "resolved-conflict.swift"] {
-      XCTAssertEqual(model.row(path: path)?.actionIDs, ["git.stage_file"], "path: \(path)")
-      XCTAssertTrue(model.row(path: path)?.canStage ?? false, "path: \(path)")
-      XCTAssertFalse(model.row(path: path)?.canUnstage ?? true, "path: \(path)")
-      XCTAssertEqual(
-        model.request(forRowPath: path, actionID: "git.stage_file"),
-        ActionRequest(id: "git.stage_file", payload: ["path": .string(path)]),
-        "path: \(path)"
+    XCTAssertEqual(model.row(path: "bucket-conflict.swift")?.actionIDs, [])
+    XCTAssertFalse(model.row(path: "bucket-conflict.swift")?.canStage ?? true)
+    XCTAssertFalse(model.row(path: "bucket-conflict.swift")?.canUnstage ?? true)
+    XCTAssertNil(
+      model.request(forRowPath: "bucket-conflict.swift", actionID: "git.stage_file")
+    )
+
+    XCTAssertEqual(model.row(path: "resolved-conflict.swift")?.actionIDs, ["git.stage_file"])
+    XCTAssertEqual(
+      model.request(forRowPath: "resolved-conflict.swift", actionID: "git.stage_file"),
+      ActionRequest(
+        id: "git.stage_file",
+        payload: ["path": .string("resolved-conflict.swift")]
       )
-      XCTAssertNil(model.request(forRowPath: path, actionID: "git.unstage_file"), "path: \(path)")
-    }
+    )
+    XCTAssertTrue(
+      model.sections.first { $0.id == "tracked" }?.rows.contains {
+        $0.path == "resolved-conflict.swift"
+      } == true
+    )
   }
 
   func testCommitRequiresStagedChangesAndTrimmedDraft() throws {

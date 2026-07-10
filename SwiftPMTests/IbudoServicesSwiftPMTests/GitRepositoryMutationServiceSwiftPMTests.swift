@@ -6,6 +6,39 @@ import Testing
 @Suite("GitRepositoryMutationServiceSwiftPMTests")
 struct GitRepositoryMutationServiceSwiftPMTests {
   @Test
+  func stageAllAndUnstageAllPreserveWorkingTreeContent() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("tracked.txt", "tracked change\n")
+    try repo.write("untracked.txt", "untracked\n")
+    try FileManager.default.removeItem(at: repo.root.appendingPathComponent("deleted.txt"))
+    let service = Self.service()
+
+    let stageCompletion = try await service.stageAll(
+      repoRoot: repo.root.path,
+      operationID: GitOperationID("stage-all")
+    )
+
+    #expect(stageCompletion.refreshDomains == [.status])
+    #expect(try repo.cachedNames() == ["deleted.txt", "tracked.txt", "untracked.txt"])
+
+    let unstageCompletion = try await service.unstageAll(
+      repoRoot: repo.root.path,
+      operationID: GitOperationID("unstage-all")
+    )
+
+    #expect(unstageCompletion.refreshDomains == [.status])
+    #expect(try repo.cachedNames().isEmpty)
+    #expect(try repo.read("tracked.txt") == "tracked change\n")
+    #expect(try repo.read("untracked.txt") == "untracked\n")
+    #expect(
+      FileManager.default.fileExists(
+        atPath: repo.root.appendingPathComponent("deleted.txt").path
+      ) == false
+    )
+  }
+
+  @Test
   func stageUpdatesIndexForTrackedAndUntrackedFiles() async throws {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -15,12 +48,14 @@ struct GitRepositoryMutationServiceSwiftPMTests {
 
     let trackedCompletion = try await service.stageFile(
       repoRoot: repo.root.path,
-      file: GitChangedFile(path: "tracked.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+      file: GitChangedFile(
+        path: "tracked.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
       operationID: GitOperationID("stage-tracked")
     )
     let untrackedCompletion = try await service.stageFile(
       repoRoot: repo.root.path,
-      file: GitChangedFile(path: "untracked.txt", status: .untracked, unstagedState: .untracked, bucket: .untracked),
+      file: GitChangedFile(
+        path: "untracked.txt", status: .untracked, unstagedState: .untracked, bucket: .untracked),
       operationID: GitOperationID("stage-untracked")
     )
 
@@ -30,7 +65,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
   }
 
   @Test
-  func unstagePreservesWorkingTreeContentForTrackedUntrackedDeletedAndPartiallyStagedFiles() async throws {
+  func unstagePreservesWorkingTreeContentForTrackedUntrackedDeletedAndPartiallyStagedFiles()
+    async throws
+  {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("tracked.txt", "staged tracked\n")
@@ -43,9 +80,11 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     let service = Self.service()
 
     for file in [
-      GitChangedFile(path: "tracked.txt", status: .modified, stagedState: .modified, bucket: .staged),
+      GitChangedFile(
+        path: "tracked.txt", status: .modified, stagedState: .modified, bucket: .staged),
       GitChangedFile(path: "new.txt", status: .added, stagedState: .added, bucket: .staged),
-      GitChangedFile(path: "deleted.txt", status: .deleted, stagedState: .deleted, bucket: .deleted),
+      GitChangedFile(
+        path: "deleted.txt", status: .deleted, stagedState: .deleted, bucket: .deleted),
       GitChangedFile(
         path: "partial.txt",
         status: .modified,
@@ -64,7 +103,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     #expect(try repo.cachedNames().isEmpty)
     #expect(try repo.read("tracked.txt") == "staged tracked\n")
     #expect(try repo.read("new.txt") == "staged new\n")
-    #expect(FileManager.default.fileExists(atPath: repo.root.appendingPathComponent("deleted.txt").path) == false)
+    #expect(
+      FileManager.default.fileExists(atPath: repo.root.appendingPathComponent("deleted.txt").path)
+        == false)
     #expect(try repo.read("partial.txt") == "staged partial\nunstaged partial\n")
   }
 
@@ -84,13 +125,15 @@ struct GitRepositoryMutationServiceSwiftPMTests {
       bucket: .renamed
     )
 
-    _ = try await service.stageFile(repoRoot: repo.root.path, file: row, operationID: GitOperationID("stage-rename"))
+    _ = try await service.stageFile(
+      repoRoot: repo.root.path, file: row, operationID: GitOperationID("stage-rename"))
 
     #expect(try repo.statusPorcelain().contains("R  tracked.txt -> renamed.txt"))
     #expect(try repo.cachedNames() == ["renamed.txt"])
     #expect(try repo.cachedNames(arguments: ["--diff-filter=D"]) == [])
 
-    _ = try await service.unstageFile(repoRoot: repo.root.path, file: row, operationID: GitOperationID("unstage-rename"))
+    _ = try await service.unstageFile(
+      repoRoot: repo.root.path, file: row, operationID: GitOperationID("unstage-rename"))
 
     let status = try repo.statusPorcelain()
     #expect(status.contains(" D tracked.txt"))
@@ -113,7 +156,8 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     for path in selected {
       _ = try await service.stageFile(
         repoRoot: repo.root.path,
-        file: GitChangedFile(path: path, status: .untracked, unstagedState: .untracked, bucket: .untracked),
+        file: GitChangedFile(
+          path: path, status: .untracked, unstagedState: .untracked, bucket: .untracked),
         operationID: GitOperationID("stage-\(path)")
       )
     }
@@ -180,7 +224,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
       )
     }
 
-    for path in ["", "/absolute.txt", "../escape.txt", "nested/../../escape.txt", "nul\u{0}file.txt"] {
+    for path in [
+      "", "/absolute.txt", "../escape.txt", "nested/../../escape.txt", "nul\u{0}file.txt",
+    ] {
       await #expect(throws: GitContractError.self) {
         _ = try await service.stageFile(
           repoRoot: repo.root.path,
@@ -202,7 +248,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
   }
 
   @Test
-  func operationQueuePendingStateAppearsWhileMutationRunsAndClearsAfterSuccessAndFailure() async throws {
+  func operationQueuePendingStateAppearsWhileMutationRunsAndClearsAfterSuccessAndFailure()
+    async throws
+  {
     let gate = MutationAsyncGate()
     let runner = RecordingGitCommandRunner { request in
       await gate.wait()
@@ -255,7 +303,8 @@ struct GitRepositoryMutationServiceSwiftPMTests {
   @Test
   func commandArgumentsAndRefreshDomainsAreStable() async throws {
     let runner = RecordingGitCommandRunner()
-    let service = GitRepositoryMutationService(commandRunner: runner, operationQueue: GitOperationQueue())
+    let service = GitRepositoryMutationService(
+      commandRunner: runner, operationQueue: GitOperationQueue())
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }
 
@@ -277,17 +326,20 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     )
 
     let requests = await runner.requests
-    #expect(requests.map(\.arguments) == [
-      ["--literal-pathspecs", "add", "--", "old.txt", "new.txt"],
-      ["--literal-pathspecs", "reset", "--", "old.txt", "new.txt"],
-      ["commit", "--message", "message"],
-    ])
-    #expect(requests.map(\.repoRoot) == [repo.canonicalRoot, repo.canonicalRoot, repo.canonicalRoot])
-    #expect(requests.map(\.requestID) == [
-      GitRequestID("record-stage"),
-      GitRequestID("record-unstage"),
-      GitRequestID("request"),
-    ])
+    #expect(
+      requests.map(\.arguments) == [
+        ["--literal-pathspecs", "add", "--", "old.txt", "new.txt"],
+        ["--literal-pathspecs", "reset", "--", "old.txt", "new.txt"],
+        ["commit", "--message", "message"],
+      ])
+    #expect(
+      requests.map(\.repoRoot) == [repo.canonicalRoot, repo.canonicalRoot, repo.canonicalRoot])
+    #expect(
+      requests.map(\.requestID) == [
+        GitRequestID("record-stage"),
+        GitRequestID("record-unstage"),
+        GitRequestID("request"),
+      ])
   }
 
   @Test
@@ -323,7 +375,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     )
   }
 
-  private static func parseStatus(records: [String]) throws -> (branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot) {
+  private static func parseStatus(records: [String]) throws -> (
+    branch: GitBranchSnapshot, workingTree: GitWorkingTreeSnapshot
+  ) {
     let data = Data(records.joined(separator: "\0").utf8) + Data([0])
     switch GitStatusParser.parseStatus(data, repoRoot: "/repo") {
     case .success(let parsed):
@@ -368,7 +422,8 @@ private struct MutationTemporaryGitRepository {
 
   func write(_ path: String, _ body: String) throws {
     let url = root.appendingPathComponent(path)
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(body.utf8).write(to: url)
   }
 
@@ -410,7 +465,8 @@ private struct MutationTemporaryGitRepository {
     if process.terminationStatus == 0 {
       return output
     }
-    let message = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let message =
+      String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     throw MutationGitTestFailure(description: message)
   }
 
@@ -429,14 +485,17 @@ private actor RecordingGitCommandRunner: GitCommandRunning {
   private(set) var requests: [GitCommandRequest] = []
   private let handler: Handler
 
-  init(handler: @escaping Handler = { request in
-    GitCommandResult(
-      stdout: Data(),
-      stderr: Data(),
-      exitCode: 0,
-      commandSummary: GitDiagnosticText.commandSummary(repoRoot: request.repoRoot, arguments: request.arguments, secrets: [])
-    )
-  }) {
+  init(
+    handler: @escaping Handler = { request in
+      GitCommandResult(
+        stdout: Data(),
+        stderr: Data(),
+        exitCode: 0,
+        commandSummary: GitDiagnosticText.commandSummary(
+          repoRoot: request.repoRoot, arguments: request.arguments, secrets: [])
+      )
+    }
+  ) {
     self.handler = handler
   }
 
@@ -500,7 +559,8 @@ private struct SynchronousMutationGitCommandRunner: GitCommandRunning {
   }
 
   private static func commandSummary(for request: GitCommandRequest) -> String {
-    GitDiagnosticText.commandSummary(repoRoot: request.repoRoot, arguments: request.arguments, secrets: [])
+    GitDiagnosticText.commandSummary(
+      repoRoot: request.repoRoot, arguments: request.arguments, secrets: [])
   }
 
   private static func preview(_ data: Data) -> String {
@@ -534,14 +594,15 @@ private actor MutationAsyncGate {
   }
 }
 
-private extension GitOperationQueue {
-  func waitForPendingOperation(id: GitOperationID) async throws -> GitPendingOperation {
+extension GitOperationQueue {
+  fileprivate func waitForPendingOperation(id: GitOperationID) async throws -> GitPendingOperation {
     for _ in 0..<100 {
       if let pending = pendingOperations().first(where: { $0.id == id }) {
         return pending
       }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw GitErrorClassifier.operationBusy(repoRoot: nil, operationFamily: .stage, message: "Pending operation not observed.")
+    throw GitErrorClassifier.operationBusy(
+      repoRoot: nil, operationFamily: .stage, message: "Pending operation not observed.")
   }
 }

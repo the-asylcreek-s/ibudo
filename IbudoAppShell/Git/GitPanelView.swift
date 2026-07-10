@@ -6,6 +6,7 @@ struct GitPanelView: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateCommitDraft: (String) -> Void
+  @State private var selectedTab = GitPanelTab.changes
 
   init(
     model: GitPanelModel,
@@ -19,61 +20,461 @@ struct GitPanelView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      GitPanelToolbar(title: model.title)
+      GitPanelHeader(model: model, dispatch: dispatch)
+
+      if model.showsCommitControls {
+        GitPanelTabs(selectedTab: $selectedTab)
+      }
 
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
-
-          GitPanelRepoSummary(model: model, dispatch: dispatch)
+        VStack(alignment: .leading, spacing: 10) {
+          if model.statusTitle != "Repository ready" {
+            GitPanelStatus(title: model.statusTitle, detail: model.statusDetail)
+          }
 
           if let inlineFailure = model.inlineFailure {
             GitPanelInlineFailureView(failure: inlineFailure)
           }
 
-          GitPanelChangesList(model: model, dispatch: dispatch)
-
-          if model.showsCommitControls {
-            GitPanelCommitBox(
-              model: model,
-              dispatch: dispatch,
-              updateCommitDraft: updateCommitDraft
-            )
+          switch selectedTab {
+          case .changes:
+            GitPanelTree(model: model, dispatch: dispatch)
+          case .history:
+            GitPanelHistory(model: model)
           }
-
-          GitPanelRecentHistory(rows: model.recentHistory)
-          GitPanelStashPreviewView(preview: model.stashPreview)
-          GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
         }
         .padding(AppChromeStyle.innerPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
+      if model.showsCommitControls {
+        GitPanelActionRow(model: model, dispatch: dispatch)
+        GitPanelCommitBox(
+          model: model,
+          dispatch: dispatch,
+          updateCommitDraft: updateCommitDraft
+        )
+        .padding(.horizontal, AppChromeStyle.innerPadding)
+        .padding(.top, 12)
+        .padding(.bottom, 20)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }
 
-private struct GitPanelToolbar: View {
-  let title: String
+private enum GitPanelTab: String, CaseIterable, Identifiable {
+  case changes = "Changes"
+  case history = "History"
+
+  var id: String { rawValue }
+}
+
+private struct GitPanelHeader: View {
+  let model: GitPanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+
+  var body: some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 8) {
+        Text(model.title)
+          .font(AppChromeStyle.titleFont(size: 13))
+          .foregroundStyle(AppChromeStyle.primaryText)
+          .lineLimit(1)
+          .truncationMode(.middle)
+
+        Spacer(minLength: 0)
+
+        Button {
+          if let request = model.request(for: "git.refresh") {
+            _ = dispatch(request)
+          }
+        } label: {
+          Image(systemName: "arrow.clockwise")
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .disabled(model.request(for: "git.refresh") == nil)
+        .help("Refresh Git")
+        .accessibilityLabel("Refresh Git")
+        .pointingHandCursor()
+
+        Menu {
+          ForEach(model.rows) { row in
+            Button("\(row.label): \(row.value)") {}
+              .disabled(true)
+          }
+          if let rootTrustTitle = model.rootTrustTitle {
+            Button("Trust: \(rootTrustTitle)") {}
+              .disabled(true)
+          }
+          if let prTitle = model.prTitle, let prStateTitle = model.prStateTitle {
+            Divider()
+            Button("\(prTitle): \(prStateTitle)") {}
+              .disabled(true)
+          }
+        } label: {
+          Image(systemName: "ellipsis")
+            .frame(width: 20, height: 20)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .help("Repository details")
+        .accessibilityLabel("Repository details")
+        .pointingHandCursor()
+      }
+
+      HStack(spacing: 8) {
+        HStack(spacing: 7) {
+          if let branchTitle = model.branchTitle {
+            Text(branchTitle)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          if model.behindCount > 0 {
+            Text("\(model.behindCount)↓")
+          }
+          if model.aheadCount > 0 {
+            Text("\(model.aheadCount)↑")
+          }
+        }
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+
+        Spacer(minLength: 0)
+
+        HStack(spacing: 7) {
+          if model.additions > 0 {
+            Text("+\(model.additions)")
+              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 14)))
+          }
+          if model.deletions > 0 {
+            Text("−\(model.deletions)")
+              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+          }
+        }
+        .font(AppChromeStyle.bodyFont(size: 11))
+      }
+    }
+    .padding(AppChromeStyle.innerPadding)
+  }
+}
+
+private struct GitPanelTabs: View {
+  @Binding var selectedTab: GitPanelTab
+
+  var body: some View {
+    HStack(spacing: 0) {
+      ForEach(GitPanelTab.allCases) { tab in
+        Button {
+          selectedTab = tab
+        } label: {
+          Text(tab.rawValue)
+            .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+            .foregroundStyle(
+              selectedTab == tab ? AppChromeStyle.primaryText : AppChromeStyle.tertiaryText
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .frame(height: 34)
+        .background(selectedTab == tab ? AppChromeStyle.selectedTabFill : Color.clear)
+        .overlay(alignment: .bottom) {
+          if selectedTab == tab {
+            Rectangle()
+              .fill(AppChromeStyle.selectedTabStroke)
+              .frame(height: 1)
+          }
+        }
+        .pointingHandCursor()
+      }
+    }
+    .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+}
+
+private struct GitPanelTree: View {
+  let model: GitPanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+
+  var body: some View {
+    if let cleanStateTitle = model.cleanStateTitle {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(cleanStateTitle)
+          .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+          .foregroundStyle(AppChromeStyle.primaryText)
+        if let cleanStateDetail = model.cleanStateDetail {
+          Text(cleanStateDetail)
+            .font(AppChromeStyle.bodyFont(size: 10))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+        }
+      }
+    } else {
+      ForEach(model.sections) { section in
+        GitPanelTreeSectionView(section: section, model: model, dispatch: dispatch)
+      }
+    }
+  }
+}
+
+private struct GitPanelTreeSectionView: View {
+  let section: GitPanelSection
+  let model: GitPanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+  @State private var isExpanded = true
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        isExpanded.toggle()
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .frame(width: 10)
+          Text(section.title)
+          Text("\(section.rows.count)")
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+          Spacer(minLength: 0)
+        }
+        .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .pointingHandCursor()
+
+      if isExpanded {
+        ForEach(section.tree) { node in
+          GitPanelTreeNodeView(node: node, model: model, dispatch: dispatch, depth: 0)
+        }
+      }
+    }
+  }
+}
+
+private struct GitPanelTreeNodeView: View {
+  let node: GitPanelTreeNode
+  let model: GitPanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+  let depth: Int
+  @State private var isExpanded = true
+
+  var body: some View {
+    if node.isFolder {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 7) {
+          Button {
+            isExpanded.toggle()
+          } label: {
+            HStack(spacing: 7) {
+              Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .frame(width: 10)
+              Image(systemName: "folder")
+                .foregroundStyle(AppChromeStyle.tertiaryText)
+              Text(node.title)
+                .font(AppChromeStyle.bodyFont(size: 11))
+                .foregroundStyle(AppChromeStyle.secondaryText)
+                .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .pointingHandCursor()
+
+          Spacer(minLength: 0)
+
+          if node.checkboxState != .unavailable {
+            checkbox
+          }
+        }
+        .frame(minHeight: 28)
+
+        if isExpanded {
+          ForEach(node.children) { child in
+            GitPanelTreeNodeView(
+              node: child,
+              model: model,
+              dispatch: dispatch,
+              depth: depth + 1
+            )
+          }
+        }
+      }
+      .padding(.leading, depth == 0 ? 0 : 12)
+    } else if let row = node.row {
+      HStack(spacing: 7) {
+        Button {
+          if let request = model.request(forRowPath: row.path, actionID: "git.open_changes") {
+            _ = dispatch(request)
+          }
+        } label: {
+          HStack(spacing: 7) {
+            Text(row.statusCode)
+              .foregroundStyle(statusColor(for: row))
+              .frame(width: 12)
+            Text(node.title)
+              .foregroundStyle(AppChromeStyle.primaryText)
+              .lineLimit(1)
+              .truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let detail = row.detail {
+              Text(detail)
+                .foregroundStyle(AppChromeStyle.tertiaryText)
+            }
+          }
+          .font(AppChromeStyle.bodyFont(size: 11))
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.request(forRowPath: row.path, actionID: "git.open_changes") == nil)
+        .pointingHandCursor()
+
+        if node.checkboxState == .unavailable {
+          if row.statusTitle == "Conflict" {
+            Text("Resolve conflict")
+              .font(AppChromeStyle.bodyFont(size: 10))
+              .foregroundStyle(Color(hex: IbudoTheme.paletteHex(at: 9)))
+          }
+        } else {
+          checkbox
+        }
+      }
+      .padding(.leading, depth == 0 ? 0 : 12)
+      .frame(minHeight: 28)
+    }
+  }
+
+  private var checkbox: some View {
+    Button {
+      for request in checkboxRequests {
+        _ = dispatch(request)
+      }
+    } label: {
+      ZStack {
+        RoundedRectangle(cornerRadius: 2)
+          .stroke(AppChromeStyle.secondaryText, lineWidth: 1)
+          .frame(width: 14, height: 14)
+        if node.checkboxState == .checked {
+          RoundedRectangle(cornerRadius: 2)
+            .fill(AppChromeStyle.secondaryText)
+            .frame(width: 14, height: 14)
+        } else if node.checkboxState == .mixed {
+          Rectangle()
+            .fill(AppChromeStyle.secondaryText)
+            .frame(width: 8, height: 2)
+        }
+      }
+      .frame(width: 22, height: 22)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(checkboxRequests.isEmpty)
+    .accessibilityLabel(checkboxAccessibilityLabel)
+    .pointingHandCursor()
+  }
+
+  private var checkboxRequests: [ActionRequest] {
+    descendantRows.compactMap { row in
+      let actionID: ActionID =
+        node.checkboxState == .checked ? "git.unstage_file" : "git.stage_file"
+      return model.request(forRowPath: row.path, actionID: actionID)
+    }
+  }
+
+  private var descendantRows: [GitPanelChangeRow] {
+    if let row = node.row {
+      return [row]
+    }
+    return node.children.flatMap { child in
+      GitPanelTreeNodeView(
+        node: child,
+        model: model,
+        dispatch: dispatch,
+        depth: depth + 1
+      ).descendantRows
+    }
+  }
+
+  private var checkboxAccessibilityLabel: String {
+    node.checkboxState == .checked ? "Unstage \(node.title)" : "Stage \(node.title)"
+  }
+
+  private func statusColor(for row: GitPanelChangeRow) -> Color {
+    switch row.status {
+    case .deleted, .conflicted:
+      Color(hex: IbudoTheme.paletteHex(at: 9))
+    case .added, .copied, .untracked:
+      Color(hex: IbudoTheme.paletteHex(at: 14))
+    case .renamed:
+      IbudoTheme.accent
+    case .modified:
+      IbudoTheme.selectedText
+    case .ignored:
+      AppChromeStyle.tertiaryText
+    }
+  }
+}
+
+private struct GitPanelActionRow: View {
+  let model: GitPanelModel
+  let dispatch: (ActionRequest) -> ActionDispatchResult
 
   var body: some View {
     HStack(spacing: 8) {
-      Image(systemName: "plusminus")
-        .font(.system(size: AppChromeStyle.toolbarIconSize, weight: .medium))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-
-      Text(title)
-        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .lineLimit(1)
-        .truncationMode(.middle)
-
+      actionButton("Open Changes", actionID: "git.open_changes", raised: true)
       Spacer(minLength: 0)
+      actionButton("Unstage all", actionID: "git.unstage_all", raised: false)
+      actionButton("Stage all", actionID: "git.stage_all", raised: true)
     }
     .padding(.horizontal, AppChromeStyle.innerPadding)
     .padding(.vertical, 8)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
+    .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private func actionButton(_ title: String, actionID: ActionID, raised: Bool) -> some View {
+    Button(title) {
+      if let request = model.request(for: actionID) {
+        _ = dispatch(request)
+      }
+    }
+    .buttonStyle(.plain)
+    .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
+    .foregroundStyle(
+      model.request(for: actionID) == nil ? AppChromeStyle.tertiaryText : AppChromeStyle.primaryText
+    )
+    .padding(.horizontal, 8)
+    .frame(height: AppChromeStyle.controlHeight)
+    .background(raised ? AppChromeStyle.selectedTabFill : Color.clear)
+    .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    .overlay {
+      if raised {
+        RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+          .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
+      }
+    }
+    .disabled(model.request(for: actionID) == nil)
+    .pointingHandCursor()
+  }
+}
+
+private struct GitPanelHistory: View {
+  let model: GitPanelModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      GitPanelRecentHistory(rows: model.recentHistory)
+      GitPanelStashPreviewView(preview: model.stashPreview)
+      GitPanelPREntry(title: model.prTitle, stateTitle: model.prStateTitle)
     }
   }
 }
@@ -102,95 +503,6 @@ private struct GitPanelStatus: View {
   }
 }
 
-private struct GitPanelRepoSummary: View {
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-
-  var body: some View {
-    VStack(spacing: 0) {
-      ForEach(model.rows) { row in
-        GitPanelInfoRow(row: row)
-      }
-
-      if let rootTrustTitle = model.rootTrustTitle {
-        GitPanelInfoRow(row: GitPanelRow(label: "Trust", value: rootTrustTitle))
-      }
-
-      if let primaryActionTitle = model.primaryActionTitle {
-        HStack(spacing: 8) {
-          Text(primaryActionTitle)
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(AppChromeStyle.primaryText)
-
-          Spacer(minLength: 0)
-
-          GitPanelSmallButton(systemName: "rectangle.stack.badge.play", title: primaryActionTitle) {
-            if let request = model.request(for: "git.open_changes") {
-              _ = dispatch(request)
-            }
-          }
-          .disabled(model.request(for: "git.open_changes") == nil)
-        }
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) {
-          SeparatorLine(axis: .horizontal)
-        }
-      }
-
-      if let refreshTitle = model.refreshTitle, let refreshStateTitle = model.refreshStateTitle {
-        HStack(spacing: 8) {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(refreshTitle)
-              .font(AppChromeStyle.bodyFont(size: 10))
-              .foregroundStyle(AppChromeStyle.tertiaryText)
-            Text(refreshStateTitle)
-              .font(AppChromeStyle.bodyFont(size: 11))
-              .foregroundStyle(AppChromeStyle.primaryText)
-          }
-
-          Spacer(minLength: 0)
-
-          GitPanelSmallButton(systemName: "arrow.clockwise", title: refreshTitle) {
-            if let request = model.request(for: "git.refresh") {
-              _ = dispatch(request)
-            }
-          }
-          .disabled(model.request(for: "git.refresh") == nil)
-        }
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) {
-          SeparatorLine(axis: .horizontal)
-        }
-      }
-    }
-  }
-}
-
-private struct GitPanelInfoRow: View {
-  let row: GitPanelRow
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(row.label)
-        .font(AppChromeStyle.bodyFont(size: 10))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
-        .lineLimit(1)
-
-      Text(row.value)
-        .font(AppChromeStyle.bodyFont(size: 11))
-        .foregroundStyle(AppChromeStyle.primaryText)
-        .lineLimit(2)
-        .truncationMode(.middle)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.vertical, 8)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
-    }
-  }
-}
-
 private struct GitPanelInlineFailureView: View {
   let failure: GitPanelInlineFailure
 
@@ -210,108 +522,6 @@ private struct GitPanelInlineFailureView: View {
   }
 }
 
-private struct GitPanelChangesList: View {
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let cleanStateTitle = model.cleanStateTitle {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(cleanStateTitle)
-            .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-            .foregroundStyle(AppChromeStyle.primaryText)
-
-          if let cleanStateDetail = model.cleanStateDetail {
-            Text(cleanStateDetail)
-              .font(AppChromeStyle.bodyFont(size: 10))
-              .foregroundStyle(AppChromeStyle.tertiaryText)
-          }
-        }
-      } else {
-        ForEach(model.sections) { section in
-          VStack(alignment: .leading, spacing: 5) {
-            Text(section.title)
-              .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-              .foregroundStyle(AppChromeStyle.secondaryText)
-              .textCase(.uppercase)
-
-            VStack(spacing: 0) {
-              ForEach(section.rows) { row in
-                GitPanelChangeRowView(row: row, model: model, dispatch: dispatch)
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-private struct GitPanelChangeRowView: View {
-  let row: GitPanelChangeRow
-  let model: GitPanelModel
-  let dispatch: (ActionRequest) -> ActionDispatchResult
-
-  var body: some View {
-    HStack(alignment: .center, spacing: 8) {
-      Button {
-        if let request = model.request(forRowPath: row.path, actionID: "git.open_changes") {
-          _ = dispatch(request)
-        }
-      } label: {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(row.title)
-            .font(AppChromeStyle.bodyFont(size: 11))
-            .foregroundStyle(AppChromeStyle.primaryText)
-            .lineLimit(2)
-            .truncationMode(.middle)
-            .fixedSize(horizontal: false, vertical: true)
-
-          HStack(spacing: 6) {
-            Text(row.pendingTitle ?? row.statusTitle)
-              .font(AppChromeStyle.bodyFont(size: 10))
-              .foregroundStyle(
-                row.isPending ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText)
-
-            if let detail = row.detail {
-              Text(detail)
-                .font(AppChromeStyle.bodyFont(size: 10))
-                .foregroundStyle(AppChromeStyle.tertiaryText)
-            }
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .buttonStyle(.plain)
-      .disabled(model.request(forRowPath: row.path, actionID: "git.open_changes") == nil)
-      .pointingHandCursor()
-
-      HStack(spacing: 4) {
-        if row.canUnstage {
-          rowButton(systemName: "minus.circle", actionID: "git.unstage_file", title: "Unstage")
-        }
-        if row.canStage {
-          rowButton(systemName: "plus.circle", actionID: "git.stage_file", title: "Stage")
-        }
-      }
-    }
-    .padding(.vertical, 6)
-    .overlay(alignment: .bottom) {
-      SeparatorLine(axis: .horizontal)
-    }
-  }
-
-  private func rowButton(systemName: String, actionID: ActionID, title: String) -> some View {
-    GitPanelSmallButton(systemName: systemName, title: title) {
-      if let request = model.request(forRowPath: row.path, actionID: actionID) {
-        _ = dispatch(request)
-      }
-    }
-    .disabled(model.request(forRowPath: row.path, actionID: actionID) == nil)
-  }
-}
-
 private struct GitPanelCommitBox: View {
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
@@ -319,53 +529,86 @@ private struct GitPanelCommitBox: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
-      Text("Commit")
-        .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
-        .foregroundStyle(AppChromeStyle.secondaryText)
-        .textCase(.uppercase)
+      ZStack(alignment: .topLeading) {
+        if model.commitDraft.isEmpty {
+          Text("Message (staged changes only)")
+            .font(AppChromeStyle.bodyFont(size: 11))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .allowsHitTesting(false)
+        }
 
-      TextField(
-        "Message",
-        text: Binding(
-          get: { model.commitDraft },
-          set: { draft in updateCommitDraft(draft) }
+        TextField(
+          "",
+          text: Binding(
+            get: { model.commitDraft },
+            set: { draft in updateCommitDraft(draft) }
+          ),
+          axis: .vertical
         )
-      )
-      .textFieldStyle(.plain)
-      .font(AppChromeStyle.bodyFont(size: 11))
-      .foregroundStyle(AppChromeStyle.primaryText)
-      .padding(.horizontal, 8)
-      .frame(height: AppChromeStyle.controlHeight)
+        .textFieldStyle(.plain)
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.primaryText)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .lineLimit(3...5)
+        .accessibilityLabel("Commit message")
+      }
+      .frame(minHeight: 64, alignment: .topLeading)
       .background(AppChromeStyle.regionRaisedFill)
       .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
 
-      Button {
-        if let request = model.request(for: "git.commit") {
-          _ = dispatch(request)
-        }
-      } label: {
-        HStack(spacing: 7) {
-          Image(systemName: "checkmark.circle")
+      HStack(spacing: 7) {
+        Button {
+          if let request = model.request(for: "git.commit") {
+            _ = dispatch(request)
+          }
+        } label: {
           Text("Commit")
-            .lineLimit(1)
-          Spacer(minLength: 0)
+            .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+            .frame(maxWidth: .infinity)
+            .frame(height: AppChromeStyle.controlHeight)
+            .contentShape(Rectangle())
         }
-        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
         .foregroundStyle(
           model.isCommitEnabled ? AppChromeStyle.selectedText : AppChromeStyle.tertiaryText
         )
-        .padding(.horizontal, 9)
-        .frame(height: AppChromeStyle.controlHeight)
-        .frame(maxWidth: .infinity)
         .background(
-          model.isCommitEnabled ? AppChromeStyle.selectedFill : AppChromeStyle.disabledControlFill
+          model.isCommitEnabled
+            ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill
         )
         .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+        .overlay {
+          RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+            .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.isCommitEnabled)
+        .accessibilityLabel("Commit")
+        .pointingHandCursor()
+
+        Menu {
+          Button("No additional commit modes") {}
+            .disabled(true)
+        } label: {
+          Image(systemName: "chevron.down")
+            .frame(width: AppChromeStyle.controlHeight, height: AppChromeStyle.controlHeight)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: AppChromeStyle.controlHeight, height: AppChromeStyle.controlHeight)
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .background(AppChromeStyle.selectedTabFill)
+        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+        .overlay {
+          RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius)
+            .stroke(AppChromeStyle.selectedTabStroke, lineWidth: 1)
+        }
+        .help("Additional commit modes")
+        .accessibilityLabel("Additional commit modes")
+        .pointingHandCursor()
       }
-      .buttonStyle(.plain)
-      .disabled(!model.isCommitEnabled)
-      .accessibilityLabel("Commit")
-      .pointingHandCursor()
     }
   }
 }
@@ -444,25 +687,5 @@ private struct GitPanelPREntry: View {
       }
       .padding(.vertical, 4)
     }
-  }
-}
-
-private struct GitPanelSmallButton: View {
-  let systemName: String
-  let title: String
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: systemName)
-        .font(.system(size: 12, weight: .semibold))
-        .frame(width: 22, height: 22)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .foregroundStyle(AppChromeStyle.secondaryText)
-    .help(title)
-    .accessibilityLabel(title)
-    .pointingHandCursor()
   }
 }

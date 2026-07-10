@@ -554,6 +554,7 @@ struct IbudoApp: App {
             pendingRowOperations: model.pendingRowOperations.mapValues {
               GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
             },
+            isBulkOperationPending: model.isBulkOperationPending,
             inlineFailure: model.lastInlineFailure.map {
               GitPanelInlineFailure(
                 actionID: $0.actionID,

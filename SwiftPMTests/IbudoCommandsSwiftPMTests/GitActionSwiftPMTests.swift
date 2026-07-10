@@ -6,6 +6,63 @@ import Testing
 @MainActor
 struct GitActionSwiftPMTests {
   @Test
+  func bulkGitActionsDispatchOnlyWhenTheirSnapshotStateIsAvailable() throws {
+    var calls: [ActionID] = []
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        gitActions: GitActionHandlers(
+          openChanges: { _, _, _ in .succeeded },
+          stageAll: { _, _ in
+            calls.append("git.stage_all")
+            return .succeeded
+          },
+          unstageAll: { _, _ in
+            calls.append("git.unstage_all")
+            return .succeeded
+          }
+        )
+      ))
+    let availableContext = ActionContextSnapshot(
+      repo: RepoActionContext(
+        root: "/tmp/repo",
+        branch: "main",
+        hasStagedChanges: true,
+        hasUnstagedChanges: true
+      )
+    )
+
+    expectEqual(
+      dispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: availableContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.stage_all"))
+    )
+    expectEqual(
+      dispatcher.dispatch(ActionRequest(id: "git.unstage_all"), context: availableContext),
+      .succeeded(ActionDispatchReceipt(actionID: "git.unstage_all"))
+    )
+    expectEqual(calls, ["git.stage_all", "git.unstage_all"] as [ActionID])
+
+    let cleanContext = ActionContextSnapshot(
+      repo: RepoActionContext(root: "/tmp/repo", branch: "main")
+    )
+    expectEqual(
+      dispatcher.dispatch(ActionRequest(id: "git.stage_all"), context: cleanContext),
+      .unavailable(
+        ActionUnavailable(
+          reason: "No unstaged changes are available to stage.",
+          diagnosticCode: "missing_unstaged_changes"
+        ))
+    )
+    expectEqual(
+      dispatcher.dispatch(ActionRequest(id: "git.unstage_all"), context: cleanContext),
+      .unavailable(
+        ActionUnavailable(
+          reason: "No staged changes are available to unstage.",
+          diagnosticCode: "missing_staged_changes"
+        ))
+    )
+  }
+
+  @Test
   func gitActionsAreUnavailableWithoutResolvedRepoContext() throws {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(gitActions: .unavailable))
@@ -149,7 +206,7 @@ struct GitActionSwiftPMTests {
           ActionUnavailable(
             reason: "No Git snapshot row path was provided.",
             diagnosticCode: "missing_git_path"
-        ))
+          ))
       )
     }
     expectTrue(calls.isEmpty)

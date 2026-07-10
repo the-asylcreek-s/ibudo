@@ -3314,6 +3314,8 @@ enum RuntimeLaunchBootstrap {
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+    gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
     localFileWatchStarter: LocalFileWatchStarter? = nil,
     snippetLoader: SnippetRuntimeLoader? = nil,
@@ -3588,6 +3590,22 @@ enum RuntimeLaunchBootstrap {
             try await gitRepositoryMutationService.unstageFile(
               repoRoot: request.repoRoot,
               file: request.file,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        stageAll: gitStageAll
+          ?? { request in
+            try await gitRepositoryMutationService.stageAll(
+              repoRoot: request.repoRoot,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        unstageAll: gitUnstageAll
+          ?? { request in
+            try await gitRepositoryMutationService.unstageAll(
+              repoRoot: request.repoRoot,
               operationID: request.operationID,
               requestID: request.requestID
             )
@@ -4427,6 +4445,18 @@ enum RuntimeLaunchBootstrap {
               return .unavailable(GitActionHandlers.unavailableRuntime())
             }
             return runtime.gitFocusedRepoRuntimeStore.refreshFocusedRepo(context: context)
+          },
+          stageAll: { _, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.stageAll(context: context)
+          },
+          unstageAll: { _, context in
+            guard let runtime = runtimeBox.runtime else {
+              return .unavailable(GitActionHandlers.unavailableRuntime())
+            }
+            return runtime.gitFocusedRepoRuntimeStore.unstageAll(context: context)
           },
           stageFile: { _, path, context in
             guard let runtime = runtimeBox.runtime else {

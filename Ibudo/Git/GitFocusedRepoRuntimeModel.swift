@@ -11,6 +11,8 @@ typealias GitFocusedRepoRuntimeRefresher =
   @Sendable (GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
 typealias GitFocusedRepoRuntimeFileMutation =
   @Sendable (GitFocusedRepoRuntimeFileMutationRequest) async throws -> GitOperationCompletion
+typealias GitFocusedRepoRuntimeBulkMutation =
+  @Sendable (GitFocusedRepoRuntimeBulkMutationRequest) async throws -> GitOperationCompletion
 typealias GitFocusedRepoRuntimeCommitMutation =
   @Sendable (GitFocusedRepoRuntimeCommitRequest) async throws -> GitOperationCompletion
 typealias GitFocusedRepoRuntimeActivityRecorder =
@@ -29,6 +31,12 @@ struct GitFocusedRepoRuntimeRefreshRequest: Sendable, Equatable {
 struct GitFocusedRepoRuntimeFileMutationRequest: Sendable, Equatable {
   let repoRoot: String
   let file: GitChangedFile
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+struct GitFocusedRepoRuntimeBulkMutationRequest: Sendable, Equatable {
+  let repoRoot: String
   let operationID: GitOperationID
   let requestID: GitRequestID
 }
@@ -59,6 +67,12 @@ private struct GitFocusedRepoPendingRowOperation: Sendable, Equatable {
 }
 
 private struct GitFocusedRepoPendingCommitOperation: Sendable, Equatable {
+  let operationID: GitOperationID
+  let contextGeneration: Int
+}
+
+private struct GitFocusedRepoPendingBulkOperation: Sendable, Equatable {
+  let operation: GitFocusedRepoRowOperation
   let operationID: GitOperationID
   let contextGeneration: Int
 }
@@ -102,6 +116,8 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored private let stageAll: GitFocusedRepoRuntimeBulkMutation
+  @ObservationIgnored private let unstageAll: GitFocusedRepoRuntimeBulkMutation
   @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
@@ -110,9 +126,14 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var contextGeneration = 0
   @ObservationIgnored private var pendingRows: [String: GitFocusedRepoPendingRowOperation] = [:]
   @ObservationIgnored private var pendingCommit: GitFocusedRepoPendingCommitOperation?
+  @ObservationIgnored private var pendingBulk: GitFocusedRepoPendingBulkOperation?
 
   var pendingRowOperations: [String: GitFocusedRepoRowOperation] {
     pendingRows.mapValues(\.operation)
+  }
+
+  var isBulkOperationPending: Bool {
+    pendingBulk != nil
   }
 
   init(
@@ -122,6 +143,8 @@ final class GitFocusedRepoRuntimeModel {
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    stageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
+    unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
     traceRecorder: RuntimeTraceRecorder?,
     recordActivity: GitFocusedRepoRuntimeActivityRecorder?
@@ -132,6 +155,8 @@ final class GitFocusedRepoRuntimeModel {
     self.refresher = refresher
     self.stageFile = stageFile
     self.unstageFile = unstageFile
+    self.stageAll = stageAll
+    self.unstageAll = unstageAll
     self.commit = commit
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
@@ -148,6 +173,7 @@ final class GitFocusedRepoRuntimeModel {
     currentRequestID = nil
     pendingRows = [:]
     pendingCommit = nil
+    pendingBulk = nil
     commitDraft = ""
     lastInlineFailure = nil
     state = .unavailable(GitFocusedRepoUnavailableState(reason: reason))
@@ -160,6 +186,7 @@ final class GitFocusedRepoRuntimeModel {
     currentRequestID = nil
     pendingRows = [:]
     pendingCommit = nil
+    pendingBulk = nil
     commitDraft = ""
     lastInlineFailure = nil
     state = .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
@@ -190,6 +217,7 @@ final class GitFocusedRepoRuntimeModel {
     contextGeneration += 1
     pendingRows = [:]
     pendingCommit = nil
+    pendingBulk = nil
     lastInlineFailure = nil
     let requestID = GitRequestID(UUID().uuidString)
     currentRequestID = requestID
@@ -282,6 +310,22 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
+  func stageAllFromUserAction() -> GitActionResult {
+    bulkMutationFromUserAction(
+      actionID: "git.stage_all",
+      operation: .stage,
+      mutate: stageAll
+    )
+  }
+
+  func unstageAllFromUserAction() -> GitActionResult {
+    bulkMutationFromUserAction(
+      actionID: "git.unstage_all",
+      operation: .unstage,
+      mutate: unstageAll
+    )
+  }
+
   func commitFromUserAction(message: String?) -> GitActionResult {
     guard let context = state.resolvedContext,
       context.snapshot?.workingTree.hasStagedChanges == true
@@ -293,6 +337,9 @@ final class GitFocusedRepoRuntimeModel {
       return .unavailable(GitActionHandlers.emptyCommitMessage())
     }
     guard pendingRows.isEmpty else {
+      return .unavailable(rowMutationPendingForCommit())
+    }
+    guard pendingBulk == nil else {
       return .unavailable(rowMutationPendingForCommit())
     }
     guard pendingCommit == nil else {
@@ -525,6 +572,110 @@ final class GitFocusedRepoRuntimeModel {
     }
   }
 
+  private func bulkMutationFromUserAction(
+    actionID: ActionID,
+    operation: GitFocusedRepoRowOperation,
+    mutate: @escaping GitFocusedRepoRuntimeBulkMutation
+  ) -> GitActionResult {
+    guard let context = state.resolvedContext, let workingTree = context.snapshot?.workingTree
+    else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard pendingRows.isEmpty, pendingCommit == nil, pendingBulk == nil else {
+      return .unavailable(rowMutationAlreadyPending())
+    }
+    switch operation {
+    case .stage:
+      guard !workingTree.hasConflicts else {
+        return .unavailable(conflictedBulkSelection())
+      }
+      guard workingTree.hasUnstagedChanges else {
+        return .unavailable(GitActionHandlers.missingUnstagedChanges())
+      }
+    case .unstage:
+      guard workingTree.hasStagedChanges else {
+        return .unavailable(GitActionHandlers.missingStagedChangesToUnstage())
+      }
+    }
+    let operationID = GitOperationID(UUID().uuidString)
+    let requestID = GitRequestID(operationID.rawValue)
+    pendingBulk = GitFocusedRepoPendingBulkOperation(
+      operation: operation,
+      operationID: operationID,
+      contextGeneration: context.contextGeneration
+    )
+    lastInlineFailure = nil
+    traceAction("\(actionID.rawValue).requested", actionID: actionID, rowPath: nil)
+    Task { @MainActor in
+      await performBulkMutation(
+        actionID: actionID,
+        operationID: operationID,
+        requestID: requestID,
+        context: context,
+        operation: operation,
+        mutate: mutate
+      )
+    }
+    return .succeeded
+  }
+
+  private func performBulkMutation(
+    actionID: ActionID,
+    operationID: GitOperationID,
+    requestID: GitRequestID,
+    context: GitFocusedRepoContext,
+    operation: GitFocusedRepoRowOperation,
+    mutate: GitFocusedRepoRuntimeBulkMutation
+  ) async {
+    do {
+      _ = try await mutate(
+        GitFocusedRepoRuntimeBulkMutationRequest(
+          repoRoot: context.repoRoot,
+          operationID: operationID,
+          requestID: requestID
+        )
+      )
+      guard mutationContextIsCurrent(context) else {
+        traceAction(
+          "\(actionID.rawValue).stale_result_discarded",
+          actionID: actionID,
+          rowPath: nil
+        )
+        return
+      }
+      traceAction("\(actionID.rawValue).succeeded", actionID: actionID, rowPath: nil)
+      await refreshSnapshot(kind: .mutation(operationID), operationID: operationID)
+      clearPendingBulk(operationID: operationID, contextGeneration: context.contextGeneration)
+    } catch {
+      guard mutationContextIsCurrent(context) else {
+        traceAction(
+          "\(actionID.rawValue).stale_result_discarded",
+          actionID: actionID,
+          rowPath: nil
+        )
+        return
+      }
+      clearPendingBulk(operationID: operationID, contextGeneration: context.contextGeneration)
+      let family: GitOperationFamily = operation == .stage ? .stage : .unstage
+      let contractError = gitContractError(error, repoRoot: context.repoRoot, family: family)
+      setFailure(
+        actionID: actionID,
+        eventType: "\(actionID.rawValue).failed",
+        diagnosticCode: contractError.diagnosticCode,
+        message:
+          "\(operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry.",
+        context: context,
+        rowPath: nil
+      )
+      traceAction(
+        "\(actionID.rawValue).failed",
+        actionID: actionID,
+        rowPath: nil,
+        diagnosticCode: contractError.diagnosticCode
+      )
+    }
+  }
+
   private func mutationContextIsCurrent(_ context: GitFocusedRepoContext) -> Bool {
     guard let current = state.resolvedContext else {
       return false
@@ -612,6 +763,9 @@ final class GitFocusedRepoRuntimeModel {
     guard let files = state.resolvedContext?.snapshot?.workingTree.changedFiles else {
       return .blocked(staleFileSelection())
     }
+    guard pendingBulk == nil else {
+      return .blocked(rowMutationAlreadyPending())
+    }
     let matches = files.filter { $0.path == path }
     guard matches.count == 1, let row = matches.first else {
       return .blocked(staleFileSelection())
@@ -657,6 +811,19 @@ final class GitFocusedRepoRuntimeModel {
     pendingCommit = nil
   }
 
+  private func clearPendingBulk(
+    operationID: GitOperationID,
+    contextGeneration: Int
+  ) {
+    guard
+      pendingBulk?.operationID == operationID,
+      pendingBulk?.contextGeneration == contextGeneration
+    else {
+      return
+    }
+    pendingBulk = nil
+  }
+
   private func staleFileSelection() -> ActionUnavailable {
     ActionUnavailable(
       reason:
@@ -669,6 +836,13 @@ final class GitFocusedRepoRuntimeModel {
     ActionUnavailable(
       reason: "Resolve the Git conflict before staging or unstaging this file.",
       diagnosticCode: "conflicted_git_file_selection"
+    )
+  }
+
+  private func conflictedBulkSelection() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Resolve Git conflicts before staging all changes.",
+      diagnosticCode: "conflicted_git_bulk_selection"
     )
   }
 

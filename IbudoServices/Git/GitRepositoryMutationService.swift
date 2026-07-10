@@ -44,13 +44,46 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     requestID: GitRequestID? = nil
   ) async throws -> GitOperationCompletion {
     let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
-    let pathspecs = try Self.validatedPathspecs(file: file, repoRoot: canonicalRoot, family: .unstage)
+    let pathspecs = try Self.validatedPathspecs(
+      file: file, repoRoot: canonicalRoot, family: .unstage)
     return try await runMutation(
       repoRoot: canonicalRoot,
       family: .unstage,
       operationID: operationID,
       requestID: requestID ?? GitRequestID(operationID.rawValue),
       arguments: ["--literal-pathspecs", "reset", "--"] + pathspecs,
+      refreshDomains: [.status]
+    )
+  }
+
+  public func stageAll(
+    repoRoot: String,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .stage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["add", "--all"],
+      refreshDomains: [.status]
+    )
+  }
+
+  public func unstageAll(
+    repoRoot: String,
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .unstage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["reset", "--"],
       refreshDomains: [.status]
     )
   }
@@ -98,7 +131,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       retrySuitability: .notRetryable
     )
 
-    return try await operationQueue.enqueue(request) { [commandRunner, diagnostics, timeout] context in
+    return try await operationQueue.enqueue(request) {
+      [commandRunner, diagnostics, timeout] context in
       let commandRequest = GitCommandRequest(
         repoRoot: context.request.repoRoot,
         arguments: arguments,
@@ -115,7 +149,9 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     }
   }
 
-  private static func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws -> String {
+  private static func validatedRepoRoot(_ repoRoot: String, family: GitOperationFamily) throws
+    -> String
+  {
     guard repoRoot.isEmpty == false else {
       throw contractError(
         repoRoot: nil,
@@ -143,7 +179,9 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     family: GitOperationFamily
   ) throws -> [String] {
     var pathspecs: [String] = []
-    if file.status == .renamed || file.stagedState == .renamed || file.unstagedState == .renamed || file.oldPath != nil {
+    if file.status == .renamed || file.stagedState == .renamed || file.unstagedState == .renamed
+      || file.oldPath != nil
+    {
       if let oldPath = file.oldPath {
         pathspecs.append(try validatedFilePath(oldPath, repoRoot: repoRoot, family: family))
       }
@@ -160,7 +198,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     repoRoot: String,
     family: GitOperationFamily
   ) throws -> String {
-    let invalid = path.isEmpty
+    let invalid =
+      path.isEmpty
       || path.contains("\0")
       || (path as NSString).isAbsolutePath
       || path.split(separator: "/", omittingEmptySubsequences: false).contains("..")
@@ -224,7 +263,8 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       diagnosticCode: "git_\(family.rawValue)_failed",
       retrySuitability: .retryable,
       message: GitDiagnosticText.domainMessage(
-        result.stderrPreview.isEmpty ? "Git \(family.rawValue) mutation failed." : result.stderrPreview
+        result.stderrPreview.isEmpty
+          ? "Git \(family.rawValue) mutation failed." : result.stderrPreview
       ),
       redactedCommandSummary: result.commandSummary
     )

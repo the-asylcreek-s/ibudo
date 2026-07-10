@@ -1169,6 +1169,16 @@ public enum BuiltInActions {
         handler: { request, context, _ in actions.stageFile(request, context) }
       ),
       descriptor(
+        id: "git.stage_all",
+        title: "Stage All",
+        category: .git,
+        context: .gitPanel,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.stageAllAvailability,
+        handler: { request, context, _ in actions.stageAll(request, context) }
+      ),
+      descriptor(
         id: "git.unstage_file",
         title: "Unstage File",
         category: .git,
@@ -1178,6 +1188,16 @@ public enum BuiltInActions {
         recordsActivity: true,
         availability: actions.unstageFileAvailability,
         handler: { request, context, _ in actions.unstageFile(request, context) }
+      ),
+      descriptor(
+        id: "git.unstage_all",
+        title: "Unstage All",
+        category: .git,
+        context: .gitPanel,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.unstageAllAvailability,
+        handler: { request, context, _ in actions.unstageAll(request, context) }
       ),
       descriptor(
         id: "git.commit",

@@ -14,6 +14,8 @@ final class GitFocusedRepoRuntimeStore {
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
   @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
   @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
+  @ObservationIgnored private let stageAll: GitFocusedRepoRuntimeBulkMutation
+  @ObservationIgnored private let unstageAll: GitFocusedRepoRuntimeBulkMutation
   @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
@@ -54,6 +56,20 @@ final class GitFocusedRepoRuntimeStore {
         requestID: request.requestID
       )
     }
+    self.stageAll = { request in
+      try await repositoryMutationService.stageAll(
+        repoRoot: request.repoRoot,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
+    self.unstageAll = { request in
+      try await repositoryMutationService.unstageAll(
+        repoRoot: request.repoRoot,
+        operationID: request.operationID,
+        requestID: request.requestID
+      )
+    }
     self.commit = { request in
       try await repositoryMutationService.commit(
         repoRoot: request.repoRoot,
@@ -71,6 +87,8 @@ final class GitFocusedRepoRuntimeStore {
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    stageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
+    unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
     traceRecorder: RuntimeTraceRecorder?,
     recordActivity: GitFocusedRepoRuntimeActivityRecorder? = nil
@@ -79,6 +97,8 @@ final class GitFocusedRepoRuntimeStore {
     self.refresher = refresher
     self.stageFile = stageFile
     self.unstageFile = unstageFile
+    self.stageAll = stageAll
+    self.unstageAll = unstageAll
     self.commit = commit
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
@@ -114,6 +134,26 @@ final class GitFocusedRepoRuntimeStore {
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
     return model.unstageFileFromUserAction(path: path)
+  }
+
+  func stageAll(context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    return model.stageAllFromUserAction()
+  }
+
+  func unstageAll(context: ActionContextSnapshot) -> GitActionResult {
+    guard let tabID = context.workspaceTab?.id, let model = models[tabID] else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    guard actionContext(context, matches: model) else {
+      return .unavailable(GitActionHandlers.missingResolvedRepo())
+    }
+    return model.unstageAllFromUserAction()
   }
 
   func commit(message: String?, context: ActionContextSnapshot) -> GitActionResult {
@@ -183,6 +223,8 @@ final class GitFocusedRepoRuntimeStore {
       refresher: refresher,
       stageFile: stageFile,
       unstageFile: unstageFile,
+      stageAll: stageAll,
+      unstageAll: unstageAll,
       commit: commit,
       traceRecorder: traceRecorder,
       recordActivity: recordActivity
