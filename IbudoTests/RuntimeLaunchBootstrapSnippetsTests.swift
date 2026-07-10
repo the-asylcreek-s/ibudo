@@ -290,7 +290,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
 
     XCTAssertUnavailable(
       runtime.actionDispatcher.dispatch(request, context: ActionContextSnapshot()),
-      diagnosticCode: "missing_local_terminal_focus"
+      diagnosticCode: "missing_terminal_like_target"
     )
     XCTAssertUnavailable(
       runtime.actionDispatcher.dispatch(
@@ -303,7 +303,7 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
             title: "Browser"
           ))
       ),
-      diagnosticCode: "missing_local_terminal_focus"
+      diagnosticCode: "missing_terminal_like_target"
     )
   }
 

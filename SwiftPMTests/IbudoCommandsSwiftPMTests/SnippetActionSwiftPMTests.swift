@@ -318,7 +318,7 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
-  func pasteAvailabilityRequiresFocusedLocalTerminal() throws {
+  func pasteAvailabilityRequiresTerminalLikeTarget() throws {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(snippetActions: Self.actions()))
     let request = ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")])
@@ -327,10 +327,13 @@ struct SnippetActionSwiftPMTests {
       dispatcher.availability(request, context: Self.context(kind: .terminal)),
       .available
     )
+    expectEqual(
+      dispatcher.availability(request, context: Self.context(kind: .sshTerminal)),
+      .available
+    )
 
     for context in [
       ActionContextSnapshot(),
-      Self.context(kind: .sshTerminal),
       Self.context(kind: .browser),
       Self.context(kind: .filePreview),
       Self.context(kind: .changes),
@@ -341,8 +344,8 @@ struct SnippetActionSwiftPMTests {
         dispatcher.availability(request, context: context),
         .unavailable(
           ActionUnavailable(
-            reason: "Snippet paste requires a focused local terminal pane.",
-            diagnosticCode: "missing_local_terminal_focus"
+            reason: "Snippet paste requires a terminal-like target pane.",
+            diagnosticCode: "missing_terminal_like_target"
           ))
       )
     }
@@ -363,6 +366,28 @@ struct SnippetActionSwiftPMTests {
     let result = dispatcher.dispatch(
       ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
       context: Self.context(kind: .terminal)
+    )
+
+    expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")))
+    expectEqual(recorder.events.first?.0, "pane-1")
+    expectEqual(recorder.events.first?.1, "echo deploy")
+  }
+
+  @Test
+  func pasteDispatchesSnippetBodyToSSHTerminal() throws {
+    let recorder = PasteRecorder()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        snippetActions: Self.actions(
+          pasteSnippet: { paneID, body in
+            recorder.events.append((paneID, body))
+            return .succeeded
+          }
+        )))
+
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
+      context: Self.context(kind: .sshTerminal)
     )
 
     expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")))

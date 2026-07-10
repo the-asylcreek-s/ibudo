@@ -36,14 +36,14 @@ public struct SnippetActionHandlers: Sendable {
     pasteSnippet: @escaping @Sendable (PaneContentID, String) -> SnippetTerminalPasteResult
   ) {
     pasteAvailability = { request, context in
-      guard Self.localTerminalPane(in: context) != nil else {
-        return .unavailable(Self.missingLocalTerminalFocus())
+      guard Self.terminalLikePane(in: context) != nil else {
+        return .unavailable(Self.missingTerminalLikeTarget())
       }
       return Self.snippetAvailability(request: request, snippet: snippet)
     }
     paste = { request, context, _ in
-      guard let pane = Self.localTerminalPane(in: context) else {
-        return .unavailable(Self.missingLocalTerminalFocus())
+      guard let pane = Self.terminalLikePane(in: context) else {
+        return .unavailable(Self.missingTerminalLikeTarget())
       }
       return Self.withSnippet(request: request, snippet: snippet) { value in
         switch pasteSnippet(pane.id, value.body) {
@@ -272,8 +272,8 @@ public struct SnippetActionHandlers: Sendable {
     return try SnippetDraft(title: title, body: body).normalized()
   }
 
-  private static func localTerminalPane(in context: ActionContextSnapshot) -> PaneActionContext? {
-    guard let pane = context.commandDeliveryTargetPane, pane.kind == .terminal else {
+  private static func terminalLikePane(in context: ActionContextSnapshot) -> PaneActionContext? {
+    guard let pane = context.commandDeliveryTargetPane, pane.kind.isTerminalLike else {
       return nil
     }
     return pane
@@ -283,10 +283,10 @@ public struct SnippetActionHandlers: Sendable {
     .succeeded(ActionDispatchReceipt(actionID: actionID))
   }
 
-  private static func missingLocalTerminalFocus() -> ActionUnavailable {
+  private static func missingTerminalLikeTarget() -> ActionUnavailable {
     ActionUnavailable(
-      reason: "Snippet paste requires a focused local terminal pane.",
-      diagnosticCode: "missing_local_terminal_focus"
+      reason: "Snippet paste requires a terminal-like target pane.",
+      diagnosticCode: "missing_terminal_like_target"
     )
   }
 
