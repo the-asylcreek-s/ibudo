@@ -71,6 +71,11 @@ extension WorkspaceTabActionHandlers {
         storeProvider,
         storeProviderForContext: storeProviderForContext,
         onFilesSidebarShown: onFilesSidebarShown
+      ),
+      toggleGitSidebarAvailability: { _, _ in .available },
+      toggleGitSidebar: toggleGitSidebarHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext
       )
     )
   }
@@ -296,6 +301,28 @@ extension WorkspaceTabActionHandlers {
         {
           onFilesSidebarShown?(tabID, context)
         }
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func toggleGitSidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        store.toggleSidebarMode(.git, for: tabID)
         return succeeded(request.id)
       }
     }

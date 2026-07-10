@@ -391,6 +391,132 @@ struct FileSearchIndexStoreSwiftPMTests {
   }
 
   @Test
+  func latestSnapshotMaterializesLargeStoredRootWithinStartupBudget() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let storedRoot = try root(path: "/repo")
+    let recordCount = 12_000
+    try store.upsertRootStatus(
+      root: storedRoot,
+      status: .ready(.init(indexedCount: recordCount)),
+      generation: storedRoot.indexGeneration,
+      contentRevision: storedRoot.contentRevision
+    )
+    try database.queue.write { db in
+      for index in 0..<recordCount {
+        let relativePath = "Sources/File\(index).swift"
+        try db.execute(
+          sql: """
+            INSERT INTO search_records (
+              id, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+              root_generation, index_generation, content_revision, absolute_path,
+              relative_path, basename, kind, byte_size, modification_date, is_hidden,
+              is_static_noise, normalized_name, normalized_relative_path, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+          arguments: [
+            relativePath,
+            storedRoot.rootPath,
+            storedRoot.workspaceID.rawValue,
+            storedRoot.workspaceTabID.rawValue,
+            storedRoot.sourcePaneContentID.rawValue,
+            storedRoot.rootGeneration.rawValue,
+            storedRoot.indexGeneration.rawValue,
+            storedRoot.contentRevision.rawValue,
+            "/repo/\(relativePath)",
+            relativePath,
+            "File\(index).swift",
+            FileTreeEntryKind.file.rawValue,
+            index,
+            "2026-07-10T12:00:00.000Z",
+            0,
+            0,
+            "file\(index).swift",
+            relativePath.lowercased(),
+            "2026-07-10T12:00:00.000Z",
+          ]
+        )
+      }
+    }
+
+    let clock = ContinuousClock()
+    let startedAt = clock.now
+    let snapshot = try store.latestSnapshotForRootScope(
+      rootContext: try rootContext(path: "/repo"),
+      limit: recordCount
+    )
+    let elapsed = startedAt.duration(to: clock.now)
+
+    #expect(snapshot?.records.count == recordCount)
+    #expect(elapsed < .milliseconds(1_250))
+  }
+
+  @Test
+  func storedRecordReadReportsQueryAndMaterializationMeasurements() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let measurements = FileSearchStoredRecordReadMeasurementSink()
+    let store = FileSearchIndexStore(
+      database: database,
+      recordReadMeasurement: measurements.record
+    )
+    let storedRoot = try root(path: "/repo")
+    try seedIdentity(storedRoot, relativePath: "Sources/App.swift", store: store)
+
+    _ = try store.recordsForRoot(root: storedRoot, limit: 10)
+
+    let measurement = try #require(measurements.values.first)
+    #expect(measurements.values.count == 1)
+    #expect(measurement.root == storedRoot)
+    #expect(measurement.rowCount == 1)
+    #expect(measurement.queryDurationMilliseconds >= 0)
+    #expect(measurement.materializationDurationMilliseconds >= 0)
+  }
+
+  @Test
+  func recordsForRootRejectsPersistedPathTraversal() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let storedRoot = try root(path: "/repo")
+    try seedIdentity(storedRoot, relativePath: "Sources/App.swift", store: store)
+    let traversalPath = "../outside.swift"
+    try database.queue.write { db in
+      try db.execute(
+        sql: """
+          UPDATE search_records
+          SET id = ?, absolute_path = ?, relative_path = ?, basename = ?,
+            is_hidden = ?, normalized_name = ?, normalized_relative_path = ?
+          """,
+        arguments: [
+          FileSearchPolicy.normalizedRecordIdentityPath(traversalPath),
+          "/repo/../outside.swift",
+          traversalPath,
+          "outside.swift",
+          FileSearchPolicy.isHiddenRelativePath(traversalPath) ? 1 : 0,
+          FileSearchPolicy.normalizedPathText("outside.swift"),
+          FileSearchPolicy.normalizedPathText(traversalPath),
+        ]
+      )
+    }
+
+    #expect(throws: Error.self) {
+      try store.recordsForRoot(root: storedRoot, limit: 10)
+    }
+  }
+
+  @Test
+  func recordsForRootSupportsFilesystemRoot() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = FileSearchIndexStore(database: database)
+    let storedRoot = try root(path: "/")
+    try seedIdentity(storedRoot, relativePath: "tmp.swift", store: store)
+
+    let snapshot = try store.recordsForRoot(root: storedRoot, limit: 10)
+
+    #expect(snapshot.records.map(\.absolutePath) == ["/tmp.swift"])
+  }
+
+  @Test
   func latestSnapshotForRootScopeReturnsNewestQueuedGenerationForRebuildHandling() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = FileSearchIndexStore(database: database)
@@ -567,6 +693,21 @@ struct FileSearchIndexStoreSwiftPMTests {
         sql: "INSERT INTO snippets (id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
         arguments: ["snippet-1", "Snippet", "Body", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
       )
+    }
+  }
+}
+
+private final class FileSearchStoredRecordReadMeasurementSink: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedValues: [FileSearchStoredRecordReadMeasurement] = []
+
+  var values: [FileSearchStoredRecordReadMeasurement] {
+    lock.withLock { storedValues }
+  }
+
+  func record(_ measurement: FileSearchStoredRecordReadMeasurement) {
+    lock.withLock {
+      storedValues.append(measurement)
     }
   }
 }

@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import SwiftUI
 
 struct NativeWorkspaceTabWindowRequest {
@@ -92,6 +93,121 @@ func updateNativeWorkspaceTabComposerDraft(
 }
 
 @MainActor
+func nativeWorkspaceTabGitPanelState(
+  tabID: WorkspaceTabID,
+  runtime: IbudoRuntime
+) -> GitFocusedRepoPanelState {
+  guard let state = runtime.gitFocusedRepoRuntimeStore.model(for: tabID)?.state else {
+    return .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
+  }
+  return GitFocusedRepoPanelState(state: state)
+}
+
+@MainActor
+func nativeWorkspaceTabGitPanelTransientState(
+  tabID: WorkspaceTabID,
+  runtime: IbudoRuntime
+) -> GitPanelTransientState {
+  guard let model = runtime.gitFocusedRepoRuntimeStore.model(for: tabID) else {
+    return GitPanelTransientState()
+  }
+  let repositoryModel = model.repositoryModel
+  return GitPanelTransientState(
+    commitDraft: model.commitDraft,
+    pendingRowOperations: model.pendingRowOperations.mapValues {
+      GitPanelPendingRowOperation(rawValue: $0.rawValue) ?? .stage
+    },
+    isBulkOperationPending: model.isBulkOperationPending,
+    inlineFailure: model.lastInlineFailure.map {
+      GitPanelInlineFailure(
+        actionID: $0.actionID,
+        message: $0.message,
+        recovery: $0.recovery
+      )
+    },
+    repositoryKey: model.state.resolvedContext?.repoRoot,
+    selectedTab: model.selectedPanelTab == .history ? .history : .changes,
+    selectedPath: model.selectedPanelPath,
+    expandedNodeIDs: model.expandedPanelNodeIDs,
+    scrollAnchor: model.panelScrollAnchor,
+    isRetargeting: model.isRetargeting,
+    workingTreeRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.workingTreeRefresh,
+      isActive: model.activeRefreshSlices.contains(.workingTree),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    ),
+    historyRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.historyRefresh,
+      isActive: model.activeRefreshSlices.contains(.history),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    ),
+    stashRefreshPhase: gitPanelRefreshPhase(
+      repositoryModel?.stashRefresh,
+      isActive: model.activeRefreshSlices.contains(.stash),
+      hasSnapshot: model.state.resolvedContext?.snapshot != nil
+    )
+  )
+}
+
+func gitPanelRefreshPhase(
+  _ state: GitRepositorySliceRefreshState?,
+  isActive: Bool,
+  hasSnapshot: Bool
+) -> GitPanelRefreshPhase {
+  if isActive {
+    return hasSnapshot ? .revalidating : .loading
+  }
+  switch state?.state {
+  case .loading: return .loading
+  case .revalidating: return .revalidating
+  case .failed: return .failed
+  case .idle, nil: return .idle
+  }
+}
+
+@MainActor
+func nativeWorkspaceTabActionContext(
+  tabID: WorkspaceTabID,
+  focusedWindowID: String?,
+  projection: WorkspaceTabActionContextProjection?,
+  tabRuntimeContext: () -> ActionContextSnapshot? = { nil },
+  fallbackContext: () -> ActionContextSnapshot
+) -> ActionContextSnapshot {
+  tabRuntimeContext()
+    ?? projection?.actionContext(tabID: tabID, focusedWindowID: focusedWindowID)
+    ?? fallbackContext()
+}
+
+@MainActor
+func nativeWorkspaceTabDispatchAction(
+  _ actionRequest: ActionRequest,
+  tabID: WorkspaceTabID,
+  focusedWindowID: String?,
+  projection: WorkspaceTabActionContextProjection?,
+  tabRuntimeContext: () -> ActionContextSnapshot? = { nil },
+  fallbackContext: () -> ActionContextSnapshot,
+  dispatch: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+) -> ActionDispatchResult {
+  let context = nativeWorkspaceTabActionContext(
+    tabID: tabID,
+    focusedWindowID: focusedWindowID,
+    projection: projection,
+    tabRuntimeContext: tabRuntimeContext,
+    fallbackContext: fallbackContext
+  )
+  let result = dispatch(actionRequest, context)
+
+  if actionRequest.id.rawValue.hasPrefix("workspace_tab.")
+    || actionRequest.id.rawValue.hasPrefix("workspace.")
+  {
+    projection?.refresh()
+    projection?.refreshViewMenuAvailability()
+  }
+
+  return result
+}
+
+@MainActor
 func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) -> NSWindow {
   let child = NSWindow(
     contentRect: request.parentWindow.frame,
@@ -101,10 +217,20 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   )
   request.nativeWindowCoordinator.register(child, tabID: request.workspaceTabID)
   let currentActionContext = {
-    request.workspaceTabActionContextProjection?.actionContext(
+    nativeWorkspaceTabActionContext(
       tabID: request.workspaceTabID,
-      focusedWindowID: String(child.windowNumber)
-    ) ?? request.runtime.currentActionContext(focusedWindowID: String(child.windowNumber))
+      focusedWindowID: String(child.windowNumber),
+      projection: request.workspaceTabActionContextProjection,
+      tabRuntimeContext: {
+        request.runtime.actionContext(
+          tabID: request.workspaceTabID,
+          focusedWindowID: String(child.windowNumber)
+        )
+      },
+      fallbackContext: {
+        request.runtime.currentActionContext(focusedWindowID: String(child.windowNumber))
+      }
+    )
   }
   let workspaceTabStripModel: @MainActor @Sendable () -> WorkspaceTabStripModel = {
     request.workspaceTabActionContextProjection?.model
@@ -127,18 +253,24 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
   }
   let dispatchWorkspaceTabAction: @MainActor @Sendable (ActionRequest) -> ActionDispatchResult = {
     actionRequest in
+    let focusedWindowID = String(child.windowNumber)
     let result = request.runtime.commandRoutingRuntime
       .dispatchSuppressingActionMediatedObservations(actionRequest) {
-        request.workspaceTabActionContextProjection?.dispatchWorkspaceTabAction(
+        nativeWorkspaceTabDispatchAction(
           actionRequest,
-          focusedWindowID: String(child.windowNumber)
+          tabID: request.workspaceTabID,
+          focusedWindowID: focusedWindowID,
+          projection: request.workspaceTabActionContextProjection,
+          tabRuntimeContext: {
+            request.runtime.actionContext(
+              tabID: request.workspaceTabID,
+              focusedWindowID: focusedWindowID
+            )
+          },
+          fallbackContext: currentActionContext
         ) { actionRequest, context in
           request.runtime.actionDispatcher.dispatch(actionRequest, context: context)
         }
-          ?? request.runtime.actionDispatcher.dispatch(
-            actionRequest,
-            context: currentActionContext()
-          )
       }
     request.runtime.postDispatchObserver?(actionRequest, result)
     return result
@@ -189,6 +321,48 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
       workspaceTabStripModel: workspaceTabStripModel,
       fileTreePanelPresentation: {
         request.runtime.fileTreePanelPresentation(tabID: request.workspaceTabID)
+      },
+      gitPanelState: {
+        nativeWorkspaceTabGitPanelState(
+          tabID: request.workspaceTabID,
+          runtime: request.runtime
+        )
+      },
+      gitPanelTransientState: {
+        nativeWorkspaceTabGitPanelTransientState(
+          tabID: request.workspaceTabID,
+          runtime: request.runtime
+        )
+      },
+      updateGitCommitDraft: { draft in
+        _ = request.runtime.gitFocusedRepoRuntimeStore.updateCommitDraft(
+          draft,
+          context: currentActionContext()
+        )
+        request.workspaceTabActionContextProjection?.refresh()
+      },
+      updateGitPanelInteraction: { interaction in
+        let context = currentActionContext()
+        switch interaction {
+        case .selectTab(let tab):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
+            tab == .history ? .history : .changes,
+            context: context
+          )
+        case .selectPath(let path):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+        case .setExpandedNodeIDs(let nodeIDs):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+            nodeIDs,
+            context: context
+          )
+        case .setScrollAnchor(let anchor):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+            anchor,
+            context: context
+          )
+        }
+        request.workspaceTabActionContextProjection?.refresh()
       },
       selectFileTreeEntry: { entryID in
         request.runtime.selectFileTreeEntry(entryID, tabID: request.workspaceTabID)

@@ -16,6 +16,9 @@ struct AppShellView: View {
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
   private let gitPanelState: () -> GitFocusedRepoPanelState
+  private let gitPanelTransientState: () -> GitPanelTransientState
+  private let updateGitCommitDraft: (String) -> Void
+  private let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
@@ -64,6 +67,9 @@ struct AppShellView: View {
     self.gitPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     }
+    self.gitPanelTransientState = { GitPanelTransientState() }
+    self.updateGitCommitDraft = { _ in }
+    self.updateGitPanelInteraction = { _ in }
     self.selectFileTreeEntry = { _ in }
     self.updateFileTreeSearchQuery = { _, _ in }
     self.snippets = { [] }
@@ -126,6 +132,9 @@ struct AppShellView: View {
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
+    gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
+    updateGitCommitDraft: @escaping (String) -> Void = { _ in },
+    updateGitPanelInteraction: @escaping (GitPanelInteraction) -> Void = { _ in },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     updateFileTreeSearchQuery: @escaping (FileTreePanelSearchIdentity, FileSearchQuery) -> Void = {
       _, _ in
@@ -185,6 +194,9 @@ struct AppShellView: View {
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
     self.gitPanelState = gitPanelState
+    self.gitPanelTransientState = gitPanelTransientState
+    self.updateGitCommitDraft = updateGitCommitDraft
+    self.updateGitPanelInteraction = updateGitPanelInteraction
     self.selectFileTreeEntry = selectFileTreeEntry
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
@@ -330,11 +342,13 @@ struct AppShellView: View {
       fileTreeState: $fileTreePanelViewState,
       selectFileTreeEntry: selectFileTreeEntry,
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
-      gitModel: GitPanelModel(state: gitPanelState()),
+      gitModel: GitPanelModel(state: gitPanelState(), transient: gitPanelTransientState()),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
       snippetsState: $snippetsPanelState,
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchGitAction: dispatchWorkspaceTabAction,
+      updateGitCommitDraft: updateGitCommitDraft,
+      updateGitPanelInteraction: updateGitPanelInteraction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets
     )
@@ -456,6 +470,22 @@ struct AppShellView: View {
       )
       if transition.dispatchesRuntimeToggle {
         SnippetsSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+      }
+      activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
+      inspectorPresented = transition.localInspectorPresented
+      sidebarPresentationRevision += 1
+      recordRightSidebarPresentation(isRightSidebarPresented)
+      return
+    }
+
+    if mode.id == .git {
+      let transition = rightSidebarState().runtimeModeSelectionTransition(
+        for: .git,
+        localMode: activeSidebarMode.id,
+        localInspectorPresented: inspectorPresented
+      )
+      if transition.dispatchesRuntimeToggle {
+        GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
       }
       activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
       inspectorPresented = transition.localInspectorPresented

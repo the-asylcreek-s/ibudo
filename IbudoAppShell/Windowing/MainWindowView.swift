@@ -25,6 +25,9 @@ public struct MainWindowView: View {
   private let rightSidebarState: () -> RightSidebarPresentationState
   private let fileTreePanelPresentation: () -> FileTreePanelPresentation
   private let gitPanelState: () -> GitFocusedRepoPanelState
+  private let gitPanelTransientState: () -> GitPanelTransientState
+  private let updateGitCommitDraft: (String) -> Void
+  private let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   private let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
@@ -66,6 +69,9 @@ public struct MainWindowView: View {
     gitPanelState: @escaping () -> GitFocusedRepoPanelState = {
       .unavailable(GitFocusedRepoUnavailableState(reason: .noTerminalContext))
     },
+    gitPanelTransientState: @escaping () -> GitPanelTransientState = { GitPanelTransientState() },
+    updateGitCommitDraft: @escaping (String) -> Void = { _ in },
+    updateGitPanelInteraction: @escaping (GitPanelInteraction) -> Void = { _ in },
     selectFileTreeEntry: @escaping (FileTreeEntryID?) -> Void = { _ in },
     updateFileTreeSearchQuery: @escaping (FileTreePanelSearchIdentity, FileSearchQuery) -> Void = {
       _, _ in
@@ -120,6 +126,9 @@ public struct MainWindowView: View {
     self.rightSidebarState = rightSidebarState
     self.fileTreePanelPresentation = fileTreePanelPresentation
     self.gitPanelState = gitPanelState
+    self.gitPanelTransientState = gitPanelTransientState
+    self.updateGitCommitDraft = updateGitCommitDraft
+    self.updateGitPanelInteraction = updateGitPanelInteraction
     self.selectFileTreeEntry = selectFileTreeEntry
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
@@ -152,6 +161,9 @@ public struct MainWindowView: View {
           rightSidebarState: rightSidebarState,
           fileTreePanelPresentation: fileTreePanelPresentation,
           gitPanelState: gitPanelState,
+          gitPanelTransientState: gitPanelTransientState,
+          updateGitCommitDraft: updateGitCommitDraft,
+          updateGitPanelInteraction: updateGitPanelInteraction,
           selectFileTreeEntry: selectFileTreeEntry,
           updateFileTreeSearchQuery: updateFileTreeSearchQuery,
           snippets: snippets,

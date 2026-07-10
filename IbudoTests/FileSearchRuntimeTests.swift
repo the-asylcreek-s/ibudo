@@ -8,7 +8,7 @@ import XCTest
 
 @MainActor
 final class FileSearchRuntimeTests: XCTestCase {
-  func testSameRootSnapshotLoadDoesNotInvalidateSuspendedQueryIdentity() async throws {
+  func testSameRootSnapshotReuseDoesNotInvalidateSuspendedQueryIdentity() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let storedRoot = try FileSearchRootIdentity(
@@ -41,28 +41,24 @@ final class FileSearchRuntimeTests: XCTestCase {
     await harness.suspendSearch(rootPath: rootContext.rootPath)
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
-    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
-    let reconcile = Task { @MainActor in
-      await store.reconcileSelectedTab(
-        context: context,
-        fileTreePanelState: panelState,
-        liveTabIDs: ["tab-1"]
-      )
-    }
-    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
-    let rootWhileLoading = store.currentRootSnapshot(for: "tab-1")?.root
+    await store.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: panelState,
+      liveTabIDs: ["tab-1"]
+    )
+    let rootAfterReuse = store.currentRootSnapshot(for: "tab-1")?.root
 
     await harness.releaseSearch(rootPath: rootContext.rootPath)
     await harness.waitForTraceName("file.search.query_completed")
-    let resultsWhileLoading = store.currentRootSnapshot(for: "tab-1")?.results
-    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
-    await reconcile.value
+    let resultsAfterReuse = store.currentRootSnapshot(for: "tab-1")?.results
+    let snapshotLoadCount = await harness.snapshotLoadStartCount(rootPath: rootContext.rootPath)
 
-    XCTAssertEqual(rootWhileLoading, storedRoot)
-    XCTAssertEqual(resultsWhileLoading?.map(\.record.basename), ["current.swift"])
+    XCTAssertEqual(rootAfterReuse, storedRoot)
+    XCTAssertEqual(resultsAfterReuse?.map(\.record.basename), ["current.swift"])
+    XCTAssertEqual(snapshotLoadCount, 1)
   }
 
-  func testSameRootSnapshotLoadDoesNotInvalidateSuspendedRebuildIdentity() async throws {
+  func testSameRootSnapshotReuseDoesNotInvalidateSuspendedRebuildIdentity() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
     let storedRoot = try FileSearchRootIdentity(
@@ -100,28 +96,24 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     await harness.waitForScanStartCount(1)
     let rebuildingRoot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1")?.root)
-    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
-    let reconcile = Task { @MainActor in
-      await store.reconcileSelectedTab(
-        context: context,
-        fileTreePanelState: panelState,
-        liveTabIDs: ["tab-1"]
-      )
-    }
-    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
-    let rootWhileLoading = store.currentRootSnapshot(for: "tab-1")?.root
+    await store.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: panelState,
+      liveTabIDs: ["tab-1"]
+    )
+    let rootAfterReuse = store.currentRootSnapshot(for: "tab-1")?.root
 
     await harness.releaseRebuild(rootPath: rootContext.rootPath)
     await harness.waitForScanCount(1)
     await harness.drain()
-    let settledWhileLoading = store.currentRootSnapshot(for: "tab-1")
-    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
-    await reconcile.value
+    let settledAfterReuse = store.currentRootSnapshot(for: "tab-1")
+    let snapshotLoadCount = await harness.snapshotLoadStartCount(rootPath: rootContext.rootPath)
 
-    XCTAssertEqual(rootWhileLoading, rebuildingRoot)
-    XCTAssertEqual(settledWhileLoading?.root, rebuildingRoot)
-    XCTAssertEqual(settledWhileLoading?.records.map(\.basename), ["rebuilt.swift"])
-    XCTAssertEqual(settledWhileLoading?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
+    XCTAssertEqual(rootAfterReuse, rebuildingRoot)
+    XCTAssertEqual(settledAfterReuse?.root, rebuildingRoot)
+    XCTAssertEqual(settledAfterReuse?.records.map(\.basename), ["rebuilt.swift"])
+    XCTAssertEqual(settledAfterReuse?.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
+    XCTAssertEqual(snapshotLoadCount, 1)
   }
 
   func testConcurrentSameTargetSnapshotReconciliationDeduplicatesLoadAndActivity() async throws {
@@ -165,9 +157,336 @@ final class FileSearchRuntimeTests: XCTestCase {
     XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
   }
 
+  func testCoalescedReconciliationUpgradesQueryRevalidationOnce() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let activeRoot = try fileTreeRootContext(rootPath: "/workspace/active")
+    let inactiveRoot = try fileTreeRootContext(
+      rootPath: "/workspace/inactive", generation: FileTreeContextGeneration(2))
+    let query = FileSearchQuery(rawText: "swift")
+    let record = try searchRecord(
+      rootPath: activeRoot.rootPath, path: activeRoot.rootPath + "/Cached.swift")
+    harness.storedSnapshots[activeRoot.rootPath] = try storedSnapshot(
+      root: activeRoot,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [record]
+    )
+    harness.storedSnapshots[inactiveRoot.rootPath] = try storedSnapshot(
+      root: inactiveRoot,
+      status: .ready(FileSearchIndexSummary(indexedCount: 0))
+    )
+    harness.searchResults[activeRoot.rootPath] = try storedResult(
+      root: activeRoot, query: query, records: [record])
+    harness.searchResults[inactiveRoot.rootPath] = try storedResult(
+      root: inactiveRoot, query: query, records: [])
+    let store = harness.store()
+    let activeContext = actionContext(localCWD: activeRoot.rootPath)
+    let activePanelState = FileTreePanelState(rootContext: activeRoot)
+
+    await store.reconcileSelectedTab(
+      context: activeContext,
+      fileTreePanelState: activePanelState,
+      liveTabIDs: ["tab-1"]
+    )
+    store.searchCurrentRoot(tabID: "tab-1", query: query)
+    await harness.waitForSearchStartCount(1)
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: inactiveRoot.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: inactiveRoot),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForSearchStartCount(2)
+
+    harness.throwingSnapshotRoots = [activeRoot.rootPath]
+    await store.reconcileSelectedTab(
+      context: activeContext,
+      fileTreePanelState: activePanelState,
+      liveTabIDs: ["tab-1"]
+    )
+    harness.throwingSnapshotRoots = []
+    await harness.suspendSnapshotLoad(rootPath: activeRoot.rootPath)
+
+    let first = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: activeContext,
+        fileTreePanelState: activePanelState,
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: activeRoot.rootPath)
+    await store.reconcileSelectedTab(
+      context: activeContext,
+      fileTreePanelState: activePanelState,
+      liveTabIDs: ["tab-1"],
+      revalidateActiveQueryAfterSnapshot: true
+    )
+    await harness.releaseSnapshotLoad(rootPath: activeRoot.rootPath)
+    await first.value
+    await harness.waitForSearchStartCount(3)
+    await harness.drain()
+
+    let searchStarts = await harness.searchStartRootPaths()
+    XCTAssertEqual(searchStarts, [activeRoot.rootPath, inactiveRoot.rootPath, activeRoot.rootPath])
+  }
+
+  func testResetDuringSnapshotLoadRejectsCompletionAndReloadsNextReconcile() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [try searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Old.swift")]
+    )
+    let store = harness.store()
+    let context = actionContext(localCWD: rootContext.rootPath)
+    let panelState = FileTreePanelState(rootContext: rootContext)
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: context,
+        fileTreePanelState: panelState,
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    XCTAssertEqual(
+      store.resetCurrentRoot(
+        actionID: "diagnostics.reset_file_search_index",
+        target: FileSearchDiagnosticActionTarget(
+          actionID: "diagnostics.reset_file_search_index", rootPath: rootContext.rootPath),
+        context: context
+      ),
+      .succeeded
+    )
+
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await reconcile.value
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.records, [])
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.status, .idle)
+    XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
+
+    await store.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: panelState,
+      liveTabIDs: ["tab-1"]
+    )
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, [rootContext.rootPath, rootContext.rootPath])
+  }
+
+  func testFailedResetDuringSnapshotLoadPreservesCompletionAndReuse() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [try searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Current.swift")]
+    )
+    harness.throwingClearRoots = [rootContext.rootPath]
+    let store = harness.store()
+    let context = actionContext(localCWD: rootContext.rootPath)
+    let panelState = FileTreePanelState(rootContext: rootContext)
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: context,
+        fileTreePanelState: panelState,
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    let resetResult = store.resetCurrentRoot(
+      actionID: "diagnostics.reset_file_search_index",
+      target: FileSearchDiagnosticActionTarget(
+        actionID: "diagnostics.reset_file_search_index", rootPath: rootContext.rootPath),
+      context: context
+    )
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await reconcile.value
+    await store.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: panelState,
+      liveTabIDs: ["tab-1"]
+    )
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertNotEqual(resetResult, .succeeded)
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.records.map(\.basename), ["Current.swift"])
+    XCTAssertEqual(snapshotLoadRootPaths, [rootContext.rootPath])
+  }
+
+  func testStopDuringSnapshotLoadRejectsCompletionAndClearsActivity() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
+    let store = harness.store()
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(localCWD: rootContext.rootPath),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    store.stop()
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await reconcile.value
+
+    XCTAssertNil(store.model(for: "tab-1"))
+    XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
+  }
+
+  func testSameScopeRebuildFinishingBeforeSnapshotCannotBeRolledBack() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [try searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Old.swift")]
+    )
+    let store = harness.store()
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let reconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(localCWD: rootContext.rootPath),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    store.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: rootContext.workspaceID,
+        workspaceTabID: rootContext.workspaceTabID,
+        rootPath: rootContext.rootPath,
+        sourcePaneContentID: rootContext.sourcePaneContentID
+      ),
+      reason: "changed"
+    )
+    await harness.waitForScanCount(1)
+    await harness.drain()
+    let rebuilt = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await reconcile.value
+    let settled = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+
+    XCTAssertEqual(settled, rebuilt)
+    XCTAssertEqual(settled.records.map(\.basename), ["rebuilt.swift"])
+    XCTAssertEqual(settled.root.indexGeneration, FileSearchIndexGeneration(1))
+    XCTAssertFalse(store.hasActivePresentationWork(for: "tab-1"))
+  }
+
+  func testAtoBtoAWhileOriginalALoadIsSuspendedUsesFreshToken() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let firstRoot = try fileTreeRootContext(rootPath: "/workspace/a")
+    let secondRoot = try fileTreeRootContext(
+      rootPath: "/workspace/b", generation: FileTreeContextGeneration(2))
+    harness.storedSnapshots[firstRoot.rootPath] = try storedSnapshot(
+      root: firstRoot,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [try searchRecord(rootPath: firstRoot.rootPath, path: "/workspace/a/Current.swift")]
+    )
+    harness.storedSnapshots[secondRoot.rootPath] = try storedSnapshot(
+      root: secondRoot, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
+    let store = harness.store()
+    await harness.suspendSnapshotLoad(rootPath: firstRoot.rootPath)
+
+    let originalA = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(localCWD: firstRoot.rootPath),
+        fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: firstRoot.rootPath)
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: secondRoot.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
+      liveTabIDs: ["tab-1"]
+    )
+    let freshA = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(localCWD: firstRoot.rootPath),
+        fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStartCount(2, rootPath: firstRoot.rootPath)
+    let loadCountWhileSuspended = await harness.snapshotLoadStartCount(
+      rootPath: firstRoot.rootPath)
+
+    await harness.releaseSnapshotLoad(rootPath: firstRoot.rootPath)
+    await originalA.value
+    await freshA.value
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: firstRoot.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let finalLoadCount = await harness.snapshotLoadStartCount(rootPath: firstRoot.rootPath)
+    XCTAssertEqual(loadCountWhileSuspended, 2)
+    XCTAssertEqual(finalLoadCount, 2)
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.records.map(\.basename), ["Current.swift"])
+  }
+
+  func testReconciliationTracesFailedAndStaleDiscardedDispositions() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let failedRoot = try fileTreeRootContext(rootPath: "/workspace/failed")
+    let staleRoot = try fileTreeRootContext(
+      rootPath: "/workspace/stale", generation: FileTreeContextGeneration(2))
+    let currentRoot = try fileTreeRootContext(
+      rootPath: "/workspace/current", generation: FileTreeContextGeneration(3))
+    harness.throwingSnapshotRoots = [failedRoot.rootPath]
+    harness.storedSnapshots[staleRoot.rootPath] = try storedSnapshot(
+      root: staleRoot, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
+    harness.storedSnapshots[currentRoot.rootPath] = try storedSnapshot(
+      root: currentRoot, status: .ready(FileSearchIndexSummary(indexedCount: 0)))
+    let store = harness.store()
+
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: failedRoot.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: failedRoot),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.suspendSnapshotLoad(rootPath: staleRoot.rootPath)
+    let staleReconcile = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(localCWD: staleRoot.rootPath),
+        fileTreePanelState: FileTreePanelState(rootContext: staleRoot),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: staleRoot.rootPath)
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: currentRoot.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: currentRoot),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.releaseSnapshotLoad(rootPath: staleRoot.rootPath)
+    await staleReconcile.value
+
+    let traces = await harness.traceRecords(named: "file.search.snapshot.reconcile")
+    let dispositions = traces.compactMap { record in
+      (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
+    }
+    XCTAssertTrue(dispositions.contains("failed"))
+    XCTAssertTrue(dispositions.contains("stale_discarded"))
+  }
+
   func testStorageFailureRetryRevalidatesAcceptedResultsAfterSnapshotRecovery() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let inactiveRootContext = try fileTreeRootContext(
+      rootPath: "/workspace/other", generation: FileTreeContextGeneration(2))
     let query = FileSearchQuery(rawText: "swift")
     let cachedRecord = try searchRecord(
       rootPath: rootContext.rootPath,
@@ -181,6 +500,15 @@ final class FileSearchRuntimeTests: XCTestCase {
       root: rootContext,
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [cachedRecord]
+    )
+    harness.storedSnapshots[inactiveRootContext.rootPath] = try storedSnapshot(
+      root: inactiveRootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 0))
+    )
+    harness.searchResults[inactiveRootContext.rootPath] = try storedResult(
+      root: inactiveRootContext,
+      query: query,
+      records: []
     )
     harness.searchResults[rootContext.rootPath] = try storedResult(
       root: rootContext,
@@ -203,6 +531,14 @@ final class FileSearchRuntimeTests: XCTestCase {
       store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.basename),
       ["Cached.swift"]
     )
+
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: inactiveRootContext.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: inactiveRootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForSearchStartCount(2)
+    await harness.drain()
 
     harness.throwingSnapshotRoots = [rootContext.rootPath]
     await store.reconcileSelectedTab(
@@ -237,11 +573,11 @@ final class FileSearchRuntimeTests: XCTestCase {
       fileTreePanelState: panelState,
       liveTabIDs: ["tab-1"]
     )
-    await harness.waitForSearchStartCount(2)
+    await harness.waitForSearchStartCount(3)
     await harness.drain()
 
     let searchStartCount = await harness.searchStartRootPaths().count
-    XCTAssertEqual(searchStartCount, 2)
+    XCTAssertEqual(searchStartCount, 3)
     XCTAssertEqual(
       store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.basename),
       ["Fresh.swift"]
@@ -254,6 +590,8 @@ final class FileSearchRuntimeTests: XCTestCase {
   {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let inactiveRootContext = try fileTreeRootContext(
+      rootPath: "/workspace/other", generation: FileTreeContextGeneration(2))
     let query = FileSearchQuery(rawText: "missing")
     harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
       root: rootContext,
@@ -261,6 +599,15 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     harness.searchResults[rootContext.rootPath] = try storedResult(
       root: rootContext,
+      query: query,
+      records: []
+    )
+    harness.storedSnapshots[inactiveRootContext.rootPath] = try storedSnapshot(
+      root: inactiveRootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 0))
+    )
+    harness.searchResults[inactiveRootContext.rootPath] = try storedResult(
+      root: inactiveRootContext,
       query: query,
       records: []
     )
@@ -275,6 +622,14 @@ final class FileSearchRuntimeTests: XCTestCase {
     )
     store.searchCurrentRoot(tabID: "tab-1", query: query)
     await harness.waitForSearchStartCount(1)
+    await harness.drain()
+
+    await store.reconcileSelectedTab(
+      context: actionContext(localCWD: inactiveRootContext.rootPath),
+      fileTreePanelState: FileTreePanelState(rootContext: inactiveRootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForSearchStartCount(2)
     await harness.drain()
 
     harness.throwingSnapshotRoots = [rootContext.rootPath]
@@ -311,6 +666,7 @@ final class FileSearchRuntimeTests: XCTestCase {
     XCTAssertTrue(store.hasActivePresentationWork(for: "tab-1"))
 
     await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await harness.waitForSearchStartCount(3)
     await harness.drain()
 
     let recovered = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
@@ -407,10 +763,14 @@ final class FileSearchRuntimeTests: XCTestCase {
     await harness.drain()
 
     searchStartRootPaths = await harness.searchStartRootPaths()
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    let scanRootPaths = await harness.scanRootPaths()
     XCTAssertEqual(
       searchStartRootPaths,
       ["/workspace/one", "/workspace/two", "/workspace/one", "/workspace/one"]
     )
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace/one", "/workspace/two", "/workspace/one"])
+    XCTAssertEqual(scanRootPaths, ["/workspace/one"])
   }
 
   func testSameRootNewSourcePaneRestoresCacheWithFreshRuntimeIdentity() async throws {
@@ -979,6 +1339,149 @@ final class FileSearchRuntimeTests: XCTestCase {
     let writtenStatuses = await harness.writtenStatuses(for: "/workspace")
     XCTAssertEqual(scanStartRootPaths, ["/workspace"])
     XCTAssertEqual(writtenStatuses, [.queued, .ready(FileSearchIndexSummary(indexedCount: 1))])
+  }
+
+  func testConcurrentSameRootReconcilesLoadOneStoredSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let first = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    let reconciliations = (0..<15).map { _ in
+      Task { @MainActor in
+        await store.reconcileSelectedTab(
+          context: actionContext(),
+          fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+          liveTabIDs: ["tab-1"]
+        )
+      }
+    }
+    await harness.drain()
+    let loadCountWhileSuspended = await harness.snapshotLoadStartCount(
+      rootPath: rootContext.rootPath)
+    XCTAssertEqual(loadCountWhileSuspended, 1)
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await first.value
+    for reconciliation in reconciliations {
+      await reconciliation.value
+    }
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace"])
+  }
+
+  func testRepeatedSameRootReconcilesReusePublishedSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+
+    for _ in 0..<3 {
+      await store.reconcileSelectedTab(
+        context: actionContext(),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace"])
+  }
+
+  func testReconciliationTracesLoadedCoalescedAndReusedDispositions() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await harness.suspendSnapshotLoad(rootPath: rootContext.rootPath)
+
+    let first = Task { @MainActor in
+      await store.reconcileSelectedTab(
+        context: actionContext(),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+    await harness.waitForSnapshotLoadStart(rootPath: rootContext.rootPath)
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.releaseSnapshotLoad(rootPath: rootContext.rootPath)
+    await first.value
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let traces = await harness.traceRecords(named: "file.search.snapshot.reconcile")
+    let dispositions = traces.compactMap { record in
+      (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
+    }
+    XCTAssertEqual(dispositions.sorted(), ["coalesced", "loaded", "reused"])
+    let loaded = try XCTUnwrap(
+      traces.first { record in
+        (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
+          == "loaded"
+      })
+    let attributes = try XCTUnwrap(loaded["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["record_count"] as? Double, 1)
+  }
+
+  func testResetAllowsSameRootReconcileToReloadSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    _ = store.resetCurrentRoot(
+      actionID: "diagnostics.reset_file_search_index",
+      target: FileSearchDiagnosticActionTarget(
+        actionID: "diagnostics.reset_file_search_index",
+        rootPath: "/workspace"
+      ),
+      context: actionContext()
+    )
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace", "/workspace"])
   }
 
   func testStartupReconcileStartsPersistedQueuedRebuildWithoutCurrentTask() async throws {
@@ -2421,6 +2924,15 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
     await snapshotLoadGate.waitForStart(rootPath: rootPath)
   }
 
+  func waitForSnapshotLoadStartCount(_ count: Int, rootPath: String) async {
+    for _ in 0..<100 {
+      if await snapshotLoadStartCount(rootPath: rootPath) >= count {
+        return
+      }
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+  }
+
   func releaseSnapshotLoad(rootPath: String) async {
     await snapshotLoadGate.release(rootPath: rootPath)
   }
@@ -2532,6 +3044,10 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
     lock.withLock { scans }
   }
 
+  func snapshotLoadRootPaths() async -> [String] {
+    lock.withLock { snapshotLoadStarts }
+  }
+
   func statusWriteStartRootPaths() async -> [String] {
     lock.withLock { statusWriteStarts }
   }
@@ -2610,6 +3126,21 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
           return nil
         }
         return object["name"] as? String
+      }
+    }
+  }
+
+  func traceRecords(named name: String) async -> [[String: Any]] {
+    lock.withLock {
+      traceLines.compactMap { line in
+        guard
+          let data = line.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          object["name"] as? String == name
+        else {
+          return nil
+        }
+        return object
       }
     }
   }

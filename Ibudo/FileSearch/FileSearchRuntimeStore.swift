@@ -27,7 +27,7 @@ typealias FileSearchRuntimeSearcher =
 typealias FileSearchRuntimeActivityRecorder =
   @Sendable (ActivityEventDraft) -> Void
 
-private struct FileSearchReconciliationTarget: Equatable, Sendable {
+private struct FileSearchReconciliationTarget: Hashable, Sendable {
   let workspaceID: WorkspaceID
   let workspaceTabID: WorkspaceTabID
   let rootPath: String
@@ -67,7 +67,13 @@ private struct FileSearchActiveRebuild: Sendable {
 private struct FileSearchActiveSnapshotLoad: Equatable, Sendable {
   let target: FileSearchReconciliationTarget
   let token: Int
+  let activatedRoot: FileSearchRootIdentity
   var revalidateActiveQueryAfterSnapshot: Bool
+}
+
+private enum FileSearchSnapshotReconciliationState: Equatable, Sendable {
+  case loading(FileSearchActiveSnapshotLoad)
+  case loaded(FileSearchReconciliationTarget)
 }
 
 struct FileSearchPresentationWorkIdentity: Hashable, Sendable {
@@ -135,8 +141,8 @@ private final class FileSearchRuntimeStorageGate: @unchecked Sendable {
   {
     try lock.withLock {
       let key = FileSearchRootInvalidationKey(root: root)
-      rootInvalidationEpochs[key, default: 0] += 1
       try clearRoot(root)
+      rootInvalidationEpochs[key, default: 0] += 1
     }
   }
 
@@ -209,8 +215,8 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private var searchTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var staleMarkerTasks: [WorkspaceTabID: Task<Void, Never>] = [:]
   @ObservationIgnored private var activeRebuilds: [WorkspaceTabID: FileSearchActiveRebuild] = [:]
-  @ObservationIgnored private var activeSnapshotLoads:
-    [WorkspaceTabID: FileSearchActiveSnapshotLoad] = [:]
+  @ObservationIgnored private var snapshotReconciliationStates:
+    [WorkspaceTabID: FileSearchSnapshotReconciliationState] = [:]
   @ObservationIgnored private var activeSearches: [WorkspaceTabID: FileSearchRequestIdentity] = [:]
   @ObservationIgnored private var nextRebuildToken = 0
   @ObservationIgnored private var nextSnapshotLoadToken = 0
@@ -304,7 +310,7 @@ final class FileSearchRuntimeStore {
     -> Set<FileSearchPresentationWorkIdentity>
   {
     var identities = Set<FileSearchPresentationWorkIdentity>()
-    if let load = activeSnapshotLoads[tabID] {
+    if case .loading(let load) = snapshotReconciliationStates[tabID] {
       identities.insert(FileSearchPresentationWorkIdentity(load.target))
     }
     if let search = activeSearches[tabID] {
@@ -380,32 +386,38 @@ final class FileSearchRuntimeStore {
     }
 
     let reconciliationTarget = FileSearchReconciliationTarget(rootContext: rootContext)
-    if var activeSnapshotLoad = activeSnapshotLoads[workspaceTabID],
+    let reconciliationSpan = startReconciliationTrace(rootContext: rootContext)
+    selectedReconciliationTarget = reconciliationTarget
+    if case .loading(var activeSnapshotLoad) = snapshotReconciliationStates[workspaceTabID],
       activeSnapshotLoad.target == reconciliationTarget
     {
       activeSnapshotLoad.revalidateActiveQueryAfterSnapshot =
         activeSnapshotLoad.revalidateActiveQueryAfterSnapshot || revalidateActiveQueryAfterSnapshot
-      activeSnapshotLoads[workspaceTabID] = activeSnapshotLoad
+      snapshotReconciliationStates[workspaceTabID] = .loading(activeSnapshotLoad)
+      reconciliationSpan?.finish(
+        attributes: ["reconciliation.disposition": .string("coalesced")]
+      )
       return
     }
-    let snapshotLoad = FileSearchActiveSnapshotLoad(
-      target: reconciliationTarget,
-      token: nextSnapshotLoadToken,
-      revalidateActiveQueryAfterSnapshot: revalidateActiveQueryAfterSnapshot
-    )
-    nextSnapshotLoadToken += 1
-    selectedReconciliationTarget = reconciliationTarget
-    activeSnapshotLoads[workspaceTabID] = snapshotLoad
-    defer {
-      if activeSnapshotLoads[workspaceTabID]?.token == snapshotLoad.token {
-        activeSnapshotLoads[workspaceTabID] = nil
-      }
+    if case .loaded(let loadedTarget) = snapshotReconciliationStates[workspaceTabID],
+      loadedTarget == reconciliationTarget,
+      model.isRootActive,
+      model.rootIdentity?.matches(reconciliationTarget) == true
+    {
+      reconciliationSpan?.finish(
+        attributes: ["reconciliation.disposition": .string("reused")]
+      )
+      return
     }
 
     let activatedRoot: FileSearchRootIdentity
     do {
       activatedRoot = try model.retarget(rootContext: rootContext)
     } catch {
+      reconciliationSpan?.fail(
+        error: error,
+        attributes: ["reconciliation.disposition": .string("failed")]
+      )
       cancelWork(for: workspaceTabID, invalidating: previousRoot)
       model.markUnavailable(
         .invalidPath, workspaceID: workspaceID, workspaceTabID: workspaceTabID)
@@ -413,12 +425,23 @@ final class FileSearchRuntimeStore {
       return
     }
     let returnedFromInactiveRoot = model.restoredInactiveRoot
+    let snapshotLoad = FileSearchActiveSnapshotLoad(
+      target: reconciliationTarget,
+      token: nextSnapshotLoadToken,
+      activatedRoot: activatedRoot,
+      revalidateActiveQueryAfterSnapshot: revalidateActiveQueryAfterSnapshot
+    )
+    nextSnapshotLoadToken += 1
+    snapshotReconciliationStates[workspaceTabID] = .loading(snapshotLoad)
 
     let snapshot: FileSearchStoredSnapshot
     do {
       snapshot = try await loadSnapshot(rootContext, FileSearchPolicy.defaultScannerRecordLimit)
     } catch {
       guard isCurrentSnapshotLoad(snapshotLoad) else {
+        reconciliationSpan?.cancel(
+          attributes: ["reconciliation.disposition": .string("stale_discarded")]
+        )
         trace(
           "file.search.result_stale_discarded",
           root: try? FileSearchRootIdentity(
@@ -432,26 +455,52 @@ final class FileSearchRuntimeStore {
         )
         return
       }
+      snapshotReconciliationStates[workspaceTabID] = nil
+      reconciliationSpan?.fail(
+        error: error,
+        attributes: ["reconciliation.disposition": .string("failed")]
+      )
       model.publishStored(
         root: activatedRoot, status: .unavailable(.storageUnavailable), records: [])
       trace("file.search.index_failed", root: activatedRoot, status: .failed)
       return
     }
     guard isCurrentSnapshotLoad(snapshotLoad) else {
+      reconciliationSpan?.cancel(
+        attributes: ["reconciliation.disposition": .string("stale_discarded")]
+      )
       trace("file.search.result_stale_discarded", root: snapshot.root, status: .succeeded)
       return
     }
-    let root = model.retarget(rootIdentity: snapshot.root)
-    if let previousRoot, previousRoot != root {
-      cancelWork(for: workspaceTabID, invalidating: previousRoot)
+    guard snapshot.root.matches(reconciliationTarget) else {
+      snapshotReconciliationStates[workspaceTabID] = nil
+      reconciliationSpan?.cancel(
+        attributes: ["reconciliation.disposition": .string("stale_discarded")]
+      )
+      trace("file.search.result_stale_discarded", root: snapshot.root, status: .succeeded)
+      return
     }
+    let shouldRevalidateActiveQuery: Bool
+    if case .loading(let activeSnapshotLoad) = snapshotReconciliationStates[workspaceTabID] {
+      shouldRevalidateActiveQuery =
+        targetActivated || activeSnapshotLoad.revalidateActiveQueryAfterSnapshot
+    } else {
+      shouldRevalidateActiveQuery = targetActivated
+    }
+    let root = model.retarget(rootIdentity: snapshot.root)
 
     trace("file.search.root_resolved", root: root, status: .succeeded)
 
     model.publishStored(root: root, status: snapshot.status, records: snapshot.records)
+    snapshotReconciliationStates[workspaceTabID] = .loaded(reconciliationTarget)
+    reconciliationSpan?.finish(
+      attributes: [
+        "reconciliation.disposition": .string("loaded"),
+        "record_count": .number(Double(snapshot.records.count)),
+      ]
+    )
     trace("file.search.index_loaded", root: root, status: .succeeded)
-    if targetActivated
-      || activeSnapshotLoads[workspaceTabID]?.revalidateActiveQueryAfterSnapshot == true,
+    if shouldRevalidateActiveQuery,
       isSearchableStatus(snapshot.status),
       root.matches(rootContext: rootContext),
       !model.query.normalizedText.isEmpty
@@ -645,13 +694,7 @@ final class FileSearchRuntimeStore {
     trace("file.search.reset_started", root: root, status: .succeeded)
     do {
       try storageGate.reset(root: root, clearRoot: clearRoot)
-      scanTasks[root.workspaceTabID]?.cancel()
-      scanTasks[root.workspaceTabID] = nil
-      searchTasks[root.workspaceTabID]?.cancel()
-      searchTasks[root.workspaceTabID] = nil
-      staleMarkerTasks[root.workspaceTabID]?.cancel()
-      staleMarkerTasks[root.workspaceTabID] = nil
-      activeRebuilds[root.workspaceTabID] = nil
+      cancelWork(for: root.workspaceTabID, invalidating: root)
       _ = models[root.workspaceTabID]?.clearIndex(root: root)
       trace("file.search.reset_completed", root: root, status: .succeeded)
       recordDiagnosticActivity(
@@ -709,6 +752,9 @@ final class FileSearchRuntimeStore {
     guard let nextRoot = model.markActiveRootStale(summary: summary) else {
       return
     }
+    if case .loading = snapshotReconciliationStates[treeScope.workspaceTabID] {
+      snapshotReconciliationStates[treeScope.workspaceTabID] = nil
+    }
     storageGate.invalidate(root: oldRoot)
     trace("file.search.index_stale_marked", root: nextRoot, status: .succeeded)
     enqueueRebuild(root: nextRoot, reason: reason)
@@ -718,7 +764,7 @@ final class FileSearchRuntimeStore {
     cancelAll()
     selectedWorkspaceTabID = nil
     selectedReconciliationTarget = nil
-    activeSnapshotLoads = [:]
+    snapshotReconciliationStates = [:]
     activeSearches = [:]
     for model in models.values {
       model.close()
@@ -1172,9 +1218,16 @@ final class FileSearchRuntimeStore {
   }
 
   private func isCurrentSnapshotLoad(_ load: FileSearchActiveSnapshotLoad) -> Bool {
-    selectedWorkspaceTabID == load.target.workspaceTabID
-      && selectedReconciliationTarget == load.target
-      && activeSnapshotLoads[load.target.workspaceTabID]?.token == load.token
+    guard
+      selectedWorkspaceTabID == load.target.workspaceTabID,
+      selectedReconciliationTarget == load.target,
+      case .loading(let activeLoad) = snapshotReconciliationStates[load.target.workspaceTabID]
+    else {
+      return false
+    }
+    return activeLoad.token == load.token
+      && activeLoad.activatedRoot == load.activatedRoot
+      && models[load.target.workspaceTabID]?.accepts(load.activatedRoot) == true
   }
 
   nonisolated private func writeStatusIfCurrent(
@@ -1229,7 +1282,7 @@ final class FileSearchRuntimeStore {
     for tabID in Set(scanTasks.keys)
       .union(searchTasks.keys)
       .union(staleMarkerTasks.keys)
-      .union(activeSnapshotLoads.keys)
+      .union(snapshotReconciliationStates.keys)
       .union(activeSearches.keys)
     {
       cancelWork(for: tabID)
@@ -1245,7 +1298,7 @@ final class FileSearchRuntimeStore {
     scanTasks[tabID]?.cancel()
     scanTasks[tabID] = nil
     activeRebuilds[tabID] = nil
-    activeSnapshotLoads[tabID] = nil
+    snapshotReconciliationStates[tabID] = nil
     activeSearches[tabID] = nil
     searchTasks[tabID]?.cancel()
     searchTasks[tabID] = nil
@@ -1312,6 +1365,22 @@ final class FileSearchRuntimeStore {
     }
     let span = traceRecorder?.startSpan(name: name, category: .asyncService, attributes: attributes)
     span?.finish(status: status)
+  }
+
+  private func startReconciliationTrace(
+    rootContext: FileTreeRootContext
+  ) -> RuntimeTraceSpan? {
+    traceRecorder?.startSpan(
+      name: "file.search.snapshot.reconcile",
+      category: .startup,
+      attributes: [
+        "workspace_id": .string(rootContext.workspaceID.rawValue),
+        "workspace_tab_id": .string(rootContext.workspaceTabID.rawValue),
+        "source_pane_content_id": .string(rootContext.sourcePaneContentID.rawValue),
+        "root_generation": .number(Double(rootContext.contextGeneration.rawValue)),
+        "root_path": .string(FileSearchDiagnostics.displayPath(rootContext.rootPath)),
+      ]
+    )
   }
 
   private func recordDiagnosticActivity(
@@ -1384,6 +1453,14 @@ private func traceName(for status: FileSearchIndexStatus) -> String {
 }
 
 extension FileSearchRootIdentity {
+  fileprivate func matches(_ target: FileSearchReconciliationTarget) -> Bool {
+    workspaceID == target.workspaceID
+      && workspaceTabID == target.workspaceTabID
+      && rootPath == target.rootPath
+      && sourcePaneContentID == target.sourcePaneContentID
+      && rootGeneration == target.rootGeneration
+  }
+
   fileprivate func matches(rootContext: FileTreeRootContext) -> Bool {
     workspaceID == rootContext.workspaceID
       && workspaceTabID == rootContext.workspaceTabID

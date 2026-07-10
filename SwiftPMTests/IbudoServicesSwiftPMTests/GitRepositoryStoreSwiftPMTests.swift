@@ -7,6 +7,64 @@ import Testing
 @Suite("GitRepositoryStoreSwiftPMTests")
 struct GitRepositoryStoreSwiftPMTests {
   @Test
+  func sliceStateDistinguishesColdLoadFromRevalidationWithoutChangingOtherSlices() async throws {
+    let clock = TestClock(Date(timeIntervalSince1970: 1))
+    let store = GitRepositoryStore(
+      clock: clock.now,
+      requestIDGenerator: TestRequestIDs(["cold", "revalidate"]).next
+    )
+
+    let cold = await store.beginRefresh(repoRoot: "/repo", slices: [.workingTree])
+    var model = try #require(await store.model(for: "/repo"))
+    #expect(model.workingTreeRefresh.state == .loading)
+    #expect(model.workingTreeRefresh.hasSuccessfulValue == false)
+    #expect(model.historyRefresh.state == .idle)
+    #expect(model.historyRefresh.hasSuccessfulValue == false)
+
+    _ = await store.completeRefresh(
+      request: cold,
+      result: .success(Self.snapshot(root: "/repo", branch: "main")),
+      slices: [.workingTree]
+    )
+    model = try #require(await store.model(for: "/repo"))
+    #expect(model.workingTreeRefresh.state == .idle)
+    #expect(model.workingTreeRefresh.hasSuccessfulValue)
+    #expect(model.historyRefresh.hasSuccessfulValue == false)
+
+    _ = await store.beginRefresh(repoRoot: "/repo", slices: [.workingTree])
+    model = try #require(await store.model(for: "/repo"))
+    #expect(model.workingTreeRefresh.state == .revalidating)
+    #expect(model.historyRefresh.state == .idle)
+  }
+
+  @Test
+  func differentSliceRefreshesDoNotInvalidateEachOther() async throws {
+    let store = GitRepositoryStore(
+      requestIDGenerator: TestRequestIDs(["working-tree", "history"]).next
+    )
+    let workingTree = await store.beginRefresh(repoRoot: "/repo", slices: [.workingTree])
+    let history = await store.beginRefresh(repoRoot: "/repo", slices: [.history])
+
+    let workingTreeOutcome = await store.completeRefresh(
+      request: workingTree,
+      result: .success(Self.snapshot(root: "/repo", branch: "main")),
+      slices: [.workingTree]
+    )
+    let historyOutcome = await store.completeRefresh(
+      request: history,
+      result: .success(Self.snapshot(root: "/repo", branch: "ignored")),
+      slices: [.history]
+    )
+
+    let model = try #require(await store.model(for: "/repo"))
+    #expect(workingTreeOutcome.error == nil)
+    #expect(historyOutcome.error == nil)
+    #expect(model.currentSnapshot.branch.currentName == "main")
+    #expect(model.workingTreeRefresh.hasSuccessfulValue)
+    #expect(model.historyRefresh.hasSuccessfulValue)
+  }
+
+  @Test
   func refreshStartCreatesOneModelPerCanonicalRepoRootAndIncrementsGeneration() async throws {
     let clock = TestClock(Date(timeIntervalSince1970: 10))
     let store = GitRepositoryStore(clock: clock.now, requestIDGenerator: TestRequestIDs(["req-1", "req-2"]).next)

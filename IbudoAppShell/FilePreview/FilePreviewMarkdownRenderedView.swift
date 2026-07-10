@@ -622,7 +622,6 @@ private struct FilePreviewMarkdownDocumentView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .textSelection(.enabled)
     .environment(
       \.openURL,
       OpenURLAction { url in

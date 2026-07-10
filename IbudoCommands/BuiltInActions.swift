@@ -288,6 +288,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let toggleSnippetsSidebar: ActionHandler
   public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleFilesSidebar: ActionHandler
+  public let toggleGitSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleGitSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -303,7 +305,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
       toggleSnippetsSidebarAvailability: Self.unavailableAvailability,
       toggleSnippetsSidebar: Self.unavailableHandler,
       toggleFilesSidebarAvailability: Self.unavailableAvailability,
-      toggleFilesSidebar: Self.unavailableHandler
+      toggleFilesSidebar: Self.unavailableHandler,
+      toggleGitSidebarAvailability: Self.unavailableAvailability,
+      toggleGitSidebar: Self.unavailableHandler
     )
   }
 
@@ -315,7 +319,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleSnippetsSidebar: @escaping ActionHandler,
     toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleFilesSidebar: @escaping ActionHandler
+    toggleFilesSidebar: @escaping ActionHandler,
+    toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleGitSidebar: @escaping ActionHandler
   ) {
     self.create = create
     self.select = select
@@ -325,6 +331,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.toggleSnippetsSidebar = toggleSnippetsSidebar
     self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability
     self.toggleFilesSidebar = toggleFilesSidebar
+    self.toggleGitSidebarAvailability = toggleGitSidebarAvailability
+    self.toggleGitSidebar = toggleGitSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(
@@ -335,7 +343,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleSnippetsSidebarAvailability: unavailableAvailability,
     toggleSnippetsSidebar: unavailableHandler,
     toggleFilesSidebarAvailability: unavailableAvailability,
-    toggleFilesSidebar: unavailableHandler
+    toggleFilesSidebar: unavailableHandler,
+    toggleGitSidebarAvailability: unavailableAvailability,
+    toggleGitSidebar: unavailableHandler
   )
 
   private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
@@ -744,6 +754,15 @@ public enum BuiltInActions {
         sideEffects: [.mutatesSession],
         availability: actions.toggleFilesSidebarAvailability,
         handler: actions.toggleFilesSidebar
+      ),
+      descriptor(
+        id: "workspace_tab.toggle_git_sidebar",
+        title: "Toggle Git Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleGitSidebarAvailability,
+        handler: actions.toggleGitSidebar
       ),
     ]
   }
@@ -1165,18 +1184,76 @@ public enum BuiltInActions {
         title: "Open Changes",
         category: .git,
         context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "path": ActionPayloadField(.string, required: false)
+        ]),
         sideEffects: [.mutatesSession],
         availability: actions.openChangesAvailability,
         handler: { request, context, _ in actions.openChanges(request, context) }
+      ),
+      descriptor(
+        id: "git.refresh",
+        title: "Refresh Git",
+        category: .git,
+        context: .gitPanel,
+        recordsActivity: true,
+        availability: actions.refreshAvailability,
+        handler: { request, context, _ in actions.refresh(request, context) }
+      ),
+      descriptor(
+        id: "git.stage_file",
+        title: "Stage File",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: ["path": ActionPayloadField(.string)]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.stageFileAvailability,
+        handler: { request, context, _ in actions.stageFile(request, context) }
+      ),
+      descriptor(
+        id: "git.stage_all",
+        title: "Stage All",
+        category: .git,
+        context: .gitPanel,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.stageAllAvailability,
+        handler: { request, context, _ in actions.stageAll(request, context) }
+      ),
+      descriptor(
+        id: "git.unstage_file",
+        title: "Unstage File",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: ["path": ActionPayloadField(.string)]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.unstageFileAvailability,
+        handler: { request, context, _ in actions.unstageFile(request, context) }
+      ),
+      descriptor(
+        id: "git.unstage_all",
+        title: "Unstage All",
+        category: .git,
+        context: .gitPanel,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.unstageAllAvailability,
+        handler: { request, context, _ in actions.unstageAll(request, context) }
       ),
       descriptor(
         id: "git.commit",
         title: "Commit",
         category: .git,
         context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "message": ActionPayloadField(.string, required: false)
+        ]),
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
-        availability: gitCommitAvailability
+        availability: actions.commitAvailability,
+        handler: { request, context, _ in actions.commit(request, context) }
       ),
       descriptor(
         id: "git.discard_selected",
@@ -1197,47 +1274,11 @@ public enum BuiltInActions {
     ]
   }
 
-  private static let gitCommitAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard let repo = context.repo else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
-        ))
-    }
-    guard repo.hasStagedChanges else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No staged changes are available to commit.",
-          diagnosticCode: "missing_staged_changes"
-        ))
-    }
+  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, _ in
     return .unavailable(
       ActionUnavailable(
-        reason: "Git runtime is not available yet.",
-        diagnosticCode: "missing_git_runtime"
-      ))
-  }
-
-  private static let gitDiscardAvailability: ActionAvailabilityEvaluator = { _, context in
-    guard let repo = context.repo else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git repository is available for the focused context.",
-          diagnosticCode: "missing_repo_context"
-        ))
-    }
-    guard repo.selectedTarget != nil else {
-      return .unavailable(
-        ActionUnavailable(
-          reason: "No Git change is selected.",
-          diagnosticCode: "missing_git_selection"
-        ))
-    }
-    return .unavailable(
-      ActionUnavailable(
-        reason: "Git runtime is not available yet.",
-        diagnosticCode: "missing_git_runtime"
+        reason: "Discarding Git changes is outside the current Git sidebar contract.",
+        diagnosticCode: "git_discard_unavailable"
       ))
   }
 

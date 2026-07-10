@@ -37,8 +37,28 @@ public struct FileSearchStoredResult: Equatable, Sendable {
   }
 }
 
+public struct FileSearchStoredRecordReadMeasurement: Equatable, Sendable {
+  public let root: FileSearchRootIdentity
+  public let rowCount: Int
+  public let queryDurationMilliseconds: Double
+  public let materializationDurationMilliseconds: Double
+
+  public init(
+    root: FileSearchRootIdentity,
+    rowCount: Int,
+    queryDurationMilliseconds: Double,
+    materializationDurationMilliseconds: Double
+  ) {
+    self.root = root
+    self.rowCount = rowCount
+    self.queryDurationMilliseconds = queryDurationMilliseconds
+    self.materializationDurationMilliseconds = materializationDurationMilliseconds
+  }
+}
+
 public struct FileSearchIndexStore: Sendable {
   private let database: AppDatabase
+  private let recordReadMeasurement: (@Sendable (FileSearchStoredRecordReadMeasurement) -> Void)?
   private static let rootIdentityWhereSQL = """
     workspace_id = ?
       AND workspace_tab_id = ?
@@ -61,8 +81,12 @@ public struct FileSearchIndexStore: Sendable {
     var records: [FileSearchRecord]
   }
 
-  public init(database: AppDatabase) {
+  public init(
+    database: AppDatabase,
+    recordReadMeasurement: (@Sendable (FileSearchStoredRecordReadMeasurement) -> Void)? = nil
+  ) {
     self.database = database
+    self.recordReadMeasurement = recordReadMeasurement
   }
 
   public func upsertRootStatus(
@@ -413,7 +437,10 @@ public struct FileSearchIndexStore: Sendable {
     limit: Int,
     db: Database
   ) throws -> [FileSearchRecord] {
-    return try Row.fetchAll(
+    let timestampFormatter = Self.timestampFormatter()
+    let clock = ContinuousClock()
+    let queryStartedAt = clock.now
+    let rows = try Row.fetchAll(
       db,
       sql: """
         SELECT *
@@ -424,7 +451,32 @@ public struct FileSearchIndexStore: Sendable {
         """,
       arguments: Self.rootIdentityArguments(root)
         + [min(limit, FileSearchPolicy.defaultScannerRecordLimit)]
-    ).map(Self.record(from:))
+    )
+    let queryDuration = queryStartedAt.duration(to: clock.now)
+    let materializationStartedAt = clock.now
+    let records = try rows.map {
+      try Self.record(
+        from: $0,
+        expectedRoot: root,
+        timestampFormatter: timestampFormatter
+      )
+    }
+    let materializationDuration = materializationStartedAt.duration(to: clock.now)
+    recordReadMeasurement?(
+      FileSearchStoredRecordReadMeasurement(
+        root: root,
+        rowCount: records.count,
+        queryDurationMilliseconds: Self.milliseconds(queryDuration),
+        materializationDurationMilliseconds: Self.milliseconds(materializationDuration)
+      )
+    )
+    return records
+  }
+
+  private static func milliseconds(_ duration: Duration) -> Double {
+    let components = duration.components
+    return Double(components.seconds) * 1_000
+      + Double(components.attoseconds) / 1_000_000_000_000_000
   }
 
   private func retainedRecordsForRootScope(
@@ -625,22 +677,67 @@ public struct FileSearchIndexStore: Sendable {
     )
   }
 
-  private static func record(from row: Row) throws -> FileSearchRecord {
+  private static func record(
+    from row: Row,
+    expectedRoot: FileSearchRootIdentity,
+    timestampFormatter: ISO8601DateFormatter
+  ) throws -> FileSearchRecord {
+    let id: String = row["id"]
+    let rootPath: String = row["root_path"]
+    let absolutePath: String = row["absolute_path"]
+    let relativePath: String = row["relative_path"]
+    let basename: String = row["basename"]
+    let byteSize: Int? = row["byte_size"]
+    let hidden: Int = row["is_hidden"]
+    let staticNoise: Int = row["is_static_noise"]
+    let normalizedName: String = row["normalized_name"]
+    let normalizedRelativePath: String = row["normalized_relative_path"]
+    let generation = FileSearchIndexGeneration(row["index_generation"])
+    guard
+      rootPath == expectedRoot.rootPath,
+      generation == expectedRoot.indexGeneration,
+      hidden == 0 || hidden == 1,
+      staticNoise == 0 || staticNoise == 1
+    else {
+      throw DatabaseError(
+        resultCode: .SQLITE_MISMATCH,
+        message: "Invalid persisted search_records metadata"
+      )
+    }
     let modificationDate = try optionalDate(
-      row["modification_date"], columnName: "modification_date")
+      row["modification_date"],
+      columnName: "modification_date",
+      timestampFormatter: timestampFormatter
+    )
     let kindRaw: String = row["kind"]
     guard let kind = FileTreeEntryKind(rawValue: kindRaw) else {
       throw DatabaseError(resultCode: .SQLITE_MISMATCH, message: "Invalid search_records.kind")
     }
 
-    return try FileSearchRecord(
-      rootPath: row["root_path"],
-      absolutePath: row["absolute_path"],
-      kind: kind,
-      byteSize: row["byte_size"],
-      modificationDate: modificationDate,
-      generation: FileSearchIndexGeneration(row["index_generation"])
-    )
+    guard
+      let record = FileSearchRecord(
+        storedID: FileSearchRecordID(id),
+        rootPath: rootPath,
+        absolutePath: absolutePath,
+        relativePath: relativePath,
+        basename: basename,
+        kind: kind,
+        byteSize: byteSize,
+        modificationDate: modificationDate,
+        isHidden: hidden == 1,
+        isStaticNoise: staticNoise == 1,
+        normalizedName: normalizedName,
+        normalizedRelativePath: normalizedRelativePath,
+        generation: generation
+      )
+    else {
+      throw DatabaseError(
+        resultCode: .SQLITE_MISMATCH,
+        message: "Invalid persisted search_records metadata"
+      )
+    }
+
+    return record
   }
 
   private static func rootIdentity(from row: Row) throws -> FileSearchRootIdentity {
@@ -711,11 +808,15 @@ public struct FileSearchIndexStore: Sendable {
     return Set(rawReasons.compactMap(FileSearchLimitReason.init(rawValue:)))
   }
 
-  private static func optionalDate(_ value: String?, columnName: String) throws -> Date? {
+  private static func optionalDate(
+    _ value: String?,
+    columnName: String,
+    timestampFormatter: ISO8601DateFormatter
+  ) throws -> Date? {
     guard let value else {
       return nil
     }
-    guard let date = timestampFormatter().date(from: value) else {
+    guard let date = timestampFormatter.date(from: value) else {
       throw DatabaseError(
         resultCode: .SQLITE_MISMATCH,
         message: "Invalid search_records.\(columnName) timestamp"
