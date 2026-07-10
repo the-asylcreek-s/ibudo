@@ -5,6 +5,45 @@ import IbudoCore
 import IbudoDiagnostics
 import Observation
 
+public enum CommandPaletteNavigationIntent: Sendable {
+  case previous
+  case next
+  case pageUp
+  case pageDown
+  case first
+  case last
+}
+
+private func commandPaletteSelectionIndex(
+  currentIndex: Int,
+  rowCount: Int,
+  pageStep: Int,
+  intent: CommandPaletteNavigationIntent
+) -> Int {
+  guard rowCount > 1 else {
+    return 0
+  }
+
+  let lastIndex = rowCount - 1
+  let currentIndex = min(max(0, currentIndex), lastIndex)
+  let pageStep = max(1, pageStep)
+
+  switch intent {
+  case .previous:
+    return currentIndex == 0 ? lastIndex : currentIndex - 1
+  case .next:
+    return currentIndex == lastIndex ? 0 : currentIndex + 1
+  case .pageUp:
+    return max(0, currentIndex - pageStep)
+  case .pageDown:
+    return min(lastIndex, currentIndex + pageStep)
+  case .first:
+    return 0
+  case .last:
+    return lastIndex
+  }
+}
+
 @MainActor
 @Observable
 public final class CommandPaletteController {
@@ -27,6 +66,7 @@ public final class CommandPaletteController {
   public private(set) var actionListRow: RootSearchRow?
   public var actionListQuery = ""
   public private(set) var actionListSelectedIndex = 0
+  public private(set) var actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion()
   public private(set) var actionListActions: [RootSearchAction] = []
   public private(set) var parentSearchFocusRequestToken = 0
   public private(set) var renderModel = CommandPaletteRenderModel(
@@ -52,6 +92,7 @@ public final class CommandPaletteController {
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
   @ObservationIgnored private var openedFocusRestorationHandle: FocusRestorationHandle?
+  @ObservationIgnored private var selectionScrollMotion = CommandPaletteSelectionScrollMotion()
 
   public var openedCapturedOwner: FocusTransitionOwner? {
     openedFocusRestorationHandle?.capturedOwner
@@ -215,8 +256,34 @@ public final class CommandPaletteController {
     guard nextIndex != selectedIndex else {
       return
     }
+    publishSelectionScrollMotion(isAnimated: abs(nextIndex - selectedIndex) == 1)
     selectedIndex = nextIndex
     closeActionList()
+  }
+
+  public func moveSelection(
+    _ intent: CommandPaletteNavigationIntent,
+    pageStep: Int
+  ) {
+    guard !isActionListOpen else {
+      return
+    }
+    let previousIndex = selectedIndex
+    let nextIndex = commandPaletteSelectionIndex(
+      currentIndex: selectedIndex,
+      rowCount: flatRows.count,
+      pageStep: pageStep,
+      intent: intent
+    )
+    publishSelectionScrollMotion(
+      isAnimated: isAdjacentNonWrappingMovement(
+        intent: intent,
+        previousIndex: previousIndex,
+        nextIndex: nextIndex
+      )
+    )
+    selectedIndex = nextIndex
+    syncRenderModel()
   }
 
   public func runSelected() {
@@ -523,6 +590,29 @@ public final class CommandPaletteController {
     guard nextIndex != actionListSelectedIndex else {
       return
     }
+    publishActionListSelectionScrollMotion(
+      isAnimated: abs(nextIndex - actionListSelectedIndex) == 1)
+    actionListSelectedIndex = nextIndex
+  }
+
+  public func moveActionListSelection(
+    _ intent: CommandPaletteNavigationIntent,
+    pageStep: Int
+  ) {
+    let previousIndex = actionListSelectedIndex
+    let nextIndex = commandPaletteSelectionIndex(
+      currentIndex: actionListSelectedIndex,
+      rowCount: filteredActionListRows.count,
+      pageStep: pageStep,
+      intent: intent
+    )
+    publishActionListSelectionScrollMotion(
+      isAnimated: isAdjacentNonWrappingMovement(
+        intent: intent,
+        previousIndex: previousIndex,
+        nextIndex: nextIndex
+      )
+    )
     actionListSelectedIndex = nextIndex
   }
 
@@ -541,7 +631,8 @@ public final class CommandPaletteController {
       capturedRow: actionListRow,
       actions: actionListActions,
       query: actionListQuery,
-      selectedIndex: actionListSelectedIndex
+      selectedIndex: actionListSelectedIndex,
+      selectionScrollMotion: actionListSelectionScrollMotion
     )
   }
 
@@ -603,7 +694,35 @@ public final class CommandPaletteController {
     renderModel = CommandPaletteRenderModel(
       indexedResults: indexedResults,
       selectedIndex: selectedIndex,
-      feedback: feedback
+      feedback: feedback,
+      selectionScrollMotion: selectionScrollMotion
     )
+  }
+
+  private func publishSelectionScrollMotion(isAnimated: Bool) {
+    selectionScrollMotion = CommandPaletteSelectionScrollMotion(
+      sequence: selectionScrollMotion.sequence + 1,
+      isAnimated: isAnimated
+    )
+  }
+
+  private func publishActionListSelectionScrollMotion(isAnimated: Bool) {
+    actionListSelectionScrollMotion = CommandPaletteSelectionScrollMotion(
+      sequence: actionListSelectionScrollMotion.sequence + 1,
+      isAnimated: isAnimated
+    )
+  }
+
+  private func isAdjacentNonWrappingMovement(
+    intent: CommandPaletteNavigationIntent,
+    previousIndex: Int,
+    nextIndex: Int
+  ) -> Bool {
+    switch intent {
+    case .previous, .next:
+      abs(nextIndex - previousIndex) == 1
+    case .pageUp, .pageDown, .first, .last:
+      false
+    }
   }
 }

@@ -223,6 +223,149 @@ final class CommandPaletteControllerTests: XCTestCase {
     XCTAssertEqual(controller.selectedIndex, 0)
   }
 
+  func testMainSelectionNavigationWrapsPagesAndSelectsBoundaries() {
+    let rows = (0..<5).map { Self.row(actionID: ActionID("test.action.\($0)")) }
+    let controller = Self.controller(rows: rows)
+
+    controller.open(context: ActionContextSnapshot())
+    controller.moveSelection(.previous, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 4)
+
+    controller.moveSelection(.next, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 0)
+
+    controller.moveSelection(.pageDown, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 3)
+    controller.moveSelection(.pageDown, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 4)
+
+    controller.moveSelection(.pageUp, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 1)
+    controller.moveSelection(.pageUp, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 0)
+
+    controller.moveSelection(.last, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 4)
+    controller.moveSelection(.first, pageStep: 3)
+    XCTAssertEqual(controller.selectedIndex, 0)
+  }
+
+  func testMainSelectionNavigationKeepsEmptyAndSingleRowListsAtZero() {
+    let emptyController = Self.controller(rows: [])
+    emptyController.open(context: ActionContextSnapshot())
+    emptyController.moveSelection(.previous, pageStep: 3)
+    emptyController.moveSelection(.last, pageStep: 3)
+    XCTAssertEqual(emptyController.selectedIndex, 0)
+
+    let singleRowController = Self.controller(rows: [Self.row()])
+    singleRowController.open(context: ActionContextSnapshot())
+    singleRowController.moveSelection(.previous, pageStep: 3)
+    singleRowController.moveSelection(.next, pageStep: 3)
+    singleRowController.moveSelection(.pageDown, pageStep: 3)
+    singleRowController.moveSelection(.last, pageStep: 3)
+    XCTAssertEqual(singleRowController.selectedIndex, 0)
+  }
+
+  func testActionListSelectionNavigationWrapsPagesAndSelectsBoundaries() {
+    let controller = Self.controller(rows: [Self.snippetLikeRow()])
+    controller.open(context: ActionContextSnapshot())
+    controller.openActionList()
+
+    controller.moveActionListSelection(.previous, pageStep: 2)
+    XCTAssertEqual(controller.actionListSelectedIndex, 2)
+
+    controller.moveActionListSelection(.next, pageStep: 2)
+    XCTAssertEqual(controller.actionListSelectedIndex, 0)
+
+    controller.moveActionListSelection(.pageDown, pageStep: 1)
+    XCTAssertEqual(controller.actionListSelectedIndex, 1)
+    controller.moveActionListSelection(.pageDown, pageStep: 1)
+    XCTAssertEqual(controller.actionListSelectedIndex, 2)
+
+    controller.moveActionListSelection(.pageUp, pageStep: 1)
+    XCTAssertEqual(controller.actionListSelectedIndex, 1)
+    controller.moveActionListSelection(.pageUp, pageStep: 1)
+    XCTAssertEqual(controller.actionListSelectedIndex, 0)
+
+    controller.moveActionListSelection(.last, pageStep: 2)
+    XCTAssertEqual(controller.actionListSelectedIndex, 2)
+    controller.moveActionListSelection(.first, pageStep: 2)
+    XCTAssertEqual(controller.actionListSelectedIndex, 0)
+  }
+
+  func testActionListSelectionNavigationKeepsEmptyAndSingleRowListsAtZero() {
+    let emptyController = Self.controller(rows: [Self.snippetLikeRow()])
+    emptyController.open(context: ActionContextSnapshot())
+    emptyController.openActionList()
+    emptyController.updateActionListQuery("missing")
+    emptyController.moveActionListSelection(.previous, pageStep: 2)
+    emptyController.moveActionListSelection(.last, pageStep: 2)
+    XCTAssertEqual(emptyController.actionListSelectedIndex, 0)
+
+    let singleRowController = Self.controller(rows: [Self.snippetLikeRow()])
+    singleRowController.open(context: ActionContextSnapshot())
+    singleRowController.openActionList()
+    singleRowController.updateActionListQuery("edit")
+    singleRowController.moveActionListSelection(.previous, pageStep: 2)
+    singleRowController.moveActionListSelection(.next, pageStep: 2)
+    singleRowController.moveActionListSelection(.pageDown, pageStep: 2)
+    singleRowController.moveActionListSelection(.last, pageStep: 2)
+    XCTAssertEqual(singleRowController.actionListSelectedIndex, 0)
+  }
+
+  func testMainIntentNavigationIsFrozenWhileActionListIsOpen() {
+    let controller = Self.controller(rows: [Self.snippetLikeRow(), Self.row()])
+    controller.open(context: ActionContextSnapshot())
+    controller.openActionList()
+
+    controller.moveSelection(.last, pageStep: 2)
+
+    XCTAssertEqual(controller.selectedIndex, 0)
+    XCTAssertTrue(controller.isActionListOpen)
+  }
+
+  func testMainSelectionMotionAnimatesOnlyAdjacentNonWrappingMovement() {
+    let controller = Self.controller(
+      rows: (0..<12).map {
+        Self.row(actionID: ActionID("test.action.\($0)"))
+      })
+    controller.open(context: ActionContextSnapshot())
+
+    controller.moveSelection(.next, pageStep: 9)
+    let adjacent = controller.renderModel.selectionScrollMotion
+    XCTAssertTrue(adjacent.isAnimated)
+
+    controller.moveSelection(.last, pageStep: 9)
+    let last = controller.renderModel.selectionScrollMotion
+    XCTAssertFalse(last.isAnimated)
+    XCTAssertGreaterThan(last.sequence, adjacent.sequence)
+
+    controller.moveSelection(.next, pageStep: 9)
+    let wrapped = controller.renderModel.selectionScrollMotion
+    XCTAssertFalse(wrapped.isAnimated)
+    XCTAssertGreaterThan(wrapped.sequence, last.sequence)
+  }
+
+  func testActionListSelectionMotionAnimatesOnlyAdjacentNonWrappingMovement() throws {
+    let controller = Self.controller(rows: [Self.snippetLikeRow()])
+    controller.open(context: ActionContextSnapshot())
+    controller.openActionList()
+
+    controller.moveActionListSelection(.next, pageStep: 2)
+    let adjacent = try XCTUnwrap(controller.actionListRenderModel?.selectionScrollMotion)
+    XCTAssertTrue(adjacent.isAnimated)
+
+    controller.moveActionListSelection(.last, pageStep: 2)
+    let last = try XCTUnwrap(controller.actionListRenderModel?.selectionScrollMotion)
+    XCTAssertFalse(last.isAnimated)
+    XCTAssertGreaterThan(last.sequence, adjacent.sequence)
+
+    controller.moveActionListSelection(.next, pageStep: 2)
+    let wrapped = try XCTUnwrap(controller.actionListRenderModel?.selectionScrollMotion)
+    XCTAssertFalse(wrapped.isAnimated)
+    XCTAssertGreaterThan(wrapped.sequence, last.sequence)
+  }
+
   func testRunSelectedDispatchesWithCapturedContextAndRecordsSuccess() {
     var dispatchedContext: ActionContextSnapshot?
     var restoredContexts: [ActionContextSnapshot] = []
@@ -1091,6 +1234,14 @@ final class CommandPaletteControllerTests: XCTestCase {
 
   private static func row() -> RootSearchRow {
     RootSearchRowFixture.action()
+  }
+
+  private static func controller(rows: [RootSearchRow]) -> CommandPaletteController {
+    CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: rows)] },
+      dispatch: { _, _ in .succeeded(ActionDispatchReceipt(actionID: "test.run")) },
+      recordUsage: { _ in }
+    )
   }
 
   private static func row(actionID: ActionID) -> RootSearchRow {

@@ -35,7 +35,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
-  let onMoveSelection: (Int) -> Void
+  let onNavigation: (CommandPaletteNavigationIntent) -> Void
   let onActions: () -> Void
 
   public init(
@@ -44,7 +44,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     onTextChange: @escaping (String) -> Void,
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
-    onMoveSelection: @escaping (Int) -> Void,
+    onNavigation: @escaping (CommandPaletteNavigationIntent) -> Void,
     onActions: @escaping () -> Void
   ) {
     _text = text
@@ -52,7 +52,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     self.onTextChange = onTextChange
     self.onSubmit = onSubmit
     self.onEscape = onEscape
-    self.onMoveSelection = onMoveSelection
+    self.onNavigation = onNavigation
     self.onActions = onActions
   }
 
@@ -66,7 +66,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
     field.placeholderString = "Search apps and commands"
     field.onSubmit = onSubmit
     field.onEscape = onEscape
-    field.onMoveSelection = onMoveSelection
+    field.onNavigation = onNavigation
     field.onActions = onActions
     context.coordinator.lastFocusRequestToken = focusRequestToken
 
@@ -84,7 +84,7 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       field.applyThemeStyling()
       field.onSubmit = onSubmit
       field.onEscape = onEscape
-      field.onMoveSelection = onMoveSelection
+      field.onNavigation = onNavigation
       field.onActions = onActions
       if context.coordinator.lastFocusRequestToken != focusRequestToken {
         context.coordinator.lastFocusRequestToken = focusRequestToken
@@ -101,10 +101,12 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
   public final class Coordinator: NSObject, NSTextFieldDelegate {
     var parent: CommandPaletteSearchField
     var lastFocusRequestToken: Int
+    var currentEvent: @MainActor () -> NSEvent?
 
     init(parent: CommandPaletteSearchField) {
       self.parent = parent
       lastFocusRequestToken = parent.focusRequestToken
+      currentEvent = { NSApp?.currentEvent }
     }
 
     public func controlTextDidChange(_ notification: Notification) {
@@ -119,18 +121,20 @@ public struct CommandPaletteSearchField: NSViewRepresentable {
       textView: NSTextView,
       doCommandBy commandSelector: Selector
     ) -> Bool {
+      if let intent = commandPaletteNavigationIntent(
+        commandSelector: commandSelector,
+        currentEvent: currentEvent()
+      ) {
+        parent.onNavigation(intent)
+        return true
+      }
+
       switch commandSelector {
       case #selector(NSResponder.cancelOperation(_:)):
         parent.onEscape()
         return true
       case #selector(NSResponder.insertNewline(_:)):
         parent.onSubmit()
-        return true
-      case #selector(NSResponder.moveUp(_:)):
-        parent.onMoveSelection(-1)
-        return true
-      case #selector(NSResponder.moveDown(_:)):
-        parent.onMoveSelection(1)
         return true
       default:
         return false
@@ -144,20 +148,20 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
-  let onMoveSelection: (Int) -> Void
+  let onNavigation: (CommandPaletteNavigationIntent) -> Void
 
   public init(
     text: Binding<String>,
     onTextChange: @escaping (String) -> Void,
     onSubmit: @escaping () -> Void,
     onEscape: @escaping () -> Void,
-    onMoveSelection: @escaping (Int) -> Void
+    onNavigation: @escaping (CommandPaletteNavigationIntent) -> Void
   ) {
     _text = text
     self.onTextChange = onTextChange
     self.onSubmit = onSubmit
     self.onEscape = onEscape
-    self.onMoveSelection = onMoveSelection
+    self.onNavigation = onNavigation
   }
 
   public func makeNSView(context: Context) -> NSTextField {
@@ -168,7 +172,7 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
     field.focusRingType = .none
     field.placeholderString = "Search actions"
     field.applyThemeStyling()
-    field.onMoveSelection = onMoveSelection
+    field.onNavigation = onNavigation
 
     field.requestInitialFocus()
 
@@ -182,7 +186,7 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
     }
     if let field = nsView as? CommandPaletteActionListNSTextField {
       field.applyThemeStyling()
-      field.onMoveSelection = onMoveSelection
+      field.onNavigation = onNavigation
       field.requestInitialFocus()
     }
   }
@@ -213,10 +217,11 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
       textView: NSTextView,
       doCommandBy commandSelector: Selector
     ) -> Bool {
-      if let event = currentEvent(),
-        let direction = commandPaletteModifiedArrowDirection(for: event)
-      {
-        parent.onMoveSelection(direction)
+      if let intent = commandPaletteNavigationIntent(
+        commandSelector: commandSelector,
+        currentEvent: currentEvent()
+      ) {
+        parent.onNavigation(intent)
         return true
       }
 
@@ -226,12 +231,6 @@ public struct CommandPaletteActionListSearchField: NSViewRepresentable {
         return true
       case #selector(NSResponder.insertNewline(_:)):
         parent.onSubmit()
-        return true
-      case #selector(NSResponder.moveUp(_:)):
-        parent.onMoveSelection(-1)
-        return true
-      case #selector(NSResponder.moveDown(_:)):
-        parent.onMoveSelection(1)
         return true
       default:
         return false
@@ -366,12 +365,16 @@ class CommandPaletteFocusableNSTextField: NSTextField {
 final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
   var onSubmit: () -> Void = {}
   var onEscape: () -> Void = {}
-  var onMoveSelection: (Int) -> Void = { _ in }
+  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
   var onActions: () -> Void = {}
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if CommandPaletteShortcuts.actions.matches(event) {
       onActions()
+      return true
+    }
+    if let intent = commandPaletteModifiedNavigationIntent(for: event) {
+      onNavigation(intent)
       return true
     }
     return super.performKeyEquivalent(with: event)
@@ -380,7 +383,31 @@ final class CommandPaletteNSTextField: CommandPaletteFocusableNSTextField {
 }
 
 final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextField {
-  var onMoveSelection: (Int) -> Void = { _ in }
+  var onNavigation: (CommandPaletteNavigationIntent) -> Void = { _ in }
+  private var keyDownMonitor: Any?
+
+  deinit {
+    removeKeyDownMonitor()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    removeKeyDownMonitor()
+    guard window != nil else {
+      return
+    }
+    keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, let window = self.window else {
+        return event
+      }
+      let editor = self.currentEditor()
+      return self.handleMonitoredKeyDown(
+        event,
+        ownsFieldEditor: editor != nil && window.firstResponder === editor,
+        isEventWindow: event.window === window
+      )
+    }
+  }
 
   override func applyThemeStyling() {
     font = IbudoTheme.uiFont(
@@ -400,27 +427,88 @@ final class CommandPaletteActionListNSTextField: CommandPaletteFocusableNSTextFi
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard let direction = commandPaletteModifiedArrowDirection(for: event) else {
+    guard let intent = commandPaletteModifiedNavigationIntent(for: event) else {
       return super.performKeyEquivalent(with: event)
     }
-    onMoveSelection(direction)
+    onNavigation(intent)
     return true
+  }
+
+  func handleMonitoredKeyDown(
+    _ event: NSEvent,
+    ownsFieldEditor: Bool,
+    isEventWindow: Bool
+  ) -> NSEvent? {
+    guard ownsFieldEditor, isEventWindow,
+      let intent = commandPaletteModifiedNavigationIntent(for: event)
+    else {
+      return event
+    }
+    onNavigation(intent)
+    return nil
+  }
+
+  private func removeKeyDownMonitor() {
+    guard let keyDownMonitor else {
+      return
+    }
+    NSEvent.removeMonitor(keyDownMonitor)
+    self.keyDownMonitor = nil
   }
 }
 
-private func commandPaletteModifiedArrowDirection(for event: NSEvent) -> Int? {
+private func commandPaletteModifiedNavigationIntent(
+  for event: NSEvent
+) -> CommandPaletteNavigationIntent? {
+  let modifiers = event.modifierFlags
+    .intersection(.deviceIndependentFlagsMask)
+    .subtracting([.function, .numericPad])
+  guard modifiers == [.option] || modifiers == [.command] else {
+    return nil
+  }
+  return commandPaletteNavigationIntent(for: event)
+}
+
+private func commandPaletteNavigationIntent(
+  commandSelector: Selector,
+  currentEvent: NSEvent?
+) -> CommandPaletteNavigationIntent? {
+  if let currentEvent {
+    return commandPaletteNavigationIntent(for: currentEvent)
+  }
+
+  switch commandSelector {
+  case #selector(NSResponder.moveUp(_:)):
+    return .previous
+  case #selector(NSResponder.moveDown(_:)):
+    return .next
+  default:
+    return nil
+  }
+}
+
+private func commandPaletteNavigationIntent(
+  for event: NSEvent
+) -> CommandPaletteNavigationIntent? {
   guard event.type == .keyDown else {
     return nil
   }
-  let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-  guard !modifiers.intersection([.command, .option]).isEmpty else {
-    return nil
-  }
-  switch event.charactersIgnoringModifiers {
-  case "\u{F700}":
-    return -1
-  case "\u{F701}":
-    return 1
+  let modifiers = event.modifierFlags
+    .intersection(.deviceIndependentFlagsMask)
+    .subtracting([.function, .numericPad])
+  switch (event.charactersIgnoringModifiers, modifiers) {
+  case ("\u{F700}", []):
+    return .previous
+  case ("\u{F701}", []):
+    return .next
+  case ("\u{F700}", [.option]):
+    return .pageUp
+  case ("\u{F701}", [.option]):
+    return .pageDown
+  case ("\u{F700}", [.command]):
+    return .first
+  case ("\u{F701}", [.command]):
+    return .last
   default:
     return nil
   }

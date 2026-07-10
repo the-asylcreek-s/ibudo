@@ -97,6 +97,11 @@ final class CommandPaletteOverlayTests: XCTestCase {
     XCTAssertEqual(model.selectedRowID, "action:second")
   }
 
+  func testLayoutDerivesMainAndChildPageStepsFromVisibleRows() {
+    XCTAssertEqual(CommandPaletteListLayout.mainPageStep, 9)
+    XCTAssertEqual(CommandPaletteActionListLayout.pageStep, 2)
+  }
+
   func testActionListRenderRowsExposeStableIDsAndSelectedState() {
     let row = actionListSourceRow()
 
@@ -117,6 +122,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       ])
     XCTAssertEqual(model.rows.map(\.title), ["Paste", "Copy", "Edit"])
     XCTAssertEqual(model.rows.map(\.isSelected), [false, true, false])
+    XCTAssertEqual(model.selectedRowID, "snippet:deploy-notes/action/1/snippet.copy")
   }
 
   func testActionListFilteringChangesOnlyActionRows() {
@@ -244,13 +250,13 @@ final class CommandPaletteOverlayTests: XCTestCase {
   func testSearchFieldCoordinatorHandlesFieldEditorCommands() {
     var submitted = false
     var escaped = false
-    var moves: [Int] = []
+    var intents: [CommandPaletteNavigationIntent] = []
     let field = CommandPaletteSearchField(
       text: .constant(""),
       onTextChange: { _ in },
       onSubmit: { submitted = true },
       onEscape: { escaped = true },
-      onMoveSelection: { moves.append($0) },
+      onNavigation: { intents.append($0) },
       onActions: {}
     )
 
@@ -289,17 +295,17 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     XCTAssertTrue(escaped)
     XCTAssertTrue(submitted)
-    XCTAssertEqual(moves, [-1, 1])
+    XCTAssertEqual(intents.map(navigationIntentName), ["previous", "next"])
   }
 
   func testSearchFieldSubclassLeavesPaletteNavigationToFieldEditor() throws {
     var submitted = false
     var escaped = false
-    var moves: [Int] = []
+    var intents: [CommandPaletteNavigationIntent] = []
     let field = CommandPaletteNSTextField()
     field.onSubmit = { submitted = true }
     field.onEscape = { escaped = true }
-    field.onMoveSelection = { moves.append($0) }
+    field.onNavigation = { intents.append($0) }
 
     field.keyDown(with: try keyDown(characters: "\u{F700}", keyCode: 126))
     field.keyDown(with: try keyDown(characters: "\r", keyCode: 36))
@@ -307,7 +313,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     XCTAssertFalse(submitted)
     XCTAssertFalse(escaped)
-    XCTAssertEqual(moves, [])
+    XCTAssertEqual(intents.map(navigationIntentName), [])
   }
 
   func testSearchFieldTextChangeUsesCallbackAsSingleMutationPath() {
@@ -324,7 +330,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       onTextChange: { changedValues.append($0) },
       onSubmit: {},
       onEscape: {},
-      onMoveSelection: { _ in },
+      onNavigation: { _ in },
       onActions: {}
     )
     let coordinator = field.makeCoordinator()
@@ -342,13 +348,13 @@ final class CommandPaletteOverlayTests: XCTestCase {
   func testActionListSearchFieldCoordinatorHandlesChildFieldEditorCommands() {
     var submitted = false
     var escaped = false
-    var moves: [Int] = []
+    var intents: [CommandPaletteNavigationIntent] = []
     let field = CommandPaletteActionListSearchField(
       text: .constant(""),
       onTextChange: { _ in },
       onSubmit: { submitted = true },
       onEscape: { escaped = true },
-      onMoveSelection: { moves.append($0) }
+      onNavigation: { intents.append($0) }
     )
 
     let coordinator = field.makeCoordinator()
@@ -387,17 +393,17 @@ final class CommandPaletteOverlayTests: XCTestCase {
 
     XCTAssertTrue(escaped)
     XCTAssertTrue(submitted)
-    XCTAssertEqual(moves, [-1, 1])
+    XCTAssertEqual(intents.map(navigationIntentName), ["previous", "next"])
   }
 
   func testActionListSearchFieldCoordinatorHandlesModifiedArrowCurrentEvents() throws {
-    var moves: [Int] = []
+    var intents: [CommandPaletteNavigationIntent] = []
     let field = CommandPaletteActionListSearchField(
       text: .constant(""),
       onTextChange: { _ in },
       onSubmit: {},
       onEscape: {},
-      onMoveSelection: { moves.append($0) }
+      onNavigation: { intents.append($0) }
     )
 
     let coordinator = field.makeCoordinator()
@@ -431,34 +437,397 @@ final class CommandPaletteOverlayTests: XCTestCase {
         textView: textView,
         doCommandBy: #selector(NSResponder.moveToEndOfDocument(_:))))
 
-    XCTAssertEqual(moves, [-1, 1])
+    XCTAssertEqual(intents.map(navigationIntentName), ["pageUp", "last"])
   }
 
-  func testActionListSearchFieldHandlesModifiedArrowKeyEquivalents() throws {
-    var moves: [Int] = []
-    let field = CommandPaletteActionListNSTextField()
-    field.onMoveSelection = { moves.append($0) }
+  func testSearchFieldCoordinatorHandlesModifiedArrowCurrentEvents() throws {
+    var intents: [CommandPaletteNavigationIntent] = []
+    let field = CommandPaletteSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { intents.append($0) },
+      onActions: {}
+    )
+    let coordinator = field.makeCoordinator()
+    let control = NSControl()
+    let textView = NSTextView()
+
+    coordinator.currentEvent = {
+      try? self.keyDown(
+        characters: "\u{F700}",
+        modifierFlags: [.command],
+        keyCode: 126
+      )
+    }
+    XCTAssertTrue(
+      coordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveToBeginningOfDocument(_:))))
+
+    coordinator.currentEvent = {
+      try? self.keyDown(
+        characters: "\u{F701}",
+        modifierFlags: [.option],
+        keyCode: 125
+      )
+    }
+    XCTAssertTrue(
+      coordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.pageDown(_:))))
+
+    XCTAssertEqual(intents.map(navigationIntentName), ["first", "pageDown"])
+  }
+
+  func testBothSearchFieldCoordinatorsHandlePhysicalArrowEvents() throws {
+    var mainIntents: [CommandPaletteNavigationIntent] = []
+    var childIntents: [CommandPaletteNavigationIntent] = []
+    let mainField = CommandPaletteSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { mainIntents.append($0) },
+      onActions: {}
+    )
+    let childField = CommandPaletteActionListSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { childIntents.append($0) }
+    )
+    let mainCoordinator = mainField.makeCoordinator()
+    let childCoordinator = childField.makeCoordinator()
+    let control = NSControl()
+    let textView = NSTextView()
+    let cases: [(String, NSEvent.ModifierFlags, Selector)] = [
+      ("\u{F700}", [.function, .numericPad], #selector(NSResponder.moveUp(_:))),
+      ("\u{F701}", [.function, .numericPad], #selector(NSResponder.moveDown(_:))),
+      ("\u{F700}", [.function, .numericPad, .option], #selector(NSResponder.moveUp(_:))),
+      ("\u{F701}", [.function, .numericPad, .option], #selector(NSResponder.moveDown(_:))),
+      ("\u{F700}", [.function, .numericPad, .command], #selector(NSResponder.moveUp(_:))),
+      ("\u{F701}", [.function, .numericPad, .command], #selector(NSResponder.moveDown(_:))),
+    ]
+
+    for (characters, modifiers, selector) in cases {
+      let event = try keyDown(
+        characters: characters,
+        modifierFlags: modifiers,
+        keyCode: characters == "\u{F700}" ? 126 : 125
+      )
+      mainCoordinator.currentEvent = { event }
+      childCoordinator.currentEvent = { event }
+      XCTAssertTrue(mainCoordinator.control(control, textView: textView, doCommandBy: selector))
+      XCTAssertTrue(childCoordinator.control(control, textView: textView, doCommandBy: selector))
+    }
+
+    XCTAssertEqual(
+      mainIntents.map(navigationIntentName),
+      ["previous", "next", "pageUp", "pageDown", "first", "last"]
+    )
+    XCTAssertEqual(
+      childIntents.map(navigationIntentName),
+      ["previous", "next", "pageUp", "pageDown", "first", "last"]
+    )
+  }
+
+  func testBothSearchFieldCoordinatorsRejectMixedModifiersAndFnPageSelectors() throws {
+    let mainField = CommandPaletteSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { _ in XCTFail("unexpected main navigation") },
+      onActions: {}
+    )
+    let childField = CommandPaletteActionListSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { _ in XCTFail("unexpected child navigation") }
+    )
+    let mainCoordinator = mainField.makeCoordinator()
+    let childCoordinator = childField.makeCoordinator()
+    let control = NSControl()
+    let textView = NSTextView()
+    let rejectedModifiers: [NSEvent.ModifierFlags] = [
+      [.command, .option],
+      [.shift, .option],
+      [.control, .option],
+      [.shift, .command],
+    ]
+
+    for modifiers in rejectedModifiers {
+      let event = try keyDown(
+        characters: "\u{F700}",
+        modifierFlags: modifiers,
+        keyCode: 126
+      )
+      mainCoordinator.currentEvent = { event }
+      childCoordinator.currentEvent = { event }
+      XCTAssertFalse(
+        mainCoordinator.control(
+          control,
+          textView: textView,
+          doCommandBy: #selector(NSResponder.moveUp(_:))))
+      XCTAssertFalse(
+        childCoordinator.control(
+          control,
+          textView: textView,
+          doCommandBy: #selector(NSResponder.moveUp(_:))))
+    }
+
+    let fnPageEvents: [(NSEvent, Selector)] = try [
+      (
+        keyDown(
+          characters: "\u{F72C}",
+          modifierFlags: [.function, .numericPad],
+          keyCode: 116
+        ),
+        #selector(NSResponder.pageUp(_:))
+      ),
+      (
+        keyDown(
+          characters: "\u{F72D}",
+          modifierFlags: [.function, .numericPad],
+          keyCode: 121
+        ),
+        #selector(NSResponder.pageDown(_:))
+      ),
+    ]
+    for (event, selector) in fnPageEvents {
+      mainCoordinator.currentEvent = { event }
+      childCoordinator.currentEvent = { event }
+      XCTAssertFalse(mainCoordinator.control(control, textView: textView, doCommandBy: selector))
+      XCTAssertFalse(childCoordinator.control(control, textView: textView, doCommandBy: selector))
+    }
+  }
+
+  func testBothSearchFieldCoordinatorsLeaveControlEditingBindingsUnconsumed() throws {
+    var intents: [CommandPaletteNavigationIntent] = []
+    let mainField = CommandPaletteSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { intents.append($0) },
+      onActions: {}
+    )
+    let childField = CommandPaletteActionListSearchField(
+      text: .constant(""),
+      onTextChange: { _ in },
+      onSubmit: {},
+      onEscape: {},
+      onNavigation: { intents.append($0) }
+    )
+    let mainCoordinator = mainField.makeCoordinator()
+    let childCoordinator = childField.makeCoordinator()
+    let control = NSControl()
+    let textView = NSTextView()
+    let controlP = try keyDown(characters: "p", modifierFlags: [.control], keyCode: 35)
+    let controlN = try keyDown(characters: "n", modifierFlags: [.control], keyCode: 45)
+
+    mainCoordinator.currentEvent = { controlP }
+    childCoordinator.currentEvent = { controlP }
+    XCTAssertFalse(
+      mainCoordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveUp(_:))))
+    XCTAssertFalse(
+      childCoordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveUp(_:))))
+
+    mainCoordinator.currentEvent = { controlN }
+    childCoordinator.currentEvent = { controlN }
+    XCTAssertFalse(
+      mainCoordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveDown(_:))))
+    XCTAssertFalse(
+      childCoordinator.control(
+        control,
+        textView: textView,
+        doCommandBy: #selector(NSResponder.moveDown(_:))))
+
+    XCTAssertEqual(intents.map(navigationIntentName), [])
+  }
+
+  func testSearchFieldHandlesModifiedArrowKeyEquivalents() throws {
+    var intents: [CommandPaletteNavigationIntent] = []
+    let field = CommandPaletteNSTextField()
+    field.onNavigation = { intents.append($0) }
 
     XCTAssertTrue(
       field.performKeyEquivalent(
         with: try keyDown(
           characters: "\u{F700}",
-          modifierFlags: [.option],
+          modifierFlags: [.function, .numericPad, .option],
           keyCode: 126)))
     XCTAssertTrue(
       field.performKeyEquivalent(
         with: try keyDown(
           characters: "\u{F701}",
-          modifierFlags: [.command],
+          modifierFlags: [.function, .numericPad, .option],
+          keyCode: 125)))
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F700}",
+          modifierFlags: [.function, .numericPad, .command],
+          keyCode: 126)))
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F701}",
+          modifierFlags: [.function, .numericPad, .command],
           keyCode: 125)))
 
-    XCTAssertEqual(moves, [-1, 1])
+    XCTAssertEqual(
+      intents.map(navigationIntentName),
+      ["pageUp", "pageDown", "first", "last"]
+    )
+  }
+
+  func testActionListSearchFieldHandlesModifiedArrowKeyEquivalents() throws {
+    var intents: [CommandPaletteNavigationIntent] = []
+    let field = CommandPaletteActionListNSTextField()
+    field.onNavigation = { intents.append($0) }
+
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F700}",
+          modifierFlags: [.function, .numericPad, .option],
+          keyCode: 126)))
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F701}",
+          modifierFlags: [.function, .numericPad, .option],
+          keyCode: 125)))
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F700}",
+          modifierFlags: [.function, .numericPad, .command],
+          keyCode: 126)))
+    XCTAssertTrue(
+      field.performKeyEquivalent(
+        with: try keyDown(
+          characters: "\u{F701}",
+          modifierFlags: [.function, .numericPad, .command],
+          keyCode: 125)))
+
+    XCTAssertEqual(
+      intents.map(navigationIntentName),
+      ["pageUp", "pageDown", "first", "last"]
+    )
+  }
+
+  func testActionListMonitorHandlesApprovedModifiedArrowsExactlyOnce() throws {
+    var intents: [CommandPaletteNavigationIntent] = []
+    let field = CommandPaletteActionListNSTextField()
+    field.onNavigation = { intents.append($0) }
+    let cases: [(String, NSEvent.ModifierFlags, UInt16)] = [
+      ("\u{F700}", [.function, .numericPad, .option], 126),
+      ("\u{F701}", [.function, .numericPad, .option], 125),
+      ("\u{F700}", [.function, .numericPad, .command], 126),
+      ("\u{F701}", [.function, .numericPad, .command], 125),
+    ]
+
+    for (characters, modifiers, keyCode) in cases {
+      let event = try keyDown(
+        characters: characters,
+        modifierFlags: modifiers,
+        keyCode: keyCode
+      )
+      XCTAssertNil(
+        field.handleMonitoredKeyDown(
+          event,
+          ownsFieldEditor: true,
+          isEventWindow: true
+        )
+      )
+    }
+
+    XCTAssertEqual(
+      intents.map(navigationIntentName),
+      ["pageUp", "pageDown", "first", "last"]
+    )
+  }
+
+  func testActionListMonitorRequiresOwnedFieldEditorAndEventWindow() throws {
+    var callbackCount = 0
+    let field = CommandPaletteActionListNSTextField()
+    field.onNavigation = { _ in callbackCount += 1 }
+    let event = try keyDown(
+      characters: "\u{F701}",
+      modifierFlags: [.function, .numericPad, .option],
+      keyCode: 125
+    )
+
+    XCTAssertTrue(
+      field.handleMonitoredKeyDown(
+        event,
+        ownsFieldEditor: false,
+        isEventWindow: true
+      ) === event
+    )
+    XCTAssertTrue(
+      field.handleMonitoredKeyDown(
+        event,
+        ownsFieldEditor: true,
+        isEventWindow: false
+      ) === event
+    )
+    XCTAssertEqual(callbackCount, 0)
+  }
+
+  func testActionListMonitorPassesThroughUnapprovedKeys() throws {
+    var callbackCount = 0
+    let field = CommandPaletteActionListNSTextField()
+    field.onNavigation = { _ in callbackCount += 1 }
+    let events = try [
+      keyDown(characters: "\u{F701}", modifierFlags: [.function, .numericPad], keyCode: 125),
+      keyDown(
+        characters: "\u{F701}",
+        modifierFlags: [.function, .numericPad, .option, .command],
+        keyCode: 125
+      ),
+      keyDown(
+        characters: "\u{F72D}",
+        modifierFlags: [.function, .numericPad],
+        keyCode: 121
+      ),
+      keyDown(characters: "k", modifierFlags: [.command], keyCode: 40),
+    ]
+
+    for event in events {
+      XCTAssertTrue(
+        field.handleMonitoredKeyDown(
+          event,
+          ownsFieldEditor: true,
+          isEventWindow: true
+        ) === event
+      )
+    }
+    XCTAssertEqual(callbackCount, 0)
   }
 
   func testActionListSearchFieldDoesNotConsumeUnrelatedKeyEquivalents() throws {
-    var moves: [Int] = []
+    var intents: [CommandPaletteNavigationIntent] = []
     let field = CommandPaletteActionListNSTextField()
-    field.onMoveSelection = { moves.append($0) }
+    field.onNavigation = { intents.append($0) }
 
     XCTAssertFalse(
       field.performKeyEquivalent(
@@ -470,7 +839,52 @@ final class CommandPaletteOverlayTests: XCTestCase {
       field.performKeyEquivalent(
         with: try keyDown(characters: "a", keyCode: 0)))
 
-    XCTAssertEqual(moves, [])
+    XCTAssertEqual(intents.map(navigationIntentName), [])
+  }
+
+  func testBothSearchFieldsDoNotConsumeMixedFnOrUnrelatedKeyEquivalents() throws {
+    let mainField = CommandPaletteNSTextField()
+    let childField = CommandPaletteActionListNSTextField()
+    mainField.onNavigation = { _ in XCTFail("unexpected main navigation") }
+    childField.onNavigation = { _ in XCTFail("unexpected child navigation") }
+    let events = try [
+      keyDown(
+        characters: "\u{F700}",
+        modifierFlags: [.command, .option],
+        keyCode: 126
+      ),
+      keyDown(
+        characters: "\u{F701}",
+        modifierFlags: [.shift, .option],
+        keyCode: 125
+      ),
+      keyDown(
+        characters: "\u{F700}",
+        modifierFlags: [.control, .option],
+        keyCode: 126
+      ),
+      keyDown(
+        characters: "\u{F701}",
+        modifierFlags: [.shift, .command],
+        keyCode: 125
+      ),
+      keyDown(
+        characters: "\u{F72C}",
+        modifierFlags: [.function, .numericPad],
+        keyCode: 116
+      ),
+      keyDown(
+        characters: "\u{F72D}",
+        modifierFlags: [.function, .numericPad],
+        keyCode: 121
+      ),
+      keyDown(characters: "a", keyCode: 0),
+    ]
+
+    for event in events {
+      XCTAssertFalse(mainField.performKeyEquivalent(with: event))
+      XCTAssertFalse(childField.performKeyEquivalent(with: event))
+    }
   }
 
   func testActionListSearchFieldTextChangeUsesChildQueryCallbackOnly() {
@@ -488,7 +902,7 @@ final class CommandPaletteOverlayTests: XCTestCase {
       onTextChange: { actionListQueryValues.append($0) },
       onSubmit: {},
       onEscape: {},
-      onMoveSelection: { _ in }
+      onNavigation: { _ in }
     )
     let coordinator = field.makeCoordinator()
     let textField = NSTextField()
@@ -538,13 +952,13 @@ final class CommandPaletteOverlayTests: XCTestCase {
     window.contentView = contentView
 
     field.requestInitialFocus()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertTrue(waitUntil { window.firstResponderRequests == 1 })
     _ = window.makeFirstResponder(nil)
     field.requestFocus()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertTrue(waitUntil { window.firstResponderRequests == 2 })
     _ = window.makeFirstResponder(nil)
     field.requestFocus()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    XCTAssertTrue(waitUntil { window.firstResponderRequests == 3 })
 
     XCTAssertEqual(window.firstResponderRequests, 3)
   }
@@ -619,6 +1033,31 @@ final class CommandPaletteOverlayTests: XCTestCase {
       title: title,
       secondaryActions: []
     )
+  }
+
+  private func navigationIntentName(_ intent: CommandPaletteNavigationIntent) -> String {
+    switch intent {
+    case .previous: "previous"
+    case .next: "next"
+    case .pageUp: "pageUp"
+    case .pageDown: "pageDown"
+    case .first: "first"
+    case .last: "last"
+    }
+  }
+
+  private func waitUntil(
+    timeout: TimeInterval = 1,
+    condition: () -> Bool
+  ) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if condition() {
+        return true
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    return condition()
   }
 
   private func actionListSourceRow() -> RootSearchRow {

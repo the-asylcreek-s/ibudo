@@ -1,6 +1,21 @@
 import IbudoCommands
 import SwiftUI
 
+public struct CommandPaletteSelectionScrollMotion: Equatable {
+  public let sequence: Int
+  public let isAnimated: Bool
+
+  public init(sequence: Int = 0, isAnimated: Bool = false) {
+    self.sequence = sequence
+    self.isAnimated = isAnimated
+  }
+}
+
+struct CommandPaletteSelectionScrollRequest: Equatable {
+  let rowID: String?
+  let motion: CommandPaletteSelectionScrollMotion
+}
+
 public struct CommandPaletteRenderModel: Equatable {
   public let sections: [RootSearchSection]
   public let indexedSections: [CommandPaletteIndexedSection]
@@ -8,19 +23,27 @@ public struct CommandPaletteRenderModel: Equatable {
   public let flatRows: [RootSearchRow]
   public let selectedIndex: Int
   public let feedback: String?
+  public let selectionScrollMotion: CommandPaletteSelectionScrollMotion
 
-  public init(sections: [RootSearchSection], selectedIndex: Int, feedback: String?) {
+  public init(
+    sections: [RootSearchSection],
+    selectedIndex: Int,
+    feedback: String?,
+    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init()
+  ) {
     self.init(
       indexedResults: CommandPaletteIndexedResults(sections: sections),
       selectedIndex: selectedIndex,
-      feedback: feedback
+      feedback: feedback,
+      selectionScrollMotion: selectionScrollMotion
     )
   }
 
   public init(
     indexedResults: CommandPaletteIndexedResults,
     selectedIndex: Int,
-    feedback: String?
+    feedback: String?,
+    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init()
   ) {
     sections = indexedResults.sections
     indexedSections = indexedResults.indexedSections
@@ -28,6 +51,7 @@ public struct CommandPaletteRenderModel: Equatable {
     flatRows = indexedResults.flatRows
     self.selectedIndex = selectedIndex
     self.feedback = feedback
+    self.selectionScrollMotion = selectionScrollMotion
   }
 
   public func selecting(_ selectedIndex: Int, feedback: String?) -> CommandPaletteRenderModel {
@@ -39,7 +63,8 @@ public struct CommandPaletteRenderModel: Equatable {
         flatRows: flatRows
       ),
       selectedIndex: selectedIndex,
-      feedback: feedback
+      feedback: feedback,
+      selectionScrollMotion: selectionScrollMotion
     )
   }
 
@@ -49,6 +74,10 @@ public struct CommandPaletteRenderModel: Equatable {
 
   public var selectedRowID: String? {
     selectedRow?.id
+  }
+
+  var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
+    CommandPaletteSelectionScrollRequest(rowID: selectedRowID, motion: selectionScrollMotion)
   }
 
   public var bottomPrimaryActionTitle: String {
@@ -132,15 +161,18 @@ public struct CommandPaletteActionListRenderModel: Equatable {
   public let capturedRowID: String
   public let capturedTitle: String
   public let rows: [CommandPaletteActionListRow]
+  public let selectionScrollMotion: CommandPaletteSelectionScrollMotion
 
   public init(
     capturedRow: RootSearchRow,
     actions: [RootSearchAction],
     query: String,
-    selectedIndex: Int
+    selectedIndex: Int,
+    selectionScrollMotion: CommandPaletteSelectionScrollMotion = .init()
   ) {
     capturedRowID = capturedRow.id
     capturedTitle = capturedRow.title
+    self.selectionScrollMotion = selectionScrollMotion
     let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let indexedActions = actions.enumerated().filter { _, action in
       normalizedQuery.isEmpty || action.title.lowercased().contains(normalizedQuery)
@@ -155,6 +187,14 @@ public struct CommandPaletteActionListRenderModel: Equatable {
       )
     }
   }
+
+  public var selectedRowID: String? {
+    rows.first(where: \.isSelected)?.id
+  }
+
+  var selectionScrollRequest: CommandPaletteSelectionScrollRequest {
+    CommandPaletteSelectionScrollRequest(rowID: selectedRowID, motion: selectionScrollMotion)
+  }
 }
 
 public struct CommandPaletteActionListRow: Equatable, Identifiable {
@@ -166,6 +206,19 @@ public struct CommandPaletteActionListRow: Equatable, Identifiable {
 
 enum CommandPaletteActionListFilterPlacement: Equatable {
   case bottom
+}
+
+enum CommandPaletteListLayout {
+  static let rowHeight: CGFloat = 42
+  static let resultsViewportHeight: CGFloat = 420
+  static let mainPageStep = pageStep(
+    viewportHeight: resultsViewportHeight,
+    rowHeight: rowHeight
+  )
+
+  static func pageStep(viewportHeight: CGFloat, rowHeight: CGFloat) -> Int {
+    max(1, Int(floor(viewportHeight / rowHeight)) - 1)
+  }
 }
 
 enum CommandPaletteActionListLayout {
@@ -196,6 +249,13 @@ enum CommandPaletteActionListLayout {
 
   static var actionsViewportHeight: CGFloat {
     actionRowHeight * CGFloat(visibleActionRowCount) + actionsVerticalPadding
+  }
+
+  static var pageStep: Int {
+    CommandPaletteListLayout.pageStep(
+      viewportHeight: actionRowHeight * CGFloat(visibleActionRowCount),
+      rowHeight: actionRowHeight
+    )
   }
 }
 
@@ -234,7 +294,12 @@ public struct CommandPaletteOverlay: View {
                   onTextChange: controller.updateActionListQuery,
                   onSubmit: controller.runActionListSelected,
                   onEscape: controller.closeActionListRequestingParentSearchFocus,
-                  onMoveSelection: controller.moveActionListSelection,
+                  onNavigation: { intent in
+                    controller.moveActionListSelection(
+                      intent,
+                      pageStep: CommandPaletteActionListLayout.pageStep
+                    )
+                  },
                   onRun: { row in
                     controller.selectActionListRow(row.index)
                     controller.runActionListSelected()
@@ -264,7 +329,7 @@ private struct CommandPaletteActionListPanel: View {
   let onTextChange: (String) -> Void
   let onSubmit: () -> Void
   let onEscape: () -> Void
-  let onMoveSelection: (Int) -> Void
+  let onNavigation: (CommandPaletteNavigationIntent) -> Void
   let onRun: (CommandPaletteActionListRow) -> Void
 
   var body: some View {
@@ -277,38 +342,46 @@ private struct CommandPaletteActionListPanel: View {
         .padding(.horizontal, 14)
         .frame(height: CommandPaletteActionListLayout.titleBandHeight)
 
-      ScrollView {
-        VStack(spacing: 0) {
-          ForEach(model.rows) { row in
-            Button {
-              onRun(row)
-            } label: {
-              HStack {
-                Text(row.title)
-                  .font(AppChromeStyle.titleFont(size: 14, weight: .regular))
-                  .lineLimit(1)
+      ScrollViewReader { proxy in
+        ScrollView {
+          VStack(spacing: 0) {
+            ForEach(model.rows) { row in
+              Button {
+                onRun(row)
+              } label: {
+                HStack {
+                  Text(row.title)
+                    .font(AppChromeStyle.titleFont(size: 14, weight: .regular))
+                    .lineLimit(1)
 
-                Spacer(minLength: 12)
-              }
-              .padding(.horizontal, 14)
-              .frame(maxWidth: .infinity)
-              .frame(height: CommandPaletteActionListLayout.actionRowHeight)
-              .background(
-                row.isSelected ? AppChromeStyle.selectedFill : Color.clear,
-                in: RoundedRectangle(
-                  cornerRadius: CommandPaletteActionListLayout.rowHighlightCornerRadius,
-                  style: .continuous
+                  Spacer(minLength: 12)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: CommandPaletteActionListLayout.actionRowHeight)
+                .background(
+                  row.isSelected ? AppChromeStyle.selectedFill : Color.clear,
+                  in: RoundedRectangle(
+                    cornerRadius: CommandPaletteActionListLayout.rowHighlightCornerRadius,
+                    style: .continuous
+                  )
                 )
-              )
-              .padding(.horizontal, CommandPaletteActionListLayout.rowHighlightHorizontalInset)
+                .padding(.horizontal, CommandPaletteActionListLayout.rowHighlightHorizontalInset)
+              }
+              .buttonStyle(.plain)
+              .id(row.id)
             }
-            .buttonStyle(.plain)
-            .id(row.id)
           }
+          .padding(.vertical, CommandPaletteActionListLayout.actionsVerticalPadding / 2)
         }
-        .padding(.vertical, CommandPaletteActionListLayout.actionsVerticalPadding / 2)
+        .frame(height: CommandPaletteActionListLayout.actionsViewportHeight)
+        .onAppear {
+          scrollToSelectedRow(with: proxy, animated: false)
+        }
+        .onChange(of: model.selectionScrollRequest) {
+          scrollToSelectedRow(with: proxy, animated: model.selectionScrollMotion.isAnimated)
+        }
       }
-      .frame(height: CommandPaletteActionListLayout.actionsViewportHeight)
 
       Divider()
 
@@ -317,7 +390,7 @@ private struct CommandPaletteActionListPanel: View {
         onTextChange: onTextChange,
         onSubmit: onSubmit,
         onEscape: onEscape,
-        onMoveSelection: onMoveSelection
+        onNavigation: onNavigation
       )
       .frame(height: CommandPaletteActionListLayout.searchFieldHeight)
       .padding(.horizontal, 14)
@@ -357,6 +430,19 @@ private struct CommandPaletteActionListPanel: View {
     .contentShape(Rectangle())
     .onTapGesture {}
   }
+
+  private func scrollToSelectedRow(with proxy: ScrollViewProxy, animated: Bool) {
+    guard let rowID = model.selectedRowID else {
+      return
+    }
+    if animated {
+      withAnimation(.easeOut(duration: 0.12)) {
+        proxy.scrollTo(rowID)
+      }
+    } else {
+      proxy.scrollTo(rowID)
+    }
+  }
 }
 
 private struct CommandPalettePanel: View {
@@ -370,7 +456,9 @@ private struct CommandPalettePanel: View {
         onTextChange: controller.updateQuery,
         onSubmit: controller.runSelected,
         onEscape: controller.close,
-        onMoveSelection: controller.moveSelection,
+        onNavigation: { intent in
+          controller.moveSelection(intent, pageStep: CommandPaletteListLayout.mainPageStep)
+        },
         onActions: controller.openActionList
       )
       .frame(height: 58)
@@ -428,22 +516,26 @@ private struct CommandPaletteRows: View {
         }
         .padding(.vertical, 6)
       }
-      .frame(maxHeight: 420)
+      .frame(maxHeight: CommandPaletteListLayout.resultsViewportHeight)
       .onAppear {
         scrollToSelectedRow(with: proxy)
       }
-      .onChange(of: model.selectedRowID) {
-        scrollToSelectedRow(with: proxy)
+      .onChange(of: model.selectionScrollRequest) {
+        scrollToSelectedRow(with: proxy, animated: model.selectionScrollMotion.isAnimated)
       }
     }
   }
 
-  private func scrollToSelectedRow(with proxy: ScrollViewProxy) {
+  private func scrollToSelectedRow(with proxy: ScrollViewProxy, animated: Bool = false) {
     guard let rowID = model.selectedRowID else {
       return
     }
-    withAnimation(.easeOut(duration: 0.12)) {
-      proxy.scrollTo(rowID, anchor: .center)
+    if animated {
+      withAnimation(.easeOut(duration: 0.12)) {
+        proxy.scrollTo(rowID)
+      }
+    } else {
+      proxy.scrollTo(rowID)
     }
   }
 }
@@ -475,7 +567,7 @@ private struct CommandPaletteRow: View {
         .lineLimit(1)
     }
     .padding(.horizontal, 16)
-    .frame(height: 42)
+    .frame(height: CommandPaletteListLayout.rowHeight)
     .background(isSelected ? AppChromeStyle.selectedFill : Color.clear)
   }
 }
