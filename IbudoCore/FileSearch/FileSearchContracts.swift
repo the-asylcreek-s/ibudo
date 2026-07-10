@@ -405,6 +405,87 @@ public struct FileSearchRecord: Sendable, Codable, Equatable, Hashable, Identifi
     self.generation = generation
   }
 
+  public init?(
+    storedID: FileSearchRecordID,
+    rootPath: String,
+    absolutePath: String,
+    relativePath: String,
+    basename: String,
+    kind: FileTreeEntryKind,
+    byteSize: Int?,
+    modificationDate: Date?,
+    isHidden: Bool,
+    isStaticNoise: Bool,
+    normalizedName: String,
+    normalizedRelativePath: String,
+    generation: FileSearchIndexGeneration
+  ) {
+    let derivedAbsolutePath =
+      relativePath.isEmpty
+      ? rootPath
+      : rootPath == "/" ? "/" + relativePath : rootPath + "/" + relativePath
+
+    guard
+      Self.isNormalizedAbsolutePath(rootPath),
+      Self.isNormalizedRelativePath(relativePath),
+      absolutePath == derivedAbsolutePath,
+      FileTreePolicy.displayName(
+        relativePath: relativePath,
+        absolutePath: absolutePath
+      ) == basename,
+      storedID
+        == FileSearchRecordID(
+          FileSearchPolicy.normalizedRecordIdentityPath(relativePath)
+        ),
+      byteSize.map({ $0 >= 0 }) ?? true,
+      isHidden == FileSearchPolicy.isHiddenRelativePath(relativePath),
+      isStaticNoise == FileSearchPolicy.isStaticNoiseRelativePath(relativePath),
+      normalizedName == FileSearchPolicy.normalizedPathText(basename),
+      normalizedRelativePath == FileSearchPolicy.normalizedPathText(relativePath)
+    else {
+      return nil
+    }
+
+    self.id = storedID
+    self.rootPath = rootPath
+    self.absolutePath = absolutePath
+    self.relativePath = relativePath
+    self.basename = basename
+    self.kind = kind
+    self.byteSize = byteSize
+    self.modificationDate = modificationDate
+    self.isHidden = isHidden
+    self.isStaticNoise = isStaticNoise
+    self.normalizedName = normalizedName
+    self.normalizedRelativePath = normalizedRelativePath
+    self.generation = generation
+  }
+
+  private static func isNormalizedAbsolutePath(_ path: String) -> Bool {
+    guard path.hasPrefix("/"), !path.contains("\u{0}") else {
+      return false
+    }
+    guard path != "/" else {
+      return true
+    }
+    guard !path.hasSuffix("/") else {
+      return false
+    }
+    return path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+      .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+  }
+
+  private static func isNormalizedRelativePath(_ path: String) -> Bool {
+    guard !path.contains("\u{0}"), !path.hasPrefix("/"), !path.hasSuffix("/") else {
+      return false
+    }
+    guard !path.isEmpty else {
+      return true
+    }
+    return path.split(separator: "/", omittingEmptySubsequences: false)
+      .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+  }
+
   private enum CodingKeys: String, CodingKey {
     case id
     case rootPath

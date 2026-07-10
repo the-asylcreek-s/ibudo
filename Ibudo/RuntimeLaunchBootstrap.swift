@@ -3661,8 +3661,39 @@ enum RuntimeLaunchBootstrap {
           _ = try? activityEventStore.append(draft)
         }
       )
+      let fileSearchIndexStore = FileSearchIndexStore(
+        database: database,
+        recordReadMeasurement: { measurement in
+          let totalDurationMilliseconds =
+            measurement.queryDurationMilliseconds
+            + measurement.materializationDurationMilliseconds
+          let span = runtimeTraceRecorder.startSpan(
+            name: "file.search.snapshot.records_read",
+            category: .storage,
+            attributes: [
+              "workspace_id": .string(measurement.root.workspaceID.rawValue),
+              "workspace_tab_id": .string(measurement.root.workspaceTabID.rawValue),
+              "source_pane_content_id": .string(measurement.root.sourcePaneContentID.rawValue),
+              "root_generation": .number(Double(measurement.root.rootGeneration.rawValue)),
+              "index_generation": .number(Double(measurement.root.indexGeneration.rawValue)),
+              "content_revision": .number(Double(measurement.root.contentRevision.rawValue)),
+              "root_path": .string(FileSearchDiagnostics.displayPath(measurement.root.rootPath)),
+            ],
+            startedAt: Date().addingTimeInterval(-totalDurationMilliseconds / 1_000)
+          )
+          span.finish(
+            attributes: [
+              "row_count": .number(Double(measurement.rowCount)),
+              "query_duration_ms": .number(measurement.queryDurationMilliseconds),
+              "materialization_duration_ms": .number(
+                measurement.materializationDurationMilliseconds
+              ),
+            ]
+          )
+        }
+      )
       let fileSearchRuntimeStore = FileSearchRuntimeStore(
-        indexStore: FileSearchIndexStore(database: database),
+        indexStore: fileSearchIndexStore,
         recordActivity: { draft in
           _ = try? activityEventStore.append(draft)
         },

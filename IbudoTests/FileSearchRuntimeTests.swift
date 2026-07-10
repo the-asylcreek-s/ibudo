@@ -61,6 +61,131 @@ final class FileSearchRuntimeTests: XCTestCase {
     XCTAssertEqual(writtenStatuses, [.queued, .ready(FileSearchIndexSummary(indexedCount: 1))])
   }
 
+  func testConcurrentSameRootReconcilesLoadOneStoredSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.snapshotLoadDelays["/workspace"] = 80_000_000
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+
+    let reconciliations = (0..<16).map { _ in
+      Task { @MainActor in
+        await store.reconcileSelectedTab(
+          context: actionContext(),
+          fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+          liveTabIDs: ["tab-1"]
+        )
+      }
+    }
+    for reconciliation in reconciliations {
+      await reconciliation.value
+    }
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace"])
+  }
+
+  func testRepeatedSameRootReconcilesReusePublishedSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+
+    for _ in 0..<3 {
+      await store.reconcileSelectedTab(
+        context: actionContext(),
+        fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+        liveTabIDs: ["tab-1"]
+      )
+    }
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace"])
+  }
+
+  func testReconciliationTracesLoadedCoalescedAndReusedDispositions() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.snapshotLoadDelays["/workspace"] = 80_000_000
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+
+    async let first: Void = store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    async let second: Void = store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    _ = await (first, second)
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let traces = await harness.traceRecords(named: "file.search.snapshot.reconcile")
+    let dispositions = traces.compactMap { record in
+      (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
+    }
+    XCTAssertEqual(dispositions.sorted(), ["coalesced", "loaded", "reused"])
+    let loaded = try XCTUnwrap(
+      traces.first { record in
+        (record["attributes"] as? [String: Any])?["reconciliation.disposition"] as? String
+          == "loaded"
+      })
+    let attributes = try XCTUnwrap(loaded["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["record_count"] as? Double, 1)
+  }
+
+  func testResetAllowsSameRootReconcileToReloadSnapshot() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    _ = store.resetCurrentRoot(
+      actionID: "diagnostics.reset_file_search_index",
+      target: FileSearchDiagnosticActionTarget(
+        actionID: "diagnostics.reset_file_search_index",
+        rootPath: "/workspace"
+      ),
+      context: actionContext()
+    )
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let snapshotLoadRootPaths = await harness.snapshotLoadRootPaths()
+    XCTAssertEqual(snapshotLoadRootPaths, ["/workspace", "/workspace"])
+  }
+
   func testStartupReconcileStartsPersistedQueuedRebuildWithoutCurrentTask() async throws {
     let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
@@ -1238,6 +1363,7 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
   private var replacePreGateStarts: [String] = []
   private var replacePostCancellationCheckStarts: [String] = []
   private var releaseSuspendedReplace = false
+  private var snapshotLoadStarts: [String] = []
   private var scanStarts: [String] = []
   private var searchStarts: [String] = []
   private var scans: [String] = []
@@ -1267,6 +1393,9 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
   func store() -> FileSearchRuntimeStore {
     FileSearchRuntimeStore(
       loadSnapshot: { [self] rootContext, _ in
+        lock.withLock {
+          snapshotLoadStarts.append(rootContext.rootPath)
+        }
         if let delay = lock.withLock({ snapshotLoadDelays[rootContext.rootPath] }) {
           try await Task.sleep(nanoseconds: delay)
         }
@@ -1520,6 +1649,10 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
     lock.withLock { scans }
   }
 
+  func snapshotLoadRootPaths() async -> [String] {
+    lock.withLock { snapshotLoadStarts }
+  }
+
   func statusWriteStartRootPaths() async -> [String] {
     lock.withLock { statusWriteStarts }
   }
@@ -1594,6 +1727,21 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
           return nil
         }
         return object["name"] as? String
+      }
+    }
+  }
+
+  func traceRecords(named name: String) async -> [[String: Any]] {
+    lock.withLock {
+      traceLines.compactMap { line in
+        guard
+          let data = line.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          object["name"] as? String == name
+        else {
+          return nil
+        }
+        return object
       }
     }
   }
