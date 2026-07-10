@@ -2312,7 +2312,8 @@ final class IbudoRuntime {
         status: $0.status,
         query: $0.query,
         results: $0.results,
-        hasAcceptedQueryPresentation: $0.hasAcceptedQueryPresentation
+        hasAcceptedQueryPresentation: $0.hasAcceptedQueryPresentation,
+        isSearching: $0.isSearching
       )
     }
     return makeFileTreePanelPresentation(
@@ -3373,7 +3374,7 @@ enum RuntimeLaunchBootstrap {
     localFilePreviewChooser: @escaping LocalFilePreviewChooser = defaultLocalFilePreviewChooser,
     localFilePreviewLoader: LocalFilePreviewRuntimeLoader? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
-    fileSearchRuntimeSearcher: FileSearchRuntimeSearcher? = nil,
+    fileSearchRuntimeSearcher: FileSearchRuntimeCachedSearcher? = nil,
     gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
     gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
@@ -3727,7 +3728,7 @@ enum RuntimeLaunchBootstrap {
       )
       let fileSearchRuntimeStore = FileSearchRuntimeStore(
         indexStore: fileSearchIndexStore,
-        searchIndex: fileSearchRuntimeSearcher,
+        searchRecords: fileSearchRuntimeSearcher,
         recordActivity: { draft in
           _ = try? activityEventStore.append(draft)
         },

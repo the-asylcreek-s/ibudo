@@ -17,6 +17,7 @@ public struct DatabaseMigration: Equatable, Sendable {
     .activityEventsSchema,
     .workspaceSessionSchema,
     .fileSearchIndexSchema,
+    .fileSearchIndexMembershipInvalidation,
   ]
 }
 

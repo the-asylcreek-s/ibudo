@@ -22,8 +22,9 @@ typealias FileSearchRuntimeStaleMarker =
   @Sendable (FileSearchRootIdentity, String) async throws -> Void
 typealias FileSearchRuntimeIndexer =
   @Sendable (LocalFileSearchIndexRequest) async -> LocalFileSearchIndexResult
-typealias FileSearchRuntimeSearcher =
-  @Sendable (FileSearchRootIdentity, FileSearchQuery, Int) async throws -> FileSearchStoredResult
+typealias FileSearchRuntimeCachedSearcher =
+  @Sendable ([FileSearchRecord], FileSearchRootIdentity, FileSearchQuery, Int) async throws
+  -> FileSearchQueryResult
 typealias FileSearchRuntimeActivityRecorder =
   @Sendable (ActivityEventDraft) -> Void
 
@@ -207,7 +208,7 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private let clearRoot: FileSearchRuntimeRootClearer
   @ObservationIgnored private let markStoredStale: FileSearchRuntimeStaleMarker
   @ObservationIgnored private let rebuildIndex: FileSearchRuntimeIndexer
-  @ObservationIgnored private let searchIndex: FileSearchRuntimeSearcher
+  @ObservationIgnored private let searchRecords: FileSearchRuntimeCachedSearcher
   @ObservationIgnored private let recordActivity: FileSearchRuntimeActivityRecorder?
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private var selectedWorkspaceTabID: WorkspaceTabID?
@@ -226,7 +227,7 @@ final class FileSearchRuntimeStore {
   init(
     indexStore: FileSearchIndexStore,
     indexService: LocalFileSearchIndexService = LocalFileSearchIndexService(),
-    searchIndex overrideSearchIndex: FileSearchRuntimeSearcher? = nil,
+    searchRecords overrideSearchRecords: FileSearchRuntimeCachedSearcher? = nil,
     recordActivity: FileSearchRuntimeActivityRecorder? = nil,
     traceRecorder: RuntimeTraceRecorder?
   ) {
@@ -262,9 +263,10 @@ final class FileSearchRuntimeStore {
     self.clearRoot = { root in try indexStore.clearRootScope(root: root) }
     self.markStoredStale = { root, reason in try indexStore.markStale(root: root, reason: reason) }
     self.rebuildIndex = { request in await indexService.rebuild(request) }
-    self.searchIndex =
-      overrideSearchIndex ?? { root, query, limit in
-        try indexStore.search(root: root, query: query, limit: limit)
+    self.searchRecords =
+      overrideSearchRecords ?? { records, root, query, limit in
+        try await FileSearchQueryService().query(
+          records: records, root: root, query: query, limit: limit)
       }
     self.recordActivity = recordActivity
     self.traceRecorder = traceRecorder
@@ -279,8 +281,9 @@ final class FileSearchRuntimeStore {
     clearRoot: @escaping FileSearchRuntimeRootClearer = { _ in },
     markStoredStale: @escaping FileSearchRuntimeStaleMarker = { _, _ in },
     rebuildIndex: @escaping FileSearchRuntimeIndexer,
-    searchIndex: @escaping FileSearchRuntimeSearcher = { root, query, _ in
-      FileSearchStoredResult(root: root, status: .idle, query: query, results: [])
+    searchRecords: @escaping FileSearchRuntimeCachedSearcher = { records, root, query, limit in
+      try await FileSearchQueryService().query(
+        records: records, root: root, query: query, limit: limit)
     },
     recordActivity: FileSearchRuntimeActivityRecorder? = nil,
     traceRecorder: RuntimeTraceRecorder? = nil
@@ -293,7 +296,7 @@ final class FileSearchRuntimeStore {
     self.clearRoot = clearRoot
     self.markStoredStale = markStoredStale
     self.rebuildIndex = rebuildIndex
-    self.searchIndex = searchIndex
+    self.searchRecords = searchRecords
     self.recordActivity = recordActivity
     self.traceRecorder = traceRecorder
   }
@@ -523,11 +526,15 @@ final class FileSearchRuntimeStore {
     }
     searchTasks[tabID]?.cancel()
     guard let requestIdentity = model.beginSearch(root: root, query: query) else {
+      activeSearches[tabID] = nil
+      searchTasks[tabID] = nil
       return
     }
+    let records = model.records
+    let status = model.status
     activeSearches[tabID] = requestIdentity
     trace("file.search.query_started", root: root, status: .succeeded)
-    searchTasks[tabID] = Task { [searchIndex, weak self] in
+    searchTasks[tabID] = Task { [searchRecords, weak self] in
       defer {
         Task { @MainActor [weak self] in
           if self?.activeSearches[tabID] == requestIdentity {
@@ -537,16 +544,17 @@ final class FileSearchRuntimeStore {
         }
       }
       do {
-        let result = try await searchIndex(root, query, query.limit)
+        let result = try await searchRecords(records, root, query, query.limit)
         guard !Task.isCancelled else {
           return
         }
         await MainActor.run {
           guard
+            result.root == requestIdentity.rootIdentity,
             self?.models[tabID]?.applySearchResult(
               requestIdentity: requestIdentity,
               query: result.query,
-              status: result.status,
+              status: status,
               results: result.results
             ) == true
           else {

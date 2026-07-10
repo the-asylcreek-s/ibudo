@@ -6,9 +6,79 @@ import Testing
 @Suite("FileSearchIndexMigration")
 struct FileSearchIndexMigrationSwiftPMTests {
   @Test
-  func defaultMigrationsAppendVersionFiveAfterWorkspaceSessionSchema() {
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5])
-    #expect(DatabaseMigration.defaultMigrations.map(\.identifier).last == "005_file_search_index_schema")
+  func defaultMigrationsAppendMembershipInvalidationAfterVersionFive() {
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6])
+    #expect(
+      DatabaseMigration.defaultMigrations.map(\.identifier).last
+        == "006_file_search_index_membership_invalidation")
+  }
+
+  @Test
+  func membershipInvalidationClearsOnlyVersionFiveDerivedRowsOnce() throws {
+    let database = try AppDatabase.open(at: StorageTestFixture.temporaryDatabaseURL())
+    _ = try MigrationRunner(migrations: [
+      .initialSchema,
+      .commandUsageSchema,
+      .activityEventsSchema,
+      .workspaceSessionSchema,
+      .fileSearchIndexSchema,
+    ]).migrate(database)
+    try seedVersionFiveRows(database)
+
+    let before = try rowCounts(in: database)
+    let tableDefinitions = try definitions(
+      in: database,
+      names: ["file_tree_index", "search_records"])
+    let indexDefinitions = try definitions(
+      in: database,
+      names: [
+        "idx_file_tree_index_root_path",
+        "idx_file_tree_index_status",
+        "idx_file_tree_index_generation",
+        "idx_file_tree_index_updated_at",
+        "idx_search_records_root_path",
+        "idx_search_records_root_query",
+        "idx_search_records_root_generation",
+        "idx_search_records_root_hidden_noise",
+        "idx_search_records_updated_at",
+      ])
+    #expect(tableDefinitions.count == 2)
+    #expect(indexDefinitions.count == 9)
+
+    let firstResult = try MigrationRunner(
+      migrations: [.fileSearchIndexMembershipInvalidation]
+    ).migrate(database)
+    let secondResult = try MigrationRunner(
+      migrations: [.fileSearchIndexMembershipInvalidation]
+    ).migrate(database)
+    let after = try rowCounts(in: database)
+
+    for tableName in [
+      "session_windows",
+      "session_workspaces",
+      "session_workspace_tabs",
+      "snippets",
+      "activity_events",
+      "command_usage",
+      "recent_locations",
+      "git_repo_cache",
+      "github_cache",
+    ] {
+      #expect(after[tableName] == before[tableName])
+    }
+
+    #expect(after["file_tree_index"] == 0)
+    #expect(after["search_records"] == 0)
+    #expect(firstResult.schemaVersion == 6)
+    #expect(firstResult.appliedMigrations.map(\.version) == [6])
+    #expect(secondResult.schemaVersion == 6)
+    #expect(secondResult.appliedMigrations.isEmpty)
+    #expect(
+      try definitions(in: database, names: ["file_tree_index", "search_records"])
+        == tableDefinitions)
+    #expect(
+      try definitions(in: database, names: Array(indexDefinitions.keys))
+        == indexDefinitions)
   }
 
   @Test
@@ -130,6 +200,89 @@ struct FileSearchIndexMigrationSwiftPMTests {
     }
   }
 
+  private func seedVersionFiveRows(_ database: AppDatabase) throws {
+    try database.queue.write { db in
+      try db.execute(
+        sql: "INSERT INTO session_windows (id, payload, updated_at) VALUES (?, ?, ?)",
+        arguments: ["window-1", "{}", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: """
+          INSERT INTO session_workspaces (id, window_id, position, payload, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          """,
+        arguments: ["workspace-1", "window-1", 0, "{}", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: """
+          INSERT INTO session_workspace_tabs (id, window_id, workspace_id, position, payload, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          """,
+        arguments: ["tab-1", "window-1", "workspace-1", 0, "{}", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: "INSERT INTO snippets (id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        arguments: ["snippet-1", "Snippet", "Body", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: """
+          INSERT INTO activity_events (
+            id, occurred_at, category, event_type, severity, status, summary, metadata, attention_state
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          "event-1", "2026-01-01T00:00:00Z", "system", "system.test", "info",
+          "succeeded", "Preserved", "{}", "none",
+        ]
+      )
+      try db.execute(
+        sql: "INSERT INTO command_usage (action_id, use_count, last_used_at) VALUES (?, ?, ?)",
+        arguments: ["diagnostics.copy_action_context", 1, "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: "INSERT INTO recent_locations (id, kind, path, payload, last_used_at) VALUES (?, ?, ?, ?, ?)",
+        arguments: ["recent-1", "directory", "/repo", "{}", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: "INSERT INTO git_repo_cache (repo_root, payload, updated_at) VALUES (?, ?, ?)",
+        arguments: ["/repo", "{}", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: "INSERT INTO github_cache (cache_key, payload, expires_at, updated_at) VALUES (?, ?, ?, ?)",
+        arguments: ["gh-1", "{}", "2026-01-02T00:00:00Z", "2026-01-01T00:00:00Z"]
+      )
+      try db.execute(
+        sql: """
+          INSERT INTO file_tree_index (
+            root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+            root_generation, index_generation, content_revision, status,
+            summary_present, indexed_count, skipped_count, limited_count,
+            max_depth_visited, elapsed_milliseconds, limit_reasons, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          "/repo", "workspace-1", "tab-1", "pane-1", 1, 1, 1, "ready",
+          1, 1, 0, 0, 1, 10, "[]", "2026-01-01T00:00:00Z",
+        ]
+      )
+      try db.execute(
+        sql: """
+          INSERT INTO search_records (
+            id, root_path, workspace_id, workspace_tab_id, source_pane_content_id,
+            root_generation, index_generation, content_revision, absolute_path,
+            relative_path, basename, kind, is_hidden, is_static_noise,
+            normalized_name, normalized_relative_path, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+        arguments: [
+          "search-1", "/repo", "workspace-1", "tab-1", "pane-1", 1, 1, 1,
+          "/repo/file.swift", "file.swift", "file.swift", "file", 0, 0,
+          "file.swift", "file.swift", "2026-01-01T00:00:00Z",
+        ]
+      )
+    }
+  }
+
   private func rowCounts(in database: AppDatabase) throws -> [String: Int] {
     try database.queue.read { db in
       var counts: [String: Int] = [:]
@@ -162,6 +315,23 @@ struct FileSearchIndexMigrationSwiftPMTests {
           """,
         arguments: [tableName]
       )
+    }
+  }
+
+  private func definitions(in database: AppDatabase, names: [String]) throws -> [String: String] {
+    try database.queue.read { db in
+      let questionMarks = names.map { _ in "?" }.joined(separator: ", ")
+      let rows = try Row.fetchAll(
+        db,
+        sql: "SELECT name, sql FROM sqlite_master WHERE name IN (\(questionMarks))",
+        arguments: StatementArguments(names)
+      )
+      return Dictionary(uniqueKeysWithValues: rows.compactMap { row in
+        guard let name = row["name"] as String?, let sql = row["sql"] as String? else {
+          return nil
+        }
+        return (name, sql)
+      })
     }
   }
 

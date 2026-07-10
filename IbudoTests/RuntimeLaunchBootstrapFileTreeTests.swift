@@ -2843,14 +2843,14 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
   func testRepeatedFileTreeRefreshDeduplicatesActiveFailedQueryRetry() async throws {
     let directory = try runtimeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let searcher = SuspendedFileSearchRuntimeSearcher()
+    let searcher = SuspendedFileSearchCachedSearcher()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       defaultTerminalCWD: directory.path,
-      fileSearchRuntimeSearcher: { root, query, _ in
+      fileSearchRuntimeSearcher: { _, root, query, _ in
         await searcher.search(root: root, query: query)
       }
     )
@@ -4529,21 +4529,20 @@ private actor SuspendedFileTreeLoader {
   }
 }
 
-private actor SuspendedFileSearchRuntimeSearcher {
+private actor SuspendedFileSearchCachedSearcher {
   private var starts = 0
   private var continuation: CheckedContinuation<Void, Never>?
 
   func search(
     root: FileSearchRootIdentity,
     query: FileSearchQuery
-  ) async -> FileSearchStoredResult {
+  ) async -> FileSearchQueryResult {
     starts += 1
     await withCheckedContinuation { continuation in
       self.continuation = continuation
     }
-    return FileSearchStoredResult(
+    return FileSearchQueryResult(
       root: root,
-      status: .ready(.init()),
       query: query,
       results: []
     )

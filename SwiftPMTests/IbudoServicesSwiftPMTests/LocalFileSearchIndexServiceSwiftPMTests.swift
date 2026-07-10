@@ -192,43 +192,42 @@ struct LocalFileSearchIndexServiceSwiftPMTests {
   }
 
   @Test
-  func staticNoiseSubtreesAreSkippedButHiddenDotfilesAreIndexed() async throws {
+  func hiddenAndStaticNoiseSubtreesAreExcludedFromScannerOutput() async throws {
     let directory = try FileSearchTemporaryDirectory()
     defer { try? directory.remove() }
-    for noiseName in [".git", "node_modules", "vendor", "dist", "build", "target", ".next", ".svelte-kit", ".cache", ".DS_Store"] {
+    for noiseName in [".git", "node_modules", "vendor", "dist", "build", "target", ".next", ".svelte-kit", ".cache", ".build", ".swiftpm", ".DS_Store"] {
       try directory.mkdir(noiseName)
       try directory.write("\(noiseName)/ignored.txt", contents: "ignored")
     }
     try directory.write(".env", contents: "secret")
+    try directory.write(".config/settings.json", contents: "{}")
     try directory.write("README.md", contents: "readme")
     let service = LocalFileSearchIndexService()
 
     let result = await service.rebuild(try Self.request(root: directory.url))
 
-    #expect(result.records.map(\.basename).sorted() == [".env", "README.md"])
-    #expect(result.records.first { $0.basename == ".env" }?.isHidden == true)
+    #expect(result.records.map(\.relativePath) == ["README.md"])
     #expect(result.records.contains { $0.relativePath.contains("ignored.txt") } == false)
-    #expect(result.summary.skippedCount == 10)
+    #expect(result.summary.skippedCount == 14)
+    #expect(result.summary.limitReasons.isEmpty)
+    #expect(result.status == .ready(result.summary))
   }
 
   @Test
-  func hiddenDirectoryDescendantsAreIndexedAsHidden() async throws {
-    let directory = try FileSearchTemporaryDirectory()
-    defer { try? directory.remove() }
-    try directory.write(".config/settings.json", contents: "{}")
-    try directory.write("Sources/App.swift", contents: "print(\"ok\")")
-    let service = LocalFileSearchIndexService()
+  func hiddenDirectoryIsPrunedBeforeMaterializingItsChildren() async throws {
+    let fileSystem = FakeFileSearchFileSystem(rootPath: "/tmp/project")
+    fileSystem.addDirectory("/tmp/project")
+    fileSystem.addDirectory("/tmp/project/.config")
+    fileSystem.addFile("/tmp/project/.config/settings.json")
+    fileSystem.addFile("/tmp/project/README.md")
+    let service = LocalFileSearchIndexService(fileSystem: fileSystem)
 
-    let result = await service.rebuild(try Self.request(root: directory.url))
+    let result = await service.rebuild(try Self.request(rootPath: "/tmp/project"))
 
-    let hiddenRecord = try #require(
-      result.records.first { $0.relativePath == ".config/settings.json" }
-    )
-    let visibleRecord = try #require(
-      result.records.first { $0.relativePath == "Sources/App.swift" }
-    )
-    #expect(hiddenRecord.isHidden)
-    #expect(!visibleRecord.isHidden)
+    #expect(result.records.map(\.relativePath) == ["README.md"])
+    #expect(fileSystem.fileInfoRequests == ["/tmp/project", "/tmp/project/README.md"])
+    #expect(fileSystem.visitedDirectories == ["/tmp/project"])
+    #expect(result.summary.skippedCount == 1)
   }
 
   @Test
@@ -311,6 +310,7 @@ private final class FakeFileSearchFileSystem: LocalFileSearchFileSystem, @unchec
   private var childReadErrors: [String: Error] = [:]
   private var yieldedChildNameCounts: [String: Int] = [:]
   private(set) var visitedDirectories: [String] = []
+  private(set) var fileInfoRequests: [String] = []
 
   init(rootPath: String) {
     self.rootPath = rootPath
@@ -354,7 +354,8 @@ private final class FakeFileSearchFileSystem: LocalFileSearchFileSystem, @unchec
   }
 
   func fileInfo(at path: String) throws -> LocalFileSearchFileInfo? {
-    nodes[path]
+    fileInfoRequests.append(path)
+    return nodes[path]
   }
 
   func visitChildNames(

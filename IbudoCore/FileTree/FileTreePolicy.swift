@@ -148,10 +148,12 @@ public enum FileTreePolicy {
 
   private static let staticNoiseNames: Set<String> = [
     ".DS_Store",
+    ".build",
     ".cache",
     ".git",
     ".next",
     ".svelte-kit",
+    ".swiftpm",
     "build",
     "dist",
     "node_modules",

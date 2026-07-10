@@ -9,6 +9,7 @@ struct FileSearchRuntimeSnapshot: Equatable, Sendable {
   var query: FileSearchQuery
   var results: [FileSearchResult]
   var hasAcceptedQueryPresentation: Bool
+  var isSearching: Bool
 }
 
 private struct FileSearchPresentationRoot: Hashable {
@@ -38,6 +39,7 @@ final class FileSearchRuntimeModel {
   private(set) var query = FileSearchQuery(rawText: "")
   private(set) var results: [FileSearchResult] = []
   private(set) var hasAcceptedQueryPresentation = false
+  private(set) var isSearching = false
   private(set) var queryGeneration = FileSearchQueryGeneration.initial
   private(set) var isClosed = false
   private(set) var isRootActive = true
@@ -61,7 +63,8 @@ final class FileSearchRuntimeModel {
       records: records,
       query: query,
       results: results,
-      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation
+      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation,
+      isSearching: isSearching
     )
   }
 
@@ -141,6 +144,7 @@ final class FileSearchRuntimeModel {
 
     if let rootIdentity, hasSameActiveScope(rootIdentity, identity) {
       self.rootIdentity = identity
+      isSearching = false
       if wasInactive {
         restoredInactiveRoot = restorePresentation(for: identity)
       }
@@ -153,6 +157,7 @@ final class FileSearchRuntimeModel {
     queryGeneration = queryGeneration.next()
     results = []
     hasAcceptedQueryPresentation = false
+    isSearching = false
     replaceRecords([], root: identity)
     status = .idle
     rootIdentity = identity
@@ -176,6 +181,7 @@ final class FileSearchRuntimeModel {
     clearRecords()
     results = []
     hasAcceptedQueryPresentation = false
+    isSearching = false
     restoredInactiveRoot = false
     isRootActive = false
     queryGeneration = queryGeneration.next()
@@ -192,6 +198,7 @@ final class FileSearchRuntimeModel {
     clearRecords()
     results = []
     hasAcceptedQueryPresentation = false
+    isSearching = false
     queryGeneration = queryGeneration.next()
   }
 
@@ -213,6 +220,7 @@ final class FileSearchRuntimeModel {
     clearRecords()
     results = []
     hasAcceptedQueryPresentation = false
+    isSearching = false
     query = FileSearchQuery(rawText: "")
     queryGeneration = queryGeneration.next()
     removePresentation(for: root)
@@ -274,13 +282,14 @@ final class FileSearchRuntimeModel {
     rootIdentity = next
     status = .stale(summary)
     queryGeneration = queryGeneration.next()
+    isSearching = false
     return next
   }
 
   func applySearchResult(
     requestIdentity: FileSearchRequestIdentity,
     query: FileSearchQuery,
-    status: FileSearchIndexStatus,
+    status _: FileSearchIndexStatus,
     results: [FileSearchResult]
   ) -> Bool {
     guard
@@ -290,14 +299,9 @@ final class FileSearchRuntimeModel {
       return false
     }
     self.query = query
-    switch self.status {
-    case .queued, .indexing, .stale:
-      break
-    case .idle, .ready, .limited, .failed, .unavailable:
-      self.status = status
-    }
     self.results = Array(results.prefix(query.limit))
     hasAcceptedQueryPresentation = true
+    isSearching = false
     cacheCurrentPresentation()
     return true
   }
@@ -310,10 +314,16 @@ final class FileSearchRuntimeModel {
     }
     if self.query != query {
       results = []
-      hasAcceptedQueryPresentation = false
     }
     self.query = query
     queryGeneration = queryGeneration.next()
+    hasAcceptedQueryPresentation = false
+    guard !query.normalizedText.isEmpty else {
+      isSearching = false
+      cacheCurrentPresentation()
+      return nil
+    }
+    isSearching = true
     cacheCurrentPresentation()
     return FileSearchRequestIdentity(rootIdentity: root, queryGeneration: queryGeneration)
   }
@@ -335,12 +345,14 @@ final class FileSearchRuntimeModel {
     case .idle, .ready, .limited, .failed, .unavailable:
       status = .failed(.failedQuery, nil)
     }
+    isSearching = false
     cacheCurrentPresentation()
     return true
   }
 
   func advanceQueryGeneration() -> FileSearchQueryGeneration {
     queryGeneration = queryGeneration.next()
+    isSearching = false
     return queryGeneration
   }
 
@@ -352,6 +364,7 @@ final class FileSearchRuntimeModel {
     clearRecords()
     results = []
     hasAcceptedQueryPresentation = false
+    isSearching = false
     restoredInactiveRoot = false
     presentationSnapshots = [:]
     presentationAccessOrder = []
@@ -452,9 +465,15 @@ final class FileSearchRuntimeModel {
     root: FileSearchRootIdentity,
     records: [FileSearchRecord]
   ) -> [FileSearchRecord] {
+    let visibleRecords = FileSearchPolicy.visibleRecords(
+      records,
+      query: FileSearchQuery(rawText: "")
+    )
     var candidates: [FileSearchRecord] = []
-    candidates.reserveCapacity(min(records.count, FileSearchPolicy.defaultScannerRecordLimit))
-    for record in records {
+    candidates.reserveCapacity(
+      min(visibleRecords.count, FileSearchPolicy.defaultScannerRecordLimit)
+    )
+    for record in visibleRecords {
       guard candidates.count < FileSearchPolicy.defaultScannerRecordLimit else {
         break
       }

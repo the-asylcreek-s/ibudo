@@ -301,6 +301,75 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+  func testCommandPaletteExcludesHiddenAndNoiseRecordsFromCurrentRoot() async throws {
+    let rootURL = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: rootURL) }
+    try "struct NeedleFile {}".write(
+      to: rootURL.appendingPathComponent("NeedleFile.swift"),
+      atomically: true,
+      encoding: .utf8
+    )
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+    let context = runtime.currentActionContext()
+    let workspaceID = try XCTUnwrap(context.workspace?.id)
+    let workspaceTabID = try XCTUnwrap(context.workspaceTab?.id)
+    let sourcePaneID = try XCTUnwrap(context.lastTerminalLikePane?.id ?? context.selectedPane?.id)
+    let rootContext = try FileTreeRootContext(
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      rootPath: rootURL.path,
+      sourcePaneContentID: sourcePaneID
+    )
+
+    await runtime.fileSearchRuntimeStore.reconcileSelectedTab(
+      context: context,
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: [workspaceTabID]
+    )
+    let maybeSnapshot = await waitForCommandPaletteFileSearchSnapshot(
+      runtime: runtime,
+      tabID: workspaceTabID
+    )
+    let snapshot = try XCTUnwrap(maybeSnapshot)
+    let records = try [
+      FileSearchRecord(
+        rootPath: rootURL.path,
+        absolutePath: rootURL.appendingPathComponent("PaletteBoundaryVisible.swift").path,
+        kind: .file
+      ),
+      FileSearchRecord(
+        rootPath: rootURL.path,
+        absolutePath: rootURL.appendingPathComponent(".hidden/PaletteBoundaryHidden.swift").path,
+        kind: .file
+      ),
+      FileSearchRecord(
+        rootPath: rootURL.path,
+        absolutePath: rootURL.appendingPathComponent(".build/PaletteBoundaryBuild.swift").path,
+        kind: .file
+      ),
+      FileSearchRecord(
+        rootPath: rootURL.path,
+        absolutePath: rootURL.appendingPathComponent(".swiftpm/PaletteBoundarySwiftPM.swift").path,
+        kind: .file
+      ),
+    ]
+    let model = try XCTUnwrap(runtime.fileSearchRuntimeStore.model(for: workspaceTabID))
+    model.publishStored(root: snapshot.root, status: snapshot.status, records: records)
+
+    runtime.commandPaletteController.open(context: context)
+    runtime.commandPaletteController.updateQuery("PaletteBoundary")
+
+    XCTAssertEqual(
+      runtime.commandPaletteController.flatRows.filter { $0.kind == .file }.map(\.title),
+      ["PaletteBoundaryVisible.swift"]
+    )
+  }
+
   func testPaletteRootSearchUsesComposerSurfaceWithoutDroppingTerminalTarget() throws {
     let terminalPane = PaneActionContext(
       id: "pane-1",

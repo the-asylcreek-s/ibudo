@@ -298,17 +298,20 @@ public final class LocalFileSearchIndexService: @unchecked Sendable {
           return false
         }
 
+        guard
+          !FileTreePolicy.isHiddenDotfile(childName),
+          !FileTreePolicy.isStaticNoiseName(childName)
+        else {
+          state.skippedCount += 1
+          return true
+        }
+
         let childDepth = depthBelowRoot + 1
         guard childDepth <= budget.maxDepthBelowRoot else {
           state.limitReasons.insert(.depth)
           state.limitedCount += 1
           state.skippedCount += 1
           return false
-        }
-
-        guard !FileTreePolicy.isStaticNoiseName(childName) else {
-          state.skippedCount += 1
-          return true
         }
 
         guard state.records.count < budget.maxRecordCount else {

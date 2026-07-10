@@ -78,19 +78,22 @@ public struct FileTreePanelSearchSnapshot: Equatable, Sendable {
   public let query: FileSearchQuery
   public let results: [FileSearchResult]
   public let hasAcceptedQueryPresentation: Bool
+  public let isSearching: Bool
 
   public init(
     identity: FileTreePanelSearchIdentity,
     status: FileSearchIndexStatus,
     query: FileSearchQuery,
     results: [FileSearchResult],
-    hasAcceptedQueryPresentation: Bool = false
+    hasAcceptedQueryPresentation: Bool = false,
+    isSearching: Bool = false
   ) {
     self.identity = identity
     self.status = status
     self.query = query
     self.results = results
     self.hasAcceptedQueryPresentation = hasAcceptedQueryPresentation
+    self.isSearching = isSearching
   }
 
   public var rootPath: String { identity.rootPath }
@@ -358,7 +361,12 @@ public struct FileTreePanelModel: Equatable, Sendable {
     guard viewState.hasActiveSearch else {
       return []
     }
-    return (currentSearchSnapshot(for: viewState)?.results ?? [])
+    guard let searchSnapshot = currentSearchSnapshot(for: viewState),
+      searchSnapshot.hasAcceptedQueryPresentation
+    else {
+      return []
+    }
+    return searchSnapshot.results
       .map(FileTreePanelSearchRow.init(result:))
       .filter { !$0.isContainer }
   }
@@ -374,6 +382,14 @@ public struct FileTreePanelModel: Equatable, Sendable {
       return .message(title: "Search unavailable", detail: nil)
     }
     let rows = visibleSearchRows(for: viewState)
+    if searchSnapshot.isSearching && !searchSnapshot.hasAcceptedQueryPresentation {
+      switch searchSnapshot.status {
+      case .ready, .limited:
+        return .message(title: "Searching files", detail: nil)
+      case .idle, .queued, .indexing, .stale, .failed, .unavailable:
+        break
+      }
+    }
     switch searchSnapshot.status {
     case .idle, .queued, .indexing:
       if rows.isEmpty {

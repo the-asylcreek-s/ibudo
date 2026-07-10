@@ -8,6 +8,117 @@ import XCTest
 
 @MainActor
 final class FileSearchRuntimeTests: XCTestCase {
+  func testSearchCurrentRootRanksCachedRecordsWithoutStorageSearch() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ibudo-cached-query-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appendingPathComponent("search.sqlite")
+    let database = try AppDatabase.open(at: databaseURL)
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    let storageReadCount = LockedCounter()
+    let indexStore = FileSearchIndexStore(
+      database: database,
+      recordReadMeasurement: { _ in storageReadCount.increment() }
+    )
+    let rootContext = try fileTreeRootContext(rootPath: directory.path)
+    let root = try rootIdentity(from: rootContext)
+    let cachedRecord = try searchRecord(
+      rootPath: rootContext.rootPath,
+      path: rootContext.rootPath + "/Sources/Cached.swift"
+    )
+    try indexStore.upsertRootStatus(
+      root: root,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      generation: root.indexGeneration,
+      contentRevision: root.contentRevision
+    )
+    try indexStore.replaceRecords(
+      root: root, generation: root.indexGeneration, records: [cachedRecord])
+    let store = FileSearchRuntimeStore(indexStore: indexStore, traceRecorder: nil)
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    XCTAssertGreaterThan(storageReadCount.value, 0)
+    storageReadCount.reset()
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "cached"))
+    for _ in 0..<100 where store.currentRootSnapshot(for: "tab-1")?.results.isEmpty == true {
+      await Task.yield()
+    }
+
+    XCTAssertEqual(storageReadCount.value, 0)
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.results.map(\.record.relativePath),
+      ["Sources/Cached.swift"]
+    )
+  }
+
+  func testNewQueryCancelsSuspendedPreviousQueryAndOnlyPublishesCurrentGeneration() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let gate = SuspendedFileSearchQueryGate()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let records = try [
+      searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Alpha.swift"),
+      searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Beta.swift"),
+    ]
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: records.count)),
+      records: records
+    )
+    let store = harness.store(searchRecords: { records, root, query, limit in
+      try await gate.query(records: records, root: root, query: query, limit: limit)
+    })
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "Alpha"))
+    await gate.waitUntilStarted("Alpha")
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: "Beta"))
+    await gate.waitUntilStarted("Beta")
+    await gate.release("Alpha")
+    await gate.release("Beta")
+    await harness.drain()
+
+    let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.query.rawText, "Beta")
+    XCTAssertEqual(snapshot.results.map(\.record.basename), ["Beta.swift"])
+  }
+
+  func testEmptyQueryRemainsInactiveAndDoesNotLaunchQueryWork() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots[rootContext.rootPath] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: rootContext.rootPath, path: "/workspace/Cached.swift")]
+    )
+    let invocationCount = LockedCounter()
+    let store = harness.store(searchRecords: { records, root, query, limit in
+      invocationCount.increment()
+      return try await FileSearchQueryService().query(
+        records: records, root: root, query: query, limit: limit)
+    })
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    store.searchCurrentRoot(tabID: "tab-1", query: FileSearchQuery(rawText: ""))
+    await harness.drain()
+
+    XCTAssertEqual(invocationCount.value, 0)
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.results, [])
+    XCTAssertEqual(store.currentRootSnapshot(for: "tab-1")?.hasAcceptedQueryPresentation, false)
+  }
+
   func testSameRootSnapshotReuseDoesNotInvalidateSuspendedQueryIdentity() async throws {
     let harness = FileSearchRuntimeHarness()
     let rootContext = try fileTreeRootContext(rootPath: "/workspace")
@@ -1210,6 +1321,161 @@ final class FileSearchRuntimeTests: XCTestCase {
       ))
     XCTAssertEqual(model.status, .indexing(FileSearchIndexSummary()))
     XCTAssertEqual(model.results.map(\.record.basename), ["Cached.swift"])
+  }
+
+  func testReadyIndexSearchIsPendingUntilCurrentResultArrives() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let query = FileSearchQuery(rawText: "missing")
+    _ = model.retarget(rootIdentity: root)
+    model.publishStored(
+      root: root,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: []
+    )
+
+    _ = try XCTUnwrap(model.beginSearch(root: root, query: query))
+
+    XCTAssertTrue(model.isSearching)
+    XCTAssertTrue(model.snapshot?.isSearching == true)
+    XCTAssertFalse(model.hasAcceptedQueryPresentation)
+  }
+
+  func testCompletedEmptySearchClearsPendingState() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let query = FileSearchQuery(rawText: "missing")
+    _ = model.retarget(rootIdentity: root)
+    let request = try XCTUnwrap(model.beginSearch(root: root, query: query))
+
+    XCTAssertTrue(
+      model.applySearchResult(
+        requestIdentity: request,
+        query: query,
+        status: .ready(FileSearchIndexSummary(indexedCount: 0)),
+        results: []
+      ))
+
+    XCTAssertFalse(model.isSearching)
+    XCTAssertTrue(model.hasAcceptedQueryPresentation)
+    XCTAssertEqual(model.results, [])
+  }
+
+  func testSearchFailureClearsPendingState() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let query = FileSearchQuery(rawText: "missing")
+    _ = model.retarget(rootIdentity: root)
+    let request = try XCTUnwrap(model.beginSearch(root: root, query: query))
+
+    XCTAssertTrue(model.applySearchFailure(requestIdentity: request, query: query))
+
+    XCTAssertFalse(model.isSearching)
+    XCTAssertEqual(model.status, .failed(.failedQuery, nil))
+  }
+
+  func testSearchCancellationAndSupersessionTrackOnlyCurrentQuery() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let firstQuery = FileSearchQuery(rawText: "first")
+    let secondQuery = FileSearchQuery(rawText: "second")
+    _ = model.retarget(rootIdentity: root)
+    let firstRequest = try XCTUnwrap(model.beginSearch(root: root, query: firstQuery))
+    _ = try XCTUnwrap(model.beginSearch(root: root, query: secondQuery))
+
+    XCTAssertFalse(
+      model.applySearchResult(
+        requestIdentity: firstRequest,
+        query: firstQuery,
+        status: .ready(FileSearchIndexSummary()),
+        results: []
+      ))
+    XCTAssertTrue(model.isSearching)
+
+    XCTAssertNil(model.beginSearch(root: root, query: FileSearchQuery(rawText: "")))
+    XCTAssertFalse(model.isSearching)
+  }
+
+  func testSameQueryRerunClearsAcceptedGenerationAndRejectsItsLateCompletion() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let query = FileSearchQuery(rawText: "same")
+    let oldRecord = try searchRecord(
+      rootPath: root.rootPath, path: root.rootPath + "/Old.swift")
+    let currentRecord = try searchRecord(
+      rootPath: root.rootPath, path: root.rootPath + "/Current.swift")
+    _ = model.retarget(rootIdentity: root)
+    let oldRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    XCTAssertTrue(
+      model.applySearchResult(
+        requestIdentity: oldRequest,
+        query: query,
+        status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+        results: [FileSearchResult(record: oldRecord, score: 100)]
+      ))
+
+    let currentRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+
+    XCTAssertTrue(model.isSearching)
+    XCTAssertFalse(model.hasAcceptedQueryPresentation)
+    XCTAssertEqual(model.results.map(\.record.basename), ["Old.swift"])
+    XCTAssertFalse(
+      model.applySearchResult(
+        requestIdentity: oldRequest,
+        query: query,
+        status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+        results: [FileSearchResult(record: oldRecord, score: 100)]
+      ))
+    XCTAssertTrue(model.isSearching)
+    XCTAssertTrue(
+      model.applySearchResult(
+        requestIdentity: currentRequest,
+        query: query,
+        status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+        results: [FileSearchResult(record: currentRecord, score: 100)]
+      ))
+    XCTAssertFalse(model.isSearching)
+    XCTAssertTrue(model.hasAcceptedQueryPresentation)
+    XCTAssertEqual(model.results.map(\.record.basename), ["Current.swift"])
+  }
+
+  func testRootRetargetClearsPendingSearchState() throws {
+    let model = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    let firstRoot = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace/one"))
+    let secondRoot = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace/two"))
+    _ = model.retarget(rootIdentity: firstRoot)
+    _ = try XCTUnwrap(
+      model.beginSearch(root: firstRoot, query: FileSearchQuery(rawText: "missing")))
+
+    _ = model.retarget(rootIdentity: secondRoot)
+
+    XCTAssertFalse(model.isSearching)
+    XCTAssertEqual(model.snapshot?.root, secondRoot)
+  }
+
+  func testResetUnavailableAndCloseClearPendingSearchState() throws {
+    let root = try rootIdentity(from: fileTreeRootContext(rootPath: "/workspace"))
+    let query = FileSearchQuery(rawText: "missing")
+
+    let resetModel = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    _ = resetModel.retarget(rootIdentity: root)
+    _ = try XCTUnwrap(resetModel.beginSearch(root: root, query: query))
+    XCTAssertTrue(resetModel.clearIndex(root: root))
+    XCTAssertFalse(resetModel.isSearching)
+
+    let unavailableModel = FileSearchRuntimeModel(
+      workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    _ = unavailableModel.retarget(rootIdentity: root)
+    _ = try XCTUnwrap(unavailableModel.beginSearch(root: root, query: query))
+    unavailableModel.markUnavailable(
+      .noSelectedRoot, workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    XCTAssertFalse(unavailableModel.isSearching)
+
+    let closedModel = FileSearchRuntimeModel(workspaceID: "workspace-1", workspaceTabID: "tab-1")
+    _ = closedModel.retarget(rootIdentity: root)
+    _ = try XCTUnwrap(closedModel.beginSearch(root: root, query: query))
+    closedModel.close()
+    XCTAssertFalse(closedModel.isSearching)
   }
 
   func testSearchFailureDoesNotReplaceActiveRebuildStatus() throws {
@@ -2639,6 +2905,57 @@ final class FileSearchRuntimeTests: XCTestCase {
   }
 }
 
+private final class LockedCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+
+  var value: Int {
+    lock.withLock { count }
+  }
+
+  func increment() {
+    lock.withLock { count += 1 }
+  }
+
+  func reset() {
+    lock.withLock { count = 0 }
+  }
+}
+
+private actor SuspendedFileSearchQueryGate {
+  private var started: Set<String> = []
+  private var startWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+  private var releaseWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+
+  func query(
+    records: [FileSearchRecord],
+    root: FileSearchRootIdentity,
+    query: FileSearchQuery,
+    limit: Int
+  ) async throws -> FileSearchQueryResult {
+    started.insert(query.rawText)
+    startWaiters.removeValue(forKey: query.rawText)?.forEach { $0.resume() }
+    await withCheckedContinuation { continuation in
+      releaseWaiters[query.rawText] = continuation
+    }
+    return try await FileSearchQueryService().query(
+      records: records, root: root, query: query, limit: limit)
+  }
+
+  func waitUntilStarted(_ rawQuery: String) async {
+    guard !started.contains(rawQuery) else {
+      return
+    }
+    await withCheckedContinuation { continuation in
+      startWaiters[rawQuery, default: []].append(continuation)
+    }
+  }
+
+  func release(_ rawQuery: String) {
+    releaseWaiters.removeValue(forKey: rawQuery)?.resume()
+  }
+}
+
 private actor FileSearchRuntimeSuspensionGate {
   private var suspendedRootPaths: Set<String> = []
   private var startedRootPaths: Set<String> = []
@@ -2731,7 +3048,9 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
   }
 
   @MainActor
-  func store() -> FileSearchRuntimeStore {
+  func store(
+    searchRecords: FileSearchRuntimeCachedSearcher? = nil
+  ) -> FileSearchRuntimeStore {
     FileSearchRuntimeStore(
       loadSnapshot: { [self] rootContext, _ in
         lock.withLock {
@@ -2887,7 +3206,7 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
           )
         )
       },
-      searchIndex: { [self] root, query, _ in
+      searchRecords: searchRecords ?? { [self] records, root, query, limit in
         lock.withLock {
           searchStarts.append(root.rootPath)
           searchRoots.append(root)
@@ -2899,9 +3218,15 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
         if throwingSearchRoots.contains(root.rootPath) {
           throw FileSearchRuntimeHarnessError.queryFailed
         }
-        return searchResults[root.rootPath]
-          ?? FileSearchStoredResult(
-            root: root, status: .ready(FileSearchIndexSummary()), query: query, results: [])
+        if let result = searchResults[root.rootPath] {
+          return FileSearchQueryResult(
+            root: root,
+            query: result.query,
+            results: result.results
+          )
+        }
+        return try await FileSearchQueryService().query(
+          records: records, root: root, query: query, limit: limit)
       },
       recordActivity: { [self] draft in
         lock.withLock {

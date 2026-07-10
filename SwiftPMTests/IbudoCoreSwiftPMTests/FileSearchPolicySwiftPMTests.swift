@@ -19,6 +19,8 @@ struct FileSearchPolicySwiftPMTests {
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.next", kind: .directory),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.svelte-kit", kind: .directory),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.cache", kind: .directory),
+      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.build", kind: .directory),
+      FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.swiftpm", kind: .directory),
       FileSearchRecord(rootPath: "/tmp/project", absolutePath: "/tmp/project/.DS_Store", kind: .file),
     ]
 

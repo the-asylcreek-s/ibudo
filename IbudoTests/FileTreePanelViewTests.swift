@@ -1061,6 +1061,116 @@ final class FileTreePanelViewTests: XCTestCase {
     XCTAssertEqual(staleModel.visibleRows.map(\.entry.id), [treeFile.id])
   }
 
+  func testPendingReadyIndexSearchRendersSearchingUntilEmptyResultCompletes() throws {
+    let state = FileTreePanelViewState(searchQuery: "missing")
+    let pendingModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 4)),
+        query: FileSearchQuery(rawText: "missing"),
+        hasAcceptedQueryPresentation: false,
+        isSearching: true
+      )
+    )
+    let completedModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 4)),
+        query: FileSearchQuery(rawText: "missing"),
+        hasAcceptedQueryPresentation: true
+      )
+    )
+    let limitedPendingModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .limited(.init(indexedCount: 4, limitReasons: [.recordCount])),
+        query: FileSearchQuery(rawText: "missing"),
+        hasAcceptedQueryPresentation: false,
+        isSearching: true
+      )
+    )
+    let indexingCompletedModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .indexing(.init(indexedCount: 4)),
+        query: FileSearchQuery(rawText: "missing"),
+        hasAcceptedQueryPresentation: true
+      )
+    )
+    let indexingPendingModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .indexing(.init(indexedCount: 4)),
+        query: FileSearchQuery(rawText: "missing"),
+        hasAcceptedQueryPresentation: false,
+        isSearching: true
+      )
+    )
+
+    XCTAssertEqual(
+      pendingModel.searchContent(for: state),
+      .message(title: "Searching files", detail: nil)
+    )
+    XCTAssertEqual(
+      completedModel.searchContent(for: state),
+      .message(title: "No results", detail: nil)
+    )
+    XCTAssertEqual(
+      limitedPendingModel.searchContent(for: state),
+      .message(title: "Searching files", detail: nil)
+    )
+    XCTAssertEqual(
+      indexingCompletedModel.searchContent(for: state),
+      .message(title: "Indexing files", detail: nil)
+    )
+    XCTAssertEqual(
+      indexingPendingModel.searchContent(for: state),
+      .message(title: "Indexing files", detail: nil)
+    )
+  }
+
+  func testSameQueryPendingGenerationHidesStaleRowsAndActionsUntilAccepted() throws {
+    let staleResult = try searchResult(
+      rootPath: "/repo", absolutePath: "/repo/Stale.swift")
+    let pendingModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "same"),
+        results: [staleResult],
+        hasAcceptedQueryPresentation: false,
+        isSearching: true
+      )
+    )
+    let acceptedModel = FileTreePanelModel(
+      state: try panelState(rootPath: "/repo"),
+      searchSnapshot: try searchSnapshot(
+        rootPath: "/repo",
+        status: .ready(.init(indexedCount: 1)),
+        query: FileSearchQuery(rawText: "same"),
+        results: [staleResult],
+        hasAcceptedQueryPresentation: true
+      )
+    )
+    var state = FileTreePanelViewState(
+      selectedSearchResultID: staleResult.record.id,
+      searchQuery: "same"
+    )
+
+    XCTAssertEqual(pendingModel.visibleSearchRows(for: state), [])
+    XCTAssertNil(state.selectedSearchResultPrimaryAction(model: pendingModel))
+    XCTAssertNil(state.reconcileSearchSelection(model: pendingModel))
+    XCTAssertEqual(acceptedModel.visibleSearchRows(for: state).map(\.id), [staleResult.record.id])
+    state.selectedSearchResultID = staleResult.record.id
+    XCTAssertNotNil(state.selectedSearchResultPrimaryAction(model: acceptedModel))
+  }
+
   func testMismatchedSearchSnapshotQueryAndFiltersHideOldRows() throws {
     let oldResult = try searchResult(rootPath: "/repo", absolutePath: "/repo/README.md")
     let queryMismatchModel = FileTreePanelModel(
@@ -1202,7 +1312,8 @@ final class FileTreePanelViewTests: XCTestCase {
     status: FileSearchIndexStatus,
     query: FileSearchQuery = FileSearchQuery(rawText: ""),
     results: [FileSearchResult] = [],
-    hasAcceptedQueryPresentation: Bool = false
+    hasAcceptedQueryPresentation: Bool = true,
+    isSearching: Bool = false
   ) throws -> FileTreePanelSearchSnapshot {
     FileTreePanelSearchSnapshot(
       identity: FileTreePanelSearchIdentity(
@@ -1215,7 +1326,8 @@ final class FileTreePanelViewTests: XCTestCase {
       status: status,
       query: query,
       results: results,
-      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation
+      hasAcceptedQueryPresentation: hasAcceptedQueryPresentation,
+      isSearching: isSearching
     )
   }
 
