@@ -8,7 +8,7 @@ Design: `docs/specs/2026-07-11-ibudo-ssh-06-design.md`
 
 Plan: `docs/plans/2026-07-11-ibudo-ssh-06.md`
 
-Status: **Automated SSH evidence recorded; pending user manual UI signoff**
+Status: **Complete**
 
 ## Implemented Scope
 
@@ -24,18 +24,23 @@ Status: **Automated SSH evidence recorded; pending user manual UI signoff**
 - Added the payload-free `ssh.import_openssh_config` action, current-main-window
   routing, file selection, preview state, selection and warning acknowledgement,
   transactional confirmation, cancellation, and bounded result presentation.
+- Fixed command-palette availability after live verification showed that the
+  keyboard route uses an AppKit numeric window ID while the View-menu route uses
+  the canonical `main-window` ID. Both current single-window identifiers now
+  expose the action; nil and named detached contexts remain unavailable.
 
 ## Boundary Held
 
 - No profile browser, editor, create/edit/delete workflow, credentials, Keychain,
   trust, connection lifecycle, profile-backed pane launch, remote capability
   transport, export, synchronization, reconciliation, or deduplication.
-- No production database was mutated for verification. Database evidence came
-  only from deterministic test databases.
+- Automated verification used deterministic test databases. The user later
+  completed a live IbudoDebug import; the resulting database was inspected
+  read-only to verify the transactional records.
 - No integration-test artifact was added. No SSH-import change exists in a
   window factory. The existing single-window app-shell route owns presentation.
-- Visual and interaction verification remains user-owned and is not inferred
-  from component tests or app startup.
+- Visual and interaction verification remained user-owned and was explicitly
+  accepted after the live import.
 
 ## Exit-Criteria Evidence Map
 

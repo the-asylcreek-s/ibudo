@@ -177,10 +177,39 @@ final class AppShellSSHImportTests: XCTestCase {
     for sentinel in sentinels { XCTAssertFalse(storedRows.contains(sentinel)) }
   }
 
-  func testSSHImportRoutingAcceptsOnlyCurrentMainWindowContext() {
+  func testShortcutPaletteIncludesSSHImportForAppKitMainWindowContext() throws {
+    let context = ActionContextSnapshot(focusedWindowID: "18488")
+    let registry = try ActionRegistry.builtIns(
+      sshActions: SSHActionHandlers(
+        importOpenSSHConfigAvailability: { _, context in
+          RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context)
+            ? .available
+            : .unavailable(
+              ActionUnavailable(
+                reason: "SSH import is available from the main window.",
+                diagnosticCode: "ssh_import_requires_main_window"))
+        },
+        openPicker: {},
+        createPane: { _ in .succeeded }
+      ))
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: context,
+        activeContexts: [.workspace],
+        paletteOpen: true))
+
+    XCTAssertTrue(rows.contains { $0.actionID == "ssh.import_openssh_config" })
+  }
+
+  func testSSHImportRoutingAcceptsCurrentMainWindowContexts() {
     XCTAssertTrue(
       RuntimeLaunchBootstrap.isMainWindowSSHImportContext(
         ActionContextSnapshot(focusedWindowID: "main-window")))
+    XCTAssertTrue(
+      RuntimeLaunchBootstrap.isMainWindowSSHImportContext(
+        ActionContextSnapshot(focusedWindowID: "18488")))
     XCTAssertFalse(
       RuntimeLaunchBootstrap.isMainWindowSSHImportContext(
         ActionContextSnapshot(focusedWindowID: "detached-window")))

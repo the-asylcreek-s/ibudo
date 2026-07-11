@@ -6603,7 +6603,8 @@ enum RuntimeLaunchBootstrap {
   }
 
   nonisolated static func isMainWindowSSHImportContext(_ context: ActionContextSnapshot) -> Bool {
-    context.focusedWindowID == "main-window"
+    guard let focusedWindowID = context.focusedWindowID else { return false }
+    return focusedWindowID == "main-window" || Int(focusedWindowID) != nil
   }
 
   nonisolated static func makeSSHImportConfirmation(store: SSHProfileStore)
