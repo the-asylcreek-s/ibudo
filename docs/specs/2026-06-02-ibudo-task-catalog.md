@@ -103,7 +103,7 @@ Derived caches are identified as rebuildable.
 Restore limitations are documented.
 ```
 
-Unblocks: storage-restore.01, settings-keymaps.01, activity-diagnostics.01
+Unblocks: storage-restore.01, settings-keymaps.01, activity-diagnostics.01, ssh.05
 
 Reference notes: t3code keeps local trace artifacts inspectable. cmux and muxy show restore snapshots, but Ibudo uses SQLite because more app-owned data shares the store.
 
@@ -185,7 +185,7 @@ The current product shows one predefined workspace without a visible workspace s
 Native macOS titlebar tabs are the primary visible tab chrome.
 ```
 
-Unblocks: panes-layout.01, command-system.02, settings-keymaps.02
+Unblocks: panes-layout.01, command-system.02, settings-keymaps.02, ssh.07
 
 Reference notes: Muxy and cmux both make panes central to the visible app shell. Ghostty's native titlebar tabs inform the current tab chrome, while durable tab identity remains in the workspace-tab runtime.
 
@@ -238,7 +238,7 @@ A diagnostic action or test can report schema version and row counts.
 Corrupt database recovery moves bad state aside and records recovery.
 ```
 
-Unblocks: storage-restore.02, activity-diagnostics.01, command-system.03
+Unblocks: storage-restore.02, activity-diagnostics.01, command-system.03, ssh.06, ssh.08
 
 Reference notes: Ibudo chooses SQLite because session state, snippets, activity, command usage, recent locations, and caches share app-owned persistence.
 
@@ -372,7 +372,7 @@ Recent usage is persisted.
 Unavailable actions are hidden or disabled according to design.
 ```
 
-Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03, terminal-context.03
+Unblocks: panes-layout.04, snippets.02, git-changes.08, settings-keymaps.03, terminal-context.03, ssh.07
 
 Reference notes: Ibudo should borrow Raycast-style density but not Raycast feature scope.
 
@@ -479,7 +479,7 @@ Startup, pane lifecycle, action dispatch, and async service spans are inspectabl
 Failure records include correlation IDs or related task/context IDs.
 ```
 
-Unblocks: activity-diagnostics.03, terminal.05, git-changes.06, ssh.04
+Unblocks: activity-diagnostics.03, terminal.05, git-changes.06, ssh.04, ssh.06, ssh.08, ssh.09
 
 Reference notes: t3code local NDJSON trace files are a useful model for inspectable async behavior.
 
@@ -776,7 +776,7 @@ Unclaimed keybindings reach the terminal.
 Manual verification covers terminal focus and text input focus.
 ```
 
-Unblocks: terminal.06, composer.03
+Unblocks: terminal.06, composer.03, ssh.09, ssh.11
 
 Reference notes: Muxy terminal docs specify copy/paste behavior expected in terminal-first apps.
 
@@ -858,7 +858,7 @@ SFTP/helper responsibilities are separated from terminal PTY.
 Remote Git day-one limitation is visible.
 ```
 
-Unblocks: ssh.02, ssh.04, terminal-context.01
+Unblocks: ssh.02, ssh.04, ssh.05, terminal-context.01
 
 Reference notes: cmux remote/session docs support separating terminal attach from remote helper capabilities.
 
@@ -911,9 +911,243 @@ Local terminal metadata logic does not misclassify remote cwd as local cwd.
 Exit and close behavior matches terminal policy.
 ```
 
-Unblocks: ssh.03, ssh.04, file-preview.06
+Unblocks: ssh.03, ssh.04, ssh.05, ssh.09, ssh.12, file-preview.06
 
 Reference notes: Ibudo docs make SSH panes first-class, not embedded afterthoughts.
+
+### ssh.05: SSH Profile, Authentication, And Trust Architecture Boundary
+
+Track: SSH
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Define app-owned SSH profiles, OpenSSH config import, Keychain credential
+ownership, isolated system-SSH launches, host trust, connection lifecycle, and
+administrator-prompt assistance boundaries.
+
+Explicit prerequisites: Storage ownership contract, SSH architecture boundary, and
+SSH terminal pane.
+
+Depends on: architecture-contracts.03, ssh.01, ssh.02
+
+Exit criteria / evidence:
+
+```text
+SQLite profile ownership and Keychain secret ownership are explicit.
+OpenSSH config is an import source, not a second live profile store.
+Authentication modes and assisted-launch isolation are documented.
+Host trust remains separate from credential delivery.
+Administrator prompt recognition never triggers automatic secret submission.
+Profile, credential, trust, and prompt privacy boundaries are documented.
+```
+
+Unblocks: ssh.06, ssh.08
+
+Reference notes: ADR 29 defines profile storage and import. ADR 30 defines
+credentials and assisted authentication. ADR 31 defines host trust and
+administrator assistance.
+
+### ssh.06: SSH Profile Store And OpenSSH Config Import
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: medium
+
+Purpose: Add the SQLite-backed SSH profile model and explicit, previewed,
+all-or-nothing import of supported OpenSSH `Host` blocks without modifying source
+configuration.
+
+Explicit prerequisites: SSH profile architecture boundary, SQLite store, and runtime
+trace policy.
+
+Depends on: ssh.05, storage-restore.01, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Profiles use immutable UUIDs and persist complete non-secret structured fields.
+Import previews accepted, already-imported, warned, and rejected blocks.
+One unsupported or conflicting directive rejects the complete Host block.
+Re-import is idempotent through bounded source provenance.
+Source SSH config and included files remain unchanged.
+Import commits transactionally or leaves the profile store unchanged.
+Profile metadata and credential references are absent from diagnostics.
+```
+
+Unblocks: ssh.07, ssh.09, ssh.12
+
+Reference notes: OpenSSH config is conditional and order-sensitive. Ibudo imports a
+strict typed subset instead of claiming lossless profile equivalence.
+
+### ssh.08: SSH Keychain Credential Store
+
+Track: SSH
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Add typed, local-device-only Keychain storage for reusable SSH login
+passwords, private-key passphrases, and administrator credentials.
+
+Explicit prerequisites: SSH credential architecture boundary, SQLite credential
+references, Keychain ownership contract, and runtime trace policy.
+
+Depends on: ssh.05, storage-restore.01, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Secrets use purpose-separated generic-password Keychain items keyed by credential UUID.
+SQLite contains credential metadata and references but never secret values.
+Keychain synchronization is disabled and accessibility policy is explicit.
+Create, update, rotation, sharing, deletion, denial, lock, cancellation, and orphan states are covered.
+Administrator retrieval requires user presence; ordinary connection retrieval follows profile policy.
+Real signed-host Keychain evidence supplements unit-test fakes.
+Backups, exports, diagnostics, and crash metadata exclude secrets.
+```
+
+Unblocks: ssh.07, ssh.10, ssh.11
+
+Reference notes: The Keychain protects storage and retrieval authorization. Retrieved
+plaintext still crosses trusted app, broker, helper, and OpenSSH process boundaries.
+
+### ssh.09: SSH Host-Key Trust And Connection Lifecycle
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add explicit host-key trust, structured-profile connection states, and
+failure taxonomy while retaining system OpenSSH `known_hosts` as canonical trust
+storage.
+
+Explicit prerequisites: SSH profile store, SSH terminal pane, terminal input
+behavior, and runtime trace policy.
+
+Depends on: ssh.06, ssh.02, terminal.04, activity-diagnostics.02
+
+Exit criteria / evidence:
+
+```text
+Unknown keys show destination, algorithm, and SHA-256 fingerprint before credential release.
+Connect Once, Trust and Connect, and Cancel remain distinct decisions.
+Changed or revoked keys hard-stop without a one-click assisted bypass.
+System known_hosts persists trust and is never silently rewritten by Ibudo.
+Resolving, connecting, trust, authentication, interactive, connected, failed, cancelled, and disconnected states are distinct.
+Network, trust, Keychain, credential, helper, cancellation, and process failures remain distinguishable.
+```
+
+Unblocks: ssh.07, ssh.10, ssh.12
+
+Reference notes: Host identity verification is a separate security decision from
+password or passphrase delivery.
+
+### ssh.10: Password-Assisted SSH Connections
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Supply one profile-selected SSH login password or private-key passphrase to
+system OpenSSH through a signed askpass helper and authenticated per-launch broker.
+
+Explicit prerequisites: Keychain credential store, host trust and connection
+lifecycle, SSH terminal runtime, and installed-system-SSH capability evidence.
+
+Depends on: ssh.08, ssh.09
+
+Exit criteria / evidence:
+
+```text
+Password, identity-file, agent/default, and interactive authentication modes are explicit.
+Structured profile launches use -F /dev/null and complete typed options.
+Assisted launches disable connection multiplexing and allow one bounded secret response.
+The askpass helper has no Keychain access and authenticates its broker peer.
+Broker capabilities are process-bound, purpose-bound, one-use, expiring, and replay-resistant.
+Keyboard-interactive and MFA prompts never receive a stored secret automatically.
+Failed assistance falls back only through a fresh manual connection.
+Secrets are absent from SQLite, argv, environment values, pasteboard, diagnostics, files, and crash artifacts.
+```
+
+Unblocks: ssh.07, ssh.11, ssh.12
+
+Reference notes: OpenSSH askpass prompt text is not a trusted authentication-method
+protocol. Credential purpose comes from the constrained launch mode.
+
+### ssh.07: SSH Profiles Panel And Profile Editing
+
+Track: SSH
+Size: XL
+Technical risk: medium
+UX risk: high
+
+Purpose: Replace the SSH sidebar placeholder with app-global profile discovery,
+search, filtering, editing, import, credential-state projection, and connection
+actions.
+
+Explicit prerequisites: SSH profile store, Keychain credential store, host trust and
+connection lifecycle, password-assisted connection path, main-window sidebar host,
+and command palette foundation.
+
+Depends on: ssh.06, ssh.08, ssh.09, ssh.10, app-shell.02, command-system.03
+
+Exit criteria / evidence:
+
+```text
+SSH sidebar lists SQLite-backed profiles and no longer shows the pending placeholder.
+Search covers display name, address, username, imported alias, and flat tags.
+Favorites, tags, credential state, connection state, and recency are visible.
+Create, edit, duplicate, delete, import, connect, and manual-connect actions route through typed actions.
+Profile connect routes through the existing first-class SSH pane lifecycle with profile launch identity.
+Manual connect preserves the existing picker and native OpenSSH config behavior.
+Loading, empty, no-results, invalid, missing-credential, Keychain, and connection states are explicit.
+Profile deletion never silently deletes a shared credential.
+Final visual and interaction verification is user-owned.
+```
+
+Unblocks: none
+
+Reference notes: ADR 16 keeps SSH app-global in the shared right-sidebar slot. ADR 32
+keeps both profile and manual-picker panes eligible for later remote capabilities.
+Nested groups and inherited settings remain deferred.
+
+### ssh.11: Administrator Credential Assistance Spike
+
+Track: SSH
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Prove a bounded SSH-pane output observation seam that recognizes likely
+remote administrator-password prompts and offers explicit, user-authorized credential
+delivery without claiming prompt authenticity.
+
+Explicit prerequisites: Keychain credential store, password-assisted SSH connection,
+terminal input behavior, and host connection lifecycle.
+
+Depends on: ssh.08, ssh.10, terminal.04
+
+Exit criteria / evidence:
+
+```text
+Likely administrator prompts produce a typed short-lived candidate without persisting terminal output.
+Prompt recognition may surface an offer but never submits a credential automatically.
+Supply Administrator Password requires explicit action and macOS user presence.
+Pane, connection, account, credential purpose, focus, timeout, and output-progress binding fail closed.
+Standard, custom, localized, fragmented, ANSI, false-positive, and malicious lookalike prompts are exercised.
+Direct delivery targets exactly one live SSH pane without pasteboard mutation.
+The spike recommends implementation, narrower research, or rejection based on runtime evidence.
+Final prompt wording, timing, affordance, and perceived safety verification is user-owned.
+```
+
+Unblocks: none
+
+Reference notes: Owning the terminal output path permits advisory recognition, not
+cryptographic proof that the remote reader is `sudo`.
 
 ### file-preview.01: File Surface Boundary
 
@@ -1340,7 +1574,7 @@ Running processes and scrollback are not restored.
 Invalid cwd falls back safely with diagnostics.
 ```
 
-Unblocks: ssh.03, activity-diagnostics.03
+Unblocks: ssh.03, ssh.12, activity-diagnostics.03
 
 Reference notes: Muxy restores terminal tabs and cwd while filtering risky command replay. Ibudo does not restore processes initially.
 
@@ -1843,6 +2077,41 @@ Unblocks: git-changes.10
 
 Reference notes: Ibudo docs keep PR management in Git panel and exclude PR review panes.
 
+### ssh.12: Remote Capability Transport And Pane Launch Identity
+
+Track: SSH
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Add typed manual/profile SSH pane launch identity and authenticated,
+generation-bound background channels for helper probe, bootstrap, upload, and stdio.
+
+Explicit prerequisites: SSH profile store, host trust and connection lifecycle,
+password-assisted broker, first-class SSH pane, and terminal/pane restore.
+
+Depends on: ssh.06, ssh.09, ssh.10, ssh.02, storage-restore.03
+
+Exit criteria / evidence:
+
+```text
+Manual picker and profile panes use distinct typed launch identities and both remain remote-capability eligible.
+Profile panes retain UUID provenance and an immutable non-secret launch snapshot.
+Manual panes preserve native OpenSSH config; profile panes preserve -F /dev/null typed options.
+Probe, upload, helper, and file channels are separate processes with independent trust and authentication.
+Background channels never reuse interactive transport, ControlMaster state, or terminal broker capabilities.
+Stored-secret channels receive new process-bound, purpose-bound, expiring capabilities.
+Keyboard-interactive and MFA produce explicit unsupported capability state without hidden prompts.
+Reconnect and restore create fresh connection generations without live helper or broker reuse.
+Helper failure degrades remote capabilities without affecting terminal usability.
+Existing saved SSH panes decode as manual launch identities by default.
+```
+
+Unblocks: ssh.03, ssh.04
+
+Reference notes: ADR 32 defines launch identity and background channel isolation.
+Plain `ssh` inside a local terminal remains outside remote capability ownership.
+
 ### ssh.03: Remote Cwd Tracking
 
 Track: SSH
@@ -1850,50 +2119,64 @@ Size: L
 Technical risk: high
 UX risk: high
 
-Purpose: Track remote cwd for SSH panes where available and expose unavailable states when not available.
+Purpose: Project trusted remote cwd from the owning remote capability session for both
+manual-picker and profile SSH panes and expose unavailable states when it is absent.
 
-Explicit prerequisites: SSH terminal pane and terminal/pane restore.
+Explicit prerequisites: Remote capability transport, SSH terminal pane, and
+terminal/pane restore.
 
-Depends on: ssh.02, storage-restore.03
+Depends on: ssh.12, ssh.02, storage-restore.03
 
 Exit criteria / evidence:
 
 ```text
 Remote cwd is represented as structured remote context.
+Remote cwd binds to pane, helper session, and connection generation.
+Manual and profile SSH panes consume the same trusted context contract.
 Panels do not treat remote cwd as local path.
 Unavailable remote cwd shows clear state.
 Restore keeps SSH host/context without pretending process restore exists.
+Arbitrary remote OSC 7 never becomes trusted cwd.
+Reconnect, helper replacement, or launch-identity change invalidates stale cwd.
 ```
 
 Unblocks: ssh.04, file-preview.06
 
-Reference notes: Ibudo docs define remote cwd as `ssh://host/path` style context.
+Reference notes: ADR 32 separates helper transport/bootstrap from remote cwd
+projection. Ibudo models remote cwd as structured context, not a local path.
 
-### ssh.04: SFTP File Tree Reads
+### ssh.04: Remote Files Capability Reads
 
 Track: SSH
 Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Add app-owned SSH/SFTP directory listing and file read support for remote file tree and previews.
+Purpose: Add authenticated `ibudo-remote` directory listing, stat, and file-read RPC
+for remote file tree and previews.
 
-Explicit prerequisites: SSH boundary, remote cwd tracking, runtime trace policy.
+Explicit prerequisites: Remote capability transport, remote cwd tracking, and runtime
+trace policy.
 
-Depends on: ssh.01, ssh.03, activity-diagnostics.02
+Depends on: ssh.12, ssh.03, activity-diagnostics.02
 
 Exit criteria / evidence:
 
 ```text
 Remote directory listing runs off UI thread.
 Remote file preview handles latency and errors.
-Credential/auth failures surface cleanly.
-Stale remote results are discarded when focus changes.
+Every request binds pane, connection generation, helper session, and remote root.
+Manual and profile channels preserve their owning pane launch semantics.
+Trust, credential, unsupported-auth, transport, helper, protocol, and read failures remain distinct.
+Password/passphrase channels use a new bounded broker capability and never reuse terminal authentication state.
+Stale results are discarded after focus, reconnect, profile, trust, helper, or root changes.
+Remote paths and profile, credential, destination, and helper metadata are absent from diagnostics.
 ```
 
 Unblocks: file-preview.06
 
-Reference notes: Ibudo separates system ssh terminal sessions from app-owned SFTP reads.
+Reference notes: ADR 7 and ADR 32 make `ibudo-remote` filesystem RPC canonical. SFTP
+is a possible future fallback, not the ownership model for this task.
 
 ### file-preview.06: Remote File Tree And Preview
 
@@ -1902,9 +2185,10 @@ Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Expose remote file tree and read-only previews from app-owned SSH/SFTP reads.
+Purpose: Expose remote file tree and read-only previews from authenticated remote
+capability reads.
 
-Explicit prerequisites: Remote cwd tracking and SFTP file tree reads.
+Explicit prerequisites: Remote cwd tracking and remote files capability reads.
 
 Depends on: ssh.03, ssh.04
 
@@ -1913,13 +2197,18 @@ Exit criteria / evidence:
 ```text
 Remote file tree follows focused SSH pane remote context.
 Remote previews show loading, error, unavailable, and oversized states.
-Remote focus changes discard stale SFTP results.
+Sidebar state follows the focused pane's current helper and connection generation.
+Captured file panes retain pane provenance, helper session, root, and connection generation.
+Focus, reconnect, profile edit/delete, credential rotation, trust change, and helper replacement discard stale results.
+Missing profiles or local-device-only credentials after restore show recoverable unavailable state.
 Local file actions are not offered for remote paths unless supported.
+Remote paths never enter local file services.
 ```
 
 Unblocks: hardening.03
 
-Reference notes: Ibudo treats remote context as structured SSH context, not local filesystem paths.
+Reference notes: ADR 32 binds remote reads to launch identity and helper generation.
+Ibudo treats remote context as structured SSH context, not local filesystem paths.
 
 ### ports.02: Ports Panel
 

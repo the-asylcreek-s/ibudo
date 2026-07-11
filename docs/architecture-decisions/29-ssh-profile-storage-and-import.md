@@ -1,0 +1,179 @@
+# SSH Profile Storage And Import
+
+Status: agreed.
+
+## Decision
+
+- SQLite is canonical for complete Ibudo-owned SSH profiles.
+- Every profile has an immutable UUID. Names, addresses, usernames, and imported
+  aliases are not identity and may repeat.
+- Authentication secrets never live in SQLite. Profiles hold typed references to
+  credentials owned by the Keychain boundary.
+- `~/.ssh/config` and included files remain user-owned import sources.
+- Import is explicit, previewed, transactional, and never mutates source files.
+- Export and continuous OpenSSH-config synchronization are separate future decisions.
+- Structured profiles launch system OpenSSH with isolated typed configuration. They
+  are not overlays on `~/.ssh/config`.
+
+This replaces the earlier assumption that `.ssh/config` should be the live store for
+the SSH sidebar. Native OpenSSH configuration remains available independently.
+
+## Profile Model
+
+```text
+SSHProfile
+  id
+  displayName
+  address
+  username
+  port
+  authenticationMode
+  identityFileReference
+  supportedOptions
+  credentialReferences
+  tags
+  isFavorite
+  sourceProvenance
+  createdAt
+  updatedAt
+  lastSuccessfulConnectionAt
+```
+
+Rules:
+
+- `id` is an app-generated UUID.
+- Display names and destination fields may repeat.
+- Source provenance records an external import; it does not control connection identity.
+- Tags are flat. Nested groups and inherited settings are deferred.
+- Recency records only successful connections.
+- Identity files are referenced by path; import never copies key contents.
+- Profiles work locally without an Ibudo account or hosted service.
+
+## Typed SSH Options
+
+Profiles do not persist arbitrary raw OpenSSH directives. The initial allowlist is:
+
+- `HostName`
+- `User`
+- `Port`
+- `IdentityFile`
+- `IdentitiesOnly`
+- `AddKeysToAgent`
+- `SetEnv`
+- `PermitLocalCommand`
+- `LocalCommand`
+
+`PermitLocalCommand` and `LocalCommand` are an explicit high-risk pair because they
+execute a local process. The editor exposes that behavior and never enables it
+implicitly.
+
+`ProxyJump`, `ProxyCommand`, forwarding, agent forwarding, certificates, security
+keys, and startup commands require later typed capabilities. They are not retained as
+opaque strings to make import appear broader than the runtime contract.
+
+## OpenSSH Config Import
+
+The SSH panel exposes **Import from SSH Config**.
+
+Import:
+
+1. Reads the root config and readable included files off the UI thread.
+2. Parses without executing config-provided commands.
+3. Classifies candidates as accepted, already imported, warned, or rejected.
+4. Presents a preview before persistence.
+5. Applies accepted profiles in one SQLite transaction.
+6. Leaves source files byte-for-byte unchanged.
+
+One complete `Host` block is the import unit. A block is accepted only when:
+
+- Its selector contains exactly one positive literal host token.
+- It contains no wildcard, negated, conditional, or multiple-host selector.
+- Every directive is in the current typed allowlist.
+- Every value passes Ibudo validation.
+- Its source provenance is unambiguous.
+- It does not depend on an unsupported `Match` or conditional `Include` context.
+
+One unsupported or conflicting directive rejects the entire block. Ibudo never
+partially imports a block or silently strips directives.
+
+`Include` may locate candidate files using bounded recursion, cycle detection,
+deterministic glob ordering, and explicit unreadable or missing states. Global
+defaults are not converted into profiles. OpenSSH first-value, additive,
+canonicalization, and conditional semantics are not flattened into a claim of
+equivalent Ibudo behavior.
+
+## Provenance And Idempotency
+
+Accepted imports record bounded provenance:
+
+- Canonical source file identity
+- Literal `Host` selector
+- Source kind and importer version
+
+Re-import behavior:
+
+- An unambiguous prior source updates or confirms its existing profile.
+- A new source block creates a new UUID.
+- A removed source block never deletes its Ibudo profile automatically.
+- Repeated selectors with ambiguous precedence are rejected.
+- Ambiguous source edits become a new candidate or conflict; Ibudo does not infer renames.
+- Cancellation or failure leaves SQLite unchanged.
+
+## Sidebar Ownership
+
+The app-global SSH sidebar renders the SQLite-backed profile projection. It supports:
+
+- Search by display name, address, username, imported alias, and tag
+- Favorites, tags, credential-state, and connection-state filters
+- Favorites and recent successful connections
+- Create, edit, duplicate, delete, import, connect, and manual-connect actions
+- Loading, empty, no-results, invalid-profile, missing-credential,
+  Keychain-unavailable, connecting, connected, failed, and stale-import states
+
+The panel routes through existing SSH actions, pane creation, and terminal runtime. It
+does not create an alternate connection path. Opening SSH management as a pane may
+reuse the same app-global model without capturing cwd or remote capability state.
+
+Profile connections publish immutable UUID provenance and a complete non-secret
+launch snapshot to the SSH pane boundary. Later remote capability tasks consume that
+snapshot without silently adopting profile edits. Manual picker panes remain equally
+eligible for remote capabilities through their manual launch identity.
+
+## Persistence And Privacy
+
+- SQLite may contain complete non-secret profiles and credential UUID references.
+- Passwords, passphrases, key contents, and administrator secrets never enter SQLite.
+- Profile metadata remains sensitive infrastructure data.
+- Names, aliases, addresses, usernames, paths, tags, source locations, and credential
+  references are excluded from logs, traces, and Activity Events.
+- Diagnostics allowlist only operation type, result, bounded counts, duration, and code.
+- Backups and exports exclude secrets by default.
+
+## Failure And Recovery
+
+- Missing SSH config is an empty import source, not an app failure.
+- Unreadable includes and rejected blocks produce partial preview without mutation.
+- Database failure rolls back the complete import.
+- Invalid profiles remain visible with bounded recovery guidance and cannot connect.
+- Profile deletion never silently deletes a credential.
+- Imported profiles remain usable when the source disappears because SQLite is canonical.
+
+## Explicit Deferrals
+
+- Nested groups and inherited settings
+- Continuous `.ssh/config` reconciliation and export
+- Cloud or team sync
+- Jump hosts, proxies, forwarding, and agent management
+- Startup snippets and remote commands
+- Known-host management UI
+- SFTP and remote Files behavior
+- Connection history beyond last successful connection
+
+ADR 32 defines how profile and manual launch identities feed later remote capability
+channels without changing this task's profile-storage boundary.
+
+References:
+
+- <https://support.termius.com/hc/en-us/articles/4402480134169-Termius-Security-Overview>
+- <https://termius.com/vault>
+- <https://man.openbsd.org/ssh_config>

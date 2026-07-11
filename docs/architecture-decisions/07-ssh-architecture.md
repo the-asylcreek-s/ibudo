@@ -69,15 +69,19 @@ Remote capability states:
 
 SSH config behavior:
 
-- Ibudo should rely on OpenSSH semantics, not reimplement SSH config parsing.
-- Read `~/.ssh/config` and included files for host discovery and UI suggestions.
-- Best-effort parser covers `Host`, `HostName`, `User`, `Port`, `IdentityFile`, and `Include`.
-- Let OpenSSH perform final resolution and execution.
-- Preserve user-defined SSH behavior where possible.
-- Manual host entry remains available.
-- `ibudo ssh <host>` accepts anything OpenSSH accepts; the parser is not a gatekeeper.
+- Manual SSH input continues to rely on OpenSSH semantics and may use native SSH config.
+- Structured Ibudo profiles are app-owned SQLite records and launch with isolated,
+  typed OpenSSH options.
+- `~/.ssh/config` and included files are explicit import sources, not the live profile store.
+- Import is all-or-nothing per supported `Host` block and never mutates source files.
+- Manual host entry remains available when import cannot represent a block.
+- `ibudo ssh <host>` accepts anything OpenSSH accepts; structured import is not a
+  gatekeeper for manual SSH.
 - Password, passphrase, and host-key prompts surface through the interactive SSH terminal.
 - Background helper channels use non-interactive SSH options so prompts do not hang invisibly.
+
+ADR 29 defines profile storage and import. ADR 30 defines credential-assisted
+authentication. ADR 31 defines host trust and administrator-prompt assistance.
 
 Helper implementation:
 

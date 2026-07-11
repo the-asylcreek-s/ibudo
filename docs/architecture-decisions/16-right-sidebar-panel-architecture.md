@@ -23,7 +23,7 @@ Modes:
 | Snippets | App/global first | Reusable text blocks; paste/copy actions |
 | Ports | Focused local context first | Local ports first; remote context can show unavailable until SSH support provides it |
 | Activity | Workspace/app | Diagnostics and operation log with workspace/context filters |
-| SSH | App/global | `.ssh/config` view/manage, connection actions, and SSH profile actions |
+| SSH | App/global | App-owned profiles, OpenSSH config import, credential state, and connection actions |
 
 State:
 

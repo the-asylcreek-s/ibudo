@@ -68,6 +68,13 @@ Status values:
 | `ssh.01` | SSH Architecture Boundary | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-01-design.md`; `docs/specs/2026-06-30-ibudo-ssh-01-completion.md` |
 | `terminal-context.01` | Terminal Tool Context Architecture Boundary | Terminal Context | Complete | `docs/architecture-decisions/27-terminal-tool-context-and-capabilities.md`; `docs/architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md` |
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
+| `ssh.05` | SSH Profile, Authentication, And Trust Architecture Boundary | SSH | Complete | `docs/architecture-decisions/29-ssh-profile-storage-and-import.md`; `docs/architecture-decisions/30-ssh-credentials-and-assisted-authentication.md`; `docs/architecture-decisions/31-ssh-host-trust-and-administrator-assistance.md` |
+| `ssh.06` | SSH Profile Store And OpenSSH Config Import | SSH | Not started |  |
+| `ssh.08` | SSH Keychain Credential Store | SSH | Not started |  |
+| `ssh.09` | SSH Host-Key Trust And Connection Lifecycle | SSH | Not started |  |
+| `ssh.10` | Password-Assisted SSH Connections | SSH | Not started |  |
+| `ssh.07` | SSH Profiles Panel And Profile Editing | SSH | Not started |  |
+| `ssh.11` | Administrator Credential Assistance Spike | SSH | Not started |  |
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Complete | Design: `docs/specs/2026-07-01-ibudo-file-preview-02-design.md`; Plan: `docs/plans/2026-07-01-ibudo-file-preview-02.md`; Completion: `docs/specs/2026-07-01-ibudo-file-preview-02-completion.md` |
 | `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |
@@ -113,8 +120,9 @@ Status values:
 | `git-changes.07` | History And Stash Workflows | Git and Changes | Not started |  |
 | `git-changes.08` | Branch Workflows | Git and Changes | Not started |  |
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |
+| `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Not started |  |
 | `ssh.03` | Remote Cwd Tracking | SSH | Not started |  |
-| `ssh.04` | SFTP File Tree Reads | SSH | Not started |  |
+| `ssh.04` | Remote Files Capability Reads | SSH | Not started |  |
 | `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Not started |  |
 | `ports.02` | Ports Panel | Ports | Not started |  |
 
