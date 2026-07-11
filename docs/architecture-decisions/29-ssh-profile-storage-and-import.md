@@ -102,9 +102,9 @@ defaults are not converted into profiles. OpenSSH first-value, additive,
 canonicalization, and conditional semantics are not flattened into a claim of
 equivalent Ibudo behavior.
 
-## Provenance And Idempotency
+## Provenance And Re-Import
 
-Accepted imports record bounded provenance:
+Accepted imports record bounded informational provenance:
 
 - Canonical source file identity
 - Literal `Host` selector
@@ -112,11 +112,12 @@ Accepted imports record bounded provenance:
 
 Re-import behavior:
 
-- An unambiguous prior source updates or confirms its existing profile.
-- A new source block creates a new UUID.
-- A removed source block never deletes its Ibudo profile automatically.
-- Repeated selectors with ambiguous precedence are rejected.
-- Ambiguous source edits become a new candidate or conflict; Ibudo does not infer renames.
+- Every selected candidate creates a new profile with a fresh UUID.
+- Re-import never updates, confirms, deletes, deduplicates, or reconciles an existing profile.
+- Repeated imports intentionally preserve duplicate profiles, including profiles with the same
+  destination fields or provenance.
+- Provenance explains where a profile came from; it is not identity or a uniqueness key.
+- A removed or edited source block never changes an existing Ibudo profile automatically.
 - Cancellation or failure leaves SQLite unchanged.
 
 ## Sidebar Ownership

@@ -972,9 +972,10 @@ Exit criteria / evidence:
 
 ```text
 Profiles use immutable UUIDs and persist complete non-secret structured fields.
-Import previews accepted, already-imported, warned, and rejected blocks.
+Import previews accepted, warned, and rejected blocks.
 One unsupported or conflicting directive rejects the complete Host block.
-Re-import is idempotent through bounded source provenance.
+Every selected import candidate creates a fresh profile UUID, including repeated imports.
+Source provenance remains informational and does not deduplicate or reconcile profiles.
 Source SSH config and included files remain unchanged.
 Import commits transactionally or leaves the profile store unchanged.
 Profile metadata and credential references are absent from diagnostics.
