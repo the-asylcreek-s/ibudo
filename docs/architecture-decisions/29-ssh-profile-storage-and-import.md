@@ -23,14 +23,15 @@ the SSH sidebar. Native OpenSSH configuration remains available independently.
 ```text
 SSHProfile
   id
+  profileRevision
   displayName
   address
   username
   port
   authenticationMode
-  identityFileReference
+  identityFileReferences
   supportedOptions
-  credentialReferences
+  credentialLinks
   tags
   isFavorite
   sourceProvenance
@@ -42,11 +43,18 @@ SSHProfile
 Rules:
 
 - `id` is an app-generated UUID.
+- `profileRevision` starts at `1` and increments atomically on every successful
+  user-authored profile edit. Recency updates do not change it. Import only inserts
+  revision `1`; editing belongs to `ssh.07`.
 - Display names and destination fields may repeat.
 - Source provenance records an external import; it does not control connection identity.
 - Tags are flat. Nested groups and inherited settings are deferred.
 - Recency records only successful connections.
-- Identity files are referenced by path; import never copies key contents.
+- Identity files are retained as ordered path references; import never copies key
+  contents. No reference maps to agent/default authentication, one maps to
+  identity-file authentication, and multiple map to interactive authentication.
+- Profile credential links contain only typed credential UUIDs. Credential metadata
+  remains in ADR 30's credential record and secret values remain in Keychain.
 - Profiles work locally without an Ibudo account or hosted service.
 
 ## Typed SSH Options
@@ -73,15 +81,19 @@ opaque strings to make import appear broader than the runtime contract.
 
 ## OpenSSH Config Import
 
-The SSH panel exposes **Import from SSH Config**.
+`ssh.06` owns the app-global **Import from SSH Config** action and its chooser and
+preview presentation. The future SSH panel in `ssh.07` invokes that same action; it
+does not own or duplicate the import flow.
 
 Import:
 
-1. Reads the root config and readable included files off the UI thread.
+1. Validates the root config and included sources are regular files, then reads
+   them incrementally off the UI thread with cancellation checks and hard byte
+   bounds before parsing.
 2. Parses without executing config-provided commands.
-3. Classifies candidates as accepted, already imported, warned, or rejected.
+3. Classifies candidates as accepted, warned, or rejected.
 4. Presents a preview before persistence.
-5. Applies accepted profiles in one SQLite transaction.
+5. Applies selected accepted and warned profiles in one SQLite transaction.
 6. Leaves source files byte-for-byte unchanged.
 
 One complete `Host` block is the import unit. A block is accepted only when:
@@ -97,17 +109,23 @@ One unsupported or conflicting directive rejects the entire block. Ibudo never
 partially imports a block or silently strips directives.
 
 `Include` may locate candidate files using bounded recursion, cycle detection,
-deterministic glob ordering, and explicit unreadable or missing states. Global
-defaults are not converted into profiles. OpenSSH first-value, additive,
-canonicalization, and conditional semantics are not flattened into a claim of
-equivalent Ibudo behavior.
+deterministic glob ordering, and explicit missing, unreadable, or non-regular-file
+states. Root and included sources may live outside `~/.ssh`, but directories,
+FIFOs, sockets, and device nodes are rejected before reading. Reads are incremental,
+cancellation-aware, and byte-bounded before parsing. Global defaults are not
+converted into profiles. OpenSSH first-value, additive, canonicalization, and
+conditional semantics are not flattened into a claim of equivalent Ibudo behavior.
 
 ## Provenance And Re-Import
 
 Accepted imports record bounded informational provenance:
 
-- Canonical source file identity
-- Literal `Host` selector
+- Declaring `Host` block identity: canonical source file identity, literal `Host`
+  selector, and its source line range. This is the candidate's canonical source
+  identity and preview location even when supported directives come from includes.
+- Bounded ordered contributing source spans for the declaring file and any included
+  files that supply the candidate's directives. These spans are informational and
+  preserve evaluation order; they do not create additional candidate identities.
 - Source kind and importer version
 
 Re-import behavior:

@@ -20,13 +20,17 @@ Status: agreed.
 
 ```text
 SSHCredentialReference
-  id
+  id: SSHCredentialID
   purpose
   displayLabel
   protectionPolicy
   createdAt
   updatedAt
 ```
+
+`SSHCredentialID` is a typed UUID-backed value. Profiles store only
+`SSHProfileCredentialLink(credentialID: SSHCredentialID)` values; they do not embed
+this credential metadata record.
 
 Credential purposes are login password, private-key passphrase, and remote
 administrator password. One item may be shared by profiles. Reusing a login secret
