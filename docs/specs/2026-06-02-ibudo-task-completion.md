@@ -105,7 +105,6 @@ Status values:
 | `git-changes.05` | Changes Pane | Git and Changes | Not started |  |
 | `ports.01` | Local Port Detection Service | Ports | Complete | `docs/specs/2026-07-07-ibudo-ports-01-design.md`; `docs/plans/2026-07-07-ibudo-ports-01.md`; `docs/specs/2026-07-07-ibudo-ports-01-completion.md` |
 | `snippets.02` | Snippets Panel And Palette Source | Snippets | Complete | `docs/specs/2026-06-27-ibudo-snippets-02-design.md`; `docs/plans/2026-06-28-ibudo-snippets-02.md`; `docs/specs/2026-06-28-ibudo-snippets-02-completion.md` |
-| `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
 
 ## Layer 6: Cross-Surface Workflows
 
@@ -122,8 +121,12 @@ Status values:
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |
 | `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Not started |  |
 | `ssh.03` | Remote Cwd Tracking | SSH | Not started |  |
+| `terminal-context.06` | Remote Tmux And Nvim Tool Bridge | Terminal Context | Not started |  |
+| `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
 | `ssh.04` | Remote Files Capability Reads | SSH | Not started |  |
 | `file-preview.06` | Remote File Tree And Preview | File Tree and Preview | Not started |  |
+| `terminal-context.07` | Remote Nvim To Ibudo File Routing | Terminal Context | Not started |  |
+| `composer.06` | Remote File Preview Selection Chips | Composer | Not started |  |
 | `ports.02` | Ports Panel | Ports | Not started |  |
 
 ## Layer 7: Hardening, Packaging, Scale

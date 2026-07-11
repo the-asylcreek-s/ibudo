@@ -398,11 +398,15 @@ Shortcut conflicts are detected before saving and explain the overlapping contex
 Rejected shortcut recordings keep capture active and preserve the previous keymap.
 Command palette rows and local hint surfaces display resolved user shortcuts.
 Tests cover conflict reporting, disable/restore behavior, recorder rejection, and resolved shortcut labels.
+Remote tool bridge shortcuts are available only for the owning live SSH connection and tool generation.
 ```
 
 Unblocks: settings-keymaps.04
 
-Reference notes: This task builds on command routing and palette metadata. It should not add file watchers, terminal config refresh, global hotkeys, key sequences, or base keymap presets.
+Reference notes: This task builds on command routing and palette metadata. Remote
+bridge action descriptors arrive with terminal-context.06 and remain unavailable
+outside their registered SSH generation. This task should not add file watchers,
+terminal config refresh, global hotkeys, key sequences, or base keymap presets.
 
 ### command-system.04: Ibudo CLI And Control Contract
 
@@ -1380,7 +1384,7 @@ Stale, unauthorized, malformed, and unavailable-app requests return stable error
 Endpoint unavailability does not break normal terminal, tmux, or nvim behavior.
 ```
 
-Unblocks: terminal-context.04, terminal-context.05, command-system.06
+Unblocks: terminal-context.04, terminal-context.05, terminal-context.06, command-system.06
 
 Reference notes: ADR 28 defines the endpoint as the shared contract for `ibudo.nvim`, `ibudo-tmux`, and future helper integrations. This task should not implement the full scripting CLI.
 
@@ -1434,7 +1438,7 @@ The command palette can switch tmux session, window, and pane when a tmux contex
 tmux command failures and missing tmux state degrade explicitly without breaking the terminal pane.
 ```
 
-Unblocks: terminal-context.05
+Unblocks: terminal-context.05, terminal-context.06
 
 Reference notes: ADR 27 keeps baseline tmux context as direct tmux queries. ADR 28 leaves helper-based edge navigation to the later navigation task.
 
@@ -1463,7 +1467,7 @@ Ibudo focuses an existing matching file pane instead of creating a duplicate.
 Out-of-context or untrusted file-routing requests return explicit unavailable reasons.
 ```
 
-Unblocks: terminal-context.05, composer.04
+Unblocks: terminal-context.05, terminal-context.06, composer.04
 
 Reference notes: ADR 27 defines plugin-first nvim trust, nvim file-open modes, buffer reuse, and nvim-to-Ibudo file-pane requests.
 
@@ -1495,7 +1499,7 @@ Stale, unavailable, or degraded helper states are visible enough to explain why 
 Normal nvim, tmux, and terminal behavior still works when Ibudo or a helper is unavailable.
 ```
 
-Unblocks: none
+Unblocks: terminal-context.06
 
 Reference notes: ADR 28 defines helper-driven edge delegation and the local endpoint boundary. This task owns practical navigation diagnostics, not broad event-stream or public CLI polish.
 
@@ -1814,33 +1818,6 @@ Unblocks: composer.03
 
 Reference notes: Ibudo docs list snippets as app/global and command palette source.
 
-### activity-diagnostics.03: Diagnostics Panel
-
-Track: Activity and Diagnostics
-Size: L
-Technical risk: medium
-UX risk: medium
-
-Purpose: Add a user/debug-visible diagnostics surface for action context, terminal context, database summary, activity events, and service health.
-
-Explicit prerequisites: Activity store, runtime traces, terminal restore.
-
-Depends on: activity-diagnostics.01, activity-diagnostics.02, storage-restore.03
-
-Exit criteria / evidence:
-
-```text
-Diagnostics can copy action context.
-Diagnostics can copy terminal context.
-Diagnostics can show database summary.
-Diagnostics can list recent activity failures.
-Diagnostics exposes enough data to validate focus, cwd, and restore issues.
-```
-
-Unblocks: activity-diagnostics.04, hardening.01
-
-Reference notes: cmux surface health and t3code trace inspection both support early diagnostics.
-
 ## Layer 6: Cross-Surface Workflows
 
 ### composer.03: Paste Targeting And Snippet Sends
@@ -1863,11 +1840,15 @@ Paste target is explicit for composer, terminal, and text inputs.
 Snippet paste targets focused composer according to action context.
 Snippet paste works without stealing terminal focus unexpectedly.
 Large paste behavior is bounded or confirmed where needed.
+SSH sends remain terminal input and never silently retarget into remote tmux/nvim RPC.
+Dispatch captures pane and SSH connection generation; reconnect produces a stale-target result.
 ```
 
 Unblocks: composer.04, composer.06
 
-Reference notes: Ibudo docs call out composer and paste targeting as its own architecture concern.
+Reference notes: Ibudo docs call out composer and paste targeting as its own
+architecture concern. Remote tool context may refine cwd and navigation without
+changing the terminal-like composer delivery target.
 
 ### composer.04: File Preview Selection Chips
 
@@ -1876,7 +1857,7 @@ Size: L
 Technical risk: medium
 UX risk: high
 
-Purpose: Create ephemeral composer context chips from selected file preview lines.
+Purpose: Create ephemeral composer context chips from selected local file preview lines.
 
 Explicit prerequisites: Composer targeting and file tree/preview.
 
@@ -1886,12 +1867,13 @@ Exit criteria / evidence:
 
 ```text
 Selected file lines can create a composer chip.
-Chip stores path, line range, selected text where useful, and user comment text.
+Chip stores local path, line range, selected text where useful, and user comment text.
 Chips live in active draft and clear on send/discard.
 Unsent draft restore behavior follows storage rules.
+Remote file preview chips are excluded and owned by composer.06.
 ```
 
-Unblocks: composer.05
+Unblocks: composer.05, composer.06
 
 Reference notes: Ibudo docs define chips as composer-owned ephemeral context, not durable annotations.
 
@@ -1917,9 +1899,11 @@ Renderer and native host agree on selected range payload shape.
 Chips clear on send/discard.
 ```
 
-Unblocks: composer.06, git-changes.10
+Unblocks: git-changes.10
 
-Reference notes: Thelm/Pierre-style diff comments influence the renderer interaction, but Ibudo chips remain composer-owned.
+Reference notes: Thelm/Pierre-style diff comments influence the renderer interaction,
+but Ibudo chips remain composer-owned. Remote diff chips depend on a future remote Git
+service and are not part of this task.
 
 ### browser.03: Browser Pane Actions
 
@@ -1990,12 +1974,16 @@ Exit criteria / evidence:
 Git status refreshes are coalesced.
 Mutations trigger targeted refresh.
 Stale async results are discarded when focus/repo changes.
+Stale guards include resolved context generation and source pane for sidebar work.
+Remote SSH/tool contexts never start local watchers or Git commands.
 Trace evidence shows refresh timing and cancellation.
 ```
 
 Unblocks: git-changes.07, hardening.02
 
 Reference notes: t3code ordered async work and receipts are directly relevant.
+Remote tmux or nvim cwd remains typed remote context; a future remote Git service
+must not reuse the local watcher or `git -C` path.
 
 ### git-changes.07: History And Stash Workflows
 
@@ -2105,12 +2093,15 @@ Keyboard-interactive and MFA produce explicit unsupported capability state witho
 Reconnect and restore create fresh connection generations without live helper or broker reuse.
 Helper failure degrades remote capabilities without affecting terminal usability.
 Existing saved SSH panes decode as manual launch identities by default.
+Remote tool bridge ingress is a distinct versioned capability multiplexed over helper stdio.
+Connection-generation rotation invalidates remote tool sockets, credentials, and registrations.
 ```
 
-Unblocks: ssh.03, ssh.04
+Unblocks: ssh.03, ssh.04, terminal-context.06
 
 Reference notes: ADR 32 defines launch identity and background channel isolation.
-Plain `ssh` inside a local terminal remains outside remote capability ownership.
+ADR 33 defines the later remote tool bridge protocol. Plain `ssh` inside a local
+terminal remains outside remote capability ownership.
 
 ### ssh.03: Remote Cwd Tracking
 
@@ -2140,10 +2131,82 @@ Arbitrary remote OSC 7 never becomes trusted cwd.
 Reconnect, helper replacement, or launch-identity change invalidates stale cwd.
 ```
 
-Unblocks: ssh.04, file-preview.06
+Unblocks: ssh.04, file-preview.06, terminal-context.06
 
 Reference notes: ADR 32 separates helper transport/bootstrap from remote cwd
-projection. Ibudo models remote cwd as structured context, not a local path.
+projection. This task supplies trusted remote shell cwd fallback; terminal-context.06
+layers remote tmux and nvim context above it.
+
+### terminal-context.06: Remote Tmux And Nvim Tool Bridge
+
+Track: Terminal Context
+Size: XL
+Technical risk: high
+UX risk: high
+
+Purpose: Relay remote tmux/nvim registration, context, palette capabilities, and
+bidirectional edge navigation through `ibudo-remote` without exposing the local app
+socket.
+
+Explicit prerequisites: Remote capability transport, trusted remote cwd, local tmux
+and nvim context providers, local tool navigation, and local control endpoint.
+
+Depends on: ssh.12, ssh.03, terminal-context.03, terminal-context.04,
+terminal-context.05, command-system.05
+
+Exit criteria / evidence:
+
+```text
+Remote tools connect to an owner-only ibudo-remote socket, never the local Ibudo socket.
+Bridge messages are typed, allowlisted, bounded, and multiplexed over helper stdio.
+Registrations bind capability session, pane, connection, tool instance, and tool generation.
+Resolved remote precedence is nvim, then tmux, then trusted remote shell, then requested cwd.
+Resolved/action context identity includes locality and remote provider generations, not cwd alone.
+Remote helper-originated edge delegation and Ibudo-to-remote target entry both work.
+Remote tmux/nvim identities never invoke local binaries or local RPC sockets.
+Reconnect, restore, trust change, helper replacement, and pane close invalidate every registration.
+Bridge failure preserves native SSH, tmux, nvim, and terminal behavior.
+Arbitrary actions, commands, credentials, clipboard, settings, diagnostics, and local paths are rejected.
+```
+
+Unblocks: file-preview.06, terminal-context.07, activity-diagnostics.03, hardening.03
+
+Reference notes: ADR 33 owns the remote bridge, typed remote context target, strict
+allowlists, deployment, and degradation behavior. Full tmux output streaming remains
+outside this context/navigation task.
+
+### activity-diagnostics.03: Diagnostics Panel
+
+Track: Activity and Diagnostics
+Size: L
+Technical risk: medium
+UX risk: medium
+
+Purpose: Add a user/debug-visible diagnostics surface for action context, local and
+remote terminal context, database summary, activity events, and service health.
+
+Explicit prerequisites: Activity store, runtime traces, terminal restore, and remote
+tool context.
+
+Depends on: activity-diagnostics.01, activity-diagnostics.02, storage-restore.03,
+terminal-context.06
+
+Exit criteria / evidence:
+
+```text
+Diagnostics can copy redacted action and terminal context.
+Diagnostics can show database summary and recent activity failures.
+Remote context shows provider kind, capability state, and stale/unavailable reason.
+Connection and tool generation presence is visible without raw IDs, paths, hosts, or tokens.
+Reconnect and restore invalidation can be verified without exposing remote payloads.
+Diagnostics exposes enough bounded data to validate focus, cwd, restore, and bridge issues.
+```
+
+Unblocks: activity-diagnostics.04, hardening.01
+
+Reference notes: cmux surface health and t3code trace inspection support early
+diagnostics. ADR 33 requires allowlisted remote bridge state rather than raw identity
+or payload copying.
 
 ### ssh.04: Remote Files Capability Reads
 
@@ -2166,6 +2229,7 @@ Exit criteria / evidence:
 Remote directory listing runs off UI thread.
 Remote file preview handles latency and errors.
 Every request binds pane, connection generation, helper session, and remote root.
+Tool-originated roots and paths also bind tool instance and tool generation.
 Manual and profile channels preserve their owning pane launch semantics.
 Trust, credential, unsupported-auth, transport, helper, protocol, and read failures remain distinct.
 Password/passphrase channels use a new bounded broker capability and never reuse terminal authentication state.
@@ -2173,7 +2237,7 @@ Stale results are discarded after focus, reconnect, profile, trust, helper, or r
 Remote paths and profile, credential, destination, and helper metadata are absent from diagnostics.
 ```
 
-Unblocks: file-preview.06
+Unblocks: file-preview.06, terminal-context.07
 
 Reference notes: ADR 7 and ADR 32 make `ibudo-remote` filesystem RPC canonical. SFTP
 is a possible future fallback, not the ownership model for this task.
@@ -2188,27 +2252,93 @@ UX risk: high
 Purpose: Expose remote file tree and read-only previews from authenticated remote
 capability reads.
 
-Explicit prerequisites: Remote cwd tracking and remote files capability reads.
+Explicit prerequisites: Remote cwd tracking, remote tool context, and remote files
+capability reads.
 
-Depends on: ssh.03, ssh.04
+Depends on: ssh.03, ssh.04, terminal-context.06
 
 Exit criteria / evidence:
 
 ```text
 Remote file tree follows focused SSH pane remote context.
+Remote context precedence is nvim, then tmux, then trusted remote shell cwd.
 Remote previews show loading, error, unavailable, and oversized states.
-Sidebar state follows the focused pane's current helper and connection generation.
-Captured file panes retain pane provenance, helper session, root, and connection generation.
-Focus, reconnect, profile edit/delete, credential rotation, trust change, and helper replacement discard stale results.
+Sidebar state follows pane, helper, connection, cwd source, tool instance, and tool generation.
+Captured file panes retain immutable remote location provenance and never retarget.
+Focus, reconnect, profile edit/delete, credential rotation, trust, helper, or tool generation change discards stale results.
 Missing profiles or local-device-only credentials after restore show recoverable unavailable state.
+Restore begins without tool registrations and may fall back only to fresh trusted shell cwd.
 Local file actions are not offered for remote paths unless supported.
 Remote paths never enter local file services.
 ```
 
-Unblocks: hardening.03
+Unblocks: terminal-context.07, composer.06, hardening.03
 
 Reference notes: ADR 32 binds remote reads to launch identity and helper generation.
-Ibudo treats remote context as structured SSH context, not local filesystem paths.
+ADR 33 adds remote tool identity/generation. Ibudo treats remote context as structured
+SSH context, not local filesystem paths.
+
+### terminal-context.07: Remote Nvim To Ibudo File Routing
+
+Track: Terminal Context
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Let a registered remote nvim instance open or focus its current, selected,
+or explicit remote file in an Ibudo-owned read-only remote preview pane.
+
+Explicit prerequisites: Remote tool bridge, remote files capability reads, and remote
+file tree/preview UI.
+
+Depends on: terminal-context.06, ssh.04, file-preview.06
+
+Exit criteria / evidence:
+
+```text
+Remote nvim requests use typed remote file locations bound to tool and connection generation.
+Current-buffer, selected-path, and explicit-path requests validate against trusted remote nvim context.
+Relative paths resolve remotely against trusted nvim cwd before dispatch.
+Existing matching remote preview panes focus by immutable remote provenance.
+New requests route through remote Files RPC and never local filesystem or local nvim policy.
+Reconnect, unregister, helper replacement, and stale tool generation reject pending requests.
+Bridge failure leaves native nvim behavior intact.
+```
+
+Unblocks: hardening.03
+
+Reference notes: ADR 33 keeps remote path routing separate from local nvim RPC and
+from the low-rate bridge transport itself.
+
+### composer.06: Remote File Preview Selection Chips
+
+Track: Composer
+Size: L
+Technical risk: high
+UX risk: high
+
+Purpose: Create ephemeral composer chips from selected lines in an Ibudo remote file
+preview without converting remote locations into local paths.
+
+Explicit prerequisites: Local file-preview chips, remote tool context, and remote file
+tree/preview UI.
+
+Depends on: composer.04, terminal-context.06, file-preview.06
+
+Exit criteria / evidence:
+
+```text
+Remote preview selections create chips with typed remote provenance and selected range.
+Chip identity includes capability session, connection generation, cwd source, and tool generation when present.
+Reconnect, helper replacement, profile/trust change, or stale tool generation marks the chip unavailable.
+Chip rendering never reads remote content through local filesystem services.
+Chips remain draft-scoped and clear on send/discard.
+```
+
+Unblocks: hardening.03
+
+Reference notes: Remote diff chips remain deferred until a remote Git/diff service has
+an explicit owner. They are not implied by this file-preview task.
 
 ### ports.02: Ports Panel
 
@@ -2258,11 +2388,14 @@ Clients can resume or detect resume gaps.
 Snapshot commands exist for catch-up.
 Slow consumers are bounded.
 CLI can read diagnostics without unstable UI scraping.
+Remote tool registration, degradation, and reconnect events remain bounded and redacted.
 ```
 
 Unblocks: hardening.01, command-system.06
 
-Reference notes: cmux events stream is the main reference.
+Reference notes: cmux events stream is the main reference. Remote tool events retain
+producer pane/session generation for staleness without exposing tool identity, path,
+socket, token, or payload.
 
 ### command-system.06: User-Facing CLI Implementation
 
@@ -2285,11 +2418,14 @@ CLI can list the current workspace tab and pane tree, with workspace-level addre
 CLI can focus panes and run safe actions.
 JSON output is stable for scripting commands.
 Errors use stable codes.
+Remote helper shims cannot invoke this generic CLI/action authority through the bridge.
 ```
 
 Unblocks: hardening.04
 
-Reference notes: cmux CLI contract should guide handle formats and socket/no-socket behavior. Helper-facing integration should already be covered by `command-system.05`.
+Reference notes: cmux CLI contract should guide handle formats and socket/no-socket
+behavior. Helper-facing local integration is covered by command-system.05. ADR 33
+keeps the remote bridge on a separate restricted protocol without generic CLI access.
 
 ### hardening.01: Startup And Recovery Hardening
 
@@ -2355,7 +2491,8 @@ Purpose: Validate key workflows across terminals, panes, file tree, Git, compose
 
 Explicit prerequisites: Core surfaces and cross-surface workflows.
 
-Depends on: composer.05, git-changes.09, ports.02, browser.04, file-preview.06
+Depends on: composer.05, composer.06, git-changes.09, ports.02, browser.04,
+file-preview.06, terminal-context.06, terminal-context.07
 
 Exit criteria / evidence:
 
@@ -2364,12 +2501,16 @@ Primary workflows have manual verification notes.
 Screenshots cover common desktop sizes.
 No visible overlap in primary shell regions.
 Keyboard-heavy flows are usable without mouse dependence.
+Remote nvim/tmux edge navigation works in both directions and degrades to native behavior.
+Context-aware panels follow remote nvim, tmux, then shell precedence and recover after reconnect.
 User-reported awkwardness remains unresolved until revalidated.
 ```
 
 Unblocks: hardening.04
 
-Reference notes: Ibudo's operating principles require real behavior validation, especially for UX and interaction quality.
+Reference notes: Ibudo's operating principles require real behavior validation,
+especially for UX and interaction quality. Remote bridge wording, directionality,
+panel fallback, reconnect, and unavailable states require user-owned verification.
 
 ### hardening.05: Terminal Mux Ownership And Scale
 
@@ -2396,7 +2537,12 @@ Protocol ownership is explicit: terminal replies, user input, renderer state, an
 
 Unblocks: none
 
-Reference notes: `docs/spikes/2026-06-27-ibudo-tmux-substrate-findings.md` records why the tmux attach, tmux-control text-view, and tmux-control Ghostty replay paths should remain spikes. Ibudo-owned mux work should not proceed until the app needs this scale boundary more than the remaining core surfaces.
+Reference notes: `docs/spikes/2026-06-27-ibudo-tmux-substrate-findings.md`
+records why tmux attach, tmux-control text-view, and tmux-control Ghostty replay remain
+spikes. terminal-context.06 owns remote awareness and edge navigation only; it does not
+establish tmux transport, renderer, scrollback, or mux ownership. Ibudo-owned mux work
+should not proceed until the app needs this scale boundary more than the remaining
+core surfaces.
 
 ### hardening.04: Packaging And Distribution Readiness
 
@@ -2431,6 +2577,7 @@ These tasks are visible but intentionally depend on earlier layers:
 
 ```text
 Remote Git in SSH contexts depends on SSH helper depth and Git service abstraction.
+Remote diff selection chips depend on composer.05 and a defined remote Git/diff service owner.
 Line-level staging depends on stable hunk staging and renderer/native range contracts.
 Full accessibility audit depends on stable surface behavior.
 Process/session restore depends on terminal lifecycle, safety policy, and replay risk decisions.
