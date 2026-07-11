@@ -39,6 +39,9 @@ public struct MainWindowView: View {
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
+  @State private var sshImportPreviewState: SSHImportPreviewState
+  private let cancelSSHImport: () -> Void
+  private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
@@ -111,6 +114,9 @@ public struct MainWindowView: View {
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
+    sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
+    cancelSSHImport: @escaping () -> Void = {},
+    confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
@@ -139,6 +145,9 @@ public struct MainWindowView: View {
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
+    _sshImportPreviewState = State(initialValue: sshImportPreviewState)
+    self.cancelSSHImport = cancelSSHImport
+    self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
@@ -174,6 +183,9 @@ public struct MainWindowView: View {
           focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
           sshPickerIntentState: sshPickerIntentState,
+          sshImportPreviewState: sshImportPreviewState,
+          cancelSSHImport: cancelSSHImport,
+          confirmSSHImport: confirmSSHImport,
           refreshSnippets: refreshSnippets,
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,

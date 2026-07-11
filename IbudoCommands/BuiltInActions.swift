@@ -791,6 +791,14 @@ public enum BuiltInActions {
   private static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
     [
       descriptor(
+        id: "ssh.import_openssh_config",
+        title: "Import OpenSSH Config",
+        category: .ssh,
+        context: .workspace,
+        availability: actions.importOpenSSHConfigAvailability,
+        handler: { request, context, _ in actions.importOpenSSHConfig(request, context) }
+      ),
+      descriptor(
         id: "ssh.open_new_pane_modal",
         title: "Open New SSH Pane Modal",
         category: .ssh,

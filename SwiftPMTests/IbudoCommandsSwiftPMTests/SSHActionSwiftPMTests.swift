@@ -4,6 +4,40 @@ import Testing
 
 @MainActor
 struct SSHActionSwiftPMTests {
+  @Test func importOpenSSHConfigIsPayloadFreeWorkspaceActionRoutedThroughActiveTab() throws {
+    let recorder = SSHActionRecorder()
+    let activeContext = ActionContextSnapshot(
+      workspace: WorkspaceActionContext(id: "workspace-1", index: 0, name: "Workspace"),
+      workspaceTab: WorkspaceTabContext(id: "tab-2", index: 1, title: "Production")
+    )
+    let registry = try ActionRegistry.builtIns(
+      sshActions: SSHActionHandlers(
+        importOpenSSHConfigAvailability: { _, context in
+          context.workspaceTab?.id == "tab-2"
+            ? .available
+            : .unavailable(
+              ActionUnavailable(reason: "No active workspace tab.", diagnosticCode: "missing_tab"))
+        },
+        importOpenSSHConfig: recorder.importOpenSSHConfig,
+        openPicker: recorder.openPicker,
+        createPane: recorder.createPane
+      )
+    )
+    let descriptor = try #require(registry.descriptor(for: "ssh.import_openssh_config"))
+    let dispatcher = ActionDispatcher(registry: registry)
+    let request = ActionRequest(id: descriptor.id)
+
+    #expect(descriptor.context == .workspace)
+    #expect(descriptor.payloadSchema == .empty)
+    #expect(dispatcher.canDispatch(request, context: activeContext))
+    #expect(
+      dispatcher.dispatch(request, context: activeContext)
+        == .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config")))
+    #expect(recorder.importContexts == [activeContext])
+    #expect(!recorder.didOpenPicker)
+    #expect(recorder.createdIntents.isEmpty)
+  }
+
   @Test func descriptorsSplitModalOpeningFromDirectPaneCreation() throws {
     let registry = try ActionRegistry.builtIns(
       sshActions: SSHActionHandlers(
@@ -196,6 +230,7 @@ struct SSHActionSwiftPMTests {
 private final class SSHActionRecorder: @unchecked Sendable {
   private(set) var didOpenPicker = false
   private(set) var createdIntents: [SSHHostIntent] = []
+  private(set) var importContexts: [ActionContextSnapshot] = []
 
   func openPicker() {
     didOpenPicker = true
@@ -204,6 +239,11 @@ private final class SSHActionRecorder: @unchecked Sendable {
   func createPane(_ intent: SSHHostIntent) -> SSHPaneCreationResult {
     createdIntents.append(intent)
     return .succeeded
+  }
+
+  func importOpenSSHConfig(_ context: ActionContextSnapshot) -> ActionDispatchResult {
+    importContexts.append(context)
+    return .succeeded(ActionDispatchReceipt(actionID: "ssh.import_openssh_config"))
   }
 }
 

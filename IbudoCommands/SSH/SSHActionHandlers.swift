@@ -8,6 +8,9 @@ public enum SSHPaneCreationResult: Equatable, Sendable {
 }
 
 public struct SSHActionHandlers: Sendable {
+  public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
+  public let importOpenSSHConfig:
+    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let openNewPaneModalAvailability: ActionAvailabilityEvaluator
   public let openNewPaneModal:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -16,11 +19,24 @@ public struct SSHActionHandlers: Sendable {
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
+    importOpenSSHConfig:
+      @escaping @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      },
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult
   ) {
     self.init(
       availability: availability,
+      importOpenSSHConfigAvailability: importOpenSSHConfigAvailability,
+      importOpenSSHConfig: importOpenSSHConfig,
       openPicker: openPicker,
       createPane: { intent, _ in createPane(intent) }
     )
@@ -28,11 +44,34 @@ public struct SSHActionHandlers: Sendable {
 
   public init(
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+    },
+    importOpenSSHConfig:
+      @escaping @MainActor @Sendable (ActionContextSnapshot) -> ActionDispatchResult = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      },
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane:
       @escaping @MainActor @Sendable (SSHHostIntent, ActionContextSnapshot) ->
       SSHPaneCreationResult
   ) {
+    self.importOpenSSHConfigAvailability = importOpenSSHConfigAvailability
+    self.importOpenSSHConfig = { request, context in
+      guard Thread.isMainThread else {
+        return .failed(
+          Self.failure(
+            request.id,
+            "SSH import must start on the main thread.",
+            "ssh_off_main_thread"
+          ))
+      }
+      return MainActor.assumeIsolated { importOpenSSHConfig(context) }
+    }
     self.openNewPaneModalAvailability = availability
     self.openNewPaneModal = { request, _ in
       guard Thread.isMainThread else {

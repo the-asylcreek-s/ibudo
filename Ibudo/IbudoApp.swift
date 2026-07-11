@@ -5,6 +5,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoServices
 import IbudoStorage
 import SwiftUI
 
@@ -14,6 +15,8 @@ struct IbudoApp: App {
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
   @MainActor private let sshPickerIntentState: SSHPickerIntentState
+  @MainActor private let sshImportPreviewState: SSHImportPreviewState
+  @MainActor private let sshImportCoordinator: SSHImportCoordinator?
   @MainActor private let runtime: IbudoRuntime?
   @MainActor private let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State private var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -31,6 +34,8 @@ struct IbudoApp: App {
     self.snippetEditIntentState = snippetEditIntentState
     let sshPickerIntentState = SSHPickerIntentState()
     self.sshPickerIntentState = sshPickerIntentState
+    let sshImportPreviewState = SSHImportPreviewState()
+    self.sshImportPreviewState = sshImportPreviewState
     let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
       recorder: lifecycleRecorder,
       runtimeTraceRecorder: runtimeTraceRecorder
@@ -43,6 +48,18 @@ struct IbudoApp: App {
     let storage = storageBootstrap.result
     do {
       let activityStore = ActivityEventStore(database: storage.database)
+      let sshProfileStore = SSHProfileStore(database: storage.database)
+      let sshImportCoordinator = SSHImportCoordinator(
+        state: sshImportPreviewState,
+        chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
+        loadPreview: OpenSSHConfigImporter().preview(rootURL:),
+        confirmProfiles: RuntimeLaunchBootstrap.makeSSHImportConfirmation(store: sshProfileStore),
+        recordDiagnostic: { diagnostic in
+          RuntimeLaunchBootstrap.recordSSHImportDiagnostic(
+            diagnostic, runtimeTraceRecorder: runtimeTraceRecorder,
+            activityEventStore: activityStore)
+        }
+      )
       ActivityLaunchRecorder.recordStartup(
         configuration: configuration,
         storage: storage,
@@ -92,6 +109,15 @@ struct IbudoApp: App {
         },
         openSSHPicker: {
           sshPickerIntentState.open()
+        },
+        importOpenSSHConfig: { context in
+          guard RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context) else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "SSH import is available from the main window.",
+                diagnosticCode: "ssh_import_requires_main_window"))
+          }
+          return sshImportCoordinator.beginImport()
         },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
@@ -213,6 +239,7 @@ struct IbudoApp: App {
         }
       )
       runtime = initializedRuntime
+      self.sshImportCoordinator = sshImportCoordinator
       appDelegate.onApplicationWillTerminate = {
         initializedRuntime.applicationWillTerminate()
       }
@@ -230,6 +257,7 @@ struct IbudoApp: App {
           "runtime.bootstrap.failed \(LaunchFailureDetail.format(error))"
         ))
       runtime = nil
+      sshImportCoordinator = nil
       _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }
@@ -593,6 +621,12 @@ struct IbudoApp: App {
         focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
+        sshImportPreviewState: sshImportPreviewState,
+        cancelSSHImport: { sshImportCoordinator?.cancel() },
+        confirmSSHImport: { profiles in
+          guard let sshImportCoordinator else { return .failure(.confirmationFailed) }
+          return await sshImportCoordinator.confirm(profiles)
+        },
         refreshSnippets: { runtime?.refreshSnippets() },
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved

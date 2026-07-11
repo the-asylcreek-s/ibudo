@@ -1,0 +1,166 @@
+import IbudoCore
+import SwiftUI
+
+public struct SSHImportPreviewView: View {
+  public static let executableRiskAcknowledgement =
+    "I understand LocalCommand executes a local shell command after connection."
+
+  @Bindable private var state: SSHImportPreviewState
+  private let cancel: () -> Void
+  private let confirm: SSHImportConfirmation
+
+  public init(
+    state: SSHImportPreviewState,
+    cancel: @escaping () -> Void,
+    confirm: @escaping SSHImportConfirmation
+  ) {
+    self.state = state
+    self.cancel = cancel
+    self.confirm = confirm
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Import OpenSSH Config")
+        .font(.headline)
+
+      HStack(spacing: 16) {
+        count("Accepted", state.acceptedCount)
+        count("Warnings", state.warnedCount)
+        count("Rejected", state.rejectedCount)
+        Spacer()
+        Text("\(state.selectedCount) selected")
+          .foregroundStyle(.secondary)
+      }
+
+      if let rootFailureMessage = state.rootFailureMessage {
+        ContentUnavailableView(
+          "Import Preview Unavailable",
+          systemImage: "exclamationmark.triangle",
+          description: Text(rootFailureMessage)
+        )
+      } else if state.preview?.outcomes.isEmpty != false {
+        ContentUnavailableView(
+          "No SSH Hosts Found",
+          systemImage: "network",
+          description: Text("The config contains no importable host declarations.")
+        )
+      } else {
+        List {
+          ForEach(Array((state.preview?.outcomes ?? []).enumerated()), id: \.offset) {
+            _, outcome in
+            outcomeRow(outcome)
+          }
+        }
+      }
+
+      if let failure = state.confirmationFailureMessage {
+        Text(failure)
+          .foregroundStyle(.red)
+          .lineLimit(3)
+      }
+
+      HStack {
+        Spacer()
+        Button("Cancel", action: cancel)
+          .disabled(state.isConfirming)
+        Button(state.isConfirming ? "Importing…" : "Import") {
+          Task { await state.confirm(using: confirm) }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(state.isConfirming)
+      }
+    }
+    .padding(20)
+    .frame(width: 620, height: 520)
+  }
+
+  private func count(_ title: String, _ value: Int) -> some View {
+    Text("\(title) \(value)")
+      .font(.subheadline)
+  }
+
+  @ViewBuilder
+  private func outcomeRow(_ outcome: SSHImportOutcome) -> some View {
+    switch outcome {
+    case .accepted(let candidate):
+      Toggle(
+        isOn: Binding(
+          get: { state.acceptedProfileIDs.contains(candidate.profile.id) },
+          set: { state.setAcceptedSelected(candidate.profile.id, selected: $0) }
+        )
+      ) {
+        profileSummary(candidate.profile)
+      }
+    case .warned(let candidate):
+      VStack(alignment: .leading, spacing: 8) {
+        Toggle(
+          isOn: Binding(
+            get: { state.warnedProfileIDs.contains(candidate.profile.id) },
+            set: { _ = state.setWarnedSelected(candidate.profile.id, selected: $0) }
+          )
+        ) {
+          profileSummary(candidate.profile)
+        }
+        Toggle(
+          Self.executableRiskAcknowledgement,
+          isOn: Binding(
+            get: {
+              state.acknowledgedExecutableRiskProfileIDs.contains(candidate.profile.id)
+            },
+            set: {
+              state.setExecutableRiskAcknowledged(candidate.profile.id, acknowledged: $0)
+            }
+          )
+        )
+        .font(.caption)
+        Text(reasonSummary(candidate.reasonCodes))
+          .font(.caption)
+          .foregroundStyle(.orange)
+      }
+    case .rejected(let rejection):
+      VStack(alignment: .leading, spacing: 4) {
+        Label("Rejected", systemImage: "xmark.circle")
+        Text(locationSummary(rejection.location))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        Text(reasonSummary(rejection.reasonCodes))
+          .font(.caption)
+          .foregroundStyle(.red)
+      }
+    }
+  }
+
+  private func profileSummary(_ profile: SSHProfile) -> some View {
+    let summary = SSHImportCandidateSummary(profile: profile)
+    return VStack(alignment: .leading, spacing: 4) {
+      Text(profile.displayName)
+      Text(summary.destination)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+      Text(summary.supportedOptions)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(2)
+      if let provenance = profile.sourceProvenance {
+        Text("Declared: \(locationSummary(provenance.declaration))")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+        ForEach(Array(provenance.contributingSpans.enumerated()), id: \.offset) { _, span in
+          Text("Contributes: \(locationSummary(span))")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func locationSummary(_ span: SSHSourceSpan) -> String {
+    String("\(span.sourceID):\(span.startLine)-\(span.endLine)".prefix(512))
+  }
+
+  private func reasonSummary(_ reasons: [SSHImportReasonCode]) -> String {
+    String(reasons.map(\.rawValue).joined(separator: ", ").prefix(512))
+  }
+}

@@ -3343,6 +3343,14 @@ enum RuntimeLaunchBootstrap {
     openSnippetEditor: @escaping @MainActor @Sendable (Snippet) -> Void = { _ in },
     openSnippetCreateEditor: @escaping @MainActor @Sendable () -> Void = {},
     openSSHPicker: @escaping @MainActor @Sendable () -> Void = {},
+    importOpenSSHConfig:
+      @escaping @MainActor @Sendable (ActionContextSnapshot) ->
+      ActionDispatchResult = { _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "SSH import runtime is not available.",
+            diagnosticCode: "missing_ssh_import_runtime"))
+      },
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -3865,6 +3873,15 @@ enum RuntimeLaunchBootstrap {
             return nil
           }
       let sshActions = SSHActionHandlers(
+        importOpenSSHConfigAvailability: { _, context in
+          isMainWindowSSHImportContext(context)
+            ? .available
+            : .unavailable(
+              ActionUnavailable(
+                reason: "SSH import is available from the main window.",
+                diagnosticCode: "ssh_import_requires_main_window"))
+        },
+        importOpenSSHConfig: importOpenSSHConfig,
         openPicker: {
           runOnMainActor { openSSHPicker() }
         },
@@ -6571,6 +6588,100 @@ enum RuntimeLaunchBootstrap {
           )
         ))
     }
+  }
+
+  static func defaultSSHImportConfigChooser() -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".ssh", isDirectory: true)
+    panel.nameFieldStringValue = "config"
+    guard panel.runModal() == .OK else { return nil }
+    return panel.url
+  }
+
+  nonisolated static func isMainWindowSSHImportContext(_ context: ActionContextSnapshot) -> Bool {
+    context.focusedWindowID == "main-window"
+  }
+
+  nonisolated static func makeSSHImportConfirmation(store: SSHProfileStore)
+    -> SSHImportProfileConfirmation
+  {
+    { profiles in
+      guard !profiles.isEmpty else { return .succeeded(importedCount: 0) }
+      let work = Task.detached(priority: nil) {
+        try Task.checkCancellation()
+        return try store.insertImportedCandidates(profiles)
+      }
+      do {
+        let imported = try await withTaskCancellationHandler {
+          try await work.value
+        } onCancel: {
+          work.cancel()
+        }
+        return .succeeded(importedCount: imported.count)
+      } catch is CancellationError {
+        return .cancelled
+      } catch {
+        return .failure(.confirmationFailed)
+      }
+    }
+  }
+
+  static func recordSSHImportDiagnostic(
+    _ diagnostic: SSHImportDiagnostic,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    activityEventStore: ActivityEventStore
+  ) {
+    let projection = sshImportDiagnosticProjection(diagnostic)
+    let span = runtimeTraceRecorder.startSpan(
+      name: "ssh.import", category: .action, attributes: projection.traceAttributes)
+    span.finish(
+      status: diagnostic.result == "failed"
+        ? .failed
+        : diagnostic.result == "cancelled" ? .cancelled : .succeeded)
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .ssh, eventType: "ssh.import",
+        severity: diagnostic.result == "failed" ? .error : .info,
+        status: diagnostic.result == "failed"
+          ? .failed
+          : diagnostic.result == "cancelled" ? .blocked : .succeeded,
+        summary: "OpenSSH config import \(diagnostic.result).",
+        actionID: "ssh.import_openssh_config",
+        diagnosticCode: diagnostic.boundedErrorCode?.rawValue,
+        context: ActivityEventContext(
+          scopeType: .action, scopeID: "ssh.import_openssh_config"),
+        metadata: projection.activityMetadata))
+  }
+
+  private static func sshImportDiagnosticProjection(_ diagnostic: SSHImportDiagnostic) -> (
+    traceAttributes: [String: RuntimeTraceAttributeValue],
+    activityMetadata: [String: ActivityMetadataValue]
+  ) {
+    let strings: [String: String?] = [
+      "operation": diagnostic.operation, "result": diagnostic.result,
+      "duration_bucket": diagnostic.durationBucket,
+      "bounded_error_code": diagnostic.boundedErrorCode?.rawValue,
+    ]
+    let counts = [
+      "accepted_count": diagnostic.acceptedCount, "warned_count": diagnostic.warnedCount,
+      "rejected_count": diagnostic.rejectedCount, "selected_count": diagnostic.selectedCount,
+      "source_file_count": diagnostic.sourceFileCount,
+    ]
+    var trace: [String: RuntimeTraceAttributeValue] = [:]
+    var activity: [String: ActivityMetadataValue] = [:]
+    for (key, value) in strings {
+      trace[key] = value.map(RuntimeTraceAttributeValue.string) ?? .null
+      activity[key] = value.map(ActivityMetadataValue.string) ?? .null
+    }
+    for (key, value) in counts {
+      trace[key] = .number(Double(value))
+      activity[key] = .number(Double(value))
+    }
+    return (trace, activity)
   }
 
   private static func handleFilePreviewCreateResult(

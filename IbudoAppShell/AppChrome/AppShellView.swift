@@ -30,6 +30,9 @@ struct AppShellView: View {
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
+  private let sshImportPreviewState: SSHImportPreviewState
+  private let cancelSSHImport: () -> Void
+  private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
@@ -101,6 +104,9 @@ struct AppShellView: View {
     self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
+    self.sshImportPreviewState = SSHImportPreviewState()
+    self.cancelSSHImport = {}
+    self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
     self.refreshSnippets = {}
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
@@ -174,6 +180,9 @@ struct AppShellView: View {
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
+    sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
+    cancelSSHImport: @escaping () -> Void = {},
+    confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
@@ -207,6 +216,9 @@ struct AppShellView: View {
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
+    self.sshImportPreviewState = sshImportPreviewState
+    self.cancelSSHImport = cancelSSHImport
+    self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
@@ -235,6 +247,14 @@ struct AppShellView: View {
         submit: submitSSHPicker,
         cancel: closeSSHPicker
       )
+    }
+    .sheet(isPresented: sshImportPresented) {
+      SSHImportPreviewView(
+        state: sshImportPreviewState,
+        cancel: cancelSSHImportPreview,
+        confirm: confirmSSHImport
+      )
+      .interactiveDismissDisabled(sshImportPreviewState.isConfirming)
     }
     .confirmationDialog(
       snippetsDeleteConfirmationPrompt?.title ?? "",
@@ -397,6 +417,22 @@ struct AppShellView: View {
   private func closeSSHPicker() {
     sshPickerIntentState?.clear()
     isSSHPickerPresented = false
+  }
+
+  private var sshImportPresented: Binding<Bool> {
+    Binding(
+      get: { sshImportPreviewState.isPresented },
+      set: {
+        if !$0, !sshImportPreviewState.isConfirming {
+          cancelSSHImportPreview()
+        }
+      }
+    )
+  }
+
+  private func cancelSSHImportPreview() {
+    sshImportPreviewState.dismiss()
+    cancelSSHImport()
   }
 
   @ViewBuilder

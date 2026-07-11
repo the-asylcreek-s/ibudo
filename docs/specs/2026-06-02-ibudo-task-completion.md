@@ -69,7 +69,7 @@ Status values:
 | `terminal-context.01` | Terminal Tool Context Architecture Boundary | Terminal Context | Complete | `docs/architecture-decisions/27-terminal-tool-context-and-capabilities.md`; `docs/architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md` |
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
 | `ssh.05` | SSH Profile, Authentication, And Trust Architecture Boundary | SSH | Complete | `docs/architecture-decisions/29-ssh-profile-storage-and-import.md`; `docs/architecture-decisions/30-ssh-credentials-and-assisted-authentication.md`; `docs/architecture-decisions/31-ssh-host-trust-and-administrator-assistance.md` |
-| `ssh.06` | SSH Profile Store And OpenSSH Config Import | SSH | Not started |  |
+| `ssh.06` | SSH Profile Store And OpenSSH Config Import | SSH | Complete | `docs/specs/2026-07-11-ibudo-ssh-06-design.md`; `docs/plans/2026-07-11-ibudo-ssh-06.md`; `docs/specs/2026-07-11-ibudo-ssh-06-completion.md` |
 | `ssh.08` | SSH Keychain Credential Store | SSH | Not started |  |
 | `ssh.09` | SSH Host-Key Trust And Connection Lifecycle | SSH | Not started |  |
 | `ssh.10` | Password-Assisted SSH Connections | SSH | Not started |  |

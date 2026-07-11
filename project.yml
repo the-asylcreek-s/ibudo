@@ -373,6 +373,7 @@ targets:
         excludes:
           - ActivityLaunchRecorderTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
+          - AppShellSSHImportTests.swift
           - BrowserPaneViewModelTests.swift
           - CommandRoutingLaunchBootstrapRouteTests.swift
           - CommandRoutingLaunchBootstrapTests.swift
@@ -482,6 +483,7 @@ targets:
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellSSHPickerTests.swift
+      - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FileWatchProductionSmokeTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
