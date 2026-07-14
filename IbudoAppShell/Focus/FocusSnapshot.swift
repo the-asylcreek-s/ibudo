@@ -61,8 +61,9 @@ public final class FocusSnapshot {
     actionContext: ActionContextSnapshot,
     terminalRuntimeFocusedPaneID: PaneContentID?,
     firstResponder: NSResponder?,
-    nativeTextInputRestoreTarget: NSResponder? = nil,
+    textInputRestoreTarget: NSResponder? = nil,
     firstResponderIsNativeTextInput: Bool,
+    firstResponderIsPaneOwnedTextInput: Bool = false,
     firstResponderHasMarkedText: Bool,
     modalActive: Bool
   ) {
@@ -79,8 +80,9 @@ public final class FocusSnapshot {
     self.lastTerminalLikePaneID = actionContext.lastTerminalLikePane?.id
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.firstResponder =
-      firstResponderIsNativeTextInput || capturedOwner == .composer
-      ? nativeTextInputRestoreTarget ?? firstResponder
+      firstResponderIsNativeTextInput || firstResponderIsPaneOwnedTextInput
+        || capturedOwner == .composer
+      ? textInputRestoreTarget ?? firstResponder
       : nil
     self.firstResponderClassName = firstResponder.map { String(describing: type(of: $0)) }
     self.firstResponderIsTextInput = firstResponder is NSTextInputClient

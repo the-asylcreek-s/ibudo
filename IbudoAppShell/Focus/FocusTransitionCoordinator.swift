@@ -240,8 +240,9 @@ public final class FocusTransitionCoordinator {
   ) -> FocusSnapshot {
     let firstResponder = window?.firstResponder
     let firstResponderIsNativeTextInput = Self.isNativeTextInput(firstResponder)
+    let firstResponderIsPaneOwnedTextInput = Self.isPaneOwnedTextInput(firstResponder)
     let firstResponderIsComposer = Self.isComposerTextInput(firstResponder)
-    let nativeTextInputRestoreTarget = Self.nativeTextInputRestoreTarget(
+    let textInputRestoreTarget = Self.textInputRestoreTarget(
       for: firstResponder,
       in: window
     )
@@ -260,8 +261,9 @@ public final class FocusTransitionCoordinator {
       actionContext: capturedActionContext,
       terminalRuntimeFocusedPaneID: terminalRuntimeFocusedPaneID(),
       firstResponder: firstResponder,
-      nativeTextInputRestoreTarget: nativeTextInputRestoreTarget,
+      textInputRestoreTarget: textInputRestoreTarget,
       firstResponderIsNativeTextInput: firstResponderIsNativeTextInput,
+      firstResponderIsPaneOwnedTextInput: firstResponderIsPaneOwnedTextInput,
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
       modalActive: modalActive
     )
@@ -530,6 +532,14 @@ public final class FocusTransitionCoordinator {
         staleDiagnosticCode: "composer_restore_stale_responder",
         rejectedDiagnosticCode: "composer_restore_rejected"
       )
+    case .pane where snapshot.firstResponder != nil:
+      return restoreCapturedResponder(
+        snapshot,
+        owner: .pane,
+        restoredPaneID: snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot),
+        staleDiagnosticCode: "pane_text_input_restore_stale_responder",
+        rejectedDiagnosticCode: "pane_text_input_restore_rejected"
+      )
     case .terminal, .pane:
       guard let paneID = snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot) else {
         return (false, .none, nil, "pane_restore_missing")
@@ -568,6 +578,7 @@ public final class FocusTransitionCoordinator {
   private func restoreCapturedResponder(
     _ snapshot: FocusSnapshot,
     owner: FocusTransitionOwner,
+    restoredPaneID: PaneContentID? = nil,
     staleDiagnosticCode: String,
     rejectedDiagnosticCode: String
   ) -> (
@@ -597,7 +608,7 @@ public final class FocusTransitionCoordinator {
     return (
       true,
       owner,
-      nil,
+      restoredPaneID,
       nil
     )
   }
@@ -932,7 +943,7 @@ public final class FocusTransitionCoordinator {
     responder is ComposerOwnedTextInputResponder
   }
 
-  private static func nativeTextInputRestoreTarget(
+  private static func textInputRestoreTarget(
     for responder: NSResponder?,
     in window: NSWindow?
   ) -> NSResponder? {

@@ -109,6 +109,75 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(presentedPaneIDs, ["pane-1"])
   }
 
+  func testRestoringBrowserOwnedFieldEditorUsesOwningControlBeforePaneFallback() throws {
+    let window = TrackingWindow()
+    defer { window.close() }
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = BrowserOwnedTestTextField(
+      frame: NSRect(x: 20, y: 24, width: 240, height: 24)
+    )
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    let fieldEditor = try XCTUnwrap(textField.currentEditor())
+    XCTAssertTrue(window.firstResponder === fieldEditor)
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser),
+      reason: .commandPaletteOpened
+    )
+    _ = window.makeFirstResponder(nil)
+    let requestCountBeforeRestore = window.requestedResponders.count
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    let restoreRequests = window.requestedResponders.dropFirst(requestCountBeforeRestore)
+    XCTAssertEqual(snapshot.capturedOwner, .pane)
+    XCTAssertTrue(snapshot.firstResponder === textField)
+    XCTAssertTrue(restoreRequests.contains { $0 === textField })
+    XCTAssertTrue(window.firstResponder === fieldEditor)
+    XCTAssertEqual(focusedPaneIDs, [])
+  }
+
+  func testRejectedBrowserOwnedFieldEditorRestoreFallsBackToPaneFocus() throws {
+    let window = RejectingRestoreWindow()
+    defer { window.close() }
+    let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    let textField = BrowserOwnedTestTextField(
+      frame: NSRect(x: 20, y: 24, width: 240, height: 24)
+    )
+    contentView.addSubview(textField)
+    window.contentView = contentView
+    XCTAssertTrue(window.makeFirstResponder(textField))
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+    let snapshot = coordinator.captureCurrentFocus(
+      window: window,
+      actionContext: Self.context(focusedPaneKind: .browser),
+      reason: .commandPaletteOpened
+    )
+    _ = window.makeFirstResponder(nil)
+    window.rejectNonNilResponders = true
+
+    coordinator.restore(snapshot, reason: .commandPaletteClosed)
+
+    XCTAssertTrue(window.requestedResponders.contains { $0 === textField })
+    XCTAssertEqual(focusedPaneIDs, ["pane-1"])
+  }
+
   func testCapturingPaneOwnedDescendantTextInputKeepsPaneOwnership() {
     let window = NSWindow()
     let hostView = PaneOwnedTestTextInputHost(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
