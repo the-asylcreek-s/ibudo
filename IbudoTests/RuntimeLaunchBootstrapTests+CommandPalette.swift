@@ -11,6 +11,76 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
+  func testComposerCloseFallsBackToPaneWhenOriginalRestorationWasSuperseded() {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      defaultTerminalCWD: "/tmp/ibudo-composer-focus"
+    )
+    let tabID = store.selectedTabID
+    let paneID = store.selectedTab?.focusState.selectedPaneContentID ?? "missing-pane"
+    let terminalRuntimeRegistry = TerminalRuntimeRegistry(
+      adapter: RecordingPaletteFocusTerminalAdapter()
+    )
+    _ = terminalRuntimeRegistry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: tabID,
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-composer-focus"
+      ))
+
+    var focusedPaneIDs: [PaneContentID] = []
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      isComposerFocused: { true }
+    )
+    let handlers = ComposerActionHandlers.storeBacked(
+      storeProvider: { store },
+      storeProviderForTabID: { requestedTabID in
+        requestedTabID == tabID ? store : nil
+      },
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      refreshActionProjection: {},
+      claimComposerFocus: { _, context, reason in
+        coordinator.beginRestorableFocusClaimAndClaimOwner(
+          .composer,
+          context: context,
+          reason: reason
+        )
+      },
+      finishComposerFocusRestoration: { _, handle, reason in
+        coordinator.finishRestorableFocusClaimAsFocusClaim(handle, reason: reason)
+      },
+      focusPaneKeyboardOwner: { _, paneID, context, reason in
+        coordinator.focusPane(paneID, context: context, reason: reason)
+      }
+    )
+    let context = store.actionContext(tabID: tabID, focusedWindowID: "window-1")
+
+    _ = handlers.toggle(ActionRequest(id: "composer.toggle"), context, .none)
+    _ = coordinator.focusPane(paneID, context: context, reason: .paneFocusAction)
+    let paletteHandle = coordinator.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: nil,
+      actionContext: context,
+      reason: .commandPaletteOpened
+    )
+
+    _ = handlers.toggle(ActionRequest(id: "composer.toggle"), context, .none)
+    XCTAssertEqual(focusedPaneIDs, [paneID, paneID])
+
+    coordinator.finishRestorableFocusClaim(
+      paletteHandle,
+      reason: .commandPaletteActionCompleted
+    )
+
+    XCTAssertEqual(focusedPaneIDs, [paneID, paneID])
+  }
+
   func testOpenCommandPaletteActionOpensController() throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()

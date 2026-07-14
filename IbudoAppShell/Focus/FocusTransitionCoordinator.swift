@@ -150,17 +150,19 @@ public final class FocusTransitionCoordinator {
     return FocusRestorationHandle(id: id, capturedOwner: snapshot.capturedOwner)
   }
 
+  @discardableResult
   public func finishRestorableFocusClaim(
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason
-  ) {
+  ) -> Bool {
     finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: false)
   }
 
+  @discardableResult
   public func finishRestorableFocusClaimAsFocusClaim(
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason
-  ) {
+  ) -> Bool {
     finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: true)
   }
 
@@ -168,9 +170,9 @@ public final class FocusTransitionCoordinator {
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason,
     advancesFocusRevision: Bool
-  ) {
+  ) -> Bool {
     guard let state = activeRestorations.removeValue(forKey: handle.id) else {
-      return
+      return false
     }
     guard state.captureRevision == focusRevision else {
       traceRecorder?.recordRestoreClaimFinished(
@@ -196,7 +198,7 @@ public final class FocusTransitionCoordinator {
         ),
         status: .cancelled
       )
-      return
+      return false
     }
     traceRecorder?.recordRestoreClaimFinished(
       attributes: restorationAttributes(
@@ -212,6 +214,7 @@ public final class FocusTransitionCoordinator {
     if advancesFocusRevision {
       focusRevision += 1
     }
+    return true
   }
 
   public func cancelRestorableFocusClaim(

@@ -43,7 +43,7 @@ extension ComposerActionHandlers {
         WorkspaceTabID,
         FocusRestorationHandle,
         FocusTransitionReason
-      ) -> Void,
+      ) -> Bool,
     focusPaneKeyboardOwner:
       @escaping @MainActor (
         WorkspaceTabID,
@@ -146,8 +146,9 @@ extension ComposerActionHandlers {
       },
       onToggleHidden: { state, _ in
         mainActorResult(fallback: ()) {
-          if let handle = focusRestorations.take(for: state.workspaceTabID) {
+          if let handle = focusRestorations.take(for: state.workspaceTabID),
             finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
+          {
             return
           }
           guard case .available(let target) = state.targetAvailability,

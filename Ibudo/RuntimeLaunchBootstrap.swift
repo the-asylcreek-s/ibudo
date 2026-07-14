@@ -4506,10 +4506,8 @@ enum RuntimeLaunchBootstrap {
             )
           },
           finishComposerFocusRestoration: { _, handle, reason in
-            runtimeBox.runtime?.focusTransitionCoordinator.finishRestorableFocusClaimAsFocusClaim(
-              handle,
-              reason: reason
-            )
+            runtimeBox.runtime?.focusTransitionCoordinator
+              .finishRestorableFocusClaimAsFocusClaim(handle, reason: reason) == true
           },
           focusPaneKeyboardOwner: { tabID, paneID, context, reason in
             guard let runtime = runtimeBox.runtime else {
