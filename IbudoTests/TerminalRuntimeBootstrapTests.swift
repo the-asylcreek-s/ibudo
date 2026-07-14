@@ -501,6 +501,121 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2"])
   }
 
+  func testWorkspaceTabNextClaimsSelectedSSHTerminalKeyboardOwnership() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let sshPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.next"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertEqual(context.keyboardOwnerPane?.id, sshPane.id)
+    XCTAssertEqual(context.keyboardOwnerPane?.kind, .sshTerminal)
+  }
+
+  func testWorkspaceTabNextPropagatesKeyboardFocusClaimFailure() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.workspaceTabStore.selectTab("tab-1")
+    let expected = ActionDispatchResult.unavailable(
+      ActionUnavailable(
+        reason: "Pane focus runtime is unavailable.",
+        diagnosticCode: "missing_focus_transition_coordinator"
+      ))
+
+    let result = PaneActionHandlers.selectAdjacentTab(
+      store: runtime.workspaceTabStore,
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      offset: 1,
+      terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      claimPaneKeyboardFocus: { _, _, _, _ in expected }
+    )
+
+    XCTAssertEqual(result, expected)
+  }
+
+  func testWorkspaceTabGotoClaimsSelectedSSHTerminalKeyboardOwnership() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "ssh.new_pane", payload: ["host": .string("prod")]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let sshPane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .sshTerminal }
+    )
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(2)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.goto")))
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertEqual(context.keyboardOwnerPane?.id, sshPane.id)
+    XCTAssertEqual(context.keyboardOwnerPane?.kind, .sshTerminal)
+  }
+
+  func testWorkspaceTabGotoPropagatesKeyboardFocusClaimFailure() throws {
+    let adapter = RecordingBootstrapTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "workspace_tab.create"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    let expected = ActionDispatchResult.unavailable(
+      ActionUnavailable(
+        reason: "Pane focus runtime is unavailable.",
+        diagnosticCode: "missing_focus_transition_coordinator"
+      ))
+
+    let result = PaneActionHandlers.selectIndexedTab(
+      store: runtime.workspaceTabStore,
+      request: ActionRequest(id: "workspace_tab.goto", payload: ["index": .number(1)]),
+      context: runtime.currentActionContext(focusedWindowID: "window-1"),
+      terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+      claimPaneKeyboardFocus: { _, _, _, _ in expected }
+    )
+
+    XCTAssertEqual(result, expected)
+  }
+
   func testInvalidInheritedCWDUsesDefaultBeforeLaunchAndRecordsRedactedWarning() throws {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let lines = RuntimeTraceLineSink()

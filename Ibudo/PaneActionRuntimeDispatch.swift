@@ -999,7 +999,8 @@ extension PaneActionHandlers {
     store: WorkspaceTabStore,
     context: ActionContextSnapshot,
     offset: Int,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   ) -> ActionDispatchResult {
     guard !store.tabs.isEmpty else {
       return paneUnavailable(
@@ -1023,23 +1024,48 @@ extension PaneActionHandlers {
 
     let targetIndex = (selectedIndex + offset + store.tabs.count) % store.tabs.count
     let targetTabID = store.tabs[targetIndex].id
+    let actionID = ActionID(offset > 0 ? "workspace_tab.next" : "workspace_tab.previous")
     _ = store.selectTab(targetTabID)
+    if let claimPaneKeyboardFocus {
+      return remapSuccessfulPaneFocusClaim(
+        claimCurrentPaneKeyboardFocusIfNeeded(
+          tabID: targetTabID,
+          context: context,
+          store: store,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        ),
+        actionID: actionID
+      )
+    }
     focusCurrentRuntimeTerminalIfNeeded(
       tabID: targetTabID,
       store: store,
       terminalRuntimeRegistry: terminalRuntimeRegistry
     )
-    return succeeded(offset > 0 ? "workspace_tab.next" : "workspace_tab.previous")
+    return succeeded(actionID)
   }
 
   static func selectIndexedTab(
     store: WorkspaceTabStore,
     request: ActionRequest,
-    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+    context: ActionContextSnapshot,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
   ) -> ActionDispatchResult {
     switch WorkspaceTabGotoTarget.resolve(request: request, tabs: store.tabs) {
     case .success(let targetTab):
       _ = store.selectTab(targetTab.id)
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimCurrentPaneKeyboardFocusIfNeeded(
+            tabID: targetTab.id,
+            context: context,
+            store: store,
+            claimPaneKeyboardFocus: claimPaneKeyboardFocus
+          ),
+          actionID: "workspace_tab.goto"
+        )
+      }
       focusCurrentRuntimeTerminalIfNeeded(
         tabID: targetTab.id,
         store: store,

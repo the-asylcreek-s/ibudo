@@ -653,7 +653,8 @@ extension PaneActionHandlers {
         store: runtime.store(),
         context: context,
         offset: offset,
-        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
+        terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+        claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus
       )
     }
   }
@@ -663,11 +664,13 @@ extension PaneActionHandlers {
       runtime,
       navigation: "goto",
       additionalAttributes: tabGotoTraceAttributes,
-      operation: { request, _, runtime in
+      operation: { request, context, runtime in
         selectIndexedTab(
           store: runtime.store(),
           request: request,
-          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry
+          context: context,
+          terminalRuntimeRegistry: runtime.terminalRuntimeRegistry,
+          claimPaneKeyboardFocus: runtime.claimPaneKeyboardFocus
         )
       }
     )
