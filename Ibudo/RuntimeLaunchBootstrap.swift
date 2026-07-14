@@ -189,6 +189,7 @@ final class IbudoRuntime {
   let localControlEndpoint: LocalControlEndpointLifecycle?
   let localPortDiscoveryStore: LocalPortDiscoveryStore
   let commandUsageStore: CommandUsageStore
+  private let usageScoreCache: CommandUsageScoreCache
   let commandPaletteController: CommandPaletteController
   let focusTransitionCoordinator: FocusTransitionCoordinator
   let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
@@ -200,7 +201,10 @@ final class IbudoRuntime {
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let tmuxIdentityRegistry: TmuxIdentityRegistry
   private let tmuxContextProvider: TmuxContextProvider
-  private var scheduledTmuxRefreshPaneIDs = Set<PaneContentID>()
+  private var scheduledTmuxRefreshTasks: [PaneContentID: Task<Void, Never>] = [:]
+  private var pendingTmuxSelectionTasks: [UUID: Task<Void, Never>] = [:]
+  private var pendingCwdSensitiveTmuxWorkCount = 0
+  private var tmuxWorkWaiters: [CheckedContinuation<Void, Never>] = []
   private static let tmuxPaletteDispatchActionIDs: Set<ActionID> = [
     "tool.tmux.select_session",
     "tool.tmux.select_window",
@@ -216,10 +220,22 @@ final class IbudoRuntime {
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] =
       [:]
   private let pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests
+  private var filePreviewReconcileTask: Task<Void, Never>?
+  private var needsFilePreviewReconcile = false
+  private var pendingFilePreviewWatchReconcile = FilePreviewWatchReconcile.none
+  private var fileTreeReconcileTask: Task<Void, Never>?
+  private var needsFileTreeReconcile = false
+  private var needsFileTreeWatchReconcile = false
   private var isReconcilingFileWatchSubscriptions = false
   private var needsFileWatchSubscriptionReconcile = false
 
-  init(
+  private enum FilePreviewWatchReconcile: Int {
+    case none
+    case preview
+    case all
+  }
+
+  fileprivate init(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
     activityEventStore: ActivityEventStore,
@@ -249,6 +265,7 @@ final class IbudoRuntime {
     localControlEndpoint: LocalControlEndpointLifecycle?,
     localPortDiscoveryStore: LocalPortDiscoveryStore,
     commandUsageStore: CommandUsageStore,
+    usageScoreCache: CommandUsageScoreCache,
     commandPaletteController: CommandPaletteController,
     focusTransitionCoordinator: FocusTransitionCoordinator,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
@@ -291,6 +308,7 @@ final class IbudoRuntime {
     self.localControlEndpoint = localControlEndpoint
     self.localPortDiscoveryStore = localPortDiscoveryStore
     self.commandUsageStore = commandUsageStore
+    self.usageScoreCache = usageScoreCache
     self.commandPaletteController = commandPaletteController
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
@@ -373,14 +391,20 @@ final class IbudoRuntime {
   }
 
   func currentActionContext(focusedWindowID: String? = nil) -> ActionContextSnapshot {
-    let context = actionContextWithGitRepoContext(
+    let context = currentActionContextSnapshot(focusedWindowID: focusedWindowID)
+    recordTerminalContextTrace(in: context)
+    scheduleTmuxContextRefreshIfNeeded(in: context)
+    return context
+  }
+
+  private func currentActionContextSnapshot(
+    focusedWindowID: String? = nil
+  ) -> ActionContextSnapshot {
+    actionContextWithGitRepoContext(
       actionContextWithPaneKeyboardOwner(
         workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
       )
     )
-    recordTerminalContextTrace(in: context)
-    scheduleTmuxContextRefreshIfNeeded(in: context)
-    return context
   }
 
   func actionContext(
@@ -503,7 +527,7 @@ final class IbudoRuntime {
     let context = workspaceRuntimeAccess.selectedActionContext(focusedWindowID: focusedWindowID)
     let target = tmuxRefreshTarget(in: context)
     if let target, canRefreshTmuxContext(for: target) {
-      await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
+      await refreshTmuxContextForCwdSensitiveAction(target)
     }
     var refreshedContext = workspaceRuntimeAccess.selectedActionContext(
       focusedWindowID: focusedWindowID)
@@ -512,11 +536,7 @@ final class IbudoRuntime {
       !tmuxRefreshTargetsMatch(target, refreshedTarget),
       canRefreshTmuxContext(for: refreshedTarget)
     {
-      await refreshTmuxTerminalContext(
-        for: refreshedTarget.id,
-        paneKind: refreshedTarget.kind,
-        now: Date()
-      )
+      await refreshTmuxContextForCwdSensitiveAction(refreshedTarget)
       refreshedContext = workspaceRuntimeAccess.selectedActionContext(
         focusedWindowID: focusedWindowID)
     }
@@ -529,11 +549,21 @@ final class IbudoRuntime {
   ) async -> ActionContextSnapshot {
     let target = tmuxRefreshTarget(in: context)
     if let target, canRefreshTmuxContext(for: target) {
-      await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
+      await refreshTmuxContextForCwdSensitiveAction(target)
     }
     let refreshedContext = refreshedActionContext(preserving: context)
     recordTerminalContextTrace(in: refreshedContext)
     return refreshedContext
+  }
+
+  private func refreshTmuxContextForCwdSensitiveAction(
+    _ target: (id: PaneContentID, kind: PaneKind)
+  ) async {
+    if let scheduledRefresh = scheduledTmuxRefreshTasks[target.id] {
+      await scheduledRefresh.value
+      return
+    }
+    await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
   }
 
   func refreshLocalPorts(
@@ -1004,6 +1034,44 @@ final class IbudoRuntime {
     await refreshTmuxTerminalContext(in: context, now: now)
   }
 
+  func waitForPendingTmuxWork() async {
+    while true {
+      let tasks = Array(scheduledTmuxRefreshTasks.values) + Array(pendingTmuxSelectionTasks.values)
+      if tasks.isEmpty, pendingCwdSensitiveTmuxWorkCount == 0 {
+        return
+      }
+      for task in tasks {
+        await task.value
+      }
+      if pendingCwdSensitiveTmuxWorkCount > 0 {
+        await withCheckedContinuation { continuation in
+          tmuxWorkWaiters.append(continuation)
+        }
+      }
+    }
+  }
+
+  func waitForPendingCommandUsageWrites() async {
+    await usageScoreCache.waitForPendingWrites()
+  }
+
+  fileprivate func beginCwdSensitiveTmuxWork() {
+    pendingCwdSensitiveTmuxWorkCount += 1
+  }
+
+  fileprivate func finishCwdSensitiveTmuxWork() {
+    precondition(pendingCwdSensitiveTmuxWorkCount > 0)
+    pendingCwdSensitiveTmuxWorkCount -= 1
+    guard pendingCwdSensitiveTmuxWorkCount == 0 else {
+      return
+    }
+    let waiters = tmuxWorkWaiters
+    tmuxWorkWaiters.removeAll()
+    for waiter in waiters {
+      waiter.resume()
+    }
+  }
+
   private func refreshTmuxTerminalContext(in context: ActionContextSnapshot, now: Date) async {
     guard let target = tmuxRefreshTarget(in: context) else {
       return
@@ -1090,13 +1158,17 @@ final class IbudoRuntime {
     else {
       return
     }
-    guard scheduledTmuxRefreshPaneIDs.insert(target.id).inserted else {
+    guard scheduledTmuxRefreshTasks[target.id] == nil else {
       return
     }
-    Task { @MainActor in
-      await refreshTmuxTerminalContext(in: context, now: Date())
-      scheduledTmuxRefreshPaneIDs.remove(target.id)
+    let task = Task { @MainActor [weak self] in
+      guard let self else {
+        return
+      }
+      await self.refreshTmuxTerminalContext(in: context, now: Date())
+      self.scheduledTmuxRefreshTasks.removeValue(forKey: target.id)
     }
+    scheduledTmuxRefreshTasks[target.id] = task
   }
 
   fileprivate func scheduleTmuxContextRefreshIfNeeded(for paneID: PaneContentID) {
@@ -1113,13 +1185,17 @@ final class IbudoRuntime {
     else {
       return
     }
-    guard scheduledTmuxRefreshPaneIDs.insert(paneID).inserted else {
+    guard scheduledTmuxRefreshTasks[paneID] == nil else {
       return
     }
-    Task { @MainActor in
-      await refreshTmuxTerminalContext(for: paneID, paneKind: .terminal, now: Date())
-      scheduledTmuxRefreshPaneIDs.remove(paneID)
+    let task = Task { @MainActor [weak self] in
+      guard let self else {
+        return
+      }
+      await self.refreshTmuxTerminalContext(for: paneID, paneKind: .terminal, now: Date())
+      self.scheduledTmuxRefreshTasks.removeValue(forKey: paneID)
     }
+    scheduledTmuxRefreshTasks[paneID] = task
   }
 
   private func tmuxRefreshTarget(in context: ActionContextSnapshot) -> (
@@ -2012,7 +2088,8 @@ final class IbudoRuntime {
         argv: currentSelector.argv + argv,
         timeout: tmuxContextProvider.timeout
       )
-      Task.detached(priority: .utility) { [weak self] in
+      let taskID = UUID()
+      let task = Task(priority: .utility) { @MainActor [weak self] in
         let result = await runner.run(tmuxRequest)
         await self?.finishTmuxSelection(
           result,
@@ -2022,7 +2099,9 @@ final class IbudoRuntime {
           context: context,
           provider: currentProvider
         )
+        self?.pendingTmuxSelectionTasks.removeValue(forKey: taskID)
       }
+      pendingTmuxSelectionTasks[taskID] = task
       return .succeeded(ActionDispatchReceipt(actionID: actionID))
     }
   }
@@ -2233,7 +2312,7 @@ final class IbudoRuntime {
       RuntimeLaunchBootstrap.refreshCommandPaletteResultsIfOpen(
         controller: commandPaletteController
       ) { focusedWindowID in
-        currentActionContext(focusedWindowID: focusedWindowID)
+        currentActionContextSnapshot(focusedWindowID: focusedWindowID)
       }
     } else {
       commandPaletteController.refreshResultsIfOpen()
@@ -2256,38 +2335,62 @@ final class IbudoRuntime {
   }
 
   func reconcileFilePreviewRuntimes() async {
-    await filePreviewRuntimeStore.reconcile(
-      workspaces: workspaceStore.workspaces.map {
-        FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-      }
-    )
-  }
-
-  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
-    Task { @MainActor in
-      await reconcileFilePreviewRuntimes()
-      if previewWatchOnly {
-        await reconcilePreviewFileWatchSubscription()
-      } else {
-        await reconcileFileWatchSubscriptions()
-      }
+    _ = requestFilePreviewRuntimeReconcile(watchReconcile: .none)
+    while let filePreviewReconcileTask {
+      await filePreviewReconcileTask.value
     }
   }
 
+  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
+    _ = requestFilePreviewRuntimeReconcile(
+      watchReconcile: previewWatchOnly ? .preview : .all)
+  }
+
+  private func requestFilePreviewRuntimeReconcile(
+    watchReconcile: FilePreviewWatchReconcile
+  ) -> Task<Void, Never> {
+    needsFilePreviewReconcile = true
+    if watchReconcile.rawValue > pendingFilePreviewWatchReconcile.rawValue {
+      pendingFilePreviewWatchReconcile = watchReconcile
+    }
+    if let filePreviewReconcileTask {
+      return filePreviewReconcileTask
+    }
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.drainFilePreviewRuntimeReconciles()
+    }
+    filePreviewReconcileTask = task
+    return task
+  }
+
+  private func drainFilePreviewRuntimeReconciles() async {
+    while needsFilePreviewReconcile {
+      needsFilePreviewReconcile = false
+      let watchReconcile = pendingFilePreviewWatchReconcile
+      pendingFilePreviewWatchReconcile = .none
+      await filePreviewRuntimeStore.reconcile(
+        workspaces: workspaceStore.workspaces.map {
+          FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
+        }
+      )
+      switch watchReconcile {
+      case .none:
+        break
+      case .preview:
+        await reconcilePreviewFileWatchSubscription()
+      case .all:
+        await reconcileFileWatchSubscriptions()
+      }
+    }
+    filePreviewReconcileTask = nil
+  }
+
   func reconcileFileTreeRuntimes() async {
-    let context = currentActionContext()
-    let liveTabIDs = Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
-    await fileTreeRuntimeStore.reconcileSelectedTab(
-      context: context,
-      liveTabIDs: liveTabIDs
-    )
-    await fileSearchRuntimeStore.reconcileSelectedTab(
-      context: context,
-      fileTreePanelState: (context.workspaceTab?.id).flatMap {
-        fileTreeRuntimeStore.model(for: $0)?.state
-      },
-      liveTabIDs: liveTabIDs
-    )
+    _ = requestFileTreeRuntimeReconcile(reconcileFileWatch: false)
+    while let fileTreeReconcileTask {
+      await fileTreeReconcileTask.value
+    }
   }
 
   func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
@@ -2347,15 +2450,53 @@ final class IbudoRuntime {
   }
 
   func scheduleFileTreeRuntimeReconcile() {
-    Task { @MainActor in
-      await reconcileFileTreeRuntimes()
-      await reconcileFileWatchSubscriptions()
+    _ = requestFileTreeRuntimeReconcile(reconcileFileWatch: true)
+  }
+
+  private func requestFileTreeRuntimeReconcile(
+    reconcileFileWatch: Bool
+  ) -> Task<Void, Never> {
+    needsFileTreeReconcile = true
+    needsFileTreeWatchReconcile = needsFileTreeWatchReconcile || reconcileFileWatch
+    if let fileTreeReconcileTask {
+      return fileTreeReconcileTask
     }
+    let task = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.drainFileTreeRuntimeReconciles()
+    }
+    fileTreeReconcileTask = task
+    return task
+  }
+
+  private func drainFileTreeRuntimeReconciles() async {
+    while needsFileTreeReconcile {
+      needsFileTreeReconcile = false
+      let reconcileFileWatch = needsFileTreeWatchReconcile
+      needsFileTreeWatchReconcile = false
+      let context = currentActionContextSnapshot()
+      let liveTabIDs = Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
+      await fileTreeRuntimeStore.reconcileSelectedTab(
+        context: context,
+        liveTabIDs: liveTabIDs
+      )
+      await fileSearchRuntimeStore.reconcileSelectedTab(
+        context: context,
+        fileTreePanelState: (context.workspaceTab?.id).flatMap {
+          fileTreeRuntimeStore.model(for: $0)?.state
+        },
+        liveTabIDs: liveTabIDs
+      )
+      if reconcileFileWatch {
+        await reconcileFileWatchSubscriptions()
+      }
+    }
+    fileTreeReconcileTask = nil
   }
 
   func reconcileGitFocusedRepoRuntime() async {
     await gitFocusedRepoRuntimeStore.reconcileSelectedTab(
-      context: currentActionContext(),
+      context: currentActionContextSnapshot(),
       liveTabIDs: Set(workspaceStore.workspaces.flatMap { $0.tabStore.tabs.map(\.id) })
     )
   }
@@ -2710,11 +2851,11 @@ final class IbudoRuntime {
   }
 
   private func reconcileFileWatchSubscriptionsOnce() async {
-    let context = currentActionContext()
+    let context = currentActionContextSnapshot()
     let treePanelStateTabID = context.workspaceTab?.id
     await fileWatchRefreshCoordinator.reconcile(
       contextProvider: { [weak self] in
-        self?.currentActionContext() ?? context
+        self?.currentActionContextSnapshot() ?? context
       },
       fileTreePanelStateProvider: { [weak self] in
         guard let treePanelStateTabID else {
@@ -2726,22 +2867,28 @@ final class IbudoRuntime {
         guard let self else {
           return nil
         }
-        return self.fileWatchPreviewCandidate(for: paneID, context: self.currentActionContext())
+        return self.fileWatchPreviewCandidate(
+          for: paneID,
+          context: self.currentActionContextSnapshot()
+        )
       }
     )
   }
 
   private func reconcilePreviewFileWatchSubscriptionOnce() async {
-    let context = currentActionContext()
+    let context = currentActionContextSnapshot()
     await fileWatchRefreshCoordinator.reconcilePreview(
       contextProvider: { [weak self] in
-        self?.currentActionContext() ?? context
+        self?.currentActionContextSnapshot() ?? context
       },
       previewCandidate: { [weak self] paneID in
         guard let self else {
           return nil
         }
-        return self.fileWatchPreviewCandidate(for: paneID, context: self.currentActionContext())
+        return self.fileWatchPreviewCandidate(
+          for: paneID,
+          context: self.currentActionContextSnapshot()
+        )
       }
     )
   }
@@ -3447,6 +3594,12 @@ enum RuntimeLaunchBootstrap {
               return context
             }
             return await runtime.contextForCwdSensitiveAction(from: context)
+          },
+          cwdSensitiveWorkStarted: {
+            runtimeBox.runtime?.beginCwdSensitiveTmuxWork()
+          },
+          cwdSensitiveWorkFinished: {
+            runtimeBox.runtime?.finishCwdSensitiveTmuxWork()
           }
         )
 
@@ -4997,13 +5150,6 @@ enum RuntimeLaunchBootstrap {
       localControlEndpointEnvironmentReference.endpoint = localControlEndpoint
       terminalRuntimeBootstrap.prepareExistingTerminals(
         in: workspaceTabStore, launchMode: workspaceLaunchState.initialTerminalLaunchMode)
-      Task { @MainActor in
-        await filePreviewRuntimeStore.reconcile(
-          workspaces: activeWorkspaceStore.workspaces.map {
-            FilePreviewRuntimeWorkspaceSnapshot(workspaceID: $0.id, tabs: $0.tabStore.tabs)
-          }
-        )
-      }
       if workspaceLaunchState.initialTerminalLaunchMode == .deferRestoredSession,
         let restoredWorkspaces = restorePlan.flatMap(restoredWorkspaceRecords(from:))
       {
@@ -5361,6 +5507,7 @@ enum RuntimeLaunchBootstrap {
         localControlEndpoint: localControlEndpoint,
         localPortDiscoveryStore: localPortDiscoveryStore,
         commandUsageStore: usageStore,
+        usageScoreCache: usageScoreCache,
         commandPaletteController: controller,
         focusTransitionCoordinator: focusTransitionCoordinator,
         sessionPersistenceCoordinator: initializedSessionPersistenceCoordinator,
@@ -5376,9 +5523,9 @@ enum RuntimeLaunchBootstrap {
       )
       runtimeBox.runtime = runtime
       runtime.scheduleInitialSnippetsLoad()
+      runtime.scheduleFilePreviewRuntimeReconcile()
       if workspaceLaunchState.didApplyRestoredState {
         runtime.restoreSelectedSessionFocus()
-        runtime.scheduleFilePreviewRuntimeReconcile()
         runtime.scheduleFileTreeRuntimeReconcile()
       }
       runtime.scheduleGitFocusedRepoRuntimeReconcile()
@@ -6907,7 +7054,9 @@ enum RuntimeLaunchBootstrap {
       ) -> Bool = { _ in false },
     cwdSensitiveContext:
       @escaping @MainActor @Sendable (ActionContextSnapshot) async ->
-      ActionContextSnapshot = { context in context }
+      ActionContextSnapshot = { context in context },
+    cwdSensitiveWorkStarted: @escaping @MainActor @Sendable () -> Void = {},
+    cwdSensitiveWorkFinished: @escaping @MainActor @Sendable () -> Void = {}
   ) -> ShellActionHandlers {
     ShellActionHandlers(
       openCommandPalette: { context in
@@ -6915,6 +7064,7 @@ enum RuntimeLaunchBootstrap {
           context,
           needsCwdSensitiveContextPreflight: needsCwdSensitiveContextPreflight
         ) {
+          runOnMainActor(cwdSensitiveWorkStarted)
           Task { @MainActor in
             let context = await cwdSensitiveContext(context)
             let span = runtimeTraceRecorder.startSpan(
@@ -6924,6 +7074,7 @@ enum RuntimeLaunchBootstrap {
             )
             controllerBox.controller?.open(context: context)
             span.finish(status: .succeeded)
+            cwdSensitiveWorkFinished()
           }
         } else {
           let span = runtimeTraceRecorder.startSpan(
@@ -6941,9 +7092,11 @@ enum RuntimeLaunchBootstrap {
           context,
           needsCwdSensitiveContextPreflight: needsCwdSensitiveContextPreflight
         ) {
+          runOnMainActor(cwdSensitiveWorkStarted)
           Task { @MainActor in
             let context = await cwdSensitiveContext(context)
             copyToPasteboard(ShellActionContextFormatter.format(context))
+            cwdSensitiveWorkFinished()
           }
         } else {
           let text = ShellActionContextFormatter.format(context)
@@ -7327,6 +7480,7 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
   private var isLoading = false
   private var hasLoaded = false
   private var scoreGeneration = 0
+  private var pendingWriteTasks: [UUID: Task<Void, Never>] = [:]
   var onScoresChanged: (@MainActor () -> Void)?
   private(set) var scores: [ActionID: Int] = [:]
 
@@ -7366,8 +7520,22 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
     hasLoaded = true
     onScoresChanged?()
     let recordUse = recordUse
-    Task.detached(priority: .utility) {
-      try? recordUse(actionID)
+    let taskID = UUID()
+    let task = Task(priority: .utility) { @MainActor [weak self] in
+      await Task.detached(priority: .utility) {
+        try? recordUse(actionID)
+      }.value
+      self?.pendingWriteTasks.removeValue(forKey: taskID)
+    }
+    pendingWriteTasks[taskID] = task
+  }
+
+  func waitForPendingWrites() async {
+    while !pendingWriteTasks.isEmpty {
+      let tasks = Array(pendingWriteTasks.values)
+      for task in tasks {
+        await task.value
+      }
     }
   }
 }

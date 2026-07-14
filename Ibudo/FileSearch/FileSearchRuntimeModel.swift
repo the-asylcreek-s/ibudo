@@ -306,7 +306,11 @@ final class FileSearchRuntimeModel {
     return true
   }
 
-  func beginSearch(root: FileSearchRootIdentity, query: FileSearchQuery)
+  func beginSearch(
+    root: FileSearchRootIdentity,
+    query: FileSearchQuery,
+    preservingAcceptedPresentation: Bool = false
+  )
     -> FileSearchRequestIdentity?
   {
     guard accepts(root) else {
@@ -315,9 +319,11 @@ final class FileSearchRuntimeModel {
     if self.query != query {
       results = []
     }
+    if !preservingAcceptedPresentation {
+      hasAcceptedQueryPresentation = false
+    }
     self.query = query
     queryGeneration = queryGeneration.next()
-    hasAcceptedQueryPresentation = false
     guard !query.normalizedText.isEmpty else {
       isSearching = false
       cacheCurrentPresentation()

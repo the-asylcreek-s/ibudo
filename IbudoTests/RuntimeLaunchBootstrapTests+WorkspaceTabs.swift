@@ -96,7 +96,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(attributes["pane.focused.id"] as? String, "pane-2")
   }
 
-  func testCoordinatorPaneFocusReplaysTerminalFocusAfterEventSettles() async throws {
+  func testCoordinatorPaneFocusAttemptsTerminalFocusOnce() throws {
     let adapter = RecordingRuntimeMetadataTerminalAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -117,15 +117,13 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
     XCTAssertEqual(Array(adapter.focusedPaneContentIDs.dropFirst(focusCountBefore)), ["pane-1"])
 
-    try await Task.sleep(nanoseconds: 20_000_000)
-
     XCTAssertEqual(
       Array(adapter.focusedPaneContentIDs.dropFirst(focusCountBefore)),
-      ["pane-1", "pane-1"]
+      ["pane-1"]
     )
   }
 
-  func testCoordinatorKeyboardOwnerReplaysWhenBonsplitSurfaceIsCreatedLater() throws {
+  func testCoordinatorKeyboardOwnerStaysPendingWhenBonsplitSurfaceIsCreatedLater() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),
@@ -156,9 +154,8 @@ extension RuntimeLaunchBootstrapTests {
       paneKeyboardOwner: runtime.paneKeyboardOwner(in:)
     )
     let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
-    let bonsplitPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
-
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, bonsplitPaneID)
+    XCTAssertNotNil(surface.paneID(for: "pane-2"))
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
   }
 
   func testRuntimeWorkspaceAccessFollowsSelectedWorkspaceAndResolvesOwners() throws {

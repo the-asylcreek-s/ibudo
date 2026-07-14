@@ -972,14 +972,13 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
     runtime.recordNvimTerminalContextProvider(
       localProvider(workingDirectory: secondDirectory.path), for: paneID)
     let secondLoad = Task { @MainActor in await runtime.reconcileFileTreeRuntimes() }
-    let receivedSecondRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
-    let secondRequest = try XCTUnwrap(receivedSecondRequest)
 
     await loader.finish(
       firstRequest,
       state: loadedState(for: firstRequest, childName: "stale.txt")
     )
-    _ = await firstLoad.value
+    let receivedSecondRequest = await loader.waitForRequest(rootPath: secondDirectory.path)
+    let secondRequest = try XCTUnwrap(receivedSecondRequest)
     XCTAssertEqual(
       runtime.fileTreeRuntimeStore.model(for: tabID)?.state.rootContext?.rootPath,
       secondDirectory.path)
@@ -991,6 +990,7 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
       secondRequest,
       state: loadedState(for: secondRequest, childName: "fresh.txt")
     )
+    _ = await firstLoad.value
     _ = await secondLoad.value
     let loadedFreshRoot = await waitUntil {
       guard
@@ -2741,7 +2741,12 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
         results: []
       )
     )
-    let failedRequest = try XCTUnwrap(model.beginSearch(root: root, query: query))
+    let failedRequest = try XCTUnwrap(
+      model.beginSearch(
+        root: root,
+        query: query,
+        preservingAcceptedPresentation: true
+      ))
     XCTAssertTrue(model.applySearchFailure(requestIdentity: failedRequest, query: query))
     XCTAssertEqual(model.results, [])
     XCTAssertTrue(model.hasAcceptedQueryPresentation)
@@ -4042,7 +4047,7 @@ final class RuntimeLaunchBootstrapFileTreeTests: XCTestCase {
         query: "secret",
         includeHidden: true
       )
-      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [".secret"])
+      XCTAssertEqual(snapshot?.results.map(\.record.relativePath), [])
       XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.rawText, "secret")
       XCTAssertEqual(runtime.fileTreePanelSearchSnapshot()?.query.includeHidden, true)
 

@@ -52,7 +52,7 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.count, 2)
   }
 
-  func testPaneSplitRightClaimsCreatedPaneKeyboardOwnershipThroughCoordinator() throws {
+  func testPaneSplitRightKeepsKeyboardOwnershipPendingWithoutAttachedTerminalHost() throws {
     let database = try Self.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -74,13 +74,12 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     let createdPaneID = PaneContentID("pane-2")
-    let createdBonsplitPaneID = try XCTUnwrap(surface.paneID(for: createdPaneID))
+    XCTAssertNotNil(surface.paneID(for: createdPaneID))
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, createdBonsplitPaneID)
     XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      createdPaneID
-    )
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, createdPaneID)
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
   func testPaneCloseLastPaneReturnsUnavailable() throws {
@@ -335,10 +334,10 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-1")
   }
 
-  func testPaneFocusClaimsCoordinatorKeyboardOwnershipAndPresentation() throws {
+  func testPaneFocusKeepsKeyboardOwnershipPendingWithoutAttachedTerminalHost() throws {
     let (runtime, surface) = try Self.runtimeWithSplitSurface()
     let targetPaneID = PaneContentID("pane-2")
-    let targetBonsplitPaneID = try XCTUnwrap(surface.paneID(for: targetPaneID))
+    XCTAssertNotNil(surface.paneID(for: targetPaneID))
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -352,9 +351,10 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, targetBonsplitPaneID)
     XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id, targetPaneID)
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, targetPaneID)
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
   func testPaneFocusUsesExplicitWorkspaceTabForCoordinatorPresentation() throws {

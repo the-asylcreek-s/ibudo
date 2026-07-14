@@ -524,7 +524,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(event.context.paneID, "pane-3")
   }
 
-  func testShellExitReassertsCurrentSelectedTerminalFocusAfterCloseSettles() async throws {
+  func testShellExitDoesNotBlindlyReplaySelectedTerminalFocusAfterCloseSettles() async throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     let runtime = try Self.runtime(adapter: adapter)
     let surface = try Self.selectedSurface(runtime)
@@ -548,7 +548,7 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 
     await Self.flushMainQueue()
 
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1", "pane-1"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-1"])
   }
 
   func testShellExitFocusesHistorySelectedSurvivorRenderRequest() async throws {

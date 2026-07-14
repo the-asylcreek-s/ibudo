@@ -174,6 +174,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -210,6 +211,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -246,6 +248,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -278,6 +281,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -312,6 +316,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     await runner.setSelectPaneError(.commandFailed(1))
 
@@ -350,6 +355,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     runtime.recordTmuxTerminalContextProvider(Self.availableProvider(), for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -387,6 +393,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     stale.lastSeenAt = Date(timeIntervalSince1970: 1)
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = await runtime.moveTmuxPane(
@@ -423,6 +430,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     expired.lastSeenAt = Date(timeIntervalSince1970: 1)
     expired.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(expired, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     _ = runtime.currentActionContext()
@@ -455,6 +463,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     stale.lastSeenAt = Date(timeIntervalSince1970: 1)
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let context = await runtime.contextForCwdSensitiveAction()
@@ -512,6 +521,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       $0.id == focusedPaneID
     }?.kind
     XCTAssertEqual(focusedKind, .filePreview)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let context = await runtime.contextForCwdSensitiveAction()
@@ -569,6 +579,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     focusedProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
     focusedProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(focusedProvider, for: focusedPaneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let task = Task { @MainActor in
@@ -662,6 +673,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       remoteCWD: staleResolved.remoteCWD?.path,
       resolvedTerminalContext: staleResolved
     )
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let context = await runtime.contextForCwdSensitiveAction(from: addressedContext)
@@ -776,6 +788,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     stale.lastSeenAt = Date(timeIntervalSince1970: 1)
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -784,7 +797,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
-    try await Self.waitForPalette(runtime) { $0.isOpen }
+    await runtime.waitForPendingTmuxWork()
+    XCTAssertTrue(runtime.commandPaletteController.isOpen)
     runtime.commandPaletteController.updateQuery("logs")
     XCTAssertTrue(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
     XCTAssertEqual(
@@ -823,6 +837,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     stale.lastSeenAt = Date(timeIntervalSince1970: 1)
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -915,6 +930,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     fresh.lastSeenAt = Date()
     fresh.staleAfter = Date().addingTimeInterval(30).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(fresh, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     _ = runtime.currentActionContext()
@@ -974,6 +990,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).instanceID, "nvim-1")
 
+    await runtime.waitForPendingTmuxWork()
+
     await runner.resetCommands()
     let staleAction = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -995,6 +1013,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let refreshedAction = runtime.actionDispatcher.dispatch(
@@ -1057,6 +1076,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     expired.lastSeenAt = Date(timeIntervalSince1970: 1)
     expired.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(expired, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     _ = runtime.currentActionContext()
@@ -1203,6 +1223,8 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         .tmuxActivePane,
         proofCase.0
       )
+
+      await runtime.waitForPendingTmuxWork()
 
       await runner.resetCommands()
       let result = runtime.actionDispatcher.dispatch(
@@ -1625,6 +1647,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1657,6 +1680,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1692,6 +1716,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1732,6 +1757,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         .selectablePanes
         .contains { $0.id == "%7" }
     )
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1743,8 +1769,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_pane")))
-    try await runner.waitForCommand(named: "select-pane")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.activePaneID == "%7" }
+    await runtime.waitForPendingTmuxWork()
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertEqual(provider.clientIdentity?.paneID, "%7")
     XCTAssertEqual(provider.activePaneID, "%7")
@@ -1778,6 +1803,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).clientIdentity?.paneID,
       "%3")
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1789,8 +1815,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_pane")))
-    try await runner.waitForCommand(named: "select-pane")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.activePaneID == "%7" }
+    await runtime.waitForPendingTmuxWork()
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertEqual(provider.status, .available)
     XCTAssertNil(provider.clientIdentity)
@@ -1828,6 +1853,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).clientIdentity?
         .clientTarget, "client-1")
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     await runner.setOutputs(
       .available(
@@ -1852,8 +1878,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_session")))
-    try await runner.waitForCommand(named: "switch-client")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.activePaneID == "%9" }
+    await runtime.waitForPendingTmuxWork()
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertEqual(provider.status, .available)
     XCTAssertEqual(provider.activeSessionID, "$2")
@@ -1888,6 +1913,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     expired.lastSeenAt = Date(timeIntervalSince1970: 1)
     expired.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(expired, for: paneID)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -1925,6 +1951,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let capturedContext = runtime.currentActionContext()
 
     XCTAssertEqual(surface.performClose(paneContentID: paneID), .succeeded)
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -2015,6 +2042,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     let startedAt = Date()
 
@@ -2045,6 +2073,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     await runtime.refreshFocusedTmuxTerminalContext()
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     _ = runtime.actionDispatcher.dispatch(
@@ -2055,8 +2084,9 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       context: runtime.currentActionContext()
     )
 
-    try await runner.waitForCommand(named: "select-window")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.activeWindowID == "@5" }
+    await runtime.waitForPendingTmuxWork()
+    let firstCommands = await runner.commandSnapshot()
+    XCTAssertTrue(firstCommands.contains { $0.commandName == "select-window" })
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activeWindowID, "@5")
 
@@ -2070,8 +2100,9 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       context: runtime.currentActionContext()
     )
     runtime.removeTerminalContextProviders(for: paneID)
-    try await runner.waitForCommand(named: "select-window")
-    try await Task.sleep(nanoseconds: 260_000_000)
+    await runtime.waitForPendingTmuxWork()
+    let secondCommands = await runner.commandSnapshot()
+    XCTAssertTrue(secondCommands.contains { $0.commandName == "select-window" })
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .notRegistered)
   }
@@ -2092,6 +2123,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runtime.refreshFocusedTmuxTerminalContext()
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     await runner.setError(.serverMissing)
 
@@ -2119,6 +2151,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runtime.refreshFocusedTmuxTerminalContext()
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     await runner.setError(.serverMissing)
 
@@ -2228,6 +2261,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID),
         testCase.commandName
       )
+      await runtime.waitForPendingTmuxWork()
       await runner.resetCommands()
 
       runtime.commandPaletteController.runSelected()
@@ -2280,6 +2314,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         instanceID: "tmux-other"
       )
     )
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     XCTAssertFalse(Self.paletteRowIDs(runtime).contains("tmux-window:@5:\(paneID.rawValue)"))
 
@@ -2322,6 +2357,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertTrue(
       runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID)
     )
+    await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
     runtime.commandPaletteController.runSelected()

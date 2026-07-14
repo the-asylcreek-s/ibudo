@@ -66,6 +66,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let loader = RestoreFileTreeLoader()
+    let watcher = SessionRestoreRecordingFileWatchStarter()
     let savedRows = try Self.multiWorkspaceRowsWithFilesSidebar(
       panePayload: SessionRestoreFixture.panePayload(
         id: "pane-c",
@@ -76,7 +77,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     let harness = try Self.harness(
       restoreOnStartup: .lastSession,
       savedRows: savedRows,
-      localFileTreeLoader: { request in await loader.load(request) }
+      localFileTreeLoader: { request in await loader.load(request) },
+      localFileWatchStarter: { scope in await watcher.start(scope) }
     )
 
     let loadedRestoredRoot = await waitUntil {
@@ -103,8 +105,9 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     }
     XCTAssertEqual(identity.rootPath, directory.path)
     XCTAssertEqual(listing.entries.map { $0.name }, ["restored.txt"])
+    _ = await watcher.waitForStartedCount(1)
     let rootPaths = await loader.rootPaths()
-    XCTAssertEqual(rootPaths, [directory.path])
+    XCTAssertEqual(rootPaths, [directory.path, directory.path])
   }
 
   func testRestoredFilesSidebarRemoteContextIsUnavailableWithoutLocalListing() async throws {

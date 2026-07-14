@@ -21,6 +21,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -47,6 +48,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     recordFreshSourceTmuxProvider(runtime, paneID: paneID, activePaneCurrentCommand: "nvim")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -73,6 +75,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
     recordStaleSourceTmuxProvider(runtime, paneID: paneID, activePaneCurrentCommand: "zsh")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -97,6 +100,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -129,6 +133,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -157,6 +162,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove])
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -185,6 +191,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -215,6 +222,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     XCTAssertNil(runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).tmuxPaneID)
 
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     XCTAssertEqual(
@@ -238,6 +246,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -261,6 +270,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.setClientPaneID("%7")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -286,6 +296,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -308,6 +319,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -334,6 +346,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -373,6 +386,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     try registerNvim(runtime, paneID: "pane-2", capabilities: [.focusEdge], tmuxPaneID: "%8")
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
     recordTargetTmuxProvider(runtime, paneID: "pane-2")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -456,6 +470,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     try registerNvim(runtime, paneID: "pane-2", capabilities: [.focusEdge], tmuxPaneID: "%8")
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
     recordStaleTargetTmuxProvider(runtime, paneID: "pane-2")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -495,6 +510,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
     recordTargetTmuxProvider(runtime, paneID: "pane-2")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.toolPaneNavigationBroker().selectTmuxEdgePane("pane-2", .left)
@@ -531,6 +547,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let (runtime, _) = try makeRuntime(tmux: tmux)
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
     recordTargetTmuxProvider(runtime, paneID: "pane-2", isZoomed: true)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.toolPaneNavigationBroker().selectTmuxEdgePane("pane-2", .left)
@@ -547,6 +564,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: sourcePaneID)
     recordAmbiguousTargetTmuxProvider(runtime, paneID: "pane-2")
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -572,6 +590,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: paneID, capabilities: [.tryMove], tmuxPaneID: "%3")
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -604,6 +623,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       staleAfter: Date().addingTimeInterval(-1).timeIntervalSince1970
     )
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -639,6 +659,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       instanceID: "replacement",
       tmuxPaneID: "%3"
     )
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -666,6 +687,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let startedAt = Date()
@@ -695,6 +717,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let result = runtime.actionDispatcher.dispatch(
@@ -720,6 +743,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.setRefreshCommandDelay(5)
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
     let startedAt = Date()
@@ -836,6 +860,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
       .available
     )
+    await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
   }
 

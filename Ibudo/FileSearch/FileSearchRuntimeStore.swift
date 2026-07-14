@@ -519,13 +519,23 @@ final class FileSearchRuntimeStore {
     }
   }
 
-  func searchCurrentRoot(tabID: WorkspaceTabID, query: FileSearchQuery) {
+  func searchCurrentRoot(
+    tabID: WorkspaceTabID,
+    query: FileSearchQuery,
+    preservingAcceptedPresentation: Bool = false
+  ) {
     guard selectedWorkspaceTabID == tabID, let model = models[tabID], let root = model.rootIdentity
     else {
       return
     }
     searchTasks[tabID]?.cancel()
-    guard let requestIdentity = model.beginSearch(root: root, query: query) else {
+    guard
+      let requestIdentity = model.beginSearch(
+        root: root,
+        query: query,
+        preservingAcceptedPresentation: preservingAcceptedPresentation
+      )
+    else {
       activeSearches[tabID] = nil
       searchTasks[tabID] = nil
       return
@@ -603,7 +613,17 @@ final class FileSearchRuntimeStore {
       return
     }
     if case .failed(let reason, _) = model.status, reason == .failedQuery {
-      searchCurrentRootIfInactive(tabID: tabID, root: root, query: model.query)
+      _ = model.applyIndexResult(
+        root: root,
+        status: .ready(.init(indexedCount: model.records.count)),
+        records: model.records
+      )
+      searchCurrentRootIfInactive(
+        tabID: tabID,
+        root: root,
+        query: model.query,
+        preservingAcceptedPresentation: true
+      )
       return
     }
     if case .failed = model.status {
@@ -630,7 +650,8 @@ final class FileSearchRuntimeStore {
   private func searchCurrentRootIfInactive(
     tabID: WorkspaceTabID,
     root: FileSearchRootIdentity,
-    query: FileSearchQuery
+    query: FileSearchQuery,
+    preservingAcceptedPresentation: Bool = false
   ) {
     guard selectedWorkspaceTabID == tabID,
       let model = models[tabID],
@@ -645,7 +666,11 @@ final class FileSearchRuntimeStore {
     guard activeSearches[tabID] != currentRequest else {
       return
     }
-    searchCurrentRoot(tabID: tabID, query: query)
+    searchCurrentRoot(
+      tabID: tabID,
+      query: query,
+      preservingAcceptedPresentation: preservingAcceptedPresentation
+    )
   }
 
   func rebuildCurrentRoot(

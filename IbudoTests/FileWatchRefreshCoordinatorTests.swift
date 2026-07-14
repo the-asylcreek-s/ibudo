@@ -694,6 +694,7 @@ final class FileWatchRefreshCoordinatorTests: XCTestCase {
 
     await harness.watcher.finish(firstScope)
     await harness.watcher.waitForTerminatedCount(1)
+    await harness.coordinator.waitForWatchStreamCompletion(for: firstScope)
     await harness.coordinator.reconcile(
       context: actionContext(activePanelMode: .files),
       fileTreePanelState: panel,

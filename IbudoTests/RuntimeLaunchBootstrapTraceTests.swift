@@ -214,10 +214,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     runtime.commandPaletteController.updateQuery("copy")
     runtime.commandPaletteController.runSelected()
 
-    for _ in 0..<20
-    where !lines.lines.contains(where: { $0.contains("storage.command_usage.record_use") }) {
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
+    await runtime.waitForPendingCommandUsageWrites()
 
     XCTAssertEqual(openResult, .succeeded(ActionDispatchReceipt(actionID: "command_palette.open")))
     _ = try Self.parseTraceObject(from: lines.lines, named: "palette.open")

@@ -365,6 +365,7 @@ extension RuntimeLaunchBootstrapTests {
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("copy_action_context")
     runtime.commandPaletteController.runSelected()
+    await runtime.waitForPendingCommandUsageWrites()
 
     XCTAssertNotNil(
       try runtime.commandUsageStore.usageEntry(actionID: "diagnostics.copy_action_context")

@@ -183,6 +183,17 @@ final class FileWatchRefreshCoordinator {
     var pendingDrainKeyCountForTests: Int {
       pendingDrainGenerations.count
     }
+
+    func waitForWatchStreamCompletion(for scope: LocalFileWatchScope) async {
+      let consumer: Task<Void, Never>? =
+        switch scope {
+        case .treeRoot:
+          treeWatch?.scope == scope ? treeWatch?.consumer : nil
+        case .previewPane:
+          previewWatch?.scope == scope ? previewWatch?.consumer : nil
+        }
+      await consumer?.value
+    }
   #endif
 
   private func markPendingDrain(_ key: FileWatchRefreshKey) {

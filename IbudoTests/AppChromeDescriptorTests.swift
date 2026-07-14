@@ -84,9 +84,16 @@ final class AppChromeDescriptorTests: XCTestCase {
       )?.id,
       .files
     )
-    XCTAssertEqual(
+    XCTAssertNil(
       modes.statusBarActiveMode(
         sidebarPresentation: RightSidebarPresentationState(activeMode: .files, isVisible: false),
+        localMode: .git,
+        localInspectorPresented: true
+      )?.id
+    )
+    XCTAssertEqual(
+      modes.statusBarActiveMode(
+        sidebarPresentation: RightSidebarPresentationState(activeMode: .git, isVisible: true),
         localMode: .git,
         localInspectorPresented: true
       )?.id,
