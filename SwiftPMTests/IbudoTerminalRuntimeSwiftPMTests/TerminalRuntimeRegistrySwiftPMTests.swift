@@ -1252,6 +1252,66 @@ struct TerminalRuntimeRegistryTests {
       .deletingLastPathComponent()
   }
 
+  @Test func testPendingFocusRealizesOnlyLatestMatchingHostAfterAttachment() {
+    let adapter = WindowFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let first = launchRequest(paneContentID: "pane-1")
+    let second = launchRequest(paneContentID: "pane-2")
+    _ = registry.prepareLocalTerminal(first)
+    _ = registry.prepareLocalTerminal(second)
+    let firstHost = registry.hostView(for: first.paneContentID)
+    let secondHost = registry.hostView(for: second.paneContentID)
+    let firstWindow = NSWindow()
+    let secondWindow = NSWindow()
+    var realized: [PaneContentID] = []
+    registry.bindFocusRealizedHandler { paneID, _ in realized.append(paneID) }
+
+    #expect(!registry.focus(
+      first.paneContentID,
+      intendedWindowID: String(firstWindow.windowNumber)
+    ))
+    #expect(!registry.focus(
+      second.paneContentID,
+      intendedWindowID: String(secondWindow.windowNumber)
+    ))
+
+    firstWindow.contentView = firstHost
+    registry.hostDidAttach(first.paneContentID)
+    #expect(registry.focusedPaneID == nil)
+
+    firstWindow.contentView = secondHost
+    registry.hostDidAttach(second.paneContentID)
+    #expect(registry.focusedPaneID == nil)
+
+    secondWindow.contentView = secondHost
+    registry.hostDidAttach(second.paneContentID)
+    #expect(registry.focusedPaneID == second.paneContentID)
+    #expect(secondWindow.firstResponder === secondHost)
+    #expect(realized == [second.paneContentID])
+  }
+
+  @Test func testMainWindowFocusRealizesOnlyInBoundMainWindow() {
+    let adapter = WindowFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let request = launchRequest()
+    _ = registry.prepareLocalTerminal(request)
+    let host = registry.hostView(for: request.paneContentID)
+    let mainWindow = NSWindow()
+    let otherWindow = NSWindow()
+    registry.bindMainWindow(mainWindow)
+
+    #expect(!registry.focus(request.paneContentID, intendedWindowID: "main-window"))
+
+    otherWindow.contentView = host
+    registry.hostDidAttach(request.paneContentID)
+    #expect(registry.focusedPaneID == nil)
+
+    mainWindow.contentView = host
+    registry.hostDidAttach(request.paneContentID)
+    #expect(registry.focusedPaneID == request.paneContentID)
+    #expect(mainWindow.firstResponder === host)
+  }
+
   private func launchRequest(
     paneContentID: PaneContentID = PaneContentID("pane-terminal")
   ) -> LocalTerminalLaunchRequest {
@@ -1422,6 +1482,60 @@ private final class RecordingTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     failedHosts[paneContentID] = host
     return host
   }
+}
+
+@MainActor
+private final class WindowFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalFocusRealizingAdapter
+{
+  private var hosts: [PaneContentID: NSView] = [:]
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let host = hosts[paneContentID] {
+      return host
+    }
+    let host = FocusableTerminalHostView()
+    hosts[paneContentID] = host
+    return host
+  }
+
+  func focus(_ paneContentID: PaneContentID) {
+    _ = realizeFocus(paneContentID)
+  }
+
+  func realizeFocus(_ paneContentID: PaneContentID) -> Bool {
+    guard let host = hosts[paneContentID] else {
+      return false
+    }
+    guard let window = host.window else {
+      return false
+    }
+    guard window.makeFirstResponder(host), window.firstResponder === host else {
+      return false
+    }
+    return true
+  }
+
+  func blur(_: PaneContentID) {}
+  func resize(_: PaneContentID, to _: CGSize, scale _: CGFloat) {}
+
+  func close(
+    _ paneContentID: PaneContentID,
+    reason _: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    .closed(paneContentID)
+  }
+
+  func destroy(_: PaneContentID) {}
+  func debugSnapshot(for _: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
+}
+
+private final class FocusableTerminalHostView: NSView {
+  override var acceptsFirstResponder: Bool { true }
 }
 
 private struct ResizeRequest: Equatable {

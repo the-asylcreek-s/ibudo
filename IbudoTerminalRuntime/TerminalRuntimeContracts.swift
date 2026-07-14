@@ -578,6 +578,11 @@ public protocol TerminalRuntimeAdapter: AnyObject {
 }
 
 @MainActor
+protocol TerminalFocusRealizingAdapter: AnyObject {
+  func realizeFocus(_ paneContentID: PaneContentID) -> Bool
+}
+
+@MainActor
 public protocol SSHTerminalRuntimeAdapter: AnyObject {
   func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult
 }

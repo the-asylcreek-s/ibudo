@@ -11,6 +11,8 @@ public final class FocusTransitionCoordinator {
   public typealias RestoreStarted = @MainActor (FocusSnapshot, FocusTransitionReason) -> Void
   public typealias FocusPresentationUpdater =
     @MainActor (PaneContentID?, ActionContextSnapshot) -> Void
+  public typealias PaneFocusRealizationProvider =
+    @MainActor (PaneContentID, ActionContextSnapshot) -> Bool
 
   private let dispatchPaneFocus: PaneFocusDispatcher
   private let terminalRuntimeFocusedPaneID: TerminalRuntimeFocusedPaneIDProvider
@@ -19,7 +21,11 @@ public final class FocusTransitionCoordinator {
   private let traceRecorder: FocusTransitionTraceRecorder?
   private let restoreStarted: RestoreStarted
   private let focusPresentationUpdater: FocusPresentationUpdater
+  private let isPaneFocusRealized: PaneFocusRealizationProvider
+  private let cancelPendingPaneFocus: @MainActor () -> Void
   private var focusRevision = 0
+  private var pendingPaneFocus: PendingPaneFocus?
+  private weak var mainWindow: NSWindow?
   private var nextRestorationID = 0
   private var activeRestorations: [Int: FocusRestorationState] = [:]
 
@@ -38,7 +44,9 @@ public final class FocusTransitionCoordinator {
     isComposerFocused: @escaping @MainActor () -> Bool = { false },
     traceRecorder: FocusTransitionTraceRecorder? = nil,
     restoreStarted: @escaping RestoreStarted = { _, _ in },
-    focusPresentationUpdater: @escaping FocusPresentationUpdater = { _, _ in }
+    focusPresentationUpdater: @escaping FocusPresentationUpdater = { _, _ in },
+    isPaneFocusRealized: @escaping PaneFocusRealizationProvider = { _, _ in true },
+    cancelPendingPaneFocus: @escaping @MainActor () -> Void = {}
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
@@ -47,6 +55,8 @@ public final class FocusTransitionCoordinator {
     self.traceRecorder = traceRecorder
     self.restoreStarted = restoreStarted
     self.focusPresentationUpdater = focusPresentationUpdater
+    self.isPaneFocusRealized = isPaneFocusRealized
+    self.cancelPendingPaneFocus = cancelPendingPaneFocus
   }
 
   public func beginRestorableFocusClaim(
@@ -84,6 +94,7 @@ public final class FocusTransitionCoordinator {
     context: ActionContextSnapshot,
     reason: FocusTransitionReason
   ) -> FocusRestorationHandle {
+    cancelPendingFocusIntent()
     let capturedOwner = restorableOwner(for: context)
     let capturedActionContext = context.clearingKeyboardOwner(unless: capturedOwner)
     let snapshot = FocusSnapshot(
@@ -327,6 +338,7 @@ public final class FocusTransitionCoordinator {
           diagnosticCode: "invalid_focus_owner_claim"
         ))
     }
+    cancelPendingFocusIntent()
     let previousFocusRevision = focusRevision
     focusRevision += 1
     updateFocusPresentation(owner: owner, actionContext: context)
@@ -363,19 +375,23 @@ public final class FocusTransitionCoordinator {
     reason: FocusTransitionReason
   ) -> ActionDispatchResult {
     let restoredOwner = paneOwner(for: paneID, in: context)
-    updateFocusPresentation(
-      paneID: paneID,
-      owner: restoredOwner,
-      actionContext: context
-    )
+    cancelPendingFocusIntent()
     let previousFocusRevision = focusRevision
     let result = dispatchPaneFocus(paneID, context)
     if result.succeeded {
       focusRevision += 1
     }
+    let realized = result.succeeded && isPaneFocusRealized(paneID, context)
+    if result.succeeded && !realized {
+      pendingPaneFocus = PendingPaneFocus(
+        paneID: paneID,
+        owner: restoredOwner,
+        actionContext: context
+      )
+    }
     updateFocusPresentation(
-      paneID: result.succeeded ? paneID : nil,
-      owner: result.succeeded ? restoredOwner : .none,
+      paneID: realized ? paneID : nil,
+      owner: realized ? restoredOwner : .none,
       actionContext: context
     )
     let snapshot = FocusSnapshot(
@@ -394,16 +410,20 @@ public final class FocusTransitionCoordinator {
         for: snapshot,
         reason: reason,
         currentOwner: FocusTransitionOwner.none,
-        restoredOwner: result.succeeded ? restoredOwner : .none,
+        restoredOwner: realized ? restoredOwner : .none,
         appliedRestore: (
-          owner: result.succeeded ? restoredOwner : .none,
-          paneID: result.succeeded ? paneID : nil
+          owner: realized ? restoredOwner : .none,
+          paneID: realized ? paneID : nil
         ),
-        diagnosticCode: result.succeeded ? nil : "pane_focus_restore_failed"
+        diagnosticCode: realized
+          ? nil
+          : result.succeeded
+            ? "pane_focus_realization_pending"
+            : "pane_focus_restore_failed"
       ),
-      status: result.succeeded ? .succeeded : .failed
+      status: realized ? .succeeded : .failed
     )
-    if result.succeeded {
+    if realized {
       traceRecorder?.recordExplicitClaim(
         attributes: attributes(
           for: snapshot,
@@ -418,6 +438,40 @@ public final class FocusTransitionCoordinator {
       )
     }
     return result
+  }
+
+  public func realizePendingPaneFocus(_ paneID: PaneContentID, windowID: String) {
+    guard let pendingPaneFocus,
+      pendingPaneFocus.paneID == paneID,
+      matches(windowID, intendedWindowID: pendingPaneFocus.actionContext.focusedWindowID)
+    else {
+      return
+    }
+    self.pendingPaneFocus = nil
+    updateFocusPresentation(
+      paneID: paneID,
+      owner: pendingPaneFocus.owner,
+      actionContext: pendingPaneFocus.actionContext
+    )
+  }
+
+  public func bindMainWindow(_ window: NSWindow) {
+    mainWindow = window
+  }
+
+  private func cancelPendingFocusIntent() {
+    pendingPaneFocus = nil
+    cancelPendingPaneFocus()
+  }
+
+  private func matches(_ windowID: String, intendedWindowID: String?) -> Bool {
+    guard let intendedWindowID else {
+      return true
+    }
+    if intendedWindowID == "main-window" {
+      return mainWindow.map { String($0.windowNumber) } == windowID
+    }
+    return intendedWindowID == windowID
   }
 
   public func routeContext(
@@ -825,6 +879,12 @@ public final class FocusTransitionCoordinator {
     let snapshot: FocusSnapshot
     let claimingOwner: FocusTransitionOwner
     let captureRevision: Int
+  }
+
+  private struct PendingPaneFocus {
+    let paneID: PaneContentID
+    let owner: FocusTransitionOwner
+    let actionContext: ActionContextSnapshot
   }
 
   @MainActor

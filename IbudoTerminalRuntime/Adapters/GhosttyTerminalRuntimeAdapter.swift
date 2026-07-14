@@ -121,6 +121,7 @@ enum GhosttyLaunchEnvironment {
 
 @MainActor
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalFocusRealizingAdapter,
   SSHTerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
@@ -373,15 +374,21 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   public func focus(_ paneContentID: PaneContentID) {
+    _ = realizeFocus(paneContentID)
+  }
+
+  func realizeFocus(_ paneContentID: PaneContentID) -> Bool {
     guard let handle = handles[paneContentID], handle.isLive else {
-      return
+      return false
     }
 
-    if let window = handle.view.window {
-      window.makeFirstResponder(handle.view)
-    } else {
-      handle.view.becomeFirstResponder()
+    guard let window = handle.view.window else {
+      return false
     }
+    guard window.makeFirstResponder(handle.view) else {
+      return false
+    }
+    return window.firstResponder === handle.view
   }
 
   public func blur(_ paneContentID: PaneContentID) {

@@ -622,7 +622,7 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     XCTAssertEqual(appliedAttributes["diagnostic.code"] as? String, "focus_restore_superseded")
   }
 
-  func testFocusPaneUpdatesPresentationBeforeDispatchingPaneFocus() {
+  func testFocusPanePublishesPresentationAfterDispatchingPaneFocus() {
     var events: [String] = []
     let targetPane = PaneActionContext(
       id: "pane-2",
@@ -650,7 +650,59 @@ final class FocusTransitionCoordinatorTests: XCTestCase {
     let result = coordinator.focusPane("pane-2", context: context, reason: .paneFocusAction)
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus")))
-    XCTAssertEqual(events.prefix(2), ["present:pane-2", "dispatch:pane-2"])
+    XCTAssertEqual(events.prefix(2), ["dispatch:pane-2", "present:pane-2"])
+  }
+
+  func testPendingPaneFocusPublishesOnlyAfterRealization() {
+    var presentedPaneIDs: [PaneContentID?] = []
+    var context = Self.context(focusedPaneKind: .terminal)
+    context.focusedWindowID = "main-window"
+    let mainWindow = NSWindow()
+    let otherWindow = NSWindow()
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) },
+      isPaneFocusRealized: { _, _ in false }
+    )
+    coordinator.bindMainWindow(mainWindow)
+
+    _ = coordinator.focusPane("pane-1", context: context, reason: .paneFocusAction)
+
+    XCTAssertFalse(presentedPaneIDs.contains("pane-1"))
+
+    coordinator.realizePendingPaneFocus(
+      "pane-1",
+      windowID: String(otherWindow.windowNumber)
+    )
+
+    XCTAssertFalse(presentedPaneIDs.contains("pane-1"))
+
+    coordinator.realizePendingPaneFocus(
+      "pane-1",
+      windowID: String(mainWindow.windowNumber)
+    )
+
+    XCTAssertEqual(presentedPaneIDs.last ?? nil, "pane-1")
+  }
+
+  func testNewerExplicitOwnerClaimCancelsPendingPaneRealization() {
+    var presentedPaneIDs: [PaneContentID?] = []
+    let context = Self.context(focusedPaneKind: .terminal)
+    let coordinator = FocusTransitionCoordinator(
+      dispatchPaneFocus: { _, _ in
+        .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      },
+      focusPresentationUpdater: { paneID, _ in presentedPaneIDs.append(paneID) },
+      isPaneFocusRealized: { _, _ in false }
+    )
+
+    _ = coordinator.focusPane("pane-1", context: context, reason: .paneFocusAction)
+    _ = coordinator.claimFocusOwner(.composer, context: context, reason: .composerAction)
+    coordinator.realizePendingPaneFocus("pane-1", windowID: "window-1")
+
+    XCTAssertEqual(presentedPaneIDs.last ?? "unexpected-pane", nil)
   }
 
   func testRestoreComposerOwnershipUsesCapturedResponder() {

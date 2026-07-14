@@ -421,6 +421,7 @@ targets:
           - TerminalMetadataCoordinatorTests.swift
           - TerminalMetadataTestScheduler.swift
           - TerminalRuntime/TerminalMetadataAppHostTests.swift
+          - TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntimeBootstrapTests.swift
           - WindowAppearancePlanTests.swift
@@ -572,6 +573,7 @@ targets:
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
+      - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
     settings:

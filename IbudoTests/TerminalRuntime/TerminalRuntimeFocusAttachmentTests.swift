@@ -1,0 +1,198 @@
+import AppKit
+import IbudoCore
+import XCTest
+
+@testable import IbudoDebug
+@testable import IbudoTerminalRuntime
+
+@MainActor
+final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
+  func testPendingFocusAcceptedOnAttachmentSurvivesStaleInactivePresentation() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: false
+    )
+    let host = registry.hostView(for: paneID)
+    let window = NSWindow()
+    registry.bindMainWindow(window)
+    XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+
+    window.contentView = container
+
+    XCTAssertIdentical(window.firstResponder, host)
+    XCTAssertEqual(registry.focusedPaneID, paneID)
+  }
+
+  func testActiveChildAttachmentPreservesMainWindowFocusIntent() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: true
+    )
+    let host = registry.hostView(for: paneID)
+    let mainWindow = NSWindow()
+    let childWindow = NSWindow()
+    registry.bindMainWindow(mainWindow)
+    XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+
+    childWindow.contentView = container
+
+    XCTAssertNotIdentical(childWindow.firstResponder, host)
+    XCTAssertNil(registry.focusedPaneID)
+
+    mainWindow.contentView = container
+
+    XCTAssertIdentical(mainWindow.firstResponder, host)
+    XCTAssertEqual(registry.focusedPaneID, paneID)
+  }
+
+  func testRepairReattachmentRealizesFocusRequestedWhileHostWasDetached() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: false
+    )
+    let host = registry.hostView(for: paneID)
+    let window = NSWindow()
+    registry.bindMainWindow(window)
+    window.contentView = container
+    let stealingContainer = NSView()
+    stealingContainer.addSubview(host)
+    XCTAssertNil(host.window)
+    XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+
+    container.repairHost()
+
+    XCTAssertIdentical(host.superview, container)
+    XCTAssertIdentical(window.firstResponder, host)
+    XCTAssertEqual(registry.focusedPaneID, paneID)
+  }
+
+  func testRepairPreservesRealizedFocusWithoutRestoringExplicitlyBlurredFocus() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: false
+    )
+    let host = registry.hostView(for: paneID)
+    let window = NSWindow()
+    registry.bindMainWindow(window)
+    XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+    window.contentView = container
+    XCTAssertIdentical(window.firstResponder, host)
+    container.update(paneContentID: paneID, isFocused: true)
+
+    container.repairHost()
+
+    XCTAssertIdentical(window.firstResponder, host)
+    XCTAssertEqual(registry.focusedPaneID, paneID)
+
+    container.update(paneContentID: paneID, isFocused: false)
+
+    XCTAssertNotIdentical(window.firstResponder, host)
+    XCTAssertNil(registry.focusedPaneID)
+
+    container.repairHost()
+
+    XCTAssertNotIdentical(window.firstResponder, host)
+    XCTAssertNil(registry.focusedPaneID)
+  }
+}
+
+@MainActor
+private final class AttachmentFocusTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  TerminalFocusRealizingAdapter
+{
+  private var hosts: [PaneContentID: NSView] = [:]
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    .running(request.paneContentID)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let host = hosts[paneContentID] {
+      return host
+    }
+    let host = AttachmentFocusableTerminalView()
+    hosts[paneContentID] = host
+    return host
+  }
+
+  func focus(_ paneContentID: PaneContentID) {
+    _ = realizeFocus(paneContentID)
+  }
+
+  func realizeFocus(_ paneContentID: PaneContentID) -> Bool {
+    guard let host = hosts[paneContentID], let window = host.window else {
+      return false
+    }
+    return window.makeFirstResponder(host) && window.firstResponder === host
+  }
+
+  func blur(_ paneContentID: PaneContentID) {
+    guard let host = hosts[paneContentID], let window = host.window,
+      window.firstResponder === host
+    else {
+      return
+    }
+    window.makeFirstResponder(nil)
+  }
+
+  func resize(_: PaneContentID, to _: CGSize, scale _: CGFloat) {}
+  func close(_ paneContentID: PaneContentID, reason _: TerminalCloseReason)
+    -> TerminalClosePolicyResult
+  {
+    .closed(paneContentID)
+  }
+  func destroy(_: PaneContentID) {}
+  func debugSnapshot(for _: PaneContentID) -> TerminalRuntimeDebugSnapshot? { nil }
+}
+
+private final class AttachmentFocusableTerminalView: NSView {
+  override var acceptsFirstResponder: Bool { true }
+}

@@ -1,6 +1,11 @@
 import AppKit
 import IbudoCore
 
+private struct PendingFocusIntent {
+  let paneContentID: PaneContentID
+  let intendedWindowID: String?
+}
+
 @MainActor
 public final class TerminalRuntimeRegistry {
   private let adapter: TerminalRuntimeAdapter
@@ -9,6 +14,9 @@ public final class TerminalRuntimeRegistry {
   private var entries: [PaneContentID: Entry] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
   private var focusedPaneContentID: PaneContentID?
+  private var pendingFocusIntent: PendingFocusIntent?
+  private weak var mainWindow: NSWindow?
+  private var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   private var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   private var metadataHandler: TerminalMetadataHandler?
   private var isApplyingProgrammaticFocus = false
@@ -36,6 +44,16 @@ public final class TerminalRuntimeRegistry {
 
   public var focusedPaneID: PaneContentID? {
     focusedPaneContentID
+  }
+
+  public func isFocusRealized(_ paneContentID: PaneContentID) -> Bool {
+    guard focusedPaneContentID == paneContentID,
+      let target = hostViews[paneContentID],
+      let window = target.window
+    else {
+      return false
+    }
+    return Self.firstResponder(window.firstResponder, represents: target)
   }
 
   public init(
@@ -84,6 +102,22 @@ public final class TerminalRuntimeRegistry {
     _ handler: (@MainActor (PaneContentID) -> Void)?
   ) {
     observedFocusHandler = handler
+  }
+
+  public func bindFocusRealizedHandler(
+    _ handler: (@MainActor (PaneContentID, String) -> Void)?
+  ) {
+    focusRealizedHandler = handler
+  }
+
+  public func bindMainWindow(_ window: NSWindow) {
+    mainWindow = window
+    guard pendingFocusIntent?.intendedWindowID == "main-window",
+      let paneContentID = pendingFocusIntent?.paneContentID
+    else {
+      return
+    }
+    hostDidAttach(paneContentID)
   }
 
   public func bindWorkingDirectoryHandler(_ handler: TerminalWorkingDirectoryHandler?) {
@@ -310,17 +344,94 @@ public final class TerminalRuntimeRegistry {
     return hostView
   }
 
-  public func focus(_ paneContentID: PaneContentID) {
+  @discardableResult
+  public func focus(
+    _ paneContentID: PaneContentID,
+    intendedWindowID: String? = nil
+  ) -> Bool {
     guard isLive(paneContentID) else {
-      return
+      return false
+    }
+
+    guard let focusAdapter = adapter as? TerminalFocusRealizingAdapter else {
+      pendingFocusIntent = nil
+      if focusedPaneContentID == paneContentID {
+        return true
+      }
+      blurFocusedPaneContent(replacingWith: paneContentID)
+      isApplyingProgrammaticFocus = true
+      defer { isApplyingProgrammaticFocus = false }
+      adapter.focus(paneContentID)
+      focusedPaneContentID = paneContentID
+      record("terminal.lifecycle.focus", paneContentID: paneContentID)
+      return true
+    }
+
+    let target = hostView(for: paneContentID)
+    guard let window = target.window else {
+      if focusedPaneContentID == paneContentID {
+        focusedPaneContentID = nil
+      }
+      pendingFocusIntent = PendingFocusIntent(
+        paneContentID: paneContentID,
+        intendedWindowID: intendedWindowID
+      )
+      return false
+    }
+    guard matches(window, intendedWindowID: intendedWindowID) else {
+      pendingFocusIntent = nil
+      return false
+    }
+    if focusedPaneContentID == paneContentID,
+      Self.firstResponder(window.firstResponder, represents: target)
+    {
+      pendingFocusIntent = nil
+      return true
     }
 
     blurFocusedPaneContent(replacingWith: paneContentID)
     isApplyingProgrammaticFocus = true
     defer { isApplyingProgrammaticFocus = false }
-    adapter.focus(paneContentID)
+    guard focusAdapter.realizeFocus(paneContentID),
+      target.window === window,
+      Self.firstResponder(window.firstResponder, represents: target)
+    else {
+      if focusedPaneContentID == paneContentID {
+        focusedPaneContentID = nil
+      }
+      pendingFocusIntent = nil
+      return false
+    }
+    pendingFocusIntent = nil
     focusedPaneContentID = paneContentID
     record("terminal.lifecycle.focus", paneContentID: paneContentID)
+    return true
+  }
+
+  public func hostDidAttach(_ paneContentID: PaneContentID) {
+    guard let intent = pendingFocusIntent,
+      intent.paneContentID == paneContentID,
+      let hostView = hostViews[paneContentID],
+      let window = hostView.window,
+      matches(window, intendedWindowID: intent.intendedWindowID)
+    else {
+      return
+    }
+    guard focus(paneContentID, intendedWindowID: intent.intendedWindowID) else {
+      return
+    }
+    focusRealizedHandler?(paneContentID, String(window.windowNumber))
+  }
+
+  public func cancelPendingFocus() {
+    pendingFocusIntent = nil
+  }
+
+  public func presentActive(_ paneContentID: PaneContentID) {
+    guard pendingFocusIntent?.paneContentID != paneContentID else {
+      return
+    }
+    focus(paneContentID)
   }
 
   public func blur(_ paneContentID: PaneContentID) {
@@ -544,6 +655,7 @@ public final class TerminalRuntimeRegistry {
       adapter.close(paneContentID, reason: effectiveReason), for: paneContentID)
     switch result {
     case .closed, .notRunning:
+      cancelPendingFocus(for: paneContentID)
       blur(paneContentID)
       entry.stateBeforeClose = entry.state
       entry.state = .closing
@@ -551,6 +663,7 @@ public final class TerminalRuntimeRegistry {
       entry.pendingConfirmationPromptBeforeClose = entry.pendingConfirmationPrompt
       entry.pendingConfirmationPrompt = nil
     case .failed(let failure):
+      cancelPendingFocus(for: paneContentID)
       blur(paneContentID)
       entry.state = .failed
       entry.failureCode = failure.code
@@ -605,6 +718,7 @@ public final class TerminalRuntimeRegistry {
       return
     }
 
+    cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
@@ -647,6 +761,7 @@ public final class TerminalRuntimeRegistry {
       return
     }
 
+    cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
@@ -688,6 +803,7 @@ public final class TerminalRuntimeRegistry {
     }
 
     if next.state == .failed {
+      cancelPendingFocus(for: paneContentID)
       blur(paneContentID)
       hostViews[paneContentID] = nil
     }
@@ -754,6 +870,35 @@ public final class TerminalRuntimeRegistry {
 
     adapter.observedFocusHandler = { [weak self] paneContentID, focused in
       self?.adapterObservedFocusChanged(paneContentID, focused: focused)
+    }
+  }
+
+  private static func firstResponder(_ responder: NSResponder?, represents target: NSView) -> Bool {
+    guard let responder else {
+      return false
+    }
+    if responder === target {
+      return true
+    }
+    guard let responderView = responder as? NSView else {
+      return false
+    }
+    return responderView.isDescendant(of: target)
+  }
+
+  private func matches(_ window: NSWindow, intendedWindowID: String?) -> Bool {
+    guard let intendedWindowID else {
+      return true
+    }
+    if intendedWindowID == "main-window" {
+      return window === mainWindow
+    }
+    return intendedWindowID == String(window.windowNumber)
+  }
+
+  private func cancelPendingFocus(for paneContentID: PaneContentID) {
+    if pendingFocusIntent?.paneContentID == paneContentID {
+      pendingFocusIntent = nil
     }
   }
 

@@ -247,7 +247,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
   }
 
-  func testFocusedTerminalHostRoutesRendererFocusToPreparedHandle() {
+  func testDetachedFocusedTerminalHostDefersFocusAcrossPaneUpdates() {
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
     let firstRequest = Self.launchRequest(paneContentID: "pane-1")
@@ -260,13 +260,13 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       paneContentID: "pane-1",
       isFocused: true
     )
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
 
     host.update(paneContentID: "pane-1", isFocused: true)
     host.update(paneContentID: "pane-2", isFocused: true)
 
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1", "pane-2"])
-    XCTAssertEqual(adapter.blurredPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
+    XCTAssertEqual(adapter.blurredPaneContentIDs, [])
   }
 
   func testRestoredVisibleTerminalHostsRouteInactivePresentationForNonFocusedPanes() {
@@ -295,7 +295,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       isFocused: true
     )
 
-    XCTAssertEqual(adapter.focusedPaneContentIDs, [focusedPaneID])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
     XCTAssertEqual(adapter.blurredPaneContentIDs, [firstPaneID, secondPaneID])
   }
 
@@ -420,7 +420,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
     host.update(paneContentID: "pane-1", isFocused: false)
 
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-1"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
     XCTAssertEqual(adapter.blurredPaneContentIDs, ["pane-1"])
   }
 
@@ -498,7 +498,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.next")))
-    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2", "pane-2"])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, ["pane-2"])
   }
 
   func testInvalidInheritedCWDUsesDefaultBeforeLaunchAndRecordsRedactedWarning() throws {
@@ -950,7 +950,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
       ])
 
     XCTAssertIdentical(firstHost.superview, visibleContainer)
-    XCTAssertEqual(adapter.focusedPaneContentIDs, [secondPaneID])
+    XCTAssertEqual(adapter.focusedPaneContentIDs, [])
     XCTAssertEqual(
       adapter.resizeRequests.filter { $0.paneContentID == firstPaneID }.last?.size,
       CGSize(width: 640, height: 480)

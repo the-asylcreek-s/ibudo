@@ -5038,7 +5038,8 @@ enum RuntimeLaunchBootstrap {
       func focusTerminalRuntimeIfNeeded(
         paneID: PaneContentID,
         tabID: WorkspaceTabID,
-        store: WorkspaceTabStore
+        store: WorkspaceTabStore,
+        intendedWindowID: String? = nil
       ) {
         guard
           store.tabs
@@ -5050,12 +5051,7 @@ enum RuntimeLaunchBootstrap {
         else {
           return
         }
-        terminalRuntimeRegistry.focus(paneID)
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated {
-            terminalRuntimeRegistry.focus(paneID)
-          }
-        }
+        terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
       }
       func isMouseDownEvent(_ event: NSEvent) -> Bool {
         switch event.type {
@@ -5223,7 +5219,12 @@ enum RuntimeLaunchBootstrap {
             }
             _ = store.selectPaneContent(paneID, in: tabID)
             if pane.kind.isTerminalLike {
-              focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+              focusTerminalRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                intendedWindowID: context.focusedWindowID
+              )
             }
             if pane.kind == .browser {
               focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
@@ -5235,7 +5236,12 @@ enum RuntimeLaunchBootstrap {
             let pane = tab.paneContents.first(where: { $0.id == paneID })
           {
             if pane.kind.isTerminalLike {
-              focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+              focusTerminalRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                intendedWindowID: context.focusedWindowID
+              )
             }
             if pane.kind == .browser {
               focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
@@ -5257,7 +5263,12 @@ enum RuntimeLaunchBootstrap {
             surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
           )
           if case .succeeded = result {
-            focusTerminalRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
+            focusTerminalRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID
+            )
             focusBrowserRuntimeIfNeeded(paneID: paneID, tabID: tabID, store: store)
           }
           return result
@@ -5276,8 +5287,28 @@ enum RuntimeLaunchBootstrap {
           }
           bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
             .setKeyboardFocusedPaneContentID(paneID)
+        },
+        isPaneFocusRealized: { paneID, context in
+          let paneKind =
+            context.deliveryTargetPane?.id == paneID
+            ? context.deliveryTargetPane?.kind
+            : context.selectedPane?.id == paneID
+              ? context.selectedPane?.kind
+              : context.keyboardOwnerPane?.id == paneID
+                ? context.keyboardOwnerPane?.kind
+                : nil
+          return paneKind?.isTerminalLike != true
+            || terminalRuntimeRegistry.focusedPaneID == paneID
+        },
+        cancelPendingPaneFocus: {
+          terminalRuntimeRegistry.cancelPendingFocus()
         }
       )
+      terminalRuntimeRegistry.bindFocusRealizedHandler {
+        [weak focusTransitionCoordinator]
+        paneID, windowID in
+        focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
+      }
       AppShellRouteContextProvider.focusTransitionCoordinator = focusTransitionCoordinator
       let controller = commandPaletteController(
         registry: registry,

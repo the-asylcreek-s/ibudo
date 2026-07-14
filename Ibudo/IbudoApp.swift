@@ -455,6 +455,8 @@ struct IbudoApp: App {
           return result
         }
       let onWindowResolved: (NSWindow) -> Void = { window in
+        runtime?.focusTransitionCoordinator.bindMainWindow(window)
+        runtime?.terminalRuntimeRegistry.bindMainWindow(window)
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(
           to: window,
