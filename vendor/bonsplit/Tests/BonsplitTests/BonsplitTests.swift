@@ -36,6 +36,28 @@ final class BonsplitTests: XCTestCase {
     }
 
     @MainActor
+    private final class ScrollProbeView: NSView {
+        private(set) var scrollEventCount = 0
+        var onScroll: (() -> Void)?
+
+        override func scrollWheel(with event: NSEvent) {
+            scrollEventCount += 1
+            onScroll?()
+        }
+    }
+
+    @MainActor
+    private struct ScrollProbeRepresentable: NSViewRepresentable {
+        let probeView: ScrollProbeView
+
+        func makeNSView(context: Context) -> ScrollProbeView {
+            probeView
+        }
+
+        func updateNSView(_ nsView: ScrollProbeView, context: Context) {}
+    }
+
+    @MainActor
     private final class DropZoneModel: ObservableObject {
         @Published var zone: DropZone?
     }
@@ -889,6 +911,108 @@ final class BonsplitTests: XCTestCase {
         XCTAssertEqual(controller.keyboardFocusedPaneId, previewPane)
         XCTAssertFalse(window.firstResponder === nativeInput)
         XCTAssertFalse(window.firstResponder is NSTextInputClient)
+    }
+
+    @MainActor
+    func testScrollInUnfocusedPreviewIsPassiveAndStillReachesContent() throws {
+        let controller = BonsplitController()
+        _ = controller.createTab(title: "Terminal", kind: "terminal")
+        let terminalPane = try XCTUnwrap(controller.focusedPaneId)
+        let previewPane = try XCTUnwrap(
+            controller.splitPane(
+                terminalPane,
+                orientation: .horizontal,
+                withTab: Tab(title: "README.md", kind: "filePreview")
+            )
+        )
+        controller.focusPane(terminalPane)
+        let focusedPaneBefore = controller.focusedPaneId
+        let keyboardFocusedPaneBefore = controller.keyboardFocusedPaneId
+        let scrollProbe = ScrollProbeView(frame: .zero)
+        var focusRequests: [PaneID] = []
+        controller.onPaneFocusRequest = { paneID in
+            focusRequests.append(paneID)
+            return true
+        }
+
+        let hostingView = NSHostingView(
+            rootView: BonsplitView(controller: controller) { tab, _ in
+                if tab.kind == "filePreview" {
+                    AnyView(ScrollProbeRepresentable(probeView: scrollProbe))
+                } else {
+                    AnyView(Color.clear)
+                }
+            } emptyPane: { _ in
+                AnyView(Color.clear)
+            }
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        defer { window.orderOut(nil) }
+        let contentView = try XCTUnwrap(window.contentView)
+        hostingView.frame = contentView.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        contentView.addSubview(hostingView)
+        let nativeInput = NSTextView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        contentView.addSubview(nativeInput)
+        window.makeKeyAndOrderFront(nil)
+        let mountedExpectation = expectation(description: "preview content mounts")
+        DispatchQueue.main.async {
+            contentView.layoutSubtreeIfNeeded()
+            hostingView.layoutSubtreeIfNeeded()
+            mountedExpectation.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [mountedExpectation], timeout: 1), .completed)
+
+        XCTAssertTrue(scrollProbe.window === window)
+        XCTAssertGreaterThan(scrollProbe.bounds.width, 0)
+        XCTAssertGreaterThan(scrollProbe.bounds.height, 0)
+        XCTAssertTrue(window.makeFirstResponder(nativeInput))
+        let firstResponderBefore = window.firstResponder
+        let previewCenter = scrollProbe.convert(scrollProbe.bounds.center, to: nil)
+        let scrollExpectation = expectation(description: "scroll reaches preview content")
+        scrollProbe.onScroll = { scrollExpectation.fulfill() }
+        let cgEvent = try XCTUnwrap(
+            CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .pixel,
+                wheelCount: 1,
+                wheel1: 12,
+                wheel2: 0,
+                wheel3: 0
+            )
+        )
+        let screenPoint = window.convertPoint(toScreen: previewCenter)
+        let primaryScreen = try XCTUnwrap(NSScreen.screens.first)
+        cgEvent.location = CGPoint(
+            x: screenPoint.x,
+            y: primaryScreen.frame.maxY - screenPoint.y
+        )
+        let unscopedEvent = try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+        let windowScopedEvent = try XCTUnwrap(
+            unscopedEvent.perform(
+                NSSelectorFromString("_eventRelativeToWindow:"),
+                with: window
+            )?.takeUnretainedValue() as? NSEvent
+        )
+        XCTAssertTrue(windowScopedEvent.window === window)
+        XCTAssertLessThan(distance(from: windowScopedEvent.locationInWindow, to: previewCenter), 1)
+
+        NSApp.sendEvent(windowScopedEvent)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrollExpectation], timeout: 1), .completed)
+
+        XCTAssertEqual(scrollProbe.scrollEventCount, 1)
+        XCTAssertTrue(window.firstResponder === firstResponderBefore)
+        XCTAssertEqual(controller.focusedPaneId, focusedPaneBefore)
+        XCTAssertEqual(controller.keyboardFocusedPaneId, keyboardFocusedPaneBefore)
+        XCTAssertEqual(controller.focusedPaneId, terminalPane)
+        XCTAssertEqual(controller.keyboardFocusedPaneId, terminalPane)
+        XCTAssertNotEqual(controller.focusedPaneId, previewPane)
+        XCTAssertTrue(focusRequests.isEmpty)
     }
 
     @MainActor

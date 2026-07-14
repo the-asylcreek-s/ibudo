@@ -391,7 +391,7 @@ private struct PaneInteractionFocusBridge: NSViewRepresentable {
       self.view = view
       guard monitor == nil else { return }
       monitor = NSEvent.addLocalMonitorForEvents(
-        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] event in
         self?.handle(event)
         return event
