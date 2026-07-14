@@ -110,6 +110,8 @@ struct BrowserRuntimePaneBridge: View {
     } else if let runtimeHandle {
       BrowserNativeViewHost(
         hostView: runtimeHandle.webView.hostView,
+        allowsImplicitFocus: request.isKeyboardFocused,
+        setAllowsImplicitFocus: runtimeHandle.webView.setAllowsImplicitFocus,
         claimPaneFocus: claimPaneFocus,
         attemptPendingFocus: attemptPendingFocus
       )
@@ -391,11 +393,14 @@ private enum BrowserPaneChrome {
 
 private struct BrowserNativeViewHost: NSViewRepresentable {
   let hostView: NSView
+  let allowsImplicitFocus: Bool
+  let setAllowsImplicitFocus: (Bool) -> Void
   let claimPaneFocus: () -> Void
   let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
 
   func makeNSView(context _: Context) -> BrowserNativeContainerView {
-    BrowserNativeContainerView(
+    setAllowsImplicitFocus(allowsImplicitFocus)
+    return BrowserNativeContainerView(
       hostView: hostView,
       claimPaneFocus: claimPaneFocus,
       attemptPendingFocus: attemptPendingFocus
@@ -403,6 +408,7 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
   }
 
   func updateNSView(_ nsView: BrowserNativeContainerView, context _: Context) {
+    setAllowsImplicitFocus(allowsImplicitFocus)
     nsView.claimPaneFocus = claimPaneFocus
     nsView.attemptPendingFocus = attemptPendingFocus
     nsView.host(hostView)

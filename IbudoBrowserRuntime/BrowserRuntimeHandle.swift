@@ -116,8 +116,13 @@ public protocol BrowserWebView: AnyObject {
   var navigationGeneration: Int { get set }
   func load(_ url: URL)
   func focus() -> BrowserWebViewFocusOutcome
+  func setAllowsImplicitFocus(_ allowed: Bool)
   func stopLoading()
   func detachRuntimeObservers()
+}
+
+extension BrowserWebView {
+  public func setAllowsImplicitFocus(_: Bool) {}
 }
 
 @MainActor
@@ -141,7 +146,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   var navigationGeneration = 0
   private let runtimeConfiguration: BrowserWebViewConfiguration
   private let externalNavigationPolicy: BrowserExternalNavigationPolicy
-  private let webView: WKWebView
+  private let webView: FocusManagedWKWebView
   private var observations: [NSKeyValueObservation] = []
 
   var hostView: NSView {
@@ -154,7 +159,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     let webConfiguration = WKWebViewConfiguration()
     webConfiguration.websiteDataStore = configuration.dataStore.websiteDataStore
     webConfiguration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    webView = WKWebView(frame: .zero, configuration: webConfiguration)
+    webView = FocusManagedWKWebView(frame: .zero, configuration: webConfiguration)
     super.init()
     webView.navigationDelegate = self
     webView.uiDelegate = self
@@ -193,6 +198,7 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
   }
 
   func load(_ url: URL) {
+    webView.prepareForImplicitFocusAttempt()
     webView.load(URLRequest(url: url))
   }
 
@@ -203,10 +209,14 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     if window.firstResponder === webView {
       return .focused
     }
-    guard window.makeFirstResponder(webView), window.firstResponder === webView else {
+    guard webView.performAuthorizedFocus(in: window), window.firstResponder === webView else {
       return .focusRejected
     }
     return .focused
+  }
+
+  func setAllowsImplicitFocus(_ allowed: Bool) {
+    webView.allowsImplicitFocus = allowed
   }
 
   func stopLoading() {
@@ -393,6 +403,51 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 }
 
 @MainActor
+final class FocusManagedWKWebView: WKWebView {
+  var allowsImplicitFocus = false {
+    didSet {
+      if !allowsImplicitFocus {
+        captureProtectedResponder()
+      }
+    }
+  }
+  private var isAuthorizedFocus = false
+  private weak var protectedResponder: NSView?
+
+  override func becomeFirstResponder() -> Bool {
+    guard allowsImplicitFocus || isAuthorizedFocus else {
+      guard let window, let protectedResponder, protectedResponder.window === window else {
+        return false
+      }
+      return window.makeFirstResponder(protectedResponder)
+    }
+    return super.becomeFirstResponder()
+  }
+
+  func prepareForImplicitFocusAttempt() {
+    guard !allowsImplicitFocus else {
+      return
+    }
+    captureProtectedResponder()
+  }
+
+  func performAuthorizedFocus(in window: NSWindow) -> Bool {
+    isAuthorizedFocus = true
+    defer { isAuthorizedFocus = false }
+    return window.makeFirstResponder(self)
+  }
+
+  private func captureProtectedResponder() {
+    guard let window, let firstResponder = window.firstResponder as? NSView,
+      firstResponder !== self, firstResponder.window === window
+    else {
+      return
+    }
+    protectedResponder = firstResponder
+  }
+}
+
+@MainActor
 public final class BrowserRuntimeHandle {
   public let paneContentID: PaneContentID
   public let profileID: BrowserProfileID
@@ -447,7 +502,8 @@ public final class BrowserRuntimeHandle {
         record(.navigate, url: url, classification: .emptyNewPane)
         return
       }
-      record(.urlDenied, url: url, classification: BrowserRuntimeURLClassifier.classification(for: url))
+      record(
+        .urlDenied, url: url, classification: BrowserRuntimeURLClassifier.classification(for: url))
       return
     }
 
@@ -510,20 +566,23 @@ public final class BrowserRuntimeHandle {
       record(
         .loadStarted,
         url: event.url ?? context.currentURL,
-        classification: (event.url ?? context.currentURL).map(BrowserRuntimeURLClassifier.classification(for:))
+        classification: (event.url ?? context.currentURL).map(
+          BrowserRuntimeURLClassifier.classification(for:))
       )
     case .loadFinished:
       record(
         .loadFinished,
         url: event.url ?? context.currentURL,
-        classification: (event.url ?? context.currentURL).map(BrowserRuntimeURLClassifier.classification(for:))
+        classification: (event.url ?? context.currentURL).map(
+          BrowserRuntimeURLClassifier.classification(for:))
       )
     case .loadFailed(let error):
       context.lastError = error
       record(
         .loadFailed,
         url: event.url ?? context.currentURL,
-        classification: (event.url ?? context.currentURL).map(BrowserRuntimeURLClassifier.classification(for:))
+        classification: (event.url ?? context.currentURL).map(
+          BrowserRuntimeURLClassifier.classification(for:))
       )
     }
   }
