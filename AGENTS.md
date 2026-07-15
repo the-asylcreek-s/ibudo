@@ -2,6 +2,12 @@
 - Tests tend to take at least 2 minutes to run
 - When spawning subagents, never set `service_tier`; leave it unset.
 - Run all Swift/Xcode commands with outside of your sandbox. This includes direct `swift`, `swift-format`, `swiftlint`, `xcodebuild`, and `xcodegen` invocations, plus any `just` recipe in `justfile` that wraps them.
+- Keep SwiftLint `file_length` error-free:
+  - Before completing any task that changes Swift, run `swiftlint lint --no-cache --only-rule file_length` across the repository.
+  - The command must exit successfully. Warning-level findings are accepted; error-level findings are not.
+  - Do not disable or suppress `file_length`, exclude files from it, or change its thresholds without explicit user approval.
+  - If a change would create an error, split only along cohesive ownership or test-suite boundaries. Do not use arbitrary extensions, wrapper files, or mechanical distribution solely to satisfy the line count.
+  - Do not edit unrelated tests solely to satisfy `file_length`. If an out-of-scope test would become an error, report the blocker instead of expanding scope.
 - Use -enableCodeCoverage NO when running any test
 - Use the shared DerivedData path from `justfile` for Xcode workflows. Do not put reusable build state in `/private/tmp`.
 - Pure module tests live in SwiftPM:
