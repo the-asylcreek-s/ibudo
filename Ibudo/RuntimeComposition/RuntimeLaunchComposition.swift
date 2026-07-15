@@ -1,0 +1,181 @@
+import IbudoAppShell
+import IbudoCore
+import IbudoPaneRuntime
+
+@MainActor
+enum RuntimeLaunchComposition {
+  static func runtime(inputs: RuntimeLaunchInputs) throws -> IbudoRuntime {
+    let prelude = RuntimeLaunchFoundationComposition.makePrelude(inputs: inputs)
+    let runtimeSpan = prelude.traceRecorder.startSpan(name: "startup.runtime", category: .startup)
+
+    do {
+      let foundation = RuntimeLaunchFoundationComposition.makeFoundation(
+        inputs: inputs, prelude: prelude)
+      let terminal = TerminalRuntimeBootstrap.makeCompositionAssembly(
+        inputs: inputs, foundation: foundation)
+      let filesPreviewTree = FilesRuntimeComposition.makePreviewTreeAssembly(
+        inputs: inputs.files,
+        foundation: foundation
+      )
+      let git = GitRuntimeComposition.makeAssembly(
+        inputs: inputs.git, foundation: foundation)
+      let filesRuntime = FilesRuntimeComposition.makeSearchWatchAssembly(
+        inputs: FilesRuntimeComposition.SearchWatchInputs(
+          database: inputs.core.database,
+          runtimeSearcher: inputs.files.searchRuntimeSearcher,
+          localWatchStarter: inputs.files.localWatchStarter,
+          previewTree: filesPreviewTree,
+          runtimeTraceRecorder: foundation.traceRecorder,
+          activityEventStore: foundation.activityEventStore
+        ))
+      let browser = BrowserRuntimeComposition.makeAssembly(
+        inputs: inputs.browser, foundation: foundation)
+      let actions = try CommandRoutingLaunchBootstrap.makeActions(
+        inputs: inputs, foundation: foundation, terminal: terminal,
+        filesRuntime: filesRuntime, browser: browser)
+      let coordinator = RuntimePersistenceComposition.makeCoordinator(
+        inputs: inputs, foundation: foundation, terminal: terminal,
+        registry: actions.registryAssembly)
+      defer {
+        AppShellRestorer.finishApplyingRestore(
+          ifNeeded: foundation.startupRestoreApplication,
+          coordinator: coordinator
+        )
+      }
+      let persistence = try RuntimePersistenceComposition.makeWorkspaceRouting(
+        RuntimeLaunchPersistenceDependencies(
+          inputs: inputs, foundation: foundation, terminal: terminal,
+          actions: actions, coordinator: coordinator))
+      let commandRouting = try CommandRoutingLaunchBootstrap.makeRuntime(
+        inputs: inputs, foundation: foundation, actions: actions,
+        persistence: persistence, runtimeSpan: runtimeSpan)
+      let localControlEndpoint = RuntimePersistenceComposition.startLocalControl(
+        inputs: inputs, foundation: foundation, terminal: terminal,
+        persistence: persistence, commandRoutingRuntime: commandRouting.runtime)
+      AppShellRestorer.applyRuntimeRestoration(
+        inputs: inputs, foundation: foundation, persistence: persistence,
+        terminal: terminal, browser: browser)
+      let focus = RuntimeFocusComposition.makeFocus(
+        RuntimeLaunchFocusDependencies(
+          foundation: foundation, terminal: terminal, browser: browser,
+          earlyHandlers: actions.earlyHandlers, persistence: persistence))
+      let controller = CommandRoutingLaunchBootstrap.makeController(
+        RuntimeLaunchCommandPaletteDependencies(
+          inputs: inputs, foundation: foundation, filesRuntime: filesRuntime,
+          registry: actions.registryAssembly, commandRoutingRuntime: commandRouting.runtime,
+          postDispatchObserver: persistence.postDispatchObserver, focus: focus))
+
+      runtimeSpan.finish(status: .succeeded)
+      return makeRuntime(
+        RuntimeLaunchFinalDependencies(
+          inputs: inputs, foundation: foundation, terminal: terminal,
+          filesRuntime: filesRuntime, git: git, browser: browser, persistence: persistence,
+          commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
+          focus: focus, controller: controller, coordinator: coordinator))
+    } catch let cancellation as CancellationError {
+      runtimeSpan.cancel()
+      throw cancellation
+    } catch {
+      runtimeSpan.fail(error: error)
+      throw error
+    }
+  }
+
+  private static func makeRuntime(_ dependencies: RuntimeLaunchFinalDependencies) -> IbudoRuntime {
+    let inputs = dependencies.inputs
+    let foundation = dependencies.foundation
+    let terminal = dependencies.terminal
+    let filesRuntime = dependencies.filesRuntime
+    let git = dependencies.git
+    let browser = dependencies.browser
+    let persistence = dependencies.persistence
+    let commandRouting = dependencies.commandRouting
+    let focus = dependencies.focus
+    let controller = dependencies.controller
+    let coordinator = dependencies.coordinator
+    let runtime = IbudoRuntime(
+      configuration: inputs.core.configuration,
+      database: inputs.core.database,
+      activityEventStore: foundation.activityEventStore,
+      runtimeTraceRecorder: foundation.traceRecorder,
+      commandRoutingRuntime: commandRouting.runtime,
+      workspaceTabLifecycleRecorder: foundation.workspaceTabLifecycleRecorder,
+      workspaceStore: persistence.activeWorkspaceStore,
+      workspaceRuntimeAccess: persistence.workspaceRuntimeAccess,
+      terminalRuntimeRegistry: terminal.registryAssembly.registry,
+      terminalRuntimeBootstrap: terminal.bootstrap,
+      terminalMetadataCoordinator: persistence.terminalMetadataCoordinator,
+      terminalExitRouter: persistence.terminalExitRouter,
+      bonsplitWorkspaceTabSurfaceRegistry: foundation.surfaceRegistry,
+      filePreviewRuntimeStore: filesRuntime.previewTree.previewStore,
+      fileTreeRuntimeStore: filesRuntime.previewTree.treeStore,
+      fileSearchRuntimeStore: filesRuntime.searchStore,
+      gitFocusedRepoRuntimeStore: git.runtimeStore,
+      fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
+      browserRuntimeStore: browser.runtimeStore,
+      browserExternalURLOpener: browser.externalURLOpener,
+      snippetStore: foundation.snippetStore,
+      snippetLoader: foundation.snippetLoader,
+      snippets: foundation.initialSnippets,
+      snippetsLoadState: foundation.initialSnippetLoadState,
+      actionDispatcher: commandRouting.dispatcher,
+      localControlRuntimeIdentity: terminal.localControlRuntimeIdentity,
+      localControlEndpoint: dependencies.localControlEndpoint,
+      localPortDiscoveryStore: foundation.localPortDiscoveryStore,
+      commandUsageStore: foundation.usageStore,
+      usageScoreCache: foundation.usageScoreCache,
+      commandPaletteController: controller,
+      focusTransitionCoordinator: focus.coordinator,
+      sessionPersistenceCoordinator: coordinator,
+      nvimRPCClient: inputs.tools.nvimRPCClient,
+      postDispatchObserver: persistence.postDispatchObserver,
+      workspaceTabMutationObserver: persistence.workspaceTabMutationObserver,
+      workspaceProjectionInvalidationObserver:
+        inputs.presentation.workspaceProjectionInvalidationObserver,
+      terminalContextProviderStore: TerminalContextProviderStore(),
+      paneKeyboardFocusState: persistence.paneKeyboardFocusState,
+      pendingBrowserWebViewFocusRequests: browser.pendingWebViewFocusRequests,
+      tmuxIdentityRegistry: terminal.tmuxIdentityRegistry,
+      tmuxContextProvider: terminal.tmuxContextProvider,
+      tmuxNow: inputs.tools.tmuxNow,
+      tmuxNavigationWait: inputs.tools.tmuxNavigationWait
+    )
+    foundation.runtimeReference.runtime = runtime
+    scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
+    return runtime
+  }
+
+  private static func scheduleInitialRuntimeWork(
+    _ runtime: IbudoRuntime,
+    persistence: RuntimeLaunchPersistenceAssembly,
+    coordinator: SessionPersistenceCoordinator
+  ) {
+    runtime.scheduleInitialSnippetsLoad()
+    runtime.scheduleFilePreviewRuntimeReconcile()
+    if persistence.workspaceLaunchState.didApplyRestoredState {
+      runtime.restoreSelectedSessionFocus()
+      runtime.scheduleFileTreeRuntimeReconcile()
+    }
+    runtime.scheduleGitFocusedRepoRuntimeReconcile()
+    AppShellRestorer.finishStartupPreservation(
+      ifRestored: persistence.workspaceLaunchState,
+      coordinator: coordinator
+    )
+  }
+}
+
+@MainActor
+private struct RuntimeLaunchFinalDependencies {
+  let inputs: RuntimeLaunchInputs
+  let foundation: RuntimeLaunchFoundationAssembly
+  let terminal: TerminalRuntimeCompositionAssembly
+  let filesRuntime: FilesRuntimeAssembly
+  let git: GitRuntimeAssembly
+  let browser: BrowserRuntimeAssembly
+  let persistence: RuntimeLaunchPersistenceAssembly
+  let commandRouting: CommandRoutingLaunchRuntimeAssembly
+  let localControlEndpoint: LocalControlEndpointLifecycle?
+  let focus: RuntimeLaunchFocusAssembly
+  let controller: CommandPaletteController
+  let coordinator: SessionPersistenceCoordinator
+}

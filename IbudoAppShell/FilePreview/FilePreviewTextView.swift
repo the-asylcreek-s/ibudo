@@ -436,6 +436,7 @@ public final class FilePreviewLineNumberGutterView: NSView {
   public private(set) var gutterWidth: CGFloat = 34
   private weak var textView: NSTextView?
   private weak var scrollView: NSScrollView?
+  private var scrollBoundsObserver: NSObjectProtocol?
   private var lineStartOffsets = [0]
 
   public override init(frame frameRect: NSRect) {
@@ -453,20 +454,25 @@ public final class FilePreviewLineNumberGutterView: NSView {
     true
   }
 
-  deinit {
-    NotificationCenter.default.removeObserver(self)
+  isolated deinit {
+    if let scrollBoundsObserver {
+      NotificationCenter.default.removeObserver(scrollBoundsObserver)
+    }
   }
 
   public func attach(scrollView: NSScrollView, textView: NSTextView) {
-    NotificationCenter.default.removeObserver(self)
+    removeScrollBoundsObserver()
     self.scrollView = scrollView
     self.textView = textView
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(scrollBoundsChanged),
-      name: NSView.boundsDidChangeNotification,
-      object: scrollView.contentView
-    )
+    scrollBoundsObserver = NotificationCenter.default.addObserver(
+      forName: NSView.boundsDidChangeNotification,
+      object: scrollView.contentView,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { [weak self] in
+        self?.scrollBoundsChanged()
+      }
+    }
   }
 
   public func update(content: FilePreviewTextContent) {
@@ -640,6 +646,13 @@ public final class FilePreviewLineNumberGutterView: NSView {
   private func configureClipping() {
     wantsLayer = true
     layer?.masksToBounds = true
+  }
+
+  private func removeScrollBoundsObserver() {
+    if let scrollBoundsObserver {
+      NotificationCenter.default.removeObserver(scrollBoundsObserver)
+      self.scrollBoundsObserver = nil
+    }
   }
 
   @objc private func scrollBoundsChanged() {

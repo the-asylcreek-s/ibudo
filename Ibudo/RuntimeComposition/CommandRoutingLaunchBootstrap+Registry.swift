@@ -1,0 +1,498 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+
+@MainActor
+private struct RuntimeLaunchRegistryDependencies {
+  let inputs: RuntimeLaunchInputs
+  let foundation: RuntimeLaunchFoundationAssembly
+  let terminal: TerminalRuntimeCompositionAssembly
+  let earlyHandlers: RuntimeLaunchEarlyActionHandlerAssembly
+  let fileActions: RuntimeLaunchFileActionAssembly
+  let lateHandlers: RuntimeLaunchLateActionHandlerAssembly
+}
+@MainActor
+extension CommandRoutingLaunchBootstrap {
+  static func makeActions(
+    inputs: RuntimeLaunchInputs,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly,
+    filesRuntime: FilesRuntimeAssembly,
+    browser: BrowserRuntimeAssembly
+  ) throws -> CommandRoutingLaunchActionAssembly {
+    let earlyHandlers = makeEarlyHandlers(
+      inputs: inputs,
+      foundation: foundation,
+      terminal: terminal
+    )
+    let fileActions = makeFileActions(
+      inputs: inputs,
+      foundation: foundation,
+      filesRuntime: filesRuntime,
+      earlyHandlers: earlyHandlers
+    )
+    let lateHandlers = makeLateHandlers(
+      foundation: foundation,
+      browser: browser
+    )
+    let registryAssembly = try makeRegistry(
+      RuntimeLaunchRegistryDependencies(
+        inputs: inputs,
+        foundation: foundation,
+        terminal: terminal,
+        earlyHandlers: earlyHandlers,
+        fileActions: fileActions,
+        lateHandlers: lateHandlers
+      )
+    )
+    return CommandRoutingLaunchActionAssembly(
+      registryAssembly: registryAssembly,
+      earlyHandlers: earlyHandlers,
+      fileActions: fileActions
+    )
+  }
+
+  private static func makeRegistry(
+    _ dependencies: RuntimeLaunchRegistryDependencies
+  ) throws -> RuntimeLaunchRegistryAssembly {
+    try RegistryBuilder(dependencies: dependencies).makeAssembly()
+  }
+
+  @MainActor
+  private struct RegistryBuilder {
+    let dependencies: RuntimeLaunchRegistryDependencies
+
+    private var foundation: RuntimeLaunchFoundationAssembly { dependencies.foundation }
+    private var terminal: TerminalRuntimeCompositionAssembly { dependencies.terminal }
+
+    func makeAssembly() throws -> RuntimeLaunchRegistryAssembly {
+      let focusTabActionContextProvider = FocusTabActionContextProvider()
+      let registry = try ActionRegistry.builtIns(
+        shellActions: foundation.shellActions,
+        workspaceActions: makeWorkspaceActions(),
+        workspaceTabActions: makeWorkspaceTabActions(),
+        paneActions: makePaneActions(),
+        composerActions: makeComposerActions(),
+        terminalConfigActions: terminal.configActions,
+        inputActions: makeInputActions(),
+        sshActions: dependencies.earlyHandlers.sshActions,
+        browserActions: dependencies.lateHandlers.browserActions,
+        filePreviewActions: dependencies.fileActions.previewActions,
+        fileTreeActions: dependencies.fileActions.treeActions,
+        fileSearchDiagnosticActions: dependencies.fileActions.searchDiagnosticActions,
+        nvimActions: dependencies.lateHandlers.nvimActions,
+        tmuxActions: makeTmuxActions(),
+        gitActions: makeGitActions(),
+        sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
+        snippetActions: dependencies.earlyHandlers.snippetActions
+      )
+      return RuntimeLaunchRegistryAssembly(
+        registry: registry,
+        focusTabActionContextProvider: focusTabActionContextProvider
+      )
+    }
+
+    private func makeWorkspaceActions() -> WorkspaceActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return .runtimeBacked {
+        runtimeReference.runtime
+      }
+    }
+
+    private func makeWorkspaceTabActions() -> WorkspaceTabActionHandlers {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
+      let terminalRuntimeBootstrap = terminal.bootstrap
+      let terminalRuntimeRegistry = terminal.registryAssembly.registry
+      let runtimeReference = foundation.runtimeReference
+      return .storeBacked(
+        storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+        storeProviderForContext: workspaceTabStoreForContext,
+        terminalRuntimeBootstrap: terminalRuntimeBootstrap,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        focusPaneKeyboardOwner: { tabID, paneID, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Focus transition coordinator is unavailable.",
+                diagnosticCode: "missing_focus_transition_coordinator"
+              ))
+          }
+          return runtime.focusPaneKeyboardOwner(
+            paneID,
+            tabID: tabID,
+            context: context,
+            reason: .paneFocusAction,
+            scheduleFileWatchReconcile: false
+          )
+        },
+        onFilesSidebarShown: { _, _ in
+          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+        },
+        onTabClosed: { _, terminalPaneIDs in
+          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
+          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
+          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+        }
+      )
+    }
+
+    private func makePaneActions() -> PaneActionHandlers {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
+      let terminalRuntimeRegistry = terminal.registryAssembly.registry
+      let runtimeTraceRecorder = foundation.traceRecorder
+      let activityEventStore = foundation.activityEventStore
+      let runtimeReference = foundation.runtimeReference
+      let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
+      let lastPaneExitPolicy =
+        dependencies.inputs.core.configuration?.config.terminal
+        .whenLastPaneExits ?? .default
+      return .storeBacked(
+        storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+        storeProviderForContext: workspaceTabStoreForContext,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        lastPaneExitPolicy: lastPaneExitPolicy,
+        onPaneClosed: { paneID in
+          runtimeReference.runtime?.removeTerminalContextProviders(for: paneID)
+          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
+          runtimeReference.runtime?.releaseBrowserRuntime(for: paneID)
+          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+        },
+        onTabClosed: { _, terminalPaneIDs in
+          runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
+          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
+          runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+        },
+        navigationBroker: {
+          runtimeReference.runtime?.toolPaneNavigationBroker()
+        },
+        claimPaneKeyboardFocus: { tabID, paneID, context, reason in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Pane focus runtime is unavailable.",
+                diagnosticCode: "missing_focus_transition_coordinator"
+              ))
+          }
+          return runtime.focusPaneKeyboardOwner(
+            paneID,
+            tabID: tabID,
+            context: context,
+            reason: reason,
+            scheduleFileWatchReconcile: false
+          )
+        },
+        isPaneKeyboardFocused: { tabID, paneID, context in
+          runtimeReference.runtime?.paneHasKeyboardFocus(
+            paneID,
+            tabID: tabID,
+            context: context
+          ) == true
+        },
+        surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
+      )
+    }
+
+    private func makeComposerActions() -> ComposerActionHandlers {
+      let resolvedWorkspaceStore = foundation.workspaceStore
+      let workspaceTabStoreForContext = dependencies.earlyHandlers.workspaceTabStore
+      let terminalRuntimeRegistry = terminal.registryAssembly.registry
+      let runtimeTraceRecorder = foundation.traceRecorder
+      let runtimeReference = foundation.runtimeReference
+      return .storeBacked(
+        storeProvider: { resolvedWorkspaceStore().selectedTabStore },
+        storeProviderForContext: workspaceTabStoreForContext,
+        storeProviderForTabID: { tabID in
+          resolvedWorkspaceStore().workspace(containingTabID: tabID)?.tabStore
+        },
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        refreshActionProjection: {
+          runtimeReference.runtime?.refreshActionContextProjection(
+            refreshingCommandPaletteContext: true
+          )
+        },
+        claimComposerFocus: { tabID, context, reason in
+          guard let runtime = runtimeReference.runtime else {
+            return nil
+          }
+          return runtime.focusTransitionCoordinator.beginRestorableFocusClaimAndClaimOwner(
+            .composer,
+            context: runtime.actionContext(
+              tabID: tabID,
+              focusedWindowID: context.focusedWindowID
+            ) ?? context,
+            reason: reason
+          )
+        },
+        finishComposerFocusRestoration: { _, handle, reason in
+          runtimeReference.runtime?.focusTransitionCoordinator
+            .finishRestorableFocusClaimAsFocusClaim(handle, reason: reason) == true
+        },
+        focusPaneKeyboardOwner: { tabID, paneID, context, reason in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Focus transition coordinator is unavailable.",
+                diagnosticCode: "missing_focus_transition_coordinator"
+              ))
+          }
+          return runtime.focusPaneKeyboardOwner(
+            paneID,
+            tabID: tabID,
+            context: context,
+            reason: reason
+          )
+        }
+      )
+    }
+
+    private func makeInputActions() -> InputSendKeyActionHandlers {
+      let inputKeyDeliveryService =
+        terminal.registryAssembly.inputKeyDeliveryService
+      return InputSendKeyActionHandlers(
+        availability: { request, context in
+          guard Thread.isMainThread else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Key input delivery is unavailable.",
+                diagnosticCode: "input_key_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            inputKeyDeliveryService.availability(request, context: context)
+          }
+        },
+        sendKey: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              inputKeyDeliveryFailure(
+                "Key input delivery is unavailable.",
+                diagnosticCode: "input_key_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            inputKeyDeliveryService.sendKey(request, context: context)
+          }
+        }
+      )
+    }
+
+    private func makeTmuxActions() -> TmuxActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return TmuxActionHandlers(
+        selectSession: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              tmuxActionFailure(
+                "tool.tmux.select_session",
+                diagnosticCode: "tmux_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
+            }
+            return runtime.selectTmuxSession(request, context: context)
+          }
+        },
+        selectWindow: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              tmuxActionFailure(
+                "tool.tmux.select_window",
+                diagnosticCode: "tmux_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
+            }
+            return runtime.selectTmuxWindow(request, context: context)
+          }
+        },
+        selectPane: { request, context in
+          guard Thread.isMainThread else {
+            return .failed(
+              tmuxActionFailure(
+                "tool.tmux.select_pane",
+                diagnosticCode: "tmux_off_main_thread"
+              )
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let runtime = runtimeReference.runtime else {
+              return .unavailable(tmuxActionUnavailable("tmux_runtime_missing"))
+            }
+            return runtime.selectTmuxPane(request, context: context)
+          }
+        }
+      )
+    }
+
+    private func makeGitActions() -> GitActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return GitActionHandlers(
+        openChanges: { _, selectedFile, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.openChangesPaneFromFocusedGitContext(
+            actionContext: context,
+            selectedFile: selectedFile
+          )
+        },
+        refresh: { _, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.refreshFocusedRepo(context: context)
+        },
+        stageAll: { _, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.stageAll(context: context)
+        },
+        unstageAll: { _, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.unstageAll(context: context)
+        },
+        stageFile: { _, path, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.stageFile(path: path, context: context)
+        },
+        unstageFile: { _, path, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.unstageFile(path: path, context: context)
+        },
+        commit: { _, message, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
+        }
+      )
+    }
+
+    private func makeSessionRestoreDiagnosticActions()
+      -> SessionRestoreDiagnosticActionHandlers
+    {
+      let persistenceDiagnosticReference = foundation.persistenceDiagnosticReference
+      return SessionRestoreDiagnosticActionHandlers(
+        resetSessionRestore: { request, context, confirmation in
+          guard Thread.isMainThread else {
+            return sessionRestoreResetFailure(
+              actionID: request.id,
+              message: "Session restore reset must run on the main thread.",
+              diagnosticCode: "session_restore_reset_off_main_thread"
+            )
+          }
+          return MainActor.assumeIsolated {
+            guard let coordinator = persistenceDiagnosticReference.coordinator else {
+              return sessionRestoreResetFailure(
+                actionID: request.id,
+                message: "Session restore diagnostics are not available yet.",
+                diagnosticCode: "missing_session_restore_diagnostics"
+              )
+            }
+            return SessionRestoreDiagnosticActionHandlers.coordinatorBacked(coordinator)
+              .resetSessionRestore(request, context, confirmation)
+          }
+        }
+      )
+    }
+  }
+}
+
+extension CommandRoutingLaunchBootstrap {
+  fileprivate nonisolated static func inputKeyDeliveryFailure(
+    _ message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchFailure {
+    ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: "input.send_key",
+        domain: .system,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+
+  fileprivate nonisolated static func tmuxActionUnavailable(_ code: String) -> ActionUnavailable {
+    ActionUnavailable(reason: tmuxMessage(code), diagnosticCode: code)
+  }
+
+  fileprivate nonisolated static func tmuxActionFailure(
+    _ actionID: ActionID,
+    diagnosticCode: String,
+    message: String? = nil
+  ) -> ActionDispatchFailure {
+    let message = message ?? tmuxMessage(diagnosticCode)
+    return ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: diagnosticCode
+      )
+    )
+  }
+
+  fileprivate nonisolated static func sessionRestoreResetFailure(
+    actionID: ActionID,
+    message: String,
+    diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .storage,
+          severity: .error,
+          recovery: .retryable,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      ))
+  }
+
+  fileprivate nonisolated static func tmuxMessage(_ code: String) -> String {
+    switch code {
+    case "tmux_runtime_missing":
+      return "Tmux runtime is not available."
+    case "tmux_off_main_thread":
+      return "Tmux action was invoked off the main thread."
+    default:
+      return "Tmux action failed."
+    }
+  }
+}

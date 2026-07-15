@@ -1,0 +1,436 @@
+import Bonsplit
+import Foundation
+import IbudoAppShell
+import IbudoBrowserRuntime
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import IbudoTerminalRuntime
+
+typealias RuntimeLaunchWorkspaceTabStoreLookup =
+  @MainActor @Sendable (ActionContextSnapshot) -> WorkspaceTabStore?
+@MainActor
+struct RuntimeLaunchEarlyActionHandlerAssembly {
+  let snippetActions: SnippetActionHandlers
+  let sshActions: SSHActionHandlers
+  let workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
+}
+@MainActor
+extension CommandRoutingLaunchBootstrap {
+  static func makeEarlyHandlers(
+    inputs: RuntimeLaunchInputs,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly
+  ) -> RuntimeLaunchEarlyActionHandlerAssembly {
+    let snippetActions = makeSnippetActions(
+      inputs: inputs,
+      foundation: foundation,
+      terminalRegistry: terminal.registryAssembly.registry
+    )
+    let workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup = { context in
+      if let tabID = context.workspaceTab?.id {
+        return foundation.workspaceStore().workspace(containingTabID: tabID)?.tabStore
+      }
+      if let workspaceID = context.workspace?.id {
+        return foundation.workspaceStore().workspaceRuntimeOwner(for: workspaceID)?.tabStore
+      }
+      return nil
+    }
+    let sshActions = makeSSHActions(
+      inputs: inputs,
+      foundation: foundation,
+      terminal: terminal,
+      workspaceTabStore: workspaceTabStore
+    )
+    return RuntimeLaunchEarlyActionHandlerAssembly(
+      snippetActions: snippetActions,
+      sshActions: sshActions,
+      workspaceTabStore: workspaceTabStore
+    )
+  }
+  private static func makeSnippetActions(
+    inputs: RuntimeLaunchInputs,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminalRegistry: TerminalRuntimeRegistry
+  ) -> SnippetActionHandlers {
+    let snippetStore = foundation.snippetStore
+    let runtimeReference = foundation.runtimeReference
+    let openSnippetEditor = inputs.presentation.openSnippetEditor
+    let openSnippetCreateEditor = inputs.presentation.openSnippetCreateEditor
+    let copyToPasteboard = inputs.presentation.copyToPasteboard
+    return SnippetActionHandlers(
+      snippet: { id in try snippetStore.snippet(id: id) },
+      create: { draft in
+        let snippet = try snippetStore.create(
+          id: SnippetID(UUID().uuidString),
+          draft: draft,
+          at: Date()
+        )
+        runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
+        return snippet
+      },
+      openCreateModal: {
+        runOnMainActor(openSnippetCreateEditor)
+      },
+      edit: { id in
+        guard let snippet = try snippetStore.snippet(id: id) else {
+          return
+        }
+        runOnMainActor {
+          guard let runtime = runtimeReference.runtime else {
+            openSnippetEditor(snippet)
+            return
+          }
+          runtime.openSnippetEditor(snippet, sendIntent: openSnippetEditor)
+        }
+      },
+      update: { id, draft in
+        let snippet = try snippetStore.update(id: id, draft: draft, at: Date())
+        runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
+        return snippet
+      },
+      delete: { id in
+        let didDelete = try snippetStore.delete(id: id)
+        if didDelete {
+          runOnMainActor { runtimeReference.runtime?.refreshSnippets() }
+        }
+        return didDelete
+      },
+      copyBody: { text in
+        runOnMainActor { copyToPasteboard(text) }
+      },
+      pasteSnippet: { paneContentID, body in
+        MainActor.assumeIsolated {
+          snippetPasteResult(from: terminalRegistry.pasteText(body, to: paneContentID))
+        }
+      }
+    )
+  }
+  private static func makeSSHActions(
+    inputs: RuntimeLaunchInputs,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly,
+    workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
+  ) -> SSHActionHandlers {
+    let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
+    let openSSHPicker = inputs.presentation.openSSHPicker
+    return SSHActionHandlers(
+      importOpenSSHConfigAvailability: { _, context in
+        RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context)
+          ? .available
+          : .unavailable(
+            ActionUnavailable(
+              reason: "SSH import is available from the main window.",
+              diagnosticCode: "ssh_import_requires_main_window"
+            ))
+      },
+      importOpenSSHConfig: importOpenSSHConfig,
+      openPicker: {
+        runOnMainActor(openSSHPicker)
+      },
+      createPane: { intent, context in
+        MainActor.assumeIsolated {
+          createSSHPane(
+            intent: intent,
+            context: context,
+            foundation: foundation,
+            terminal: terminal,
+            workspaceTabStore: workspaceTabStore
+          )
+        }
+      }
+    )
+  }
+  private static func createSSHPane(
+    intent: SSHHostIntent,
+    context: ActionContextSnapshot,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly,
+    workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
+  ) -> SSHPaneCreationResult {
+    let store = workspaceTabStore(context) ?? foundation.workspaceStore().selectedTabStore
+    let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
+    let creation = SSHPaneCreationContext(
+      intent: intent,
+      actionContext: context,
+      store: store,
+      targetTabID: targetTabID,
+      foundation: foundation,
+      terminal: terminal
+    )
+    if let surface = foundation.surfaceRegistry.surface(for: targetTabID) {
+      return createSSHPane(
+        creation,
+        surface: surface
+      )
+    }
+    return createSSHPaneWithoutSurface(creation)
+  }
+  private static func createSSHPane(
+    _ creation: SSHPaneCreationContext,
+    surface: BonsplitWorkspaceTabSurface
+  ) -> SSHPaneCreationResult {
+    guard
+      let pane = creation.store.reserveSSHTerminalPaneContent(
+        hostIntent: creation.intent,
+        in: creation.targetTabID
+      )
+    else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab is no longer available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    }
+    switch surface.performAppendPaneContent(pane) {
+    case .succeeded:
+      creation.terminal.bootstrap.prepare(pane, in: creation.targetTabID)
+      _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
+        pane.id,
+        tabID: creation.targetTabID,
+        context: creation.actionContext,
+        reason: .paneFocusAction
+      )
+      return .succeeded
+    case .unavailable(let reason):
+      return .unavailable(
+        ActionUnavailable(reason: "SSH pane is unavailable.", diagnosticCode: reason))
+    case .rejected(let reason):
+      return .unavailable(
+        ActionUnavailable(reason: "SSH pane layout was rejected.", diagnosticCode: reason))
+    }
+  }
+  private static func createSSHPaneWithoutSurface(
+    _ creation: SSHPaneCreationContext
+  ) -> SSHPaneCreationResult {
+    switch creation.store.createSSHTerminalPane(
+      hostIntent: creation.intent,
+      in: creation.targetTabID
+    ) {
+    case .created(let paneContentID):
+      if let tab = creation.store.tabs.first(where: { $0.id == creation.targetTabID }),
+        let pane = tab.paneContents.first(where: { $0.id == paneContentID })
+      {
+        creation.terminal.bootstrap.prepare(pane, in: tab.id)
+        _ = creation.foundation.runtimeReference.runtime?.focusPaneKeyboardOwner(
+          paneContentID,
+          tabID: creation.targetTabID,
+          context: creation.actionContext,
+          reason: .paneFocusAction
+        )
+      }
+      return .succeeded
+    case .tabNotFound:
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab is no longer available.",
+          diagnosticCode: "missing_workspace_tab"
+        ))
+    case .layoutRejected(let reason):
+      return .unavailable(
+        ActionUnavailable(reason: "SSH pane layout was rejected.", diagnosticCode: reason))
+    }
+  }
+  private struct SSHPaneCreationContext {
+    let intent: SSHHostIntent
+    let actionContext: ActionContextSnapshot
+    let store: WorkspaceTabStore
+    let targetTabID: WorkspaceTabID
+    let foundation: RuntimeLaunchFoundationAssembly
+    let terminal: TerminalRuntimeCompositionAssembly
+  }
+}
+extension CommandRoutingLaunchBootstrap {
+  static func makeLateHandlers(
+    foundation: RuntimeLaunchFoundationAssembly,
+    browser: BrowserRuntimeAssembly
+  ) -> RuntimeLaunchLateActionHandlerAssembly {
+    RuntimeLaunchLateActionHandlerAssembly(
+      nvimActions: makeNvimActions(runtimeReference: foundation.runtimeReference),
+      browserActions: makeBrowserActions(
+        foundation: foundation,
+        browser: browser
+      )
+    )
+  }
+  private static func makeNvimActions(
+    runtimeReference: RuntimeReference
+  ) -> NvimActionHandlers {
+    NvimActionHandlers(
+      openFileAvailability: { request, context in
+        guard Thread.isMainThread else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Nvim action must run on the main thread.",
+              diagnosticCode: "nvim_off_main_thread"
+            ))
+        }
+        return MainActor.assumeIsolated {
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(nvimUnavailable("nvim_instance_missing"))
+          }
+          return runtime.nvimOpenFileAvailability(request, context: context)
+        }
+      },
+      openFile: { request, context in
+        guard Thread.isMainThread else {
+          return .failed(nvimFailure("tool.nvim.open_file", code: "nvim_off_main_thread"))
+        }
+        return MainActor.assumeIsolated {
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(nvimUnavailable("nvim_instance_missing"))
+          }
+          return runtime.openFileInRegisteredNvim(request, context: context)
+        }
+      },
+      openFileInIbudoAvailability: { _, context in
+        guard Thread.isMainThread else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Nvim action must run on the main thread.",
+              diagnosticCode: "nvim_off_main_thread"
+            ))
+        }
+        return MainActor.assumeIsolated {
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(nvimUnavailable("nvim_instance_missing"))
+          }
+          return runtime.nvimOpenFileInIbudoAvailability(context: context)
+        }
+      },
+      openFileInIbudo: { request, context in
+        guard Thread.isMainThread else {
+          return .failed(nvimFailure("tool.nvim.open_file_in_ibudo", code: "nvim_off_main_thread"))
+        }
+        return MainActor.assumeIsolated {
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(nvimUnavailable("nvim_instance_missing"))
+          }
+          return runtime.openFilePreviewFromRegisteredNvim(request, context: context)
+        }
+      }
+    )
+  }
+  private static func makeBrowserActions(
+    foundation: RuntimeLaunchFoundationAssembly,
+    browser: BrowserRuntimeAssembly
+  ) -> BrowserActionHandlers {
+    let runtimeReference = foundation.runtimeReference
+    let workspaceStore = foundation.workspaceStore
+    let surfaceRegistry = foundation.surfaceRegistry
+    let persistenceReference = foundation.persistenceSchedulingReference
+    return BrowserActionHandlers(
+      openURL: { request, context in
+        let actions = BrowserOpenURLRuntimeActions(
+          workspaceStore: workspaceStore(),
+          surfaceForTab: surfaceRegistry.surface(for:),
+          runtimeStore: browser.runtimeStore,
+          externalOpener: browser.externalURLOpener.open,
+          focusPane: { paneID, tabID, actionContext in
+            _ = runtimeReference.runtime?.focusPaneKeyboardOwner(
+              paneID,
+              tabID: tabID,
+              context: actionContext,
+              reason: .paneFocusAction
+            )
+          },
+          scheduleReconcile: {
+            runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+              ?? browser.runtimeStore.reconcile(
+                livePaneContentIDs: liveBrowserPaneContentIDs(in: workspaceStore())
+              )
+          },
+          scheduleSessionPersistence: { reason in
+            persistenceReference.coordinator?.scheduleDebouncedWrite(reason: reason)
+          }
+        )
+        return actions.openURL(request, context: context)
+      }
+    )
+  }
+  private nonisolated static func runOnMainActor(
+    _ operation: @escaping @MainActor @Sendable () -> Void
+  ) {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated(operation)
+    } else {
+      Task { @MainActor in operation() }
+    }
+  }
+  private nonisolated static func snippetPasteResult(
+    from result: TerminalPasteDeliveryResult
+  ) -> SnippetTerminalPasteResult {
+    switch result {
+    case .delivered:
+      return .succeeded
+    case .unavailable(_, let reason, let code):
+      return .unavailable(ActionUnavailable(reason: reason, diagnosticCode: code))
+    case .failed(_, let message, let code):
+      return .failed(
+        ActionDispatchFailure(
+          message: message,
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "snippet.paste",
+            domain: .terminal,
+            severity: .error,
+            recovery: .retryable,
+            message: message,
+            diagnosticCode: code
+          )
+        ))
+    }
+  }
+  private static func liveBrowserPaneContentIDs(in store: WorkspaceStore) -> Set<PaneContentID> {
+    Set(
+      store.workspaces.flatMap { workspace in
+        workspace.tabStore.tabs.flatMap { tab in
+          tab.paneContents.compactMap { $0.kind == .browser ? $0.id : nil }
+        }
+      })
+  }
+  private nonisolated static func nvimMessage(_ code: String) -> String {
+    switch code {
+    case NvimTerminalContextDiagnosticCode.instanceStale.rawValue:
+      return "Nvim instance is stale."
+    case NvimTerminalContextDiagnosticCode.pathOutsideTrustedContext.rawValue:
+      return "Nvim file path is outside the trusted context."
+    case NvimTerminalContextDiagnosticCode.rpcUnavailable.rawValue:
+      return "Nvim RPC is unavailable."
+    case NvimTerminalContextDiagnosticCode.rpcRejected.rawValue:
+      return "Nvim rejected the file open request."
+    case "nvim_rpc_timeout":
+      return "Nvim RPC timed out."
+    case "invalid_nvim_open_mode":
+      return "Nvim open mode is invalid."
+    case "invalid_nvim_path":
+      return "Nvim file path is invalid."
+    default:
+      return "Nvim instance is unavailable."
+    }
+  }
+  private nonisolated static func nvimUnavailable(_ code: String) -> ActionUnavailable {
+    ActionUnavailable(reason: nvimMessage(code), diagnosticCode: code)
+  }
+  private nonisolated static func nvimFailure(
+    _ actionID: ActionID,
+    code: String
+  ) -> ActionDispatchFailure {
+    let message = nvimMessage(code)
+    return ActionDispatchFailure(
+      message: message,
+      diagnostic: ActionDispatchDiagnostic(
+        actionID: actionID,
+        domain: .terminal,
+        severity: .error,
+        recovery: .needsUserAction,
+        message: message,
+        diagnosticCode: code
+      )
+    )
+  }
+}
+@MainActor
+struct RuntimeLaunchLateActionHandlerAssembly {
+  let nvimActions: NvimActionHandlers
+  let browserActions: BrowserActionHandlers
+}

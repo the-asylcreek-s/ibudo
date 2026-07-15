@@ -1,0 +1,211 @@
+import Bonsplit
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoTerminalRuntime
+
+@MainActor
+struct RuntimeLaunchFocusAssembly {
+  let traceRecorder: FocusTransitionTraceRecorder
+  let coordinator: FocusTransitionCoordinator
+}
+
+@MainActor
+struct RuntimeLaunchFocusDependencies {
+  let foundation: RuntimeLaunchFoundationAssembly
+  let terminal: TerminalRuntimeCompositionAssembly
+  let browser: BrowserRuntimeAssembly
+  let earlyHandlers: RuntimeLaunchEarlyActionHandlerAssembly
+  let persistence: RuntimeLaunchPersistenceAssembly
+}
+
+@MainActor
+enum RuntimeFocusComposition {
+  static func makeFocus(
+    _ dependencies: RuntimeLaunchFocusDependencies
+  ) -> RuntimeLaunchFocusAssembly {
+    Builder(dependencies: dependencies).assembly
+  }
+
+  @MainActor
+  private struct Builder {
+    let dependencies: RuntimeLaunchFocusDependencies
+
+    var assembly: RuntimeLaunchFocusAssembly {
+      let foundation = dependencies.foundation
+      let terminal = dependencies.terminal
+      let browser = dependencies.browser
+      let earlyHandlers = dependencies.earlyHandlers
+      let persistence = dependencies.persistence
+      let runtimeTraceRecorder = foundation.traceRecorder
+      let controllerReference = foundation.controllerReference
+      let terminalRuntimeRegistry = terminal.registryAssembly.registry
+      let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
+      let workspaceRuntimeAccess = persistence.workspaceRuntimeAccess
+      let paneKeyboardFocusState = persistence.paneKeyboardFocusState
+      let workspaceTabStoreForContext = earlyHandlers.workspaceTabStore
+      let focusTraceRecorder = FocusTransitionTraceRecorder(traceRecorder: runtimeTraceRecorder)
+      AppShellRouteContextProvider.recordRouteContextDiagnostics = { attributes in
+        focusTraceRecorder.recordRouteContext(attributes: attributes)
+        if case .string(let diagnosticCode) = attributes["diagnostic.code"] {
+          focusTraceRecorder.recordDivergenceDetected(
+            diagnosticCode: diagnosticCode,
+            attributes: attributes
+          )
+        }
+      }
+      CommandPaletteFocusDiagnostics.recordFirstResponderRequest = { attributes, status in
+        focusTraceRecorder.recordFirstResponderRequest(attributes: attributes, status: status)
+      }
+      func focusTerminalRuntimeIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore,
+        intendedWindowID: String? = nil
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind
+            .isTerminalLike == true
+        else {
+          return
+        }
+        terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
+      }
+      let focusTransitionCoordinator = FocusTransitionCoordinator(
+        dispatchPaneFocus: { paneID, context in
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          let store =
+            workspaceTabStoreForContext(context) ?? workspaceRuntimeAccess.selectedTabStore
+          if bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID) == nil {
+            guard
+              let tab = store.tabs.first(where: { $0.id == tabID }),
+              let pane = tab.paneContents.first(where: { $0.id == paneID })
+            else {
+              return .unavailable(
+                ActionUnavailable(
+                  reason: "Pane focus target is no longer available.",
+                  diagnosticCode: "pane_focus_target_missing"
+                ))
+            }
+            _ = store.selectPaneContent(paneID, in: tabID)
+            if pane.kind.isTerminalLike {
+              focusTerminalRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                intendedWindowID: context.focusedWindowID
+              )
+            }
+            if pane.kind == .browser {
+              browser.focusRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                paneKeyboardFocusState: paneKeyboardFocusState
+              )
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+          }
+          if let tab = store.tabs.first(where: { $0.id == tabID }),
+            tab.focusState.selectedPaneContentID == paneID,
+            let pane = tab.paneContents.first(where: { $0.id == paneID })
+          {
+            if pane.kind.isTerminalLike {
+              focusTerminalRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                intendedWindowID: context.focusedWindowID
+              )
+            }
+            if pane.kind == .browser {
+              browser.focusRuntimeIfNeeded(
+                paneID: paneID,
+                tabID: tabID,
+                store: store,
+                paneKeyboardFocusState: paneKeyboardFocusState
+              )
+            }
+            return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+          }
+          let request = ActionRequest(
+            id: "pane.focus",
+            payload: [
+              "workspace_tab_id": .string(tabID.rawValue),
+              "pane_id": .string(paneID.rawValue),
+            ]
+          )
+          let target = PaneActionTarget.resolve(request: request, context: context, store: store)
+          let result = PaneActionHandlers.dispatchFocus(
+            target: target,
+            store: store,
+            terminalRuntimeRegistry: terminalRuntimeRegistry,
+            surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:)
+          )
+          if case .succeeded = result {
+            focusTerminalRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID
+            )
+
+            browser.focusRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              paneKeyboardFocusState: paneKeyboardFocusState
+            )
+          }
+          return result
+        },
+        terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
+        isCommandPaletteOpen: { controllerReference.controller?.isOpen == true },
+        isComposerFocused: { AppShellRouteContextProvider.isComposerFocused() },
+        traceRecorder: focusTraceRecorder,
+        focusPresentationUpdater: { paneID, context in
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          if let paneID {
+            paneKeyboardFocusState.claim(paneID: paneID, tabID: tabID)
+          } else {
+            paneKeyboardFocusState.clear()
+          }
+          bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
+            .setKeyboardFocusedPaneContentID(paneID)
+        },
+        isPaneFocusRealized: { paneID, context in
+          let paneKind =
+            context.deliveryTargetPane?.id == paneID
+            ? context.deliveryTargetPane?.kind
+            : context.selectedPane?.id == paneID
+              ? context.selectedPane?.kind
+              : context.keyboardOwnerPane?.id == paneID
+                ? context.keyboardOwnerPane?.kind
+                : nil
+          return paneKind?.isTerminalLike != true
+            || terminalRuntimeRegistry.focusedPaneID == paneID
+        },
+        cancelPendingPaneFocus: {
+          terminalRuntimeRegistry.cancelPendingFocus()
+        }
+      )
+      terminalRuntimeRegistry.bindFocusRealizedHandler {
+        [weak focusTransitionCoordinator] paneID, windowID in
+        focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
+      }
+      AppShellRouteContextProvider.focusTransitionCoordinator = focusTransitionCoordinator
+      return RuntimeLaunchFocusAssembly(
+        traceRecorder: focusTraceRecorder,
+        coordinator: focusTransitionCoordinator
+      )
+    }
+  }
+}

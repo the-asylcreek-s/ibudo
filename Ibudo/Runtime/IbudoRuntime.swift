@@ -1,0 +1,464 @@
+import AppKit
+import Bonsplit
+import IbudoAppShell
+import IbudoBrowserRuntime
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+@_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import IbudoTerminalRuntime
+import SwiftUI
+
+@MainActor
+final class IbudoRuntime {
+  let configuration: ConfigurationBootstrapResult?
+  let database: AppDatabase
+  let activityEventStore: ActivityEventStore
+  let runtimeTraceRecorder: RuntimeTraceRecorder
+  let commandRoutingRuntime: CommandRoutingRuntime
+  let workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording
+  let workspaceStore: WorkspaceStore
+  let terminalRuntimeRegistry: TerminalRuntimeRegistry
+  let terminalRuntimeBootstrap: TerminalRuntimeBootstrap
+  let terminalMetadataCoordinator: TerminalMetadataCoordinator
+  let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  let filePreviewRuntimeStore: FilePreviewRuntimeStore
+  let fileTreeRuntimeStore: FileTreeRuntimeStore
+  let fileSearchRuntimeStore: FileSearchRuntimeStore
+  let gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore
+  let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
+  let browserRuntimeStore: BrowserRuntimeStore
+  let browserExternalURLOpener: BrowserExternalURLOpener
+  let snippetStore: SnippetStore
+  let snippetLoader: SnippetRuntimeLoader
+  let actionDispatcher: ActionDispatcher
+  let localControlRuntimeIdentity: LocalControlRuntimeIdentity
+  let localPortDiscoveryStore: LocalPortDiscoveryStore
+  let commandUsageStore: CommandUsageStore
+  private let usageScoreCache: CommandUsageScoreCache
+  let commandPaletteController: CommandPaletteController
+  let focusTransitionCoordinator: FocusTransitionCoordinator
+  let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
+  let nvimRPCClient: any NvimRPCClient
+  let postDispatchObserver: ActionPostDispatchObserver?
+  let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
+  let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
+  let workspacePaneRuntimeCoordinator: WorkspacePaneRuntimeCoordinator
+  private let filesRuntimeCoordinator: FilesRuntimeCoordinator
+  let gitRuntimeCoordinator: GitRuntimeCoordinator
+  let browserRuntimeCoordinator: BrowserRuntimeCoordinator
+  let sessionLifecycleRuntimeCoordinator: SessionLifecycleRuntimeCoordinator
+  private let terminalToolRuntimeReference: TerminalToolRuntimeReference
+  let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
+  private(set) var snippets: [Snippet]
+  private(set) var snippetsLoadState: SnippetsPanelLoadState
+  private var snippetLoadGeneration = 0
+  init(
+    configuration: ConfigurationBootstrapResult?,
+    database: AppDatabase,
+    activityEventStore: ActivityEventStore,
+    runtimeTraceRecorder: RuntimeTraceRecorder,
+    commandRoutingRuntime: CommandRoutingRuntime,
+    workspaceTabLifecycleRecorder: WorkspaceTabLifecycleRecording,
+    workspaceStore: WorkspaceStore,
+    workspaceRuntimeAccess: WorkspaceRuntimeAccess,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry,
+    terminalRuntimeBootstrap: TerminalRuntimeBootstrap,
+    terminalMetadataCoordinator: TerminalMetadataCoordinator,
+    terminalExitRouter: TerminalExitRouter,
+    bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
+    filePreviewRuntimeStore: FilePreviewRuntimeStore,
+    fileTreeRuntimeStore: FileTreeRuntimeStore,
+    fileSearchRuntimeStore: FileSearchRuntimeStore,
+    gitFocusedRepoRuntimeStore: GitFocusedRepoRuntimeStore,
+    fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
+    browserRuntimeStore: BrowserRuntimeStore,
+    browserExternalURLOpener: BrowserExternalURLOpener,
+    snippetStore: SnippetStore,
+    snippetLoader: @escaping SnippetRuntimeLoader,
+    snippets: [Snippet],
+    snippetsLoadState: SnippetsPanelLoadState,
+    actionDispatcher: ActionDispatcher,
+    localControlRuntimeIdentity: LocalControlRuntimeIdentity,
+    localControlEndpoint: LocalControlEndpointLifecycle?,
+    localPortDiscoveryStore: LocalPortDiscoveryStore,
+    commandUsageStore: CommandUsageStore,
+    usageScoreCache: CommandUsageScoreCache,
+    commandPaletteController: CommandPaletteController,
+    focusTransitionCoordinator: FocusTransitionCoordinator,
+    sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
+    nvimRPCClient: any NvimRPCClient,
+    postDispatchObserver: ActionPostDispatchObserver?,
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?,
+    workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?,
+    terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore(),
+    paneKeyboardFocusState: PaneKeyboardFocusState,
+    pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
+    tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
+    tmuxContextProvider: TmuxContextProvider = TmuxContextProvider(),
+    tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
+    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+      semaphore, timeout in
+      semaphore.wait(timeout: .now() + timeout) == .success
+    }
+  ) {
+    let terminalReference = TerminalToolRuntimeReference()
+    self.configuration = configuration
+    self.database = database
+    self.activityEventStore = activityEventStore
+    self.runtimeTraceRecorder = runtimeTraceRecorder
+    self.commandRoutingRuntime = commandRoutingRuntime
+    self.workspaceTabLifecycleRecorder = workspaceTabLifecycleRecorder
+    self.workspaceStore = workspaceStore
+    self.terminalRuntimeRegistry = terminalRuntimeRegistry
+    self.terminalRuntimeBootstrap = terminalRuntimeBootstrap
+    self.terminalMetadataCoordinator = terminalMetadataCoordinator
+    self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
+    self.filePreviewRuntimeStore = filePreviewRuntimeStore
+    self.fileTreeRuntimeStore = fileTreeRuntimeStore
+    self.fileSearchRuntimeStore = fileSearchRuntimeStore
+    self.gitFocusedRepoRuntimeStore = gitFocusedRepoRuntimeStore
+    self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
+    self.browserRuntimeStore = browserRuntimeStore
+    self.browserExternalURLOpener = browserExternalURLOpener
+    self.snippetStore = snippetStore
+    self.snippetLoader = snippetLoader
+    self.snippets = snippets
+    self.snippetsLoadState = snippetsLoadState
+    self.actionDispatcher = actionDispatcher
+    self.localControlRuntimeIdentity = localControlRuntimeIdentity
+    self.localPortDiscoveryStore = localPortDiscoveryStore
+    self.commandUsageStore = commandUsageStore
+    self.usageScoreCache = usageScoreCache
+    self.commandPaletteController = commandPaletteController
+    self.focusTransitionCoordinator = focusTransitionCoordinator
+    self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
+    self.nvimRPCClient = nvimRPCClient
+    self.postDispatchObserver = postDispatchObserver
+    self.workspaceTabMutationObserver = workspaceTabMutationObserver
+    self.workspaceProjectionInvalidationObserver = workspaceProjectionInvalidationObserver
+    self.workspacePaneRuntimeCoordinator = WorkspacePaneRuntimeCoordinator(
+      workspaceStore: workspaceStore, workspaceRuntimeAccess: workspaceRuntimeAccess,
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      terminalRuntimeBootstrap: terminalRuntimeBootstrap, terminalExitRouter: terminalExitRouter,
+      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+      paneKeyboardFocusState: paneKeyboardFocusState,
+      workspaceProjectionInvalidationObserver: workspaceProjectionInvalidationObserver
+    )
+    self.filesRuntimeCoordinator = FilesRuntimeCoordinator(
+      workspaceStore: workspaceStore, filePreviewRuntimeStore: filePreviewRuntimeStore,
+      fileTreeRuntimeStore: fileTreeRuntimeStore, fileSearchRuntimeStore: fileSearchRuntimeStore,
+      fileWatchRefreshCoordinator: fileWatchRefreshCoordinator
+    )
+    self.gitRuntimeCoordinator = GitRuntimeCoordinator(
+      workspaceStore: workspaceStore, gitFocusedRepoRuntimeStore: gitFocusedRepoRuntimeStore,
+      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+      runtimeTraceRecorder: runtimeTraceRecorder, activityEventStore: activityEventStore
+    )
+    self.browserRuntimeCoordinator = BrowserRuntimeCoordinator(
+      workspaceStore: workspaceStore,
+      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+      browserRuntimeStore: browserRuntimeStore, browserExternalURLOpener: browserExternalURLOpener,
+      pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
+      sessionPersistenceCoordinator: sessionPersistenceCoordinator
+    )
+    self.sessionLifecycleRuntimeCoordinator = SessionLifecycleRuntimeCoordinator(
+      localControlEndpoint: localControlEndpoint,
+      fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
+      fileSearchRuntimeStore: fileSearchRuntimeStore,
+      sessionPersistenceCoordinator: sessionPersistenceCoordinator,
+      localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore
+    )
+    self.terminalToolRuntimeReference = terminalReference
+    self.terminalToolRuntimeCoordinator = TerminalToolRuntimeCoordinator(
+      workspacePaneRuntimeCoordinator: workspacePaneRuntimeCoordinator,
+      gitRuntimeCoordinator: gitRuntimeCoordinator,
+      runtimeTraceRecorder: runtimeTraceRecorder, localPortDiscoveryStore: localPortDiscoveryStore,
+      commandPaletteController: commandPaletteController, nvimRPCClient: nvimRPCClient,
+      localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
+      terminalContextProviderStore: terminalContextProviderStore,
+      tmuxIdentityRegistry: tmuxIdentityRegistry, tmuxContextProvider: tmuxContextProvider,
+      tmuxNow: tmuxNow, tmuxNavigationWait: tmuxNavigationWait,
+      focusPane: terminalReference.focusPane,
+      scheduleFileTreeReconcile: terminalReference.scheduleFileTreeReconcile,
+      scheduleGitFocusedRepoReconcile: terminalReference.scheduleGitFocusedRepoReconcile,
+      refreshActionContext: terminalReference.refreshActionContext,
+      dispatchObservedAction: terminalReference.dispatchObservedAction
+    )
+    terminalReference.bind(to: self)
+  }
+}
+
+extension IbudoRuntime {
+  @discardableResult
+  func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
+    workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
+      scheduleSelectedWorkspaceActivationReconciles()
+    }
+  }
+
+  @discardableResult
+  func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
+    workspacePaneRuntimeCoordinator.selectWorkspace(id) {
+      scheduleSelectedWorkspaceActivationReconciles()
+    }
+  }
+
+  @discardableResult
+  func renameWorkspace(_ id: WorkspaceID, name: String) -> WorkspaceStoreRenameResult {
+    workspacePaneRuntimeCoordinator.renameWorkspace(id, name: name)
+  }
+
+  func hasPendingBrowserWebViewFocus(for paneID: PaneContentID) -> Bool {
+    browserRuntimeCoordinator.hasPendingWebViewFocus(for: paneID)
+  }
+
+  func attemptPendingBrowserWebViewFocus(for paneID: PaneContentID) -> BrowserWebViewFocusOutcome? {
+    browserRuntimeCoordinator.attemptPendingWebViewFocus(
+      for: paneID,
+      isKeyboardFocusedBrowserPane: isKeyboardFocusedBrowserPane(paneID)
+    )
+  }
+
+  func openSnippetEditor(_ snippet: Snippet, sendIntent: @MainActor @Sendable (Snippet) -> Void) {
+    ensureSelectedSnippetsSidebarVisible()
+    sendIntent(snippet)
+  }
+
+  private func ensureSelectedSnippetsSidebarVisible() {
+    let store = selectedWorkspaceTabStore
+    guard store.showSidebarMode(.snippets, for: store.selectedTabID) else {
+      return
+    }
+
+    let action = ActionRequest(id: "workspace_tab.show_snippets_sidebar")
+    workspaceTabMutationObserver?(
+      WorkspaceTabStoreMutationNotification(
+        workspaceTabAction: action,
+        result: .succeeded(ActionDispatchReceipt(actionID: action.id))
+      ))
+    scheduleFileTreeRuntimeReconcile()
+  }
+
+  private func scheduleSelectedWorkspaceActivationReconciles() {
+    scheduleFilePreviewRuntimeReconcile()
+    scheduleFileTreeRuntimeReconcile()
+    scheduleGitFocusedRepoRuntimeReconcile()
+  }
+  func waitForPendingCommandUsageWrites() async {
+    await usageScoreCache.waitForPendingWrites()
+  }
+
+  func waitForPendingCommandUsageLoad() async {
+    await usageScoreCache.waitForPendingLoad()
+  }
+  func reconcileFilePreviewRuntimes() async {
+    await filesRuntimeCoordinator.reconcileFilePreviewRuntimes(
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func scheduleFilePreviewRuntimeReconcile(previewWatchOnly: Bool = false) {
+    filesRuntimeCoordinator.scheduleFilePreviewRuntimeReconcile(
+      previewWatchOnly: previewWatchOnly,
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func reconcileFileTreeRuntimes() async {
+    await filesRuntimeCoordinator.reconcileFileTreeRuntimes(
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func selectFileTreeEntry(_ entryID: FileTreeEntryID?, tabID: WorkspaceTabID? = nil) {
+    filesRuntimeCoordinator.selectFileTreeEntry(
+      entryID,
+      tabID: tabID,
+      selectedTabID: workspaceTabStore.selectedTabID
+    )
+  }
+
+  func fileTreePanelPresentation(tabID: WorkspaceTabID? = nil) -> FileTreePanelPresentation {
+    filesRuntimeCoordinator.fileTreePanelPresentation(
+      tabID: tabID,
+      selectedTabID: workspaceTabStore.selectedTabID
+    )
+  }
+
+  func fileTreePanelSearchSnapshot(tabID: WorkspaceTabID? = nil) -> FileTreePanelSearchSnapshot? {
+    fileTreePanelPresentation(tabID: tabID).searchSnapshot
+  }
+
+  func updateFileTreePanelSearchQuery(
+    _ query: FileSearchQuery,
+    expectedIdentity: FileTreePanelSearchIdentity
+  ) {
+    filesRuntimeCoordinator.updateFileTreePanelSearchQuery(
+      query,
+      expectedIdentity: expectedIdentity,
+      selectedTabID: workspaceTabStore.selectedTabID
+    )
+  }
+
+  func scheduleFileTreeRuntimeReconcile() {
+    filesRuntimeCoordinator.scheduleFileTreeRuntimeReconcile(
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func reconcileGitFocusedRepoRuntime() async {
+    await gitRuntimeCoordinator.reconcileFocusedRepoRuntime(
+      context: currentActionContextSnapshot()
+    )
+  }
+
+  func scheduleGitFocusedRepoRuntimeReconcile() {
+    gitRuntimeCoordinator.scheduleFocusedRepoRuntimeReconcile {
+      self.currentActionContextSnapshot()
+    }
+  }
+
+  func openChangesPaneFromFocusedGitContext(
+    actionContext: ActionContextSnapshot,
+    selectedFile: String? = nil
+  ) -> GitActionResult {
+    gitRuntimeCoordinator.openChangesPaneFromFocusedContext(
+      actionContext: actionContext,
+      selectedFile: selectedFile,
+      tabStore: { tabID in
+        self.tabStore(containing: tabID)
+      },
+      focusPane: { paneID, tabID, context in
+        _ = focusPaneKeyboardOwner(
+          paneID,
+          tabID: tabID,
+          context: context,
+          reason: .paneFocusAction
+        )
+      }
+    )
+  }
+
+  func recordChangesPaneCaptureUnavailable(
+    actionContext: ActionContextSnapshot,
+    resolvedContext: GitFocusedRepoContext? = nil,
+    unavailable: ActionUnavailable = GitActionHandlers.missingResolvedRepo()
+  ) {
+    gitRuntimeCoordinator.recordChangesPaneCaptureUnavailable(
+      actionContext: actionContext,
+      resolvedContext: resolvedContext,
+      unavailable: unavailable
+    )
+  }
+
+  func scheduleFileWatchSubscriptionReconcile() {
+    filesRuntimeCoordinator.scheduleFileWatchSubscriptionReconcile(
+      currentActionContext: { self.currentActionContextSnapshot() },
+      paneOwner: { paneID in self.paneOwner(for: paneID) }
+    )
+  }
+
+  func reconcileFileWatchSubscriptions() async {
+    await filesRuntimeCoordinator.reconcileFileWatchSubscriptions(
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func reconcilePreviewFileWatchSubscription() async {
+    await filesRuntimeCoordinator.reconcilePreviewFileWatchSubscription(
+      currentActionContext: { [weak self] in self?.currentActionContextSnapshot() },
+      paneOwner: { [weak self] paneID in self?.paneOwner(for: paneID) }
+    )
+  }
+
+  func drainFileWatchRefreshCoordinator() async {
+    await filesRuntimeCoordinator.drainFileWatchRefreshCoordinator()
+  }
+
+  func filePreviewPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
+    filesRuntimeCoordinator.filePreviewPaneContentRenderer { [weak self] actionRequest in
+      guard let self else {
+        return .unavailable(
+          ActionUnavailable(
+            reason: "File preview runtime is not available.",
+            diagnosticCode: "missing_file_preview_runtime"
+          ))
+      }
+      let context = currentActionContext()
+      let result = commandRoutingRuntime.dispatchSuppressingActionMediatedObservations(
+        actionRequest
+      ) {
+        RuntimeLaunchBootstrap.dispatchWithTrace(
+          actionRequest,
+          context: context,
+          runtime: commandRoutingRuntime,
+          source: "file_preview_pane"
+        )
+      }
+      postDispatchObserver?(actionRequest, result)
+      return result
+    }
+  }
+
+  func refreshSnippets() {
+    snippetLoadGeneration += 1
+    do {
+      snippets = try snippetStore.listSnippets()
+      snippetsLoadState = .idle
+    } catch {
+      snippets = []
+      snippetsLoadState = .failed("Could not load snippets.")
+    }
+    commandPaletteController.refreshResultsIfOpen()
+  }
+
+  func scheduleInitialSnippetsLoad() {
+    guard snippetsLoadState == .loading else {
+      return
+    }
+    scheduleSnippetsLoad()
+  }
+
+  private func scheduleSnippetsLoad() {
+    snippetLoadGeneration += 1
+    let generation = snippetLoadGeneration
+    let loader = snippetLoader
+    Task.detached(priority: .utility) {
+      let result: Result<[Snippet], Error>
+      do {
+        result = .success(try await loader())
+      } catch {
+        result = .failure(error)
+      }
+      await MainActor.run {
+        self.applySnippetLoadResult(result, generation: generation)
+      }
+    }
+  }
+
+  private func applySnippetLoadResult(
+    _ result: Result<[Snippet], Error>,
+    generation: Int
+  ) {
+    guard snippetLoadGeneration == generation else {
+      return
+    }
+    switch result {
+    case .success(let loadedSnippets):
+      snippets = loadedSnippets
+      snippetsLoadState = .idle
+    case .failure:
+      snippets = []
+      snippetsLoadState = .failed("Could not load snippets.")
+    }
+    commandPaletteController.refreshResultsIfOpen()
+  }
+}

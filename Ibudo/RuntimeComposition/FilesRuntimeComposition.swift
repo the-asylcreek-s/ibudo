@@ -1,0 +1,297 @@
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+@_spi(WorkspaceLifecycle) import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+
+@MainActor
+struct FilesPreviewTreeAssembly {
+  let previewStore: FilePreviewRuntimeStore
+  let treeStore: FileTreeRuntimeStore
+}
+
+@MainActor
+struct FilesRuntimeAssembly {
+  let previewTree: FilesPreviewTreeAssembly
+  let searchStore: FileSearchRuntimeStore
+  let watchCoordinator: FileWatchRefreshCoordinator
+}
+
+@MainActor
+enum FilesRuntimeComposition {
+  private struct PreviewTreeInputs {
+    let previewLoader: LocalFilePreviewRuntimeLoader?
+    let treeLoader: LocalFileTreeRuntimeLoader?
+    let runtimeTraceRecorder: RuntimeTraceRecorder
+    let activityEventStore: ActivityEventStore
+    let workspaceStore: () -> WorkspaceStore
+    let schedulePersistence: (String) -> Void
+    let schedulePreviewReconcile: () -> Void
+  }
+
+  struct SearchWatchInputs {
+    let database: AppDatabase
+    let runtimeSearcher: FileSearchRuntimeCachedSearcher?
+    let localWatchStarter: LocalFileWatchStarter?
+    let previewTree: FilesPreviewTreeAssembly
+    let runtimeTraceRecorder: RuntimeTraceRecorder
+    let activityEventStore: ActivityEventStore
+  }
+
+  static func makePreviewTreeAssembly(
+    inputs: RuntimeLaunchInputs.Files,
+    foundation: RuntimeLaunchFoundationAssembly
+  ) -> FilesPreviewTreeAssembly {
+    let workspaceStoreReference = foundation.workspaceStoreReference
+    let persistenceSchedulingReference = foundation.persistenceSchedulingReference
+    let runtimeReference = foundation.runtimeReference
+    return makePreviewTreeAssembly(
+      inputs: PreviewTreeInputs(
+        previewLoader: inputs.localPreviewLoader,
+        treeLoader: inputs.localTreeLoader,
+        runtimeTraceRecorder: foundation.traceRecorder,
+        activityEventStore: foundation.activityEventStore,
+        workspaceStore: { [workspaceStoreReference] in
+          workspaceStoreReference.resolved()
+        },
+        schedulePersistence: { [persistenceSchedulingReference] reason in
+          persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
+            reason: reason
+          )
+        },
+        schedulePreviewReconcile: { [runtimeReference] in
+          runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+        }
+      )
+    )
+  }
+
+  private static func makePreviewTreeAssembly(
+    inputs: PreviewTreeInputs
+  ) -> FilesPreviewTreeAssembly {
+    let previewLoader = inputs.previewLoader
+    let treeLoader = inputs.treeLoader
+    let runtimeTraceRecorder = inputs.runtimeTraceRecorder
+    let activityEventStore = inputs.activityEventStore
+    let workspaceStore = inputs.workspaceStore
+    let contextUpdateHandler = makePreviewContextUpdateHandler(inputs: inputs)
+    let previewStore =
+      previewLoader.map {
+        FilePreviewRuntimeStore(
+          loader: $0,
+          traceRecorder: runtimeTraceRecorder,
+          contextUpdateHandler: contextUpdateHandler
+        )
+      }
+      ?? FilePreviewRuntimeStore(
+        service: LocalFilePreviewService(),
+        traceRecorder: runtimeTraceRecorder,
+        contextUpdateHandler: contextUpdateHandler
+      )
+    let listingFailureObserver: FileTreeRuntimeListingFailureObserver
+    listingFailureObserver = { [activityEventStore, workspaceStore] result in
+      recordListingFailure(
+        result,
+        workspaceStore: workspaceStore,
+        activityEventStore: activityEventStore
+      )
+    }
+    let treeStore =
+      treeLoader.map {
+        FileTreeRuntimeStore(
+          loader: $0,
+          traceRecorder: runtimeTraceRecorder,
+          listingFailureObserver: listingFailureObserver
+        )
+      }
+      ?? FileTreeRuntimeStore(
+        service: LocalFileTreeService(),
+        traceRecorder: runtimeTraceRecorder,
+        listingFailureObserver: listingFailureObserver
+      )
+    return FilesPreviewTreeAssembly(previewStore: previewStore, treeStore: treeStore)
+  }
+
+  static func makeSearchWatchAssembly(
+    inputs: SearchWatchInputs
+  ) -> FilesRuntimeAssembly {
+    let runtimeTraceRecorder = inputs.runtimeTraceRecorder
+    let activityEventStore = inputs.activityEventStore
+    let previewTree = inputs.previewTree
+    let indexStore = FileSearchIndexStore(
+      database: inputs.database,
+      recordReadMeasurement: { [runtimeTraceRecorder] measurement in
+        recordReadMeasurement(measurement, traceRecorder: runtimeTraceRecorder)
+      }
+    )
+    let fileSearchRuntimeStore = FileSearchRuntimeStore(
+      indexStore: indexStore,
+      searchRecords: inputs.runtimeSearcher,
+      recordActivity: { [activityEventStore] draft in
+        _ = try? activityEventStore.append(draft)
+      },
+      traceRecorder: runtimeTraceRecorder
+    )
+    let localFileWatchStarter =
+      inputs.localWatchStarter ?? { scope in
+        await LocalFileWatchService().startWatching(scope)
+      }
+    let fileTreeRuntimeStore = previewTree.treeStore
+    let filePreviewRuntimeStore = previewTree.previewStore
+    let fileWatchRefreshCoordinator = FileWatchRefreshCoordinator(
+      startWatching: localFileWatchStarter,
+      treeRefresh: { [fileTreeRuntimeStore] tabID, path in
+        guard let model = fileTreeRuntimeStore.model(for: tabID) else {
+          return false
+        }
+        return await model.refreshForFileWatch(path: path)
+      },
+      previewRefresh: { [filePreviewRuntimeStore] paneID in
+        await filePreviewRuntimeStore.refresh(paneID: paneID)
+      },
+      treeEventConsumed: { [fileSearchRuntimeStore] scope, event in
+        fileSearchRuntimeStore.markActiveRootStaleAndRebuild(
+          scope: scope,
+          reason: event.kind.rawValue
+        )
+      },
+      trace: { [runtimeTraceRecorder] name, attributes, status in
+        let span = runtimeTraceRecorder.startSpan(
+          name: name,
+          category: .asyncService,
+          attributes: attributes
+        )
+        span.finish(status: status)
+      },
+      recordActivity: { [activityEventStore] draft in
+        _ = try? activityEventStore.append(draft)
+      }
+    )
+    return FilesRuntimeAssembly(
+      previewTree: previewTree,
+      searchStore: fileSearchRuntimeStore,
+      watchCoordinator: fileWatchRefreshCoordinator
+    )
+  }
+
+  private static func makePreviewContextUpdateHandler(
+    inputs: PreviewTreeInputs
+  ) -> @MainActor (FilePreviewRuntimeContextUpdate) -> Void {
+    let workspaceStore = inputs.workspaceStore
+    let schedulePersistence = inputs.schedulePersistence
+    let schedulePreviewReconcile = inputs.schedulePreviewReconcile
+    return { [schedulePersistence, schedulePreviewReconcile, workspaceStore] update in
+      let workspaceStore = workspaceStore()
+      guard
+        let owner = workspaceStore.workspace(containingPaneContentID: update.paneID),
+        owner.workspaceID == update.workspaceID,
+        owner.workspaceTabID == update.tabID,
+        let tab = owner.tabStore.tabs.first(where: { $0.id == update.tabID }),
+        let pane = tab.paneContents.first(where: { $0.id == update.paneID }),
+        pane.kind == .filePreview,
+        pane.filePreviewContext?.location.matchesSameLocalFile(update.context.location) == true
+      else {
+        return
+      }
+
+      var updatedPane = pane
+      updatedPane.filePreviewContext = update.context
+      guard
+        case .replaced = owner.tabStore.replacePaneContent(
+          pane.id,
+          with: updatedPane,
+          in: tab.id
+        )
+      else {
+        return
+      }
+      schedulePersistence("file_preview.metadata")
+      schedulePreviewReconcile()
+    }
+  }
+
+  private static func recordListingFailure(
+    _ result: LocalFileTreeListResult,
+    workspaceStore: () -> WorkspaceStore,
+    activityEventStore: ActivityEventStore
+  ) {
+    let workspaceTabID = WorkspaceTabID(result.diagnostics.workspaceTabID)
+    let workspaceStore = workspaceStore()
+    guard
+      workspaceStore.selectedTabStore.selectedTabID == workspaceTabID,
+      let selectedTab = workspaceStore.selectedTabStore.selectedTab,
+      selectedTab.sidebarState.isVisible,
+      selectedTab.sidebarState.activeMode == .files
+    else {
+      return
+    }
+    let event: (type: String, summary: String, code: String)
+    switch result.state {
+    case .failed(let reason, _):
+      event = ("file_tree.listing.failed", "Files listing failed.", reason.rawValue)
+    case .unavailable(let reason):
+      event = ("file_tree.listing.unavailable", "Files listing is unavailable.", reason.rawValue)
+    case .idle, .loading, .loaded:
+      return
+    }
+    _ = try? activityEventStore.append(
+      ActivityEventDraft(
+        category: .fileTree,
+        eventType: event.type,
+        severity: .error,
+        status: .failed,
+        summary: event.summary,
+        message: event.summary,
+        diagnosticCode: event.code,
+        recovery: .retryable,
+        attentionState: .unread,
+        context: ActivityEventContext(
+          workspaceID: WorkspaceID(result.diagnostics.workspaceID),
+          workspaceTabID: workspaceTabID,
+          paneID: PaneContentID(result.diagnostics.sourcePaneContentID),
+          scopeType: .panel,
+          scopeID: PanelModeID.files.rawValue
+        ),
+        metadata: [
+          "root_path": .string(result.diagnostics.rootPath),
+          "directory_path": .string(result.diagnostics.directoryPath),
+          "request_id": .string(result.diagnostics.requestID),
+          "context_generation": .number(Double(result.diagnostics.contextGeneration)),
+        ]
+      ))
+  }
+
+  nonisolated private static func recordReadMeasurement(
+    _ measurement: FileSearchStoredRecordReadMeasurement,
+    traceRecorder: RuntimeTraceRecorder
+  ) {
+    let totalDurationMilliseconds =
+      measurement.queryDurationMilliseconds + measurement.materializationDurationMilliseconds
+    let span = traceRecorder.startSpan(
+      name: "file.search.snapshot.records_read",
+      category: .storage,
+      attributes: [
+        "workspace_id": .string(measurement.root.workspaceID.rawValue),
+        "workspace_tab_id": .string(measurement.root.workspaceTabID.rawValue),
+        "source_pane_content_id": .string(measurement.root.sourcePaneContentID.rawValue),
+        "root_generation": .number(Double(measurement.root.rootGeneration.rawValue)),
+        "index_generation": .number(Double(measurement.root.indexGeneration.rawValue)),
+        "content_revision": .number(Double(measurement.root.contentRevision.rawValue)),
+        "root_path": .string(FileSearchDiagnostics.displayPath(measurement.root.rootPath)),
+      ],
+      startedAt: Date().addingTimeInterval(-totalDurationMilliseconds / 1_000)
+    )
+    span.finish(
+      attributes: [
+        "row_count": .number(Double(measurement.rowCount)),
+        "query_duration_ms": .number(measurement.queryDurationMilliseconds),
+        "materialization_duration_ms": .number(
+          measurement.materializationDurationMilliseconds
+        ),
+      ]
+    )
+  }
+}

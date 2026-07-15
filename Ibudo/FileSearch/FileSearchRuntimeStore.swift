@@ -46,22 +46,6 @@ private struct FileSearchReconciliationTarget: Hashable, Sendable {
   }
 }
 
-private struct FileSearchRootInvalidationKey: Hashable, Sendable {
-  let workspaceID: WorkspaceID
-  let workspaceTabID: WorkspaceTabID
-  let rootPath: String
-  let sourcePaneContentID: PaneContentID
-  let rootGeneration: FileTreeContextGeneration
-
-  init(root: FileSearchRootIdentity) {
-    workspaceID = root.workspaceID
-    workspaceTabID = root.workspaceTabID
-    rootPath = root.rootPath
-    sourcePaneContentID = root.sourcePaneContentID
-    rootGeneration = root.rootGeneration
-  }
-}
-
 private struct FileSearchActiveRebuild: Sendable {
   let root: FileSearchRootIdentity
   let token: Int
@@ -126,74 +110,6 @@ struct FileSearchPresentationWorkIdentity: Hashable, Sendable {
       && rootPath == context.rootPath
       && sourcePaneContentID == context.sourcePaneContentID
       && rootGeneration == context.contextGeneration
-  }
-}
-
-private final class FileSearchRuntimeStorageGate: @unchecked Sendable {
-  private let lock = NSLock()
-  private var rootInvalidationEpochs: [FileSearchRootInvalidationKey: Int] = [:]
-
-  func currentEpoch(for root: FileSearchRootIdentity) -> Int {
-    lock.withLock {
-      rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0]
-    }
-  }
-
-  func reset(root: FileSearchRootIdentity, clearRoot: (FileSearchRootIdentity) throws -> Void)
-    throws
-  {
-    try lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      try clearRoot(root)
-      rootInvalidationEpochs[key, default: 0] += 1
-    }
-  }
-
-  func invalidate(root: FileSearchRootIdentity) {
-    lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      rootInvalidationEpochs[key, default: 0] += 1
-    }
-  }
-
-  func invalidateAndReturnEpoch(root: FileSearchRootIdentity) -> Int {
-    lock.withLock {
-      let key = FileSearchRootInvalidationKey(root: root)
-      rootInvalidationEpochs[key, default: 0] += 1
-      return rootInvalidationEpochs[key, default: 0]
-    }
-  }
-
-  func writeStatusIfCurrent(
-    root: FileSearchRootIdentity,
-    epoch: Int,
-    status: FileSearchIndexStatus,
-    writer: (FileSearchRootIdentity, FileSearchIndexStatus) throws -> Void
-  ) throws -> Bool {
-    try lock.withLock {
-      guard rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0] == epoch
-      else {
-        return false
-      }
-      try writer(root, status)
-      return true
-    }
-  }
-
-  func replaceRecordsIfCurrent(
-    root: FileSearchRootIdentity,
-    epoch: Int,
-    records: [FileSearchRecord],
-    replacer: (FileSearchRootIdentity, [FileSearchRecord]) throws -> Void
-  ) throws -> Bool {
-    try lock.withLock {
-      guard rootInvalidationEpochs[FileSearchRootInvalidationKey(root: root), default: 0] == epoch
-      else {
-        return false
-      }
-      try replacer(root, records)
-      return true
-    }
   }
 }
 
@@ -860,312 +776,62 @@ final class FileSearchRuntimeStore {
     models[root.workspaceTabID]?.markQueued(root: root)
     trace("file.search.index_queued", root: root, status: .succeeded)
     let rebuildEpoch = storageGate.invalidateAndReturnEpoch(root: root)
-    scanTasks[root.workspaceTabID] = Task.detached {
-      [
-        writeStatus, replaceRecords, statusWriteWillEnterGate, recordReplaceWillEnterGate,
-        rebuildIndex,
-        storageGate
-      ] in
-      defer {
-        Task { @MainActor [weak self] in
-          self?.finishRebuild(root: root, token: rebuildToken)
-        }
-      }
-      do {
+    let operation = FileSearchRebuildOperation(
+      root: root,
+      token: rebuildToken,
+      storageEpoch: rebuildEpoch,
+      actionID: userActionID,
+      actionContext: userActionContext
+    )
+    let dependencies = FileSearchRebuildDependencies(
+      writeStatus: writeStatus,
+      replaceRecords: replaceRecords,
+      statusWriteWillEnterGate: statusWriteWillEnterGate,
+      recordReplaceWillEnterGate: recordReplaceWillEnterGate,
+      rebuildIndex: rebuildIndex,
+      storageGate: storageGate
+    )
+    let state = FileSearchRebuildStateContext(
+      acceptsActiveRoot: { [self] root in acceptsActiveRoot(root) },
+      markIndexing: { [self] root in models[root.workspaceTabID]?.markIndexing(root: root) },
+      applyIndexResult: { [self] root, status, records in
         guard
-          try await self.writeStatusIfCurrent(
-            root: root,
-            epoch: rebuildEpoch,
-            status: .queued,
-            writer: writeStatus,
-            willEnterGate: statusWriteWillEnterGate,
-            storageGate: storageGate
-          )
+          let model = models[root.workspaceTabID],
+          model.applyIndexResult(root: root, status: status, records: records)
         else {
-          await MainActor.run { [weak self] in
-            self?.recordRebuildFailureActivityIfNeeded(
-              actionID: userActionID,
-              context: userActionContext,
-              root: root,
-              message: "File search rebuild was canceled before writing queued status.",
-              diagnosticCode: "file_search_rebuild_canceled"
-            )
-          }
-          return
+          return nil
         }
-      } catch {
-        guard !Task.isCancelled else {
-          await MainActor.run { [weak self] in
-            self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-            self?.recordRebuildFailureActivityIfNeeded(
-              actionID: userActionID,
-              context: userActionContext,
-              root: root,
-              message: "File search rebuild was canceled.",
-              diagnosticCode: "file_search_rebuild_canceled"
-            )
-          }
-          return
-        }
-        await MainActor.run { [weak self] in
-          guard self?.acceptsActiveRoot(root) == true else {
-            self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-            self?.recordRebuildFailureActivityIfNeeded(
-              actionID: userActionID,
-              context: userActionContext,
-              root: root,
-              message: "File search rebuild target became stale.",
-              diagnosticCode: "file_search_rebuild_stale"
-            )
-            return
-          }
-          _ = self?.models[root.workspaceTabID]?.applyIndexResult(
-            root: root,
-            status: .failed(.failedIndexing, nil),
-            records: []
-          )
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: error.localizedDescription
-          )
-        }
-        return
-      }
-      guard !Task.isCancelled else {
-        await MainActor.run { [weak self] in
-          self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: "File search rebuild was canceled.",
-            diagnosticCode: "file_search_rebuild_canceled"
-          )
-        }
-        return
-      }
-      let canStart = await MainActor.run { [weak self] in
-        guard self?.acceptsActiveRoot(root) == true else {
-          self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: "File search rebuild target became stale.",
-            diagnosticCode: "file_search_rebuild_stale"
-          )
-          return false
-        }
-        self?.models[root.workspaceTabID]?.markIndexing(root: root)
-        self?.trace("file.search.index_started", root: root, status: .succeeded)
-        return true
-      }
-      guard canStart else {
-        return
-      }
-
-      let result = await rebuildIndex(LocalFileSearchIndexRequest(rootIdentity: root))
-      guard !Task.isCancelled, result.rootIdentity == root else {
-        await MainActor.run { [weak self] in
-          self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: "File search rebuild was canceled or became stale.",
-            diagnosticCode: "file_search_rebuild_canceled"
-          )
-        }
-        return
-      }
-      let stillCurrent = await MainActor.run { [weak self] in
-        self?.acceptsActiveRoot(root) == true
-      }
-      guard stillCurrent else {
-        await MainActor.run { [weak self] in
-          self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: "File search rebuild target became stale.",
-            diagnosticCode: "file_search_rebuild_stale"
-          )
-        }
-        return
-      }
-
-      if isSuccessfulIndexStatus(result.status) {
-        do {
-          try await recordReplaceWillEnterGate(root, result.records)
-          guard
-            try storageGate.replaceRecordsIfCurrent(
-              root: root,
-              epoch: rebuildEpoch,
-              records: result.records,
-              replacer: replaceRecords
-            )
-          else {
-            await MainActor.run { [weak self] in
-              self?.recordRebuildFailureActivityIfNeeded(
-                actionID: userActionID,
-                context: userActionContext,
-                root: root,
-                message: "File search rebuild target became stale.",
-                diagnosticCode: "file_search_rebuild_stale"
-              )
-            }
-            return
-          }
-          guard !Task.isCancelled else {
-            await MainActor.run { [weak self] in
-              self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-              self?.recordRebuildFailureActivityIfNeeded(
-                actionID: userActionID,
-                context: userActionContext,
-                root: root,
-                message: "File search rebuild was canceled.",
-                diagnosticCode: "file_search_rebuild_canceled"
-              )
-            }
-            return
-          }
-          let stillCurrentAfterReplace = await MainActor.run { [weak self] in
-            self?.acceptsActiveRoot(root) == true
-          }
-          guard stillCurrentAfterReplace else {
-            await MainActor.run { [weak self] in
-              self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-              self?.recordRebuildFailureActivityIfNeeded(
-                actionID: userActionID,
-                context: userActionContext,
-                root: root,
-                message: "File search rebuild target became stale.",
-                diagnosticCode: "file_search_rebuild_stale"
-              )
-            }
-            return
-          }
-          guard
-            try await self.writeStatusIfCurrent(
-              root: root,
-              epoch: rebuildEpoch,
-              status: result.status,
-              writer: writeStatus,
-              willEnterGate: statusWriteWillEnterGate,
-              storageGate: storageGate
-            )
-          else {
-            await MainActor.run { [weak self] in
-              self?.recordRebuildFailureActivityIfNeeded(
-                actionID: userActionID,
-                context: userActionContext,
-                root: root,
-                message: "File search rebuild target became stale.",
-                diagnosticCode: "file_search_rebuild_stale"
-              )
-            }
-            return
-          }
-        } catch {
-          guard !Task.isCancelled else {
-            await MainActor.run { [weak self] in
-              self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-              self?.recordRebuildFailureActivityIfNeeded(
-                actionID: userActionID,
-                context: userActionContext,
-                root: root,
-                message: "File search rebuild was canceled.",
-                diagnosticCode: "file_search_rebuild_canceled"
-              )
-            }
-            return
-          }
-          await MainActor.run { [weak self] in
-            _ = self?.models[root.workspaceTabID]?.applyIndexResult(
-              root: root,
-              status: .failed(.failedIndexing, result.summary),
-              records: []
-            )
-            self?.trace("file.search.index_failed", root: root, status: .failed)
-            self?.recordRebuildFailureActivityIfNeeded(
-              actionID: userActionID,
-              context: userActionContext,
-              root: root,
-              message: error.localizedDescription
-            )
-          }
-          return
-        }
-      } else {
-        guard
-          (try? await self.writeStatusIfCurrent(
-            root: root,
-            epoch: rebuildEpoch,
-            status: result.status,
-            writer: writeStatus,
-            willEnterGate: statusWriteWillEnterGate,
-            storageGate: storageGate
-          )) == true
-        else {
-          await MainActor.run { [weak self] in
-            self?.recordRebuildFailureActivityIfNeeded(
-              actionID: userActionID,
-              context: userActionContext,
-              root: root,
-              message: "File search rebuild target became stale.",
-              diagnosticCode: "file_search_rebuild_stale"
-            )
-          }
-          return
-        }
-      }
-
-      await MainActor.run { [weak self] in
-        guard
-          let model = self?.models[root.workspaceTabID],
-          model.applyIndexResult(
-            root: root,
-            status: result.status,
-            records: result.records
-          ) == true
-        else {
-          self?.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: "File search rebuild target became stale.",
-            diagnosticCode: "file_search_rebuild_stale"
-          )
-          return
-        }
-        self?.trace(
-          traceName(for: result.status),
-          root: root,
-          status: isSuccessfulIndexStatus(result.status) ? .succeeded : .failed
+        return FileSearchRebuildAppliedState(query: model.query)
+      },
+      trace: { [self] name, root, status in trace(name, root: root, status: status) },
+      recordSuccess: { [self] operation in
+        recordRebuildSuccessActivityIfNeeded(
+          actionID: operation.actionID,
+          context: operation.actionContext,
+          root: operation.root
         )
-        if isSuccessfulIndexStatus(result.status) {
-          self?.recordRebuildSuccessActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root
-          )
-        } else {
-          self?.recordRebuildFailureActivityIfNeeded(
-            actionID: userActionID,
-            context: userActionContext,
-            root: root,
-            message: nil
-          )
-        }
-        if isSuccessfulIndexStatus(result.status), !model.query.normalizedText.isEmpty {
-          self?.searchCurrentRoot(tabID: root.workspaceTabID, query: model.query)
-        }
+      },
+      recordFailure: { [self] operation, message, diagnosticCode in
+        recordRebuildFailureActivityIfNeeded(
+          actionID: operation.actionID,
+          context: operation.actionContext,
+          root: operation.root,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      },
+      searchCurrentRoot: { [self] tabID, query in
+        searchCurrentRoot(tabID: tabID, query: query)
+      },
+      finishRebuild: { [weak self] root, token in
+        self?.finishRebuild(root: root, token: token)
       }
-    }
+    )
+    scanTasks[root.workspaceTabID] = FileSearchRebuildCoordinator(
+      operation: operation,
+      dependencies: dependencies,
+      state: state
+    ).start()
   }
 
   private func hasActiveRebuild(for root: FileSearchRootIdentity) -> Bool {
@@ -1269,42 +935,6 @@ final class FileSearchRuntimeStore {
     return activeLoad.token == load.token
       && activeLoad.activatedRoot == load.activatedRoot
       && models[load.target.workspaceTabID]?.accepts(load.activatedRoot) == true
-  }
-
-  nonisolated private func writeStatusIfCurrent(
-    root: FileSearchRootIdentity,
-    epoch: Int,
-    status: FileSearchIndexStatus,
-    writer: FileSearchRuntimeStatusWriter,
-    willEnterGate: FileSearchRuntimeStatusWriteGateObserver,
-    storageGate: FileSearchRuntimeStorageGate
-  ) async throws -> Bool {
-    let canWrite = await MainActor.run {
-      guard self.acceptsActiveRoot(root) else {
-        self.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-        return false
-      }
-      return true
-    }
-    guard canWrite else {
-      return false
-    }
-    try await willEnterGate(root, status)
-    guard
-      try storageGate.writeStatusIfCurrent(root: root, epoch: epoch, status: status, writer: writer)
-    else {
-      await MainActor.run {
-        self.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-      }
-      return false
-    }
-    return await MainActor.run {
-      guard self.acceptsActiveRoot(root) else {
-        self.trace("file.search.result_stale_discarded", root: root, status: .succeeded)
-        return false
-      }
-      return true
-    }
   }
 
   private func closeRemovedModels(liveTabIDs: Set<WorkspaceTabID>) {
@@ -1464,34 +1094,11 @@ final class FileSearchRuntimeStore {
   }
 }
 
-private func isSuccessfulIndexStatus(_ status: FileSearchIndexStatus) -> Bool {
-  switch status {
-  case .ready, .limited:
-    return true
-  default:
-    return false
-  }
-}
-
 private func isLimitedStatus(_ status: FileSearchIndexStatus) -> Bool {
   if case .limited = status {
     return true
   }
   return false
-}
-
-private func traceName(for status: FileSearchIndexStatus) -> String {
-  switch status {
-  case .limited:
-    return "file.search.index_limited"
-  case .ready:
-    return "file.search.index_completed"
-  case .failed:
-    return "file.search.index_failed"
-  default:
-    return isSuccessfulIndexStatus(status)
-      ? "file.search.index_completed" : "file.search.index_failed"
-  }
 }
 
 extension FileSearchRootIdentity {

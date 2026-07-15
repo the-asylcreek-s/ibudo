@@ -46,6 +46,86 @@ struct TerminalLocalControlEnvironmentContext: Equatable {
 typealias TerminalLocalControlEnvironmentProvider =
   @MainActor (WorkspaceTabID, PaneContentRecord) -> TerminalLocalControlEnvironmentContext?
 
+@MainActor
+struct TerminalRuntimeRegistryAssembly {
+  let registry: TerminalRuntimeRegistry
+  let inputKeyDeliveryService: InputKeyDeliveryService
+}
+
+@MainActor
+struct TerminalRuntimeLaunchAssembly {
+  let registryAssembly: TerminalRuntimeRegistryAssembly
+  let bootstrap: TerminalRuntimeBootstrap
+}
+
+@MainActor
+struct TerminalRuntimeRegistryInputs {
+  let configuration: ConfigurationBootstrapResult?
+  let runtimeTraceRecorder: RuntimeTraceRecorder
+  let activityEventStore: ActivityEventStore
+  let adapterFactory: TerminalRuntimeAdapterFactory
+}
+
+@MainActor
+struct TerminalRuntimeLaunchInputs {
+  let registryAssembly: TerminalRuntimeRegistryAssembly
+  let defaultCWD: String
+  let runtimeTraceRecorder: RuntimeTraceRecorder
+  let activityEventStore: ActivityEventStore
+  let configuration: ConfigurationBootstrapResult?
+  let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider
+  let cwdWarningRecorder: (TerminalCWDResolutionWarning) -> Void
+}
+
+@MainActor
+struct TerminalRuntimeConfigurationInputs {
+  let configuration: ConfigurationBootstrapResult?
+  let storeProvider: @MainActor () -> WorkspaceTabStore
+  let allStoreProvider: @MainActor () -> [WorkspaceTabStore]
+  let registry: TerminalRuntimeRegistry
+  let activityEventStore: ActivityEventStore
+}
+
+@MainActor
+struct TerminalRuntimeMetadataAssembly {
+  let coordinator: TerminalMetadataCoordinator
+}
+
+@MainActor
+struct TerminalRuntimeMetadataInputs {
+  let workspaceTabStore: WorkspaceTabStore
+  let registry: TerminalRuntimeRegistry
+  let traceRecorder: @MainActor @Sendable (TerminalRuntimeTraceEvent) -> Void
+  let activityEventStore: ActivityEventStore
+  let scheduler: TerminalMetadataScheduling
+  let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
+  let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
+  let onSessionMetadataChanged: () -> Void
+  let onProjectionInvalidated: () -> Void
+  let onTerminalContextMetadataChanged: () -> Void
+  let syncVisiblePaneContent: (WorkspaceTabID, PaneContentRecord) -> Void
+}
+
+@MainActor
+struct TerminalRuntimeExitAssembly {
+  let router: TerminalExitRouter
+}
+
+@MainActor
+struct TerminalRuntimeExitInputs {
+  let store: WorkspaceTabStore
+  let registry: TerminalRuntimeRegistry
+  let bootstrap: TerminalRuntimeBootstrap
+  let surfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
+  let lastPaneExitPolicy: TerminalLastPaneExitPolicy
+  let runtimeTraceRecorder: RuntimeTraceRecorder
+  let activityEventStore: ActivityEventStore
+  let paneOwnerProvider: (PaneContentID) -> WorkspaceRuntimeOwner?
+  let selectedWorkspaceTabStoreProvider: () -> WorkspaceTabStore
+  let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
+  let focusPane: @MainActor @Sendable (PaneContentID, WorkspaceTabID) -> Void
+}
+
 private struct TerminalCWDResolution {
   let resolvedCWD: String
   let warning: TerminalCWDResolutionWarning?
@@ -138,6 +218,104 @@ public final class TerminalRuntimeBootstrap {
       ?? TerminalLaunchCWDResolver(
         defaultTerminalCWD: defaultTerminalCWD
       )
+  }
+
+  static func makeRegistryAssembly(
+    inputs: TerminalRuntimeRegistryInputs
+  ) -> TerminalRuntimeRegistryAssembly {
+    let registry = registry(
+      configuration: inputs.configuration,
+      runtimeTraceRecorder: inputs.runtimeTraceRecorder,
+      activityEventStore: inputs.activityEventStore,
+      adapterFactory: inputs.adapterFactory
+    )
+    return TerminalRuntimeRegistryAssembly(
+      registry: registry,
+      inputKeyDeliveryService: InputKeyDeliveryService(terminalRuntimeRegistry: registry)
+    )
+  }
+
+  static func makeLaunchAssembly(
+    inputs: TerminalRuntimeLaunchInputs
+  ) -> TerminalRuntimeLaunchAssembly {
+    let cwdResolver = TerminalLaunchCWDResolver(
+      defaultTerminalCWD: inputs.defaultCWD,
+      warningRecorder: inputs.cwdWarningRecorder
+    )
+    let bootstrap = TerminalRuntimeBootstrap(
+      registry: inputs.registryAssembly.registry,
+      defaultTerminalCWD: inputs.defaultCWD,
+      runtimeTraceRecorder: inputs.runtimeTraceRecorder,
+      activityEventStore: inputs.activityEventStore,
+      cwdResolver: cwdResolver,
+      configuration: inputs.configuration,
+      configResolver: TerminalConfigRuntimeBridge().resolve,
+      localControlEnvironmentProvider: inputs.localControlEnvironmentProvider
+    )
+    return TerminalRuntimeLaunchAssembly(
+      registryAssembly: inputs.registryAssembly,
+      bootstrap: bootstrap
+    )
+  }
+
+  static func makeConfigurationActions(
+    inputs: TerminalRuntimeConfigurationInputs
+  ) -> TerminalConfigActionHandlers {
+    let coordinator = TerminalConfigReloadCoordinator(
+      storeProvider: inputs.storeProvider,
+      allStoreProvider: inputs.allStoreProvider,
+      registry: inputs.registry,
+      activityEventStore: inputs.activityEventStore
+    )
+    return TerminalConfigActionHandlers.reloadBacked(
+      coordinator,
+      configuration: inputs.configuration
+    )
+  }
+
+  static func bindMetadata(
+    inputs: TerminalRuntimeMetadataInputs
+  ) -> TerminalRuntimeMetadataAssembly {
+    let terminalMetadataCoordinator = TerminalMetadataCoordinator(
+      workspaceTabStore: inputs.workspaceTabStore,
+      terminalRuntimeRegistry: inputs.registry,
+      traceRecorder: inputs.traceRecorder,
+      activityEventStore: inputs.activityEventStore,
+      scheduler: inputs.scheduler,
+      paneOwnerProvider: inputs.paneOwnerProvider,
+      selectedWorkspaceTabStoreProvider: inputs.selectedWorkspaceTabStoreProvider,
+      onSessionMetadataChanged: inputs.onSessionMetadataChanged,
+      onProjectionInvalidated: inputs.onProjectionInvalidated,
+      onTerminalContextMetadataChanged: inputs.onTerminalContextMetadataChanged,
+      syncVisiblePaneContent: inputs.syncVisiblePaneContent
+    )
+    inputs.registry.bindMetadataHandler {
+      [weak terminalMetadataCoordinator] paneContentID, signal in
+      terminalMetadataCoordinator?.handle(signal, for: paneContentID)
+    }
+    return TerminalRuntimeMetadataAssembly(coordinator: terminalMetadataCoordinator)
+  }
+
+  static func bindExitRouting(
+    inputs: TerminalRuntimeExitInputs
+  ) -> TerminalRuntimeExitAssembly {
+    let terminalExitRouter = TerminalExitRouter(
+      store: inputs.store,
+      registry: inputs.registry,
+      bootstrap: inputs.bootstrap,
+      bonsplitSurfaceRegistry: inputs.surfaceRegistry,
+      lastPaneExitPolicy: inputs.lastPaneExitPolicy,
+      runtimeTraceRecorder: inputs.runtimeTraceRecorder,
+      activityEventStore: inputs.activityEventStore,
+      paneOwnerProvider: inputs.paneOwnerProvider,
+      selectedWorkspaceTabStoreProvider: inputs.selectedWorkspaceTabStoreProvider,
+      workspaceTabMutationObserver: inputs.workspaceTabMutationObserver,
+      focusPane: inputs.focusPane
+    )
+    inputs.registry.bindProcessExitHandler { [weak terminalExitRouter] paneContentID, report in
+      terminalExitRouter?.handleExit(paneContentID: paneContentID, report: report)
+    }
+    return TerminalRuntimeExitAssembly(router: terminalExitRouter)
   }
 
   func prepareExistingTerminals(

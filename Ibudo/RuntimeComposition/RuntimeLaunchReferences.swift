@@ -1,0 +1,50 @@
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+
+@MainActor
+final class WorkspaceStoreReference {
+  var workspaceStore: WorkspaceStore?
+
+  func resolved() -> WorkspaceStore {
+    guard let workspaceStore else {
+      preconditionFailure("Workspace store is not initialized.")
+    }
+    return workspaceStore
+  }
+}
+
+@MainActor
+final class RuntimeReference: @unchecked Sendable {
+  weak var runtime: IbudoRuntime?
+}
+
+@MainActor
+final class SessionPersistenceSchedulingReference {
+  var coordinator: SessionPersistenceCoordinator?
+}
+
+@MainActor
+final class SessionPersistenceDiagnosticReference {
+  weak var coordinator: SessionPersistenceCoordinator?
+}
+
+@MainActor
+final class CommandPaletteControllerReference {
+  weak var controller: CommandPaletteController?
+}
+
+@MainActor
+final class LocalControlEndpointReference {
+  var endpoint: LocalControlEndpointLifecycle?
+}
+
+@MainActor
+final class FocusTabActionContextProvider {
+  var lookup: @MainActor (WorkspaceTabID, String?) -> ActionContextSnapshot? = { _, _ in nil }
+
+  func context(tabID: WorkspaceTabID, focusedWindowID: String?) -> ActionContextSnapshot? {
+    lookup(tabID, focusedWindowID)
+  }
+}

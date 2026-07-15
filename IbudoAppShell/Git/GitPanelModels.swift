@@ -175,6 +175,19 @@ struct GitPanelStashPreview: Equatable, Sendable {
   let subject: String?
 }
 
+private struct GitPanelResolvedContentProjection {
+  let title: String
+  let rows: [GitPanelRow]
+  let refreshStateTitle: String
+  let sections: [GitPanelSection]
+  let cleanStateTitle: String?
+  let cleanStateDetail: String?
+  let isCommitEnabled: Bool
+  let showsCommitControls: Bool
+  let recentHistory: [GitPanelHistoryRow]
+  let stashPreview: GitPanelStashPreview?
+}
+
 struct GitPanelModel: Equatable, Sendable {
   let title: String
   let statusTitle: String
@@ -463,18 +476,7 @@ struct GitPanelModel: Equatable, Sendable {
   private static func resolvedContent(
     context: GitFocusedRepoContext,
     transient: GitPanelTransientState
-  ) -> (
-    title: String,
-    rows: [GitPanelRow],
-    refreshStateTitle: String,
-    sections: [GitPanelSection],
-    cleanStateTitle: String?,
-    cleanStateDetail: String?,
-    isCommitEnabled: Bool,
-    showsCommitControls: Bool,
-    recentHistory: [GitPanelHistoryRow],
-    stashPreview: GitPanelStashPreview?
-  ) {
+  ) -> GitPanelResolvedContentProjection {
     let snapshot = context.snapshot
     let workingTree = snapshot?.workingTree
     let sections = sections(
@@ -489,7 +491,7 @@ struct GitPanelModel: Equatable, Sendable {
       && !transient.commitDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !hasPendingRowOperations
 
-    return (
+    return GitPanelResolvedContentProjection(
       title: displayName(for: context),
       rows: rows(for: context),
       refreshStateTitle: refreshState(for: snapshot),

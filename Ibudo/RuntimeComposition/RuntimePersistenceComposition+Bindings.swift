@@ -1,0 +1,273 @@
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoTerminalRuntime
+
+@MainActor
+struct RuntimePersistenceObserverAssembly {
+  let postDispatchObserver: ActionPostDispatchObserver?
+  let workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
+}
+
+@MainActor
+private struct PersistenceMutationInputs {
+  let registry: ActionRegistry
+  let isDurableSessionAction: (ActionID) -> Bool
+  let identity: LocalControlRuntimeIdentity
+  let workspaceStore: WorkspaceStore
+}
+
+@MainActor
+extension RuntimePersistenceComposition {
+  static func makeMetadataBinding(
+    _ inputs: PersistenceBindingInputs
+  ) -> TerminalMetadataCoordinator {
+    let dependencies = inputs.dependencies
+    let launchInputs = dependencies.inputs
+    let foundation = dependencies.foundation
+    let terminal = dependencies.terminal
+    let runtimeReference = foundation.runtimeReference
+    let resolvedWorkspaceStore = foundation.workspaceStore
+    let runtimeTraceRecorder = foundation.traceRecorder
+    let activityEventStore = foundation.activityEventStore
+    let persistenceSchedulingReference = foundation.persistenceSchedulingReference
+    let metadataProjectionInvalidationObserver =
+      launchInputs.terminal.metadataProjectionInvalidationObserver
+    let workspaceProjectionInvalidationObserver =
+      launchInputs.presentation.workspaceProjectionInvalidationObserver
+    let terminalMetadataVisiblePaneSync = launchInputs.terminal.metadataVisiblePaneSync
+    let controllerReference = foundation.controllerReference
+    let localControlRuntimeIdentity = terminal.localControlRuntimeIdentity
+    let workspaceRuntimeAccess = inputs.workspaceRuntimeAccess
+    let assembly = TerminalRuntimeBootstrap.bindMetadata(
+      inputs: TerminalRuntimeMetadataInputs(
+        workspaceTabStore: inputs.workspaceTabStore,
+        registry: terminal.registryAssembly.registry,
+        traceRecorder: { event in
+          TerminalRuntimeBootstrap.recordTraceEvent(
+            event,
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            activityEventStore: activityEventStore
+          )
+        },
+        activityEventStore: activityEventStore,
+        scheduler: launchInputs.terminal.metadataScheduler,
+        paneOwnerProvider: { paneContentID in
+          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
+        },
+        selectedWorkspaceTabStoreProvider: {
+          resolvedWorkspaceStore().selectedTabStore
+        },
+        onSessionMetadataChanged: {
+          persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
+            reason: "terminal.metadata"
+          )
+        },
+        onProjectionInvalidated: {
+          metadataProjectionInvalidationObserver?()
+        },
+        onTerminalContextMetadataChanged: {
+          workspaceProjectionInvalidationObserver?()
+          runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+          runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
+          refreshCommandPaletteResultsIfOpen(
+            controller: controllerReference.controller
+          ) { focusedWindowID in
+            runtimeReference.runtime?.currentActionContext(focusedWindowID: focusedWindowID)
+              ?? workspaceRuntimeAccess.selectedActionContext(
+                focusedWindowID: focusedWindowID
+              )
+          }
+          localControlRuntimeIdentity.recordContextMutation(
+            from: resolvedWorkspaceStore()
+          )
+        },
+        syncVisiblePaneContent: { workspaceTabID, paneContent in
+          terminalMetadataVisiblePaneSync?(workspaceTabID, paneContent)
+        }
+      )
+    )
+    return assembly.coordinator
+  }
+
+  static func makePersistenceObservers(
+    _ inputs: PersistenceBindingInputs
+  ) -> RuntimePersistenceObserverAssembly {
+    let dependencies = inputs.dependencies
+    let runtimeReference = dependencies.foundation.runtimeReference
+    let coordinator = dependencies.coordinator
+    let providedPostDispatchObserver = dependencies.inputs.presentation.postDispatchObserver
+    let providedWorkspaceTabMutationObserver =
+      dependencies.inputs.presentation.workspaceTabMutationObserver
+    let mutationInputs = PersistenceMutationInputs(
+      registry: dependencies.actions.registryAssembly.registry,
+      isDurableSessionAction: coordinator.isDurableSessionAction,
+      identity: dependencies.terminal.localControlRuntimeIdentity,
+      workspaceStore: inputs.activeWorkspaceStore
+    )
+    let postDispatchObserver = composeActionPostDispatchObservers(
+      providedPostDispatchObserver,
+      { request, result in
+        coordinator.recordDispatch(request: request, result: result)
+        if case .succeeded = result {
+          if request.id == "file_tree.open_preview" {
+            runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile(
+              previewWatchOnly: true
+            )
+          } else if shouldReconcileFileWatchSubscriptionsAfterDispatch(request.id) {
+            runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
+            runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
+          }
+        }
+        recordContextMutationIfNeeded(
+          request: request,
+          result: result,
+          inputs: mutationInputs
+        )
+        if case .succeeded(let receipt) = result,
+          receipt.actionID.rawValue == "workspace_tab.select"
+        {
+          runtimeReference.runtime?.refreshActionContextProjection()
+        }
+      }
+    )
+    let workspaceTabMutationObserver = composeWorkspaceTabStoreMutationObservers(
+      providedWorkspaceTabMutationObserver,
+      { notification in
+        if case .succeeded = notification.result {
+          runtimeReference.runtime?.removeTerminalContextProviders(
+            for: notification.removedTerminalPaneIDs
+          )
+        }
+        coordinator.recordWorkspaceTabStoreMutation(notification)
+        recordWorkspaceTabMutationIfNeeded(notification, inputs: mutationInputs)
+      }
+    )
+    return RuntimePersistenceObserverAssembly(
+      postDispatchObserver: postDispatchObserver,
+      workspaceTabMutationObserver: workspaceTabMutationObserver
+    )
+  }
+
+  static func makeTerminalExitRouter(
+    _ inputs: PersistenceBindingInputs,
+    workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver?
+  ) -> TerminalExitRouter {
+    let dependencies = inputs.dependencies
+    let foundation = dependencies.foundation
+    let terminal = dependencies.terminal
+    let resolvedWorkspaceStore = foundation.workspaceStore
+    let terminalRuntimeRegistry = terminal.registryAssembly.registry
+    let terminalRuntimeBootstrap = terminal.bootstrap
+    let bonsplitWorkspaceTabSurfaceRegistry = foundation.surfaceRegistry
+    let runtimeTraceRecorder = foundation.traceRecorder
+    let activityEventStore = foundation.activityEventStore
+    let runtimeReference = foundation.runtimeReference
+    let lastPaneExitPolicy =
+      dependencies.inputs.core.configuration?.config.terminal
+      .whenLastPaneExits ?? .default
+    let assembly = TerminalRuntimeBootstrap.bindExitRouting(
+      inputs: TerminalRuntimeExitInputs(
+        store: inputs.workspaceTabStore,
+        registry: terminalRuntimeRegistry,
+        bootstrap: terminalRuntimeBootstrap,
+        surfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
+        lastPaneExitPolicy: lastPaneExitPolicy,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        paneOwnerProvider: { paneContentID in
+          resolvedWorkspaceStore().workspace(containingPaneContentID: paneContentID)
+        },
+        selectedWorkspaceTabStoreProvider: {
+          resolvedWorkspaceStore().selectedTabStore
+        },
+        workspaceTabMutationObserver: workspaceTabMutationObserver,
+        focusPane: { paneID, tabID in
+          guard let runtime = runtimeReference.runtime else {
+            return
+          }
+          _ = runtime.focusPaneKeyboardOwner(
+            paneID,
+            tabID: tabID,
+            context: runtime.currentActionContext(focusedWindowID: nil),
+            reason: .paneFocusAction
+          )
+        }
+      )
+    )
+    return assembly.router
+  }
+
+  private static func recordContextMutationIfNeeded(
+    request: ActionRequest,
+    result: ActionDispatchResult,
+    inputs: PersistenceMutationInputs
+  ) {
+    guard case .succeeded(let receipt) = result else {
+      return
+    }
+    guard
+      inputs.isDurableSessionAction(receipt.actionID)
+        || actionMutatesSession(receipt.actionID, registry: inputs.registry)
+    else {
+      return
+    }
+    inputs.identity.recordContextMutation(from: inputs.workspaceStore)
+  }
+
+  private static func recordWorkspaceTabMutationIfNeeded(
+    _ notification: WorkspaceTabStoreMutationNotification,
+    inputs: PersistenceMutationInputs
+  ) {
+    guard case .succeeded(let receipt) = notification.result else {
+      return
+    }
+    guard
+      notification.persistsSession
+        || inputs.isDurableSessionAction(receipt.actionID)
+        || actionMutatesSession(receipt.actionID, registry: inputs.registry)
+    else {
+      return
+    }
+    inputs.identity.recordContextMutation(from: inputs.workspaceStore)
+  }
+
+  private static func actionMutatesSession(
+    _ actionID: ActionID,
+    registry: ActionRegistry
+  ) -> Bool {
+    registry.descriptor(for: actionID)?.sideEffects.contains(.mutatesSession) == true
+  }
+}
+
+@MainActor
+private func refreshCommandPaletteResultsIfOpen(
+  controller: CommandPaletteController?,
+  replacementContext: @MainActor (String?) -> ActionContextSnapshot
+) {
+  guard let controller, controller.isOpen else {
+    return
+  }
+  controller.refreshResultsIfOpen(
+    replacingContext: replacementContext(controller.openedContext?.focusedWindowID)
+  )
+}
+
+private func shouldReconcileFileWatchSubscriptionsAfterDispatch(_ actionID: ActionID) -> Bool {
+  switch actionID {
+  case "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
+    "pane.focus_in_slot", "pane.close", "pane.move_to_tab", "pane.split_down", "pane.split_right",
+    "pane.swap", "pane.move_focus", "pane.goto", "pane.go_back", "pane.go_forward", "pane.go_up",
+    "pane.go_down", "pane.go_left", "pane.go_right", "pane.toggle_maximize", "pane.unmaximize",
+    "pane.arrange_grid", "pane.arrange_horizontal", "pane.arrange_vertical", "pane.arrange_evenly",
+    "pane.balance", "file_tree.open_preview", "file_preview.open", "file_preview.refresh",
+    "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
+    "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
+    "workspace_tab.toggle_git_sidebar", "workspace_tab.goto":
+    return true
+  default:
+    return false
+  }
+}

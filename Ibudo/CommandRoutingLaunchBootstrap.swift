@@ -1,9 +1,14 @@
 import AppKit
+import Bonsplit
+import Foundation
 import IbudoAppShell
+import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoPaneRuntime
 import IbudoStorage
+import IbudoTerminalRuntime
 
 typealias CommandRoutingActivityRecorder = (ActivityEventDraft) -> Void
 typealias CommandRoutingActivityAppender = (
@@ -1227,4 +1232,145 @@ final class CommandRoutingMonitorStore {
   static let shared = CommandRoutingMonitorStore()
 
   var monitor: CommandRoutingMonitoring?
+}
+
+@MainActor
+struct RuntimeLaunchRegistryAssembly {
+  let registry: ActionRegistry
+  let focusTabActionContextProvider: FocusTabActionContextProvider
+}
+
+@MainActor
+struct CommandRoutingLaunchActionAssembly {
+  let registryAssembly: RuntimeLaunchRegistryAssembly
+  let earlyHandlers: RuntimeLaunchEarlyActionHandlerAssembly
+  let fileActions: RuntimeLaunchFileActionAssembly
+}
+
+extension ActionDispatchResult {
+  var filePreviewActionResult: FilePreviewActionResult {
+    switch self {
+    case .succeeded:
+      return .succeeded
+    case .unavailable(let unavailable):
+      return .unavailable(unavailable)
+    case .failed(let failure):
+      return .failed(failure)
+    case .requiresConfirmation:
+      return .failed(
+        ActionDispatchFailure(
+          message: "File preview action unexpectedly required confirmation.",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "file_tree.open_preview",
+            domain: .fileTree,
+            severity: .error,
+            recovery: .needsUserAction,
+            message: "File preview action unexpectedly required confirmation.",
+            diagnosticCode: "file_tree_preview_confirmation_unsupported"
+          )
+        ))
+    }
+  }
+}
+
+func localFilePreviewPathIsDirectory(_ path: String) -> Bool {
+  var isDirectory = ObjCBool(false)
+  guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+    return false
+  }
+  return isDirectory.boolValue
+}
+
+@MainActor
+struct CommandRoutingLaunchRuntimeAssembly {
+  let runtime: CommandRoutingRuntime
+  let dispatcher: ActionDispatcher
+}
+
+@MainActor
+extension CommandRoutingLaunchBootstrap {
+  static func makeRuntime(
+    inputs: RuntimeLaunchInputs,
+    foundation: RuntimeLaunchFoundationAssembly,
+    actions: CommandRoutingLaunchActionAssembly,
+    persistence: RuntimeLaunchPersistenceAssembly,
+    runtimeSpan: RuntimeTraceSpan
+  ) throws -> CommandRoutingLaunchRuntimeAssembly {
+    let dispatcher = ActionDispatcher(
+      registry: actions.registryAssembly.registry,
+      availabilityRejectionObserver: { request, context, unavailable in
+        guard Thread.isMainThread else {
+          return
+        }
+        MainActor.assumeIsolated {
+          ComposerActionHandlers.handleSendAvailabilityRejection(
+            request: request,
+            context: context,
+            unavailable: unavailable,
+            storeProvider: { persistence.workspaceTabStore },
+            storeProviderForContext: actions.earlyHandlers.workspaceTabStore,
+            runtimeTraceRecorder: foundation.traceRecorder,
+            refreshActionProjection: {
+              foundation.runtimeReference.runtime?.refreshActionContextProjection(
+                refreshingCommandPaletteContext: true
+              )
+            }
+          )
+          if request.id == "git.open_changes" {
+            foundation.runtimeReference.runtime?.recordChangesPaneCaptureUnavailable(
+              actionContext: context,
+              unavailable: unavailable
+            )
+          }
+          if request.id.rawValue.hasPrefix("file_tree.") {
+            actions.fileActions.traceTreeActionResult(
+              .unavailable(unavailable),
+              fileTreeActionTarget(from: request),
+              context
+            )
+          }
+          traceUnavailableOperation(
+            runtimeTraceRecorder: foundation.traceRecorder,
+            request: request,
+            context: context,
+            unavailable: unavailable,
+            store: persistence.workspaceTabStore
+          )
+        }
+      }
+    )
+    let commandRuntime = try foundation.traceRecorder.withSpan(
+      name: "startup.command_routing",
+      category: .startup,
+      parent: runtimeSpan.context
+    ) {
+      let runtime = Self.runtime(
+        configuration: inputs.core.configuration,
+        registry: actions.registryAssembly.registry,
+        dispatcher: dispatcher,
+        actionObservationSuppressor: persistence.actionObservationSuppressor
+      )
+      recordShortcutDiagnostics(runtime, recorder: inputs.core.recorder)
+      return runtime
+    }
+    return CommandRoutingLaunchRuntimeAssembly(runtime: commandRuntime, dispatcher: dispatcher)
+  }
+}
+
+private func fileTreeActionTarget(from request: ActionRequest) -> FileTreeActionTarget {
+  FileTreeActionTarget(
+    actionID: request.id,
+    path: fileTreeActionStringPayload("path", in: request.payload),
+    rootPath: fileTreeActionStringPayload("root_path", in: request.payload)
+  )
+}
+
+private func fileTreeActionStringPayload(
+  _ key: String,
+  in payload: [String: ActionPayload]
+) -> String? {
+  guard case .string(let value) = payload[key] else {
+    return nil
+  }
+  return value
 }

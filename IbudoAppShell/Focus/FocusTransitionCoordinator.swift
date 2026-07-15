@@ -3,6 +3,13 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 
+private struct FocusRestorationResult {
+  let succeeded: Bool
+  let restoredOwner: FocusTransitionOwner
+  let restoredPaneID: PaneContentID?
+  let diagnosticCode: String?
+}
+
 @MainActor
 public final class FocusTransitionCoordinator {
   public typealias PaneFocusDispatcher =
@@ -519,12 +526,7 @@ public final class FocusTransitionCoordinator {
     )
   }
 
-  private func applyRestore(_ snapshot: FocusSnapshot) -> (
-    succeeded: Bool,
-    restoredOwner: FocusTransitionOwner,
-    restoredPaneID: PaneContentID?,
-    diagnosticCode: String?
-  ) {
+  private func applyRestore(_ snapshot: FocusSnapshot) -> FocusRestorationResult {
     switch snapshot.capturedOwner {
     case .nativeTextInput:
       return restoreNativeTextInput(snapshot)
@@ -545,7 +547,12 @@ public final class FocusTransitionCoordinator {
       )
     case .terminal, .pane:
       guard let paneID = snapshot.keyboardOwnerPane?.id ?? fallbackPaneID(for: snapshot) else {
-        return (false, .none, nil, "pane_restore_missing")
+        return FocusRestorationResult(
+          succeeded: false,
+          restoredOwner: .none,
+          restoredPaneID: nil,
+          diagnosticCode: "pane_restore_missing"
+        )
       }
       updateFocusPresentation(
         paneID: paneID,
@@ -553,23 +560,25 @@ public final class FocusTransitionCoordinator {
         actionContext: snapshot.actionContext
       )
       let result = dispatchPaneFocus(paneID, snapshot.actionContext)
-      return (
-        result.succeeded,
-        result.succeeded ? snapshot.capturedOwner : .none,
-        result.succeeded ? paneID : nil,
-        result.succeeded ? nil : "pane_focus_restore_failed"
+      return FocusRestorationResult(
+        succeeded: result.succeeded,
+        restoredOwner: result.succeeded ? snapshot.capturedOwner : .none,
+        restoredPaneID: result.succeeded ? paneID : nil,
+        diagnosticCode: result.succeeded ? nil : "pane_focus_restore_failed"
       )
     case .commandPalette, .modal, .none:
-      return (false, .none, nil, "focus_restore_skipped")
+      return FocusRestorationResult(
+        succeeded: false,
+        restoredOwner: .none,
+        restoredPaneID: nil,
+        diagnosticCode: "focus_restore_skipped"
+      )
     }
   }
 
-  private func restoreNativeTextInput(_ snapshot: FocusSnapshot) -> (
-    succeeded: Bool,
-    restoredOwner: FocusTransitionOwner,
-    restoredPaneID: PaneContentID?,
-    diagnosticCode: String?
-  ) {
+  private func restoreNativeTextInput(
+    _ snapshot: FocusSnapshot
+  ) -> FocusRestorationResult {
     restoreCapturedResponder(
       snapshot,
       owner: .nativeTextInput,
@@ -584,12 +593,7 @@ public final class FocusTransitionCoordinator {
     restoredPaneID: PaneContentID? = nil,
     staleDiagnosticCode: String,
     rejectedDiagnosticCode: String
-  ) -> (
-    succeeded: Bool,
-    restoredOwner: FocusTransitionOwner,
-    restoredPaneID: PaneContentID?,
-    diagnosticCode: String?
-  ) {
+  ) -> FocusRestorationResult {
     guard
       let window = snapshot.window,
       let responder = snapshot.firstResponder,
@@ -608,25 +612,25 @@ public final class FocusTransitionCoordinator {
         diagnosticCode: rejectedDiagnosticCode
       )
     }
-    return (
-      true,
-      owner,
-      restoredPaneID,
-      nil
+    return FocusRestorationResult(
+      succeeded: true,
+      restoredOwner: owner,
+      restoredPaneID: restoredPaneID,
+      diagnosticCode: nil
     )
   }
 
   private func restoreFallbackPane(
     _ snapshot: FocusSnapshot,
     diagnosticCode: String
-  ) -> (
-    succeeded: Bool,
-    restoredOwner: FocusTransitionOwner,
-    restoredPaneID: PaneContentID?,
-    diagnosticCode: String?
-  ) {
+  ) -> FocusRestorationResult {
     guard let paneID = fallbackPaneID(for: snapshot) else {
-      return (false, .none, nil, diagnosticCode)
+      return FocusRestorationResult(
+        succeeded: false,
+        restoredOwner: .none,
+        restoredPaneID: nil,
+        diagnosticCode: diagnosticCode
+      )
     }
     let restoredOwner = paneOwner(for: paneID, in: snapshot.actionContext)
     updateFocusPresentation(
@@ -635,11 +639,11 @@ public final class FocusTransitionCoordinator {
       actionContext: snapshot.actionContext
     )
     let result = dispatchPaneFocus(paneID, snapshot.actionContext)
-    return (
-      result.succeeded,
-      result.succeeded ? restoredOwner : .none,
-      result.succeeded ? paneID : nil,
-      result.succeeded ? diagnosticCode : "pane_focus_restore_failed"
+    return FocusRestorationResult(
+      succeeded: result.succeeded,
+      restoredOwner: result.succeeded ? restoredOwner : .none,
+      restoredPaneID: result.succeeded ? paneID : nil,
+      diagnosticCode: result.succeeded ? diagnosticCode : "pane_focus_restore_failed"
     )
   }
 
