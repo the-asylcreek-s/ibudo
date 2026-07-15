@@ -55,30 +55,6 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(try harness.sessionStore.currentSessionRows().windows, [])
   }
 
-  func testRuntimeDispatchWritesSnapshotThroughComposedObserver() throws {
-    let database = try StorageTestFixture.migratedDatabase()
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in },
-      sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    let observer = makeSessionPersistenceDispatchObserver { runtime }
-
-    let result = RuntimeLaunchBootstrap.dispatchWithTrace(
-      ActionRequest(id: "workspace_tab.create"),
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      runtime: runtime.commandRoutingRuntime,
-      source: "test"
-    )
-    observer(ActionRequest(id: "workspace_tab.create"), result)
-
-    let rows = try SessionStore(database: database).currentSessionRows()
-    XCTAssertEqual(rows.workspaceTabs.map(\.id), ["tab-1", "tab-2"])
-  }
-
   func testRuntimeSSHNewPaneDispatchWritesDurableSnapshot() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -931,82 +907,6 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     try Self.assertEmptySessionRows(harness.sessionStore.currentSessionRows())
   }
 
-  func testSQLiteInspectionHarnessPersistsProductionDispatchSnapshot() throws {
-    let databaseURL = try Self.sqliteInspectionDatabaseURL()
-    try? FileManager.default.removeItem(at: databaseURL)
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let runtime = try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
-      database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in },
-      sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
-      workspaceTabIDGenerator: .deterministic(prefix: "tab")
-    )
-    let observer = try XCTUnwrap(runtime.postDispatchObserver)
-
-    let projection = WorkspaceTabActionContextProjection(
-      workspaceTabStore: runtime.workspaceTabStore,
-      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
-    )
-    XCTAssertNotNil(projection.selectedBonsplitSurface())
-
-    let split = ActionRequest(id: "pane.split_right")
-    let splitResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      split,
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      runtime: runtime.commandRoutingRuntime,
-      source: "test"
-    )
-    XCTAssertEqual(splitResult, .succeeded(ActionDispatchReceipt(actionID: "pane.split_right")))
-    observer(split, splitResult)
-
-    let create = ActionRequest(id: "workspace_tab.create")
-    let createResult = RuntimeLaunchBootstrap.dispatchWithTrace(
-      create,
-      context: runtime.currentActionContext(focusedWindowID: "window-1"),
-      runtime: runtime.commandRoutingRuntime,
-      source: "test"
-    )
-    XCTAssertEqual(
-      createResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.create")))
-    observer(
-      create,
-      createResult
-    )
-    runtime.sessionPersistenceCoordinator?.flush(reason: "inspection")
-
-    let summary = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
-    XCTAssertEqual(summary.rowCounts["session_windows"], 1)
-    XCTAssertEqual(summary.rowCounts["session_workspaces"], 1)
-    XCTAssertEqual(summary.rowCounts["session_workspace_tabs"], 2)
-    XCTAssertEqual(summary.rowCounts["session_pane_tabs"], 3)
-    XCTAssertEqual(summary.rowCounts["session_layout_snapshots"], 2)
-    let workspaceTableName = ["session", "workspaces"].joined(separator: "_")
-    XCTAssertTrue(try database.tableExists(workspaceTableName))
-
-    let rows = try SessionStore(database: database).currentSessionRows()
-    XCTAssertEqual(
-      rows.windows.map(\.selectedWorkspaceID),
-      [WorkspaceStore.defaultWorkspaceID.rawValue]
-    )
-    XCTAssertEqual(
-      rows.workspaces.map(\.id),
-      [WorkspaceStore.defaultWorkspaceID.rawValue]
-    )
-    XCTAssertEqual(
-      rows.workspaceTabs.map(\.workspaceID),
-      [
-        WorkspaceStore.defaultWorkspaceID.rawValue, WorkspaceStore.defaultWorkspaceID.rawValue,
-      ])
-    XCTAssertEqual(rows.paneTabs.count, 3)
-    XCTAssertEqual(rows.layoutSnapshots.count, 2)
-  }
-
   private static func harness(
     windowMetadataProvider: @escaping @MainActor () -> SessionPersistenceWindowSnapshotContext = {
       SessionPersistenceWindowSnapshotContext()
@@ -1079,24 +979,6 @@ final class SessionPersistenceCoordinatorTests: XCTestCase {
     XCTAssertEqual(rows.workspaceTabs, [], file: file, line: line)
     XCTAssertEqual(rows.paneTabs, [], file: file, line: line)
     XCTAssertEqual(rows.layoutSnapshots, [], file: file, line: line)
-  }
-
-  private static func sqliteInspectionDatabaseURL() throws -> URL {
-    let environmentKey = "IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL"
-    if let path = ProcessInfo.processInfo.environment[environmentKey], !path.isEmpty {
-      return URL(fileURLWithPath: path)
-    }
-
-    let markerURL = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/Caches/ibudo-session-restore-inspection-db-path.txt")
-    guard
-      let markerPath = try? String(contentsOf: markerURL, encoding: .utf8)
-        .trimmingCharacters(in: .whitespacesAndNewlines),
-      !markerPath.isEmpty
-    else {
-      throw XCTSkip("\(environmentKey) is not set")
-    }
-    return URL(fileURLWithPath: markerPath)
   }
 
   private static func decodeWindowPayload(_ payload: String) throws -> SessionWindowPayloadV2 {

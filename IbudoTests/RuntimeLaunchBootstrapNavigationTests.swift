@@ -690,16 +690,13 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
-    let startedAt = Date()
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.focus_right"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    let elapsed = Date().timeIntervalSince(startedAt)
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
-    XCTAssertLessThan(elapsed, 2)
     let commands = await tmux.selectPaneCommands()
     XCTAssertEqual(commands.count, 1)
     XCTAssertTrue(
@@ -710,13 +707,19 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
 
   func testTmuxCommandTimeoutStopsBeforeIbudoPaneFocus() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+    let suspension = NavigationTmuxCommandSuspension(target: .selectPane)
     let tmux = NavigationRecordingTmuxCommandRunner(
-      outputs: .available(extraActiveWindowPaneID: "%7", selectPaneDelay: 1.2)
+      outputs: .available(extraActiveWindowPaneID: "%7")
     )
-    let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
+    let (runtime, _) = try makeRuntime(
+      tmux: tmux,
+      tmuxNavigationWait: suspension.timeoutWait,
+      lineSink: traces.enqueue
+    )
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    await tmux.setSuspension(suspension)
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
@@ -725,6 +728,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
+    XCTAssertNil(suspension.failure)
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
     XCTAssertTrue(
@@ -735,27 +739,30 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
 
   func testTmuxPreflightRefreshTimeoutStopsBeforeSelectPaneAndIbudoPaneFocus() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+    let suspension = NavigationTmuxCommandSuspension(target: .refresh)
     let tmux = NavigationRecordingTmuxCommandRunner(
       outputs: .available(extraActiveWindowPaneID: "%7")
     )
-    let (runtime, _) = try makeRuntime(tmux: tmux, lineSink: traces.enqueue)
+    let (runtime, _) = try makeRuntime(
+      tmux: tmux,
+      tmuxNavigationWait: suspension.timeoutWait,
+      lineSink: traces.enqueue
+    )
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
-    await tmux.setRefreshCommandDelay(5)
+    await tmux.setSuspension(suspension)
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
-    let startedAt = Date()
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.focus_right"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
-    let elapsed = Date().timeIntervalSince(startedAt)
 
+    XCTAssertNil(suspension.failure)
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     assertFailedNavigation(result, diagnosticCode: .failedTmuxCommand)
-    XCTAssertLessThan(elapsed, 2)
     let commands = await tmux.selectPaneCommands()
     XCTAssertTrue(commands.isEmpty)
     XCTAssertTrue(
@@ -785,6 +792,10 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
   private func makeRuntime(
     rpc: NavigationRecordingNvimRPCClient = NavigationRecordingNvimRPCClient(),
     tmux: NavigationRecordingTmuxCommandRunner = NavigationRecordingTmuxCommandRunner(),
+    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+      semaphore, timeout in
+      semaphore.wait(timeout: .now() + timeout) == .success
+    },
     lineSink: @escaping @Sendable (String) -> Void = { _ in }
   ) throws -> (runtime: IbudoRuntime, surface: BonsplitWorkspaceTabSurface) {
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -794,7 +805,8 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
       copyToPasteboard: { _ in },
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
       nvimRPCClient: rpc,
-      tmuxCommandRunner: tmux
+      tmuxCommandRunner: tmux,
+      tmuxNavigationWait: tmuxNavigationWait
     )
     let projection = WorkspaceTabActionContextProjection(
       workspaceTabStore: runtime.workspaceTabStore,
@@ -1221,10 +1233,15 @@ private final class NavigationRecordingNvimRPCClient: NvimRPCClient, @unchecked 
 
 private actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
   private var outputs: NavigationTmuxOutputs
+  private var suspension: NavigationTmuxCommandSuspension?
   private var commands: [NavigationTmuxCommand] = []
 
-  init(outputs: NavigationTmuxOutputs = .available()) {
+  init(
+    outputs: NavigationTmuxOutputs = .available(),
+    suspension: NavigationTmuxCommandSuspension? = nil
+  ) {
     self.outputs = outputs
+    self.suspension = suspension
   }
 
   func commandSnapshot() -> [NavigationTmuxCommand] {
@@ -1243,16 +1260,18 @@ private actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
     outputs.clientPaneID = paneID
   }
 
-  func setRefreshCommandDelay(_ delay: TimeInterval) {
-    outputs.refreshCommandDelay = delay
+  func setSuspension(_ suspension: NavigationTmuxCommandSuspension) {
+    self.suspension = suspension
   }
 
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
-    commands.append(NavigationTmuxCommand(request: request))
+    let command = NavigationTmuxCommand(request: request)
+    commands.append(command)
+    if let suspension, suspension.matches(command) {
+      await suspension.enterAndWaitForRelease()
+      return .failure(.timeout)
+    }
     if request.argv.contains("select-pane") {
-      if outputs.selectPaneDelay > 0 {
-        try? await Task.sleep(nanoseconds: UInt64(outputs.selectPaneDelay * 1_000_000_000))
-      }
       if let selectPaneResult = outputs.selectPaneResult {
         return selectPaneResult
       }
@@ -1261,8 +1280,6 @@ private actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
       } else if outputs.exactSelectPaneUpdatesActivePane, let target = target(in: request.argv) {
         outputs.clientPaneID = target
       }
-    } else if outputs.refreshCommandDelay > 0 {
-      try? await Task.sleep(nanoseconds: UInt64(outputs.refreshCommandDelay * 1_000_000_000))
     }
     return .success(outputs.output(for: request.argv))
   }
@@ -1280,6 +1297,96 @@ private actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
     }
     return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
   }
+}
+
+private final class NavigationTmuxCommandSuspension: @unchecked Sendable {
+  enum Target: Equatable {
+    case selectPane
+    case refresh
+  }
+
+  private let target: Target
+  private let entered = DispatchSemaphore(value: 0)
+  private let lock = NSLock()
+  private var suspendedContinuation: CheckedContinuation<Void, Never>?
+  private var shouldRelease = false
+  private var waitInvocationCount = 0
+  private var waitFailure: String?
+
+  var failure: String? {
+    lock.withLock { waitFailure }
+  }
+
+  init(target: Target) {
+    self.target = target
+  }
+
+  func matches(_ command: NavigationTmuxCommand) -> Bool {
+    switch target {
+    case .selectPane:
+      command.commandName == "select-pane"
+    case .refresh:
+      command.commandName != "select-pane"
+    }
+  }
+
+  func enterAndWaitForRelease() async {
+    entered.signal()
+    await withCheckedContinuation { continuation in
+      if installSuspendedContinuation(continuation) {
+        continuation.resume()
+      }
+    }
+  }
+
+  func timeoutWait(_ semaphore: DispatchSemaphore, _: TimeInterval) -> Bool {
+    let invocation = lock.withLock {
+      waitInvocationCount += 1
+      return waitInvocationCount
+    }
+    if target == .selectPane, invocation == 1 {
+      guard semaphore.wait(timeout: .now() + 10) == .success else {
+        recordWaitFailure("Timed out waiting for tmux navigation preflight")
+        return false
+      }
+      return true
+    }
+    guard entered.wait(timeout: .now() + 10) == .success else {
+      recordWaitFailure("Timed out waiting for suspended tmux navigation command")
+      releaseSuspension()
+      return false
+    }
+    releaseSuspension()
+    return false
+  }
+
+  private func installSuspendedContinuation(
+    _ continuation: CheckedContinuation<Void, Never>
+  ) -> Bool {
+    lock.withLock {
+      guard !shouldRelease else {
+        return true
+      }
+      suspendedContinuation = continuation
+      return false
+    }
+  }
+
+  private func recordWaitFailure(_ failure: String) {
+    lock.withLock {
+      waitFailure = failure
+    }
+  }
+
+  private func releaseSuspension() {
+    lock.lock()
+    shouldRelease = true
+    let suspendedContinuation = suspendedContinuation
+    self.suspendedContinuation = nil
+    lock.unlock()
+    suspendedContinuation?.resume()
+  }
+
 }
 
 private struct NavigationTmuxCommand: Equatable {
@@ -1310,8 +1417,6 @@ private struct NavigationTmuxOutputs {
   var activePaneCurrentCommand = "zsh"
   var isZoomed = false
   var selectPaneResult: TmuxCommandResult?
-  var selectPaneDelay: TimeInterval = 0
-  var refreshCommandDelay: TimeInterval = 0
 
   static func available(
     clients: [String]? = nil,
@@ -1322,9 +1427,7 @@ private struct NavigationTmuxOutputs {
     staleDisplayPaneAfterMove: Bool = false,
     activePaneCurrentCommand: String = "zsh",
     isZoomed: Bool = false,
-    selectPaneResult: TmuxCommandResult? = nil,
-    selectPaneDelay: TimeInterval = 0,
-    refreshCommandDelay: TimeInterval = 0
+    selectPaneResult: TmuxCommandResult? = nil
   ) -> NavigationTmuxOutputs {
     NavigationTmuxOutputs(
       clients: clients,
@@ -1335,9 +1438,7 @@ private struct NavigationTmuxOutputs {
       staleDisplayPaneAfterMove: staleDisplayPaneAfterMove,
       activePaneCurrentCommand: activePaneCurrentCommand,
       isZoomed: isZoomed,
-      selectPaneResult: selectPaneResult,
-      selectPaneDelay: selectPaneDelay,
-      refreshCommandDelay: refreshCommandDelay
+      selectPaneResult: selectPaneResult
     )
   }
 

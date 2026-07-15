@@ -196,94 +196,47 @@ final class IbudoAppDispatchSupportSessionPersistenceTests: XCTestCase {
     XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
   }
 
-  func testSnippetsSidebarToggleDispatchMutatesSelectedWorkspaceAndWritesOnce() throws {
-    let harness = try Self.runtimeHarness()
-    let baseStore = harness.runtime.selectedWorkspaceTabStore
-    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
-    let featureStore = harness.runtime.selectedWorkspaceTabStore
-    harness.traceLines.removeAll()
+  func testSidebarToggleDispatchesMutateSelectedWorkspaceAndWriteOnce() throws {
+    let cases: [(label: String, actionID: String, panelMode: PanelModeID)] = [
+      ("snippets sidebar", "workspace_tab.toggle_snippets_sidebar", .snippets),
+      ("files sidebar", "workspace_tab.toggle_files_sidebar", .files),
+      ("Git sidebar", "workspace_tab.toggle_git_sidebar", .git),
+    ]
 
-    let result = harness.dispatchWithSyntheticLayoutObservation(
-      ActionRequest(id: "workspace_tab.toggle_snippets_sidebar"))
+    for testCase in cases {
+      try XCTContext.runActivity(named: testCase.label) { _ in
+        let harness = try Self.runtimeHarness()
+        let baseStore = harness.runtime.selectedWorkspaceTabStore
+        _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
+        let featureStore = harness.runtime.selectedWorkspaceTabStore
+        harness.traceLines.removeAll()
+        let actionID = ActionID(testCase.actionID)
 
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
-    )
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .snippets)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
-    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
+        let result = harness.dispatchWithSyntheticLayoutObservation(
+          ActionRequest(id: actionID))
 
-    let rows = try SessionStore(database: harness.database).currentSessionRows()
-    let persistedFeatureTab = try XCTUnwrap(rows.workspaceTabs.first { $0.workspaceID != "base" })
-    let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
+        XCTAssertEqual(
+          result,
+          .succeeded(ActionDispatchReceipt(actionID: actionID))
+        )
+        XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
+        XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
+        XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, testCase.panelMode)
+        XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
+        XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
+        XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
+        XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
 
-    XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.snippets.rawValue)
-    XCTAssertEqual(payload.sidebarState.isVisible, true)
-  }
+        let rows = try SessionStore(database: harness.database).currentSessionRows()
+        let persistedFeatureTab = try XCTUnwrap(
+          rows.workspaceTabs.first { $0.workspaceID != "base" }
+        )
+        let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
 
-  func testFilesSidebarDispatchMutatesSelectedWorkspaceAndWritesOnce() throws {
-    let harness = try Self.runtimeHarness()
-    let baseStore = harness.runtime.selectedWorkspaceTabStore
-    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
-    let featureStore = harness.runtime.selectedWorkspaceTabStore
-    harness.traceLines.removeAll()
-
-    let result = harness.dispatchWithSyntheticLayoutObservation(
-      ActionRequest(id: "workspace_tab.toggle_files_sidebar"))
-
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
-    )
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .files)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
-    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
-
-    let rows = try SessionStore(database: harness.database).currentSessionRows()
-    let persistedFeatureTab = try XCTUnwrap(rows.workspaceTabs.first { $0.workspaceID != "base" })
-    let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
-
-    XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.files.rawValue)
-    XCTAssertEqual(payload.sidebarState.isVisible, true)
-  }
-
-  func testGitSidebarDispatchMutatesSelectedWorkspaceAndWritesOnce() throws {
-    let harness = try Self.runtimeHarness()
-    let baseStore = harness.runtime.selectedWorkspaceTabStore
-    _ = harness.runtime.workspaceStore.createWorkspace(name: "Feature")
-    let featureStore = harness.runtime.selectedWorkspaceTabStore
-    harness.traceLines.removeAll()
-
-    let result = harness.dispatchWithSyntheticLayoutObservation(
-      ActionRequest(id: "workspace_tab.toggle_git_sidebar"))
-
-    XCTAssertEqual(
-      result,
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar"))
-    )
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.activeMode, .files)
-    XCTAssertEqual(baseStore.tabs.first?.sidebarState.isVisible, false)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.activeMode, .git)
-    XCTAssertEqual(featureStore.selectedTab?.sidebarState.isVisible, true)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write").count, 1)
-    XCTAssertEqual(harness.traceLines.records(named: "storage.session.write_skipped").count, 1)
-    XCTAssertTrue(harness.traceLines.contains("action_mediated_observation"))
-
-    let rows = try SessionStore(database: harness.database).currentSessionRows()
-    let persistedFeatureTab = try XCTUnwrap(rows.workspaceTabs.first { $0.workspaceID != "base" })
-    let payload = try Self.decodeWorkspaceTabPayload(persistedFeatureTab.payload)
-
-    XCTAssertEqual(payload.sidebarState.activeMode, PanelModeID.git.rawValue)
-    XCTAssertEqual(payload.sidebarState.isVisible, true)
+        XCTAssertEqual(payload.sidebarState.activeMode, testCase.panelMode.rawValue)
+        XCTAssertEqual(payload.sidebarState.isVisible, true)
+      }
+    }
   }
 
   func testFilesSidebarDispatchHidesVisibleFilesPanelAndPersistsState() throws {

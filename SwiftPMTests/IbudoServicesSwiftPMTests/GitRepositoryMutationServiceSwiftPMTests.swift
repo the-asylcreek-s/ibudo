@@ -252,7 +252,9 @@ struct GitRepositoryMutationServiceSwiftPMTests {
     async throws
   {
     let gate = MutationAsyncGate()
+    let readiness = MutationReadiness()
     let runner = RecordingGitCommandRunner { request in
+      await readiness.signal()
       await gate.wait()
       return GitCommandResult(
         stdout: Data(),
@@ -276,11 +278,16 @@ struct GitRepositoryMutationServiceSwiftPMTests {
       file: GitChangedFile(path: "tracked.txt"),
       operationID: GitOperationID("pending-success")
     )
-    _ = try await queue.waitForPendingOperation(id: GitOperationID("pending-success"))
-    #expect(await queue.pendingOperations(repoRoot: repo.root.path).count == 1)
-    await gate.open()
-    _ = try await success
-    #expect(await queue.pendingOperations(repoRoot: repo.root.path).isEmpty)
+    do {
+      try await readiness.waitUntilReady()
+      #expect(await queue.pendingOperations(repoRoot: repo.root.path).count == 1)
+      await gate.open()
+      _ = try await success
+      #expect(await queue.pendingOperations(repoRoot: repo.root.path).isEmpty)
+    } catch {
+      await gate.open()
+      throw error
+    }
 
     do {
       _ = try await service.stageFile(
@@ -577,32 +584,73 @@ private struct SynchronousMutationGitCommandRunner: GitCommandRunning {
 
 private actor MutationAsyncGate {
   private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
   func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { continuation in
-      waiters.append(continuation)
+    if isOpen || Task.isCancelled { return }
+    let id = UUID()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if isOpen || Task.isCancelled {
+          continuation.resume()
+        } else {
+          waiters[id] = continuation
+        }
+      }
+    } onCancel: {
+      Task { await self.cancelWaiter(id: id) }
     }
   }
 
   func open() {
     isOpen = true
-    let continuations = waiters
+    let continuations = waiters.values
     waiters.removeAll()
-    continuations.forEach { $0.resume() }
+    for continuation in continuations {
+      continuation.resume()
+    }
+  }
+
+  private func cancelWaiter(id: UUID) {
+    waiters.removeValue(forKey: id)?.resume()
   }
 }
 
-extension GitOperationQueue {
-  fileprivate func waitForPendingOperation(id: GitOperationID) async throws -> GitPendingOperation {
-    for _ in 0..<100 {
-      if let pending = pendingOperations().first(where: { $0.id == id }) {
-        return pending
-      }
-      try await Task.sleep(for: .milliseconds(10))
+private actor MutationReadiness {
+  private var isReady = false
+  private var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+
+  func signal() {
+    guard !isReady else { return }
+    isReady = true
+    let continuations = waiters.values
+    waiters.removeAll()
+    for continuation in continuations {
+      continuation.resume()
     }
-    throw GitErrorClassifier.operationBusy(
-      repoRoot: nil, operationFamily: .stage, message: "Pending operation not observed.")
+  }
+
+  func waitUntilReady(timeout: Duration = .seconds(10)) async throws {
+    if isReady { return }
+    let id = UUID()
+    try await withCheckedThrowingContinuation { continuation in
+      waiters[id] = continuation
+      Task {
+        try? await Task.sleep(for: timeout)
+        failWaiter(id: id)
+      }
+    }
+  }
+
+  private func failWaiter(id: UUID) {
+    waiters.removeValue(forKey: id)?.resume(
+      throwing: MutationReadinessTimeoutError()
+    )
+  }
+}
+
+private struct MutationReadinessTimeoutError: Error, CustomStringConvertible {
+  var description: String {
+    "Timed out waiting for the mutation command runner to start."
   }
 }

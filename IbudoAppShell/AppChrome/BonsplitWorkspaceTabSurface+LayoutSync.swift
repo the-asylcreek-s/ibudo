@@ -40,7 +40,8 @@ extension BonsplitWorkspaceTabSurface {
       return .rejected("pane_operation_rejected")
     }
 
-    suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
+    suppressProgrammaticSplitGeometryUntil =
+      programmaticSplitSuppressionNow().addingTimeInterval(0.25)
     paneIDMap[newPaneID] = reservation.slotID
     controller.focusPane(newPaneID)
     settleCreatedSplitDivider(sourceSlotID: sourceSlotID, createdSlotID: reservation.slotID)
@@ -210,6 +211,7 @@ extension BonsplitWorkspaceTabSurface {
     tabIDMap[createdTabID] = nil
     contentByID[createdPaneContentID] = nil
     controller.focusPane(sourcePaneID)
-    suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
+    suppressProgrammaticSplitGeometryUntil =
+      programmaticSplitSuppressionNow().addingTimeInterval(0.25)
   }
 }

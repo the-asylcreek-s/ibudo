@@ -4,6 +4,7 @@ import IbudoCommands
 import IbudoCore
 import IbudoPaneRuntime
 import IbudoStorage
+import Observation
 import XCTest
 
 @testable import IbudoAppShell
@@ -435,8 +436,11 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     _ = runtime.currentActionContext()
 
-    try await runner.waitForCommand(named: "list-clients")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.status == .available }
+    await runtime.waitForPendingTmuxWork()
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
+      .available
+    )
   }
 
   func testCwdSensitiveContextRefreshesStaleTmuxCWDBeforeReturning() async throws {
@@ -547,7 +551,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         listedPaneCWD: "/focused-fresh"
       )
     )
-    await runner.setCommandDelay(nanoseconds: 300_000_000)
+    await runner.suspendNextCommand(named: "list-clients")
     let (runtime, surface) = try RuntimeLaunchBootstrapTests.runtimeWithSplitSurface(
       tmuxCommandRunner: runner
     )
@@ -585,7 +589,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     let task = Task { @MainActor in
       await runtime.contextForCwdSensitiveAction()
     }
-    try await runner.waitForCommand(named: "list-clients")
+    try await runner.waitForCommandEntry(named: "list-clients")
     XCTAssertNotNil(surface.paneID(for: focusedPaneID))
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
@@ -600,7 +604,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       ),
       .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
     )
-    await runner.setCommandDelay(nanoseconds: 0)
+    await runner.releaseCommand(named: "list-clients")
 
     let context = await task.value
 
@@ -847,17 +851,23 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(
       result, .succeeded(ActionDispatchReceipt(actionID: "diagnostics.copy_action_context")))
-    try await Self.waitForCopiedText { copiedText.value }
-    XCTAssertTrue(copiedText.value?.contains("current_path=/fresh-copy") == true)
-    XCTAssertFalse(copiedText.value?.contains("current_path=/old-copy") == true)
+    let value = try await copiedText.waitForValue()
+    XCTAssertTrue(value.contains("current_path=/fresh-copy"))
+    XCTAssertFalse(value.contains("current_path=/old-copy"))
   }
 
-  func testCurrentActionContextReturnsImmediatelyWithoutAwaitingDelayedTmuxRunner()
+  func testCurrentActionContextReturnsBeforeSuspendedTmuxRunnerCompletes()
     async throws
   {
     let runner = RecordingTmuxCommandRunner()
-    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    await runner.setCommandDelay(nanoseconds: 500_000_000)
+    await runner.setOutputs(
+      .available(
+        socketPath: "/private/tmp/tmux-501/default",
+        activePaneCWD: "/after-release",
+        listedPaneCWD: "/after-release"
+      )
+    )
+    await runner.suspendNextCommand(named: "list-clients")
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
@@ -869,18 +879,24 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
     )
     var stale = Self.availableProvider()
+    stale.activePaneCWD = "/before-release"
     stale.lastSeenAt = Date(timeIntervalSince1970: 1)
     stale.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(stale, for: paneID)
 
-    let startedAt = ContinuousClock.now
     _ = runtime.currentActionContext()
-    let elapsed = startedAt.duration(to: ContinuousClock.now)
 
-    XCTAssertLessThan(elapsed, .milliseconds(200))
-    try await runner.waitForCommand(named: "list-clients")
-    await runner.setCommandDelay(nanoseconds: 0)
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.status == .available }
+    try await runner.waitForCommandEntry(named: "list-clients")
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD,
+      "/before-release"
+    )
+    await runner.releaseCommand(named: "list-clients")
+    await runtime.waitForPendingTmuxWork()
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneCWD,
+      "/after-release"
+    )
   }
 
   func testTmuxRegistrationSchedulesProviderRefreshForRegisteredPane() async throws {
@@ -909,8 +925,11 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       ).isAccepted
     )
 
-    try await runner.waitForCommand(named: "list-clients")
-    try await Self.waitForProvider(runtime, paneID: paneID) { $0.status == .available }
+    await runtime.waitForPendingTmuxWork()
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
+      .available
+    )
   }
 
   func testCurrentActionContextDoesNotRefreshFreshAvailableTmuxProvider() async throws {
@@ -934,7 +953,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runner.resetCommands()
 
     _ = runtime.currentActionContext()
-    try await Task.sleep(nanoseconds: 60_000_000)
+    await runtime.waitForPendingTmuxWork()
 
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands, [])
@@ -1026,7 +1045,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(
       refreshedAction, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_window")))
-    try await runner.waitForCommand(named: "select-window")
+    await runtime.waitForPendingTmuxWork()
     let refreshedCommands = await runner.commandSnapshot()
     XCTAssertEqual(refreshedCommands.first?.selector, .socketPath("/private/tmp/tmux-501/other"))
   }
@@ -1080,7 +1099,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runner.resetCommands()
 
     _ = runtime.currentActionContext()
-    try await Task.sleep(nanoseconds: 60_000_000)
+    await runtime.waitForPendingTmuxWork()
 
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands, [])
@@ -1633,7 +1652,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertNil(runtime.tmuxIdentityHint(for: paneID))
   }
 
-  func testRuntimeDispatchesTmuxWindowSelectionWithProviderSocket() async throws {
+  func testAsyncTmuxWindowSelectionDispatchesAndReturnsBeforeCompletion() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -1649,6 +1668,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runtime.refreshFocusedTmuxTerminalContext()
     await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
+    await runner.suspendNextCommand(named: "select-window")
 
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(
@@ -1659,11 +1679,21 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_window")))
-    try await runner.waitForCommand(named: "select-window")
+    try await runner.waitForCommandEntry(named: "select-window")
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activeWindowID,
+      "@2"
+    )
+    await runner.releaseCommand(named: "select-window")
+    await runtime.waitForPendingTmuxWork()
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands.first?.selector, .socketPath("/private/tmp/tmux-501/default"))
     XCTAssertEqual(commands.first?.commandName, "select-window")
     XCTAssertEqual(commands.first?.target, "@5")
+    XCTAssertEqual(
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activeWindowID,
+      "@5"
+    )
   }
 
   func testRuntimeDispatchesTmuxSessionSelectionWithProvenClientTarget() async throws {
@@ -1692,7 +1722,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_session")))
-    try await runner.waitForCommand(named: "switch-client")
+    await runtime.waitForPendingTmuxWork()
     let sessionCommands = await runner.commandSnapshot()
     let command = try XCTUnwrap(sessionCommands.first)
     XCTAssertEqual(command.selector, .socketPath("/private/tmp/tmux-501/default"))
@@ -2027,38 +2057,6 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(commands, [])
   }
 
-  func testRuntimeReturnsBeforeAsyncTmuxCommandCompletes() async throws {
-    let runner = RecordingTmuxCommandRunner()
-    await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    await runner.setCommandDelay(nanoseconds: 300_000_000)
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
-    let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
-    let paneID = try XCTUnwrap(
-      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
-    XCTAssertTrue(
-      runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
-        instanceID: "tmux-1"
-      )
-    )
-    await runtime.refreshFocusedTmuxTerminalContext()
-    await runtime.waitForPendingTmuxWork()
-    await runner.resetCommands()
-    let startedAt = Date()
-
-    let result = runtime.actionDispatcher.dispatch(
-      ActionRequest(
-        id: "tool.tmux.select_window",
-        payload: ["tmux_window_id": .string("@5"), "pane_id": .string(paneID.rawValue)]
-      ),
-      context: runtime.currentActionContext()
-    )
-
-    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "tool.tmux.select_window")))
-    XCTAssertLessThan(Date().timeIntervalSince(startedAt), 0.15)
-    try await runner.waitForCommand(named: "select-window")
-  }
-
   func testAsyncTmuxSuccessRefreshesProviderAndClosedPaneDoesNotReviveProvider() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
@@ -2091,7 +2089,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activeWindowID, "@5")
 
     await runner.resetCommands()
-    await runner.setCommandDelay(nanoseconds: 200_000_000)
+    await runner.suspendNextCommand(named: "select-window")
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(
         id: "tool.tmux.select_window",
@@ -2099,7 +2097,9 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       ),
       context: runtime.currentActionContext()
     )
+    try await runner.waitForCommandEntry(named: "select-window")
     runtime.removeTerminalContextProviders(for: paneID)
+    await runner.releaseCommand(named: "select-window")
     await runtime.waitForPendingTmuxWork()
     let secondCommands = await runner.commandSnapshot()
     XCTAssertTrue(secondCommands.contains { $0.commandName == "select-window" })
@@ -2129,15 +2129,13 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     runtime.commandPaletteController.runSelected()
 
-    try await runner.waitForCommand(named: "select-window")
-    try await Self.waitForPalette(runtime) { $0.isOpen }
+    await runtime.waitForPendingTmuxWork()
     XCTAssertTrue(runtime.commandPaletteController.isOpen)
   }
 
   func testAsyncTmuxFailureAfterProviderCleanupDoesNotReopenCapturedPaletteRows() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
-    await runner.setCommandDelay(nanoseconds: 200_000_000)
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
@@ -2154,14 +2152,16 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
     await runner.setError(.serverMissing)
+    await runner.suspendNextCommand(named: "select-window")
 
     runtime.commandPaletteController.runSelected()
+    try await runner.waitForCommandEntry(named: "select-window")
     runtime.removeTerminalContextProviders(for: paneID)
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .notRegistered)
 
-    try await runner.waitForCommand(named: "select-window")
-    try await Task.sleep(nanoseconds: 260_000_000)
+    await runner.releaseCommand(named: "select-window")
+    await runtime.waitForPendingTmuxWork()
     XCTAssertFalse(runtime.commandPaletteController.isOpen)
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .notRegistered)
@@ -2219,6 +2219,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     ]
 
     for testCase in cases {
+      let clock = TmuxTestClock(now: Date())
       let runner = RecordingTmuxCommandRunner()
       await runner.setOutputs(
         .available(
@@ -2226,20 +2227,24 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
           extraActiveWindowPaneID: testCase.extraActiveWindowPaneID
         )
       )
-      let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+      let runtime = try RuntimeLaunchBootstrapTests.runtime(
+        tmuxCommandRunner: runner,
+        tmuxNow: clock.now
+      )
       let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
       let paneID = try XCTUnwrap(
         runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
       XCTAssertTrue(
         runtime.recordTmuxIdentityHint(
-          Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+          Self.identityHint(tabID: tabID, paneID: paneID, observedAt: clock.now()),
           instanceID: "tmux-1"
         ),
         testCase.commandName
       )
+      await runtime.waitForPendingTmuxWork()
       var provider = Self.availableProvider()
-      provider.lastSeenAt = Date()
-      provider.staleAfter = Date().addingTimeInterval(0.05).timeIntervalSince1970
+      provider.lastSeenAt = clock.now()
+      provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
       if let extraPaneID = testCase.extraActiveWindowPaneID {
         provider.selectablePanes.append(
           TmuxPaneSnapshot(
@@ -2256,9 +2261,13 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       runtime.commandPaletteController.updateQuery(testCase.query)
       XCTAssertEqual(
         Self.selectedPaletteRowID(runtime), testCase.rowID(paneID), testCase.commandName)
-      try await Task.sleep(nanoseconds: 80_000_000)
+      clock.advance(by: 1)
       XCTAssertTrue(
-        runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID),
+        runtime.refreshTmuxIdentityHint(
+          instanceID: "tmux-1",
+          observedAt: clock.now(),
+          for: paneID
+        ),
         testCase.commandName
       )
       await runtime.waitForPendingTmuxWork()
@@ -2266,7 +2275,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
       runtime.commandPaletteController.runSelected()
 
-      try await runner.waitForCommand(named: testCase.commandName)
+      try await runner.waitForCommandEntry(named: testCase.commandName)
       let commands = await runner.commandSnapshot()
       XCTAssertTrue(
         Self.containsTmuxRefreshCommandSequence(commands.map(\.commandName)),
@@ -2278,6 +2287,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       )
       XCTAssertEqual(selectionCommand.target, testCase.target, testCase.commandName)
       XCTAssertNil(runtime.commandPaletteController.feedback, testCase.commandName)
+      await runtime.waitForPendingTmuxWork()
     }
   }
 
@@ -2327,6 +2337,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   func testCommandPaletteTmuxSelectionFailsWhenRefreshedTargetIsMissing()
     async throws
   {
+    let clock = TmuxTestClock(now: Date())
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(
       .available(
@@ -2336,34 +2347,50 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
         clientPaneID: "%9"
       )
     )
-    let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
+    let runtime = try RuntimeLaunchBootstrapTests.runtime(
+      tmuxCommandRunner: runner,
+      tmuxNow: clock.now
+    )
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     XCTAssertTrue(
       runtime.recordTmuxIdentityHint(
-        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: Date()),
+        Self.identityHint(tabID: tabID, paneID: paneID, observedAt: clock.now()),
         instanceID: "tmux-1"
       )
     )
+    await runtime.waitForPendingTmuxWork()
     var provider = Self.availableProvider()
-    provider.lastSeenAt = Date()
-    provider.staleAfter = Date().addingTimeInterval(0.05).timeIntervalSince1970
+    provider.lastSeenAt = clock.now()
+    provider.staleAfter = clock.now().addingTimeInterval(0.05).timeIntervalSince1970
     runtime.recordTmuxTerminalContextProvider(provider, for: paneID)
     runtime.commandPaletteController.open(context: runtime.currentActionContext())
     runtime.commandPaletteController.updateQuery("logs")
     XCTAssertEqual(Self.selectedPaletteRowID(runtime), "tmux-window:@5:\(paneID.rawValue)")
-    try await Task.sleep(nanoseconds: 80_000_000)
+    clock.advance(by: 1)
     XCTAssertTrue(
-      runtime.refreshTmuxIdentityHint(instanceID: "tmux-1", observedAt: Date(), for: paneID)
+      runtime.refreshTmuxIdentityHint(
+        instanceID: "tmux-1",
+        observedAt: clock.now(),
+        for: paneID
+      )
     )
     await runtime.waitForPendingTmuxWork()
     await runner.resetCommands()
 
-    runtime.commandPaletteController.runSelected()
+    let feedbackChanged = expectation(description: "tmux target failure published")
+    withObservationTracking {
+      _ = runtime.commandPaletteController.feedback
+    } onChange: {
+      feedbackChanged.fulfill()
+    }
 
-    try await runner.waitForCommand(named: "list-panes")
-    try await Self.waitForPalette(runtime) { $0.feedback == "Tmux target is unavailable." }
+    runtime.commandPaletteController.runSelected()
+    await fulfillment(of: [feedbackChanged], timeout: 10)
+    await runtime.waitForPendingTmuxWork()
+
+    XCTAssertEqual(runtime.commandPaletteController.feedback, "Tmux target is unavailable.")
     let commands = await runner.commandSnapshot()
     XCTAssertFalse(commands.contains { $0.commandName == "select-window" })
   }
@@ -2393,7 +2420,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   }
 
   func testWorkspaceTabCloseRemovesTmuxStateForClosedTabPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let initialTabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let createResult = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "workspace_tab.create"),
@@ -2449,7 +2476,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   }
 
   func testFocusedPaneCloseWithoutPayloadRemovesTmuxStateForClosedPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
@@ -2508,7 +2535,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   }
 
   func testProcessExitClosePaneRemovesTmuxStateForExitedPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let initialPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
@@ -2590,7 +2617,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   }
 
   func testProcessExitReplaceTerminalRemovesTmuxStateForOldPane() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let exitedPaneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
@@ -2615,7 +2642,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
   }
 
   func testRuntimeRecordsAndRemovesTmuxIdentityHintsWithoutRecordingActivePaneCWD() throws {
-    let runtime = try RuntimeLaunchBootstrapTests.runtime()
+    let runtime = try RuntimeLaunchBootstrapTests.tmuxRuntime()
     let tabID = try XCTUnwrap(runtime.workspaceTabStore.selectedTabID)
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
@@ -2757,43 +2784,6 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     )
   }
 
-  private static func waitForProvider(
-    _ runtime: IbudoRuntime,
-    paneID: PaneContentID,
-    matching predicate: (TmuxTerminalContextProviderSnapshot) -> Bool
-  ) async throws {
-    for _ in 0..<50 {
-      if predicate(runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)) {
-        return
-      }
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
-    XCTFail("Timed out waiting for tmux provider update")
-  }
-
-  private static func waitForPalette(
-    _ runtime: IbudoRuntime,
-    matching predicate: (CommandPaletteController) -> Bool
-  ) async throws {
-    for _ in 0..<50 {
-      if predicate(runtime.commandPaletteController) {
-        return
-      }
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
-    XCTFail("Timed out waiting for command palette update")
-  }
-
-  private static func waitForCopiedText(_ text: @MainActor () -> String?) async throws {
-    for _ in 0..<50 {
-      if text() != nil {
-        return
-      }
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
-    XCTFail("Timed out waiting for copied action context")
-  }
-
   private static func recordAvailableTmuxState(
     _ runtime: IbudoRuntime,
     tabID: WorkspaceTabID,
@@ -2853,6 +2843,15 @@ private struct TmuxPaletteDispatchCase {
 }
 
 extension RuntimeLaunchBootstrapTests {
+  fileprivate static func tmuxRuntime() throws -> IbudoRuntime {
+    try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: migratedDatabase(),
+      runtimeTraceRecorder: testTraceRecorder(),
+      copyToPasteboard: { _ in }
+    )
+  }
+
   fileprivate static func runtime(lastPaneExitPolicy: TerminalLastPaneExitPolicy) throws
     -> IbudoRuntime
   {
@@ -2885,6 +2884,20 @@ extension RuntimeLaunchBootstrapTests {
       runtimeTraceRecorder: testTraceRecorder(),
       copyToPasteboard: { _ in },
       tmuxCommandRunner: tmuxCommandRunner
+    )
+  }
+
+  fileprivate static func runtime(
+    tmuxCommandRunner: any TmuxCommandRunning,
+    tmuxNow: @escaping @MainActor @Sendable () -> Date
+  ) throws -> IbudoRuntime {
+    try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: migratedDatabase(),
+      runtimeTraceRecorder: testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      tmuxCommandRunner: tmuxCommandRunner,
+      tmuxNow: tmuxNow
     )
   }
 
@@ -2928,8 +2941,16 @@ extension RuntimeLaunchBootstrapTests {
 }
 
 private final class CopiedTextRecorder: @unchecked Sendable {
+  private struct Waiter {
+    let continuation: CheckedContinuation<String, any Error>
+    let timeoutTask: Task<Void, Never>
+  }
+
   private let lock = NSLock()
   private var recordedValue: String?
+  private var waiters: [UUID: Waiter] = [:]
+  private var cancelledWaiterIDs: Set<UUID> = []
+  private var timedOutWaiterIDs: Set<UUID> = []
 
   var value: String? {
     lock.lock()
@@ -2940,16 +2961,116 @@ private final class CopiedTextRecorder: @unchecked Sendable {
   func record(_ text: String) {
     lock.lock()
     recordedValue = text
+    let currentWaiters = Array(waiters.values)
+    waiters.removeAll()
+    lock.unlock()
+    for waiter in currentWaiters {
+      waiter.timeoutTask.cancel()
+      waiter.continuation.resume(returning: text)
+    }
+  }
+
+  func waitForValue(timeout: TimeInterval = 1) async throws -> String {
+    let waiterID = UUID()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<String, any Error>) in
+        let timeoutTask = Task.detached { [weak self] in
+          try? await Task.sleep(for: .seconds(timeout))
+          guard !Task.isCancelled else {
+            return
+          }
+          self?.timeoutWaiter(waiterID)
+        }
+        lock.lock()
+        if let recordedValue {
+          lock.unlock()
+          timeoutTask.cancel()
+          continuation.resume(returning: recordedValue)
+        } else if cancelledWaiterIDs.remove(waiterID) != nil {
+          lock.unlock()
+          timeoutTask.cancel()
+          continuation.resume(throwing: CancellationError())
+        } else if timedOutWaiterIDs.remove(waiterID) != nil {
+          lock.unlock()
+          timeoutTask.cancel()
+          continuation.resume(
+            throwing: DeterministicTmuxTestWaitError.timedOut("copied action context"))
+        } else {
+          waiters[waiterID] = Waiter(
+            continuation: continuation,
+            timeoutTask: timeoutTask
+          )
+          lock.unlock()
+        }
+      }
+    } onCancel: {
+      self.cancelWaiter(waiterID)
+    }
+  }
+
+  private func timeoutWaiter(_ waiterID: UUID) {
+    lock.lock()
+    guard let waiter = waiters.removeValue(forKey: waiterID) else {
+      timedOutWaiterIDs.insert(waiterID)
+      lock.unlock()
+      return
+    }
+    lock.unlock()
+    waiter.continuation.resume(
+      throwing: DeterministicTmuxTestWaitError.timedOut("copied action context"))
+  }
+
+  private func cancelWaiter(_ waiterID: UUID) {
+    lock.lock()
+    guard let waiter = waiters.removeValue(forKey: waiterID) else {
+      cancelledWaiterIDs.insert(waiterID)
+      lock.unlock()
+      return
+    }
+    lock.unlock()
+    waiter.timeoutTask.cancel()
+    waiter.continuation.resume(throwing: CancellationError())
+  }
+}
+
+private final class TmuxTestClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Date
+
+  init(now: Date) {
+    value = now
+  }
+
+  func now() -> Date {
+    lock.lock()
+    defer { lock.unlock() }
+    return value
+  }
+
+  func advance(by interval: TimeInterval) {
+    lock.lock()
+    value = value.addingTimeInterval(interval)
     lock.unlock()
   }
 }
 
 actor RecordingTmuxCommandRunner: TmuxCommandRunning {
+  private struct Waiter {
+    let continuation: CheckedContinuation<Void, any Error>
+    let timeoutTask: Task<Void, Never>
+  }
+
   var outputs = RecordingTmuxOutputs.available(socketPath: "/private/tmp/tmux-501/default")
   var error: TmuxCommandExecutionError?
   var selectPaneError: TmuxCommandExecutionError?
-  var commandDelayNanoseconds: UInt64 = 0
   private(set) var commands: [RecordingTmuxCommand] = []
+  private var suspendAllCommands = false
+  private var suspendedCommandNames: Set<String> = []
+  private var releasedCommandNames: Set<String> = []
+  private var enteredCommandNames: Set<String> = []
+  private var commandEntryWaiters: [String: [UUID: Waiter]] = [:]
+  private var commandReleaseWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
   func setOutputs(_ outputs: RecordingTmuxOutputs) {
     self.outputs = outputs
@@ -2963,8 +3084,21 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     selectPaneError = error
   }
 
+  func suspendNextCommand(named commandName: String) {
+    releasedCommandNames.remove(commandName)
+    suspendedCommandNames.insert(commandName)
+  }
+
   func setCommandDelay(nanoseconds: UInt64) {
-    commandDelayNanoseconds = nanoseconds
+    suspendAllCommands = nanoseconds > 0
+    guard !suspendAllCommands else {
+      return
+    }
+    let waiters = commandReleaseWaiters.values.flatMap { $0 }
+    commandReleaseWaiters.removeAll()
+    for waiter in waiters {
+      waiter.resume()
+    }
   }
 
   func commandSnapshot() -> [RecordingTmuxCommand] {
@@ -2973,22 +3107,72 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
 
   func resetCommands() {
     commands = []
+    enteredCommandNames = []
+  }
+
+  func waitForCommandEntry(named commandName: String, timeout: TimeInterval = 10) async throws {
+    if enteredCommandNames.contains(commandName) {
+      return
+    }
+    let waiterID = UUID()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        let timeoutTask = commandWaitTimeoutTask(
+          commandName: commandName,
+          waiterID: waiterID,
+          timeout: timeout
+        )
+        commandEntryWaiters[commandName, default: [:]][waiterID] = Waiter(
+          continuation: continuation,
+          timeoutTask: timeoutTask
+        )
+      }
+    } onCancel: {
+      Task {
+        await self.cancelCommandWait(
+          commandName: commandName,
+          waiterID: waiterID
+        )
+      }
+    }
   }
 
   func waitForCommand(named commandName: String) async throws {
-    for _ in 0..<50 {
-      if commands.contains(where: { $0.commandName == commandName }) {
-        return
-      }
-      try await Task.sleep(nanoseconds: 20_000_000)
+    try await waitForCommandEntry(named: commandName)
+  }
+
+  func releaseCommand(named commandName: String) {
+    let wasArmed = suspendedCommandNames.remove(commandName) != nil
+    let waiters = commandReleaseWaiters.removeValue(forKey: commandName) ?? []
+    if waiters.isEmpty, !wasArmed {
+      releasedCommandNames.insert(commandName)
     }
-    throw RecordingTmuxCommandWaitError.timedOut(commandName)
+    for waiter in waiters {
+      waiter.resume()
+    }
   }
 
   func run(_ request: TmuxCommandRequest) async -> TmuxCommandResult {
-    commands.append(RecordingTmuxCommand(request: request))
-    if commandDelayNanoseconds > 0 {
-      try? await Task.sleep(nanoseconds: commandDelayNanoseconds)
+    let command = RecordingTmuxCommand(request: request)
+    commands.append(command)
+    if let commandName = command.commandName {
+      enteredCommandNames.insert(commandName)
+      let entryWaiters =
+        commandEntryWaiters.removeValue(forKey: commandName).map { Array($0.values) } ?? []
+      for waiter in entryWaiters {
+        waiter.timeoutTask.cancel()
+        waiter.continuation.resume()
+      }
+      if suspendedCommandNames.remove(commandName) != nil || suspendAllCommands {
+        await withCheckedContinuation { continuation in
+          if releasedCommandNames.remove(commandName) != nil {
+            continuation.resume()
+          } else {
+            commandReleaseWaiters[commandName, default: []].append(continuation)
+          }
+        }
+      }
     }
     if let error {
       return .failure(error)
@@ -3010,6 +3194,58 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     return .success(outputs.output(for: request.argv))
   }
 
+  private func commandWaitTimeoutTask(
+    commandName: String,
+    waiterID: UUID,
+    timeout: TimeInterval
+  ) -> Task<Void, Never> {
+    Task.detached { [weak self] in
+      try? await Task.sleep(for: .seconds(timeout))
+      guard !Task.isCancelled else {
+        return
+      }
+      await self?.timeoutCommandWait(
+        commandName: commandName,
+        waiterID: waiterID
+      )
+    }
+  }
+
+  private func timeoutCommandWait(
+    commandName: String,
+    waiterID: UUID
+  ) {
+    let waiter = removeCommandWaiter(commandName: commandName, waiterID: waiterID)
+    guard let waiter else {
+      return
+    }
+    releaseCommand(named: commandName)
+    waiter.continuation.resume(
+      throwing: DeterministicTmuxTestWaitError.timedOut(
+        "tmux command entry: \(commandName)"
+      ))
+  }
+
+  private func cancelCommandWait(
+    commandName: String,
+    waiterID: UUID
+  ) {
+    let waiter = removeCommandWaiter(commandName: commandName, waiterID: waiterID)
+    guard let waiter else {
+      return
+    }
+    waiter.timeoutTask.cancel()
+    releaseCommand(named: commandName)
+    waiter.continuation.resume(throwing: CancellationError())
+  }
+
+  private func removeCommandWaiter(
+    commandName: String,
+    waiterID: UUID
+  ) -> Waiter? {
+    commandEntryWaiters[commandName]?.removeValue(forKey: waiterID)
+  }
+
   private func target(in argv: [String]) -> String? {
     guard let index = argv.firstIndex(of: "-t"), argv.indices.contains(index + 1) else {
       return nil
@@ -3025,8 +3261,9 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
   }
 }
 
-enum RecordingTmuxCommandWaitError: Error, Equatable {
+private enum DeterministicTmuxTestWaitError: Error {
   case timedOut(String)
+  case missingResult(String)
 }
 
 struct RecordingTmuxCommand: Equatable {

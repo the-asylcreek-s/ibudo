@@ -540,26 +540,33 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(events[0].draft.diagnosticCode, "missing_action_context_copy")
   }
 
-  func testPaletteSearchDoesNotBlockOnUsageScoreLoad() throws {
+  func testPaletteSearchDoesNotBlockOnUsageScoreLoad() async throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
+    let loadStarted = expectation(description: "Usage score load started")
+    let loadCompleted = expectation(description: "Usage score load completed")
+    let loader = ControlledUsageScoreLoader(
+      scores: [:], started: loadStarted, completed: loadCompleted)
+    defer { loader.release() }
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
-        Thread.sleep(forTimeInterval: 0.4)
-        return [:]
+        loader.load()
       }
     )
 
-    let start = Date()
-
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    await fulfillment(of: [loadStarted], timeout: 10)
     runtime.commandPaletteController.updateQuery("copy")
 
-    XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
+    XCTAssertTrue(loader.isWaitingForRelease)
+    XCTAssertEqual(runtime.commandPaletteController.query, "copy")
+    loader.release()
+    await fulfillment(of: [loadCompleted], timeout: 10)
+    await runtime.waitForPendingCommandUsageLoad()
   }
 
   func testCommandPaletteRowsUseLeaderOnlySymbolicShortcutLabel() throws {
@@ -590,25 +597,32 @@ extension RuntimeLaunchBootstrapTests {
   func testPaletteRefreshesWhenPersistedUsageScoresLoad() async throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
+    let loadStarted = expectation(description: "Usage score load started")
+    let loadCompleted = expectation(description: "Usage score load completed")
+    let loader = ControlledUsageScoreLoader(
+      scores: ["diagnostics.copy_action_context": 80],
+      started: loadStarted,
+      completed: loadCompleted
+    )
+    defer { loader.release() }
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
-        Thread.sleep(forTimeInterval: 0.05)
-        return ["diagnostics.copy_action_context": 80]
+        loader.load()
       }
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    await fulfillment(of: [loadStarted], timeout: 10)
 
     XCTAssertNotEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
 
-    for _ in 0..<20 where runtime.commandPaletteController.results.sections.first?.title != "Recent"
-    {
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
+    loader.release()
+    await fulfillment(of: [loadCompleted], timeout: 10)
+    await runtime.waitForPendingCommandUsageLoad()
 
     XCTAssertEqual(runtime.commandPaletteController.results.sections.first?.title, "Recent")
     XCTAssertEqual(
@@ -620,31 +634,31 @@ extension RuntimeLaunchBootstrapTests {
   func testInitialUsageScoreLoadCannotOverwriteRecordedUse() async throws {
     let database = try Self.migratedDatabase()
     let runtimeTraceRecorder = Self.testTraceRecorder()
-    let firstLoadCanFinish = DispatchSemaphore(value: 0)
-    let loadCounter = UsageScoreLoadCounter()
+    let loadStarted = expectation(description: "Usage score load started")
+    let loadCompleted = expectation(description: "Usage score load completed")
+    let loader = ControlledUsageScoreLoader(
+      scores: [:], started: loadStarted, completed: loadCompleted)
+    defer { loader.release() }
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: database,
       runtimeTraceRecorder: runtimeTraceRecorder,
       copyToPasteboard: { _ in },
       usageScores: {
-        if loadCounter.next() == 1 {
-          _ = firstLoadCanFinish.wait(timeout: .now() + 2)
-          return [:]
-        }
-
-        return ["diagnostics.copy_action_context": 80]
+        loader.load()
       }
     )
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
+    await fulfillment(of: [loadStarted], timeout: 10)
     runtime.commandPaletteController.updateQuery("copy")
     runtime.commandPaletteController.runSelected()
+    await runtime.waitForPendingCommandUsageWrites()
 
-    try await Task.sleep(nanoseconds: 50_000_000)
-    XCTAssertEqual(loadCounter.current, 1)
-    firstLoadCanFinish.signal()
-    try await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(loader.loadCount, 1)
+    loader.release()
+    await fulfillment(of: [loadCompleted], timeout: 10)
+    await runtime.waitForPendingCommandUsageLoad()
 
     runtime.commandPaletteController.open(context: ActionContextSnapshot())
 
@@ -746,6 +760,55 @@ extension RuntimeLaunchBootstrapTests {
       keymapState: .defaulted,
       diagnostics: []
     )
+  }
+}
+
+private final class ControlledUsageScoreLoader: @unchecked Sendable {
+  private let condition = NSCondition()
+  private let scores: [ActionID: Int]
+  private let started: XCTestExpectation
+  private let completed: XCTestExpectation
+  private var released = false
+  private var waitingForRelease = false
+  private var loads = 0
+
+  init(
+    scores: [ActionID: Int],
+    started: XCTestExpectation,
+    completed: XCTestExpectation
+  ) {
+    self.scores = scores
+    self.started = started
+    self.completed = completed
+  }
+
+  func load() -> [ActionID: Int] {
+    condition.lock()
+    loads += 1
+    waitingForRelease = true
+    started.fulfill()
+    while !released {
+      condition.wait()
+    }
+    waitingForRelease = false
+    condition.unlock()
+    completed.fulfill()
+    return scores
+  }
+
+  var isWaitingForRelease: Bool {
+    condition.withLock { waitingForRelease }
+  }
+
+  var loadCount: Int {
+    condition.withLock { loads }
+  }
+
+  func release() {
+    condition.withLock {
+      released = true
+      condition.broadcast()
+    }
   }
 }
 

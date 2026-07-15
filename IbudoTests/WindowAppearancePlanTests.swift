@@ -8,16 +8,6 @@ import XCTest
 
 @MainActor
 final class WindowAppearancePlanTests: XCTestCase {
-  func testDefaultPlanIsLiquidGlassReady() {
-    let plan = WindowAppearancePlan.default
-
-    XCTAssertEqual(plan.title, "Ibudo")
-    XCTAssertFalse(plan.isOpaque)
-    XCTAssertTrue(plan.prefersLiquidGlass)
-    XCTAssertEqual(plan.backgroundColor, NSColor.clear)
-    XCTAssertEqual(plan.titlebarTabChrome, .appManagedTabs)
-  }
-
   func testAppManagedTabsUseTitlebarAccessoryWithoutFallbackWarning() {
     let recorder = InMemoryLifecycleRecorder()
     let controller = WindowAppearanceController(recorder: recorder)
@@ -262,20 +252,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     XCTAssertEqual(workspaceCalls, ["second:workspace.select"])
   }
 
-  func testClearTitlebarBackgroundResolvesToSharedAppSurface() {
-    let resolvedBackground = WindowAppearanceController.resolvedTitlebarBackground(for: .clear)
-
-    XCTAssertEqual(resolvedBackground, IbudoTheme.nsBackgroundSurface)
-    XCTAssertEqual(
-      resolvedBackground.alphaComponent, IbudoTheme.backgroundOpacity, accuracy: 0.0001)
-  }
-
-  func testOpaqueTitlebarBackgroundIsNotUsedForClearAppSurface() {
-    let resolvedBackground = WindowAppearanceController.resolvedTitlebarBackground(for: .clear)
-
-    XCTAssertNotEqual(resolvedBackground.alphaComponent, IbudoTheme.nsBackground.alphaComponent)
-  }
-
   func testDefaultPlanPreservesExistingWindowTitleForNativeTabLabel() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -307,18 +283,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     )
 
     XCTAssertEqual(resolvedTitle, "Ibudo")
-  }
-
-  func testPlanCanDisableNativeTitlebarTabChrome() {
-    let plan = WindowAppearancePlan(
-      title: "Ibudo",
-      isOpaque: false,
-      backgroundColor: .clear,
-      prefersLiquidGlass: true,
-      titlebarTabChrome: .current
-    )
-
-    XCTAssertEqual(plan.titlebarTabChrome, .current)
   }
 
   func testNativeTitlebarTabChromeUsesCenteredTitleItem() {
@@ -623,16 +587,6 @@ final class WindowAppearancePlanTests: XCTestCase {
     wait(for: [duplicateExpectation], timeout: 0.1)
   }
 
-  func testAppBundleExportsBonsplitTabDragTypes() throws {
-    let declarations = try XCTUnwrap(
-      Bundle.main.object(forInfoDictionaryKey: "UTExportedTypeDeclarations")
-        as? [[String: Any]]
-    )
-    let identifiers = Set(declarations.compactMap { $0["UTTypeIdentifier"] as? String })
-
-    XCTAssertTrue(identifiers.contains("com.splittabbar.tabitem"))
-    XCTAssertTrue(identifiers.contains("com.splittabbar.tabtransfer"))
-  }
 }
 
 @MainActor

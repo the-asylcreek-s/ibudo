@@ -61,7 +61,8 @@ extension BonsplitWorkspaceTabSurface {
     {
       controller.focusPane(selectedPaneID)
     }
-    suppressProgrammaticSplitGeometryUntil = Date().addingTimeInterval(0.25)
+    suppressProgrammaticSplitGeometryUntil =
+      programmaticSplitSuppressionNow().addingTimeInterval(0.25)
   }
 
   func settleCreatedSplitDivider(sourceSlotID: PaneSlotID?, createdSlotID: PaneSlotID) {

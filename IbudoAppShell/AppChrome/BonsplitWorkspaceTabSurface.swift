@@ -56,6 +56,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   var isApplyingProgrammaticClose = false
   var isApplyingProgrammaticFocus = false
   var suppressProgrammaticSplitGeometryUntil: Date?
+  @ObservationIgnored var programmaticSplitSuppressionNow: () -> Date = Date.init
 
   public var ibudoPaneCount: Int {
     Set(paneIDMap.values).count

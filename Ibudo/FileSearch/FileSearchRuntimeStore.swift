@@ -16,6 +16,8 @@ typealias FileSearchRuntimeStatusWriteGateObserver =
   @Sendable (FileSearchRootIdentity, FileSearchIndexStatus) async throws -> Void
 typealias FileSearchRuntimeRecordReplaceGateObserver =
   @Sendable (FileSearchRootIdentity, [FileSearchRecord]) async throws -> Void
+typealias FileSearchRuntimeRootInvalidationGateObserver =
+  @Sendable (FileSearchRootIdentity) -> Void
 typealias FileSearchRuntimeRootClearer =
   @Sendable (FileSearchRootIdentity) throws -> Void
 typealias FileSearchRuntimeStaleMarker =
@@ -205,6 +207,8 @@ final class FileSearchRuntimeStore {
   @ObservationIgnored private let statusWriteWillEnterGate: FileSearchRuntimeStatusWriteGateObserver
   @ObservationIgnored private let recordReplaceWillEnterGate:
     FileSearchRuntimeRecordReplaceGateObserver
+  @ObservationIgnored private let rootInvalidationWillEnterGate:
+    FileSearchRuntimeRootInvalidationGateObserver
   @ObservationIgnored private let clearRoot: FileSearchRuntimeRootClearer
   @ObservationIgnored private let markStoredStale: FileSearchRuntimeStaleMarker
   @ObservationIgnored private let rebuildIndex: FileSearchRuntimeIndexer
@@ -260,6 +264,7 @@ final class FileSearchRuntimeStore {
     }
     self.statusWriteWillEnterGate = { _, _ in }
     self.recordReplaceWillEnterGate = { _, _ in }
+    self.rootInvalidationWillEnterGate = { _ in }
     self.clearRoot = { root in try indexStore.clearRootScope(root: root) }
     self.markStoredStale = { root, reason in try indexStore.markStale(root: root, reason: reason) }
     self.rebuildIndex = { request in await indexService.rebuild(request) }
@@ -278,6 +283,8 @@ final class FileSearchRuntimeStore {
     replaceRecords: @escaping FileSearchRuntimeRecordReplacer = { _, _ in },
     statusWriteWillEnterGate: @escaping FileSearchRuntimeStatusWriteGateObserver = { _, _ in },
     recordReplaceWillEnterGate: @escaping FileSearchRuntimeRecordReplaceGateObserver = { _, _ in },
+    rootInvalidationWillEnterGate: @escaping FileSearchRuntimeRootInvalidationGateObserver = { _ in
+    },
     clearRoot: @escaping FileSearchRuntimeRootClearer = { _ in },
     markStoredStale: @escaping FileSearchRuntimeStaleMarker = { _, _ in },
     rebuildIndex: @escaping FileSearchRuntimeIndexer,
@@ -293,6 +300,7 @@ final class FileSearchRuntimeStore {
     self.replaceRecords = replaceRecords
     self.statusWriteWillEnterGate = statusWriteWillEnterGate
     self.recordReplaceWillEnterGate = recordReplaceWillEnterGate
+    self.rootInvalidationWillEnterGate = rootInvalidationWillEnterGate
     self.clearRoot = clearRoot
     self.markStoredStale = markStoredStale
     self.rebuildIndex = rebuildIndex
@@ -1326,6 +1334,7 @@ final class FileSearchRuntimeStore {
     for tabID: WorkspaceTabID, invalidating root: FileSearchRootIdentity? = nil
   ) {
     if let root = root ?? models[tabID]?.rootIdentity {
+      rootInvalidationWillEnterGate(root)
       storageGate.invalidate(root: root)
     }
     scanTasks[tabID]?.cancel()

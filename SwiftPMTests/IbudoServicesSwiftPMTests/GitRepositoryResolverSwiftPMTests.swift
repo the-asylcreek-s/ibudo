@@ -10,7 +10,8 @@ struct GitRepositoryResolverSwiftPMTests {
     let runner = RecordingGitCommandRunner()
     let resolver = GitRepositoryResolver(commandRunner: runner)
 
-    let result = await resolver.resolve(path: "relative/project", requestID: GitRequestID("relative"))
+    let result = await resolver.resolve(
+      path: "relative/project", requestID: GitRequestID("relative"))
 
     #expect(result.unavailableReason == .pathNotAbsolute)
     #expect(result.error?.code == .pathNotAbsolute)
@@ -54,7 +55,8 @@ struct GitRepositoryResolverSwiftPMTests {
     defer { try? directory.remove() }
     let resolver = GitRepositoryResolver()
 
-    let result = await resolver.resolve(path: directory.url.path, requestID: GitRequestID("non-repo"))
+    let result = await resolver.resolve(
+      path: directory.url.path, requestID: GitRequestID("non-repo"))
 
     #expect(result.unavailableReason == .notARepository)
     #expect(result.error?.code == .notARepository)
@@ -110,9 +112,10 @@ struct GitRepositoryResolverSwiftPMTests {
 
     let requests = await runner.requests
     #expect(requests.map(\.repoRoot) == [repo.file.deletingLastPathComponent().path])
-    #expect(requests.first?.arguments == [
-      "rev-parse", "--path-format=absolute", "--show-toplevel",
-    ])
+    #expect(
+      requests.first?.arguments == [
+        "rev-parse", "--path-format=absolute", "--show-toplevel",
+      ])
   }
 
   @Test
@@ -149,10 +152,11 @@ struct GitRepositoryResolverSwiftPMTests {
 
     let invocations = await executor.invocations
     #expect(invocations.count == 1)
-    #expect(invocations.first?.arguments == [
-      "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
-      "diff.external=", "status",
-    ])
+    #expect(
+      invocations.first?.arguments == [
+        "-C", "/repo", "-c", "color.ui=false", "-c", "core.pager=cat", "-c",
+        "diff.external=", "status",
+      ])
     #expect(invocations.first?.environment["GIT_TERMINAL_PROMPT"] == "0")
     #expect(invocations.first?.environment["GIT_OPTIONAL_LOCKS"] == "0")
     #expect(invocations.first?.environment["GIT_PAGER"] == "cat")
@@ -180,7 +184,8 @@ struct GitRepositoryResolverSwiftPMTests {
     defer { try? directory.remove() }
     let resolver = GitRepositoryResolver(
       commandRunner: RecordingGitCommandRunner(
-        result: .failed(exitCode: 128, stdout: Data(), stderr: Data("fatal: ambiguous argument".utf8))
+        result: .failed(
+          exitCode: 128, stdout: Data(), stderr: Data("fatal: ambiguous argument".utf8))
       )
     )
 
@@ -188,76 +193,6 @@ struct GitRepositoryResolverSwiftPMTests {
 
     #expect(result.unavailableReason == .repoUnavailable)
     #expect(result.error?.code == .repoUnavailable)
-  }
-
-  @Test
-  func foundationExecutorDrainsOutputWhileRunningAndReportsTruncation() async {
-    let executor = GitFoundationProcessExecutor()
-    let script = "yes o | head -c 200000; yes e | head -c 200000 1>&2"
-
-    let result = await executor.run(
-      GitProcessInvocation(
-        executableURL: URL(fileURLWithPath: "/bin/sh"),
-        arguments: ["-c", script],
-        environment: ProcessInfo.processInfo.environment,
-        timeout: 5,
-        terminationGraceInterval: 0.2,
-        stdoutLimit: 128,
-        stderrLimit: 64
-      )
-    )
-
-    #expect(result.exitCode == 0)
-    #expect(result.stdout.count == 128)
-    #expect(result.stderr.count == 64)
-    #expect(result.stdoutTruncated)
-    #expect(result.stderrTruncated)
-  }
-
-  @Test
-  func foundationExecutorKillsProcessThatIgnoresTerminateAfterTimeout() async {
-    let executor = GitFoundationProcessExecutor()
-    let startedAt = Date()
-
-    let result = await executor.run(
-      GitProcessInvocation(
-        executableURL: URL(fileURLWithPath: "/bin/sh"),
-        arguments: ["-c", "trap '' TERM; while true; do sleep 1; done"],
-        environment: ProcessInfo.processInfo.environment,
-        timeout: 0.1,
-        terminationGraceInterval: 0.1,
-        stdoutLimit: 128,
-        stderrLimit: 128
-      )
-    )
-
-    #expect(result.timedOut)
-    #expect(Date().timeIntervalSince(startedAt) < 2)
-  }
-
-  @Test
-  func foundationExecutorPreservesCancellationWhenTerminateExitsPromptly() async throws {
-    let executor = GitFoundationProcessExecutor()
-    let task = Task {
-      await executor.run(
-        GitProcessInvocation(
-          executableURL: URL(fileURLWithPath: "/bin/sh"),
-          arguments: ["-c", "while true; do sleep 1; done"],
-          environment: ProcessInfo.processInfo.environment,
-          timeout: 10,
-          terminationGraceInterval: 0.5,
-          stdoutLimit: 128,
-          stderrLimit: 128
-        )
-      )
-    }
-
-    try await Task.sleep(nanoseconds: 100_000_000)
-    task.cancel()
-    let result = await task.value
-
-    #expect(result.cancelled)
-    #expect(result.timedOut == false)
   }
 
   @Test
@@ -396,7 +331,8 @@ private struct TemporaryGitRepository {
     try process.run()
     process.waitUntilExit()
     if process.terminationStatus != 0 {
-      let message = String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+      let message =
+        String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
         ?? ""
       throw GitTestFailure(message)
     }

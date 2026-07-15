@@ -372,6 +372,7 @@ targets:
       - path: IbudoTests
         excludes:
           - ActivityLaunchRecorderTests.swift
+          - AppBundleExportTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellSSHImportTests.swift
           - BrowserPaneViewModelTests.swift
@@ -389,8 +390,12 @@ targets:
           - FileWatchRefreshCoordinatorTests.swift
           - FileSearchRuntimeTests.swift
           - FilePreviewLocalServiceTests.swift
+          - FilePreviewPaneViewTests.swift
           - FilePreviewRuntimeModelTests.swift
+          - FileTreePanelViewTests.swift
+          - GitFoundationProcessExecutorEnvironmentTests.swift
           - LocalControlEndpointTests.swift
+          - LocalPortScannerEnvironmentTests.swift
           - GitPanelViewTests.swift
           - NativeShortcutBridgeTests.swift
           - PaneRuntime/WorkspaceTabActionContextTests.swift
@@ -416,15 +421,19 @@ targets:
           - RuntimeLaunchBootstrapWorkspaceTabProjectionTests.swift
           - IbudoAppSessionRestoreTests.swift
           - SessionPersistenceCoordinatorTests.swift
+          - SessionPersistenceSQLiteInspectionTests.swift
+          - SessionRestoreSQLiteInspectionTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TerminalMetadataTestScheduler.swift
+          - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TerminalRuntime/TerminalMetadataAppHostTests.swift
           - TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntimeBootstrapTests.swift
           - WindowAppearancePlanTests.swift
+          - WindowAppearancePlanComponentTests.swift
           - WorkspaceTabWindowActionBridgeTests.swift
           - IbudoAppDispatchSupportSessionPersistenceTests.swift
       - Ibudo/SessionPayloads.swift
@@ -483,16 +492,17 @@ targets:
       - IbudoTests/CommandRoutingLaunchBootstrapTests+Support.swift
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
-      - IbudoTests/AppShellSSHPickerTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
-      - IbudoTests/FileWatchProductionSmokeTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
       - IbudoTests/FileSearchRuntimeTests.swift
       - IbudoTests/FilePreviewRuntimeModelTests.swift
       - IbudoTests/FileTreePanelViewTests.swift
       - IbudoTests/GitPanelViewTests.swift
+      - IbudoTests/GitFoundationProcessExecutorEnvironmentTests.swift
       - IbudoTests/LocalControlEndpointTests.swift
+      - IbudoTests/LocalPortScannerEnvironmentTests.swift
+      - IbudoTests/NativeShortcutBridgeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
@@ -521,8 +531,10 @@ targets:
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
       - IbudoTests/TerminalMetadataCoordinatorTests.swift
       - IbudoTests/TerminalMetadataTestScheduler.swift
+      - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
+      - IbudoTests/WindowAppearancePlanComponentTests.swift
     settings:
       groups:
         - unit_test_settings
@@ -531,6 +543,58 @@ targets:
         OTHER_SWIFT_FLAGS: "$(inherited) -D IBUDO_COMPONENT_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.component-tests
         PRODUCT_NAME: IbudoComponentTests
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: QuickLookUI.framework
+      - sdk: SwiftUI.framework
+      - sdk: XCTest.framework
+      - target: IbudoCore
+      - target: IbudoAppShell
+      - target: IbudoStorage
+      - target: IbudoCommands
+      - target: IbudoDiagnostics
+      - target: IbudoPaneRuntime
+      - target: IbudoServices
+      - target: IbudoTerminalRuntime
+      - target: IbudoBrowserRuntime
+      - package: GRDB
+        product: GRDB
+      - package: GRDB
+        product: GRDBSQLite
+      - package: Bonsplit
+        product: Bonsplit
+      - package: GhosttyKit
+        product: GhosttyTerminal
+  IbudoEnvironmentTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Ibudo
+        excludes:
+          - Assets.xcassets
+          - Info.plist
+          - IbudoApp.swift
+          - shell-integration
+          - tool-integrations/ibudo-tmux/README.md
+          - tool-integrations/ibudo.nvim/README.md
+      - IbudoTests/FileWatchProductionSmokeTests.swift
+      - IbudoTests/SessionRestoreSQLiteInspectionTests.swift
+      - IbudoTests/SessionPersistenceSQLiteInspectionTests.swift
+      - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
+      - IbudoTests/TestSupport/TestFixtures.swift
+      - IbudoTests/TestSupport/SessionRestoreFixture.swift
+    settings:
+      groups:
+        - unit_test_settings
+        - grdb_consumer_settings
+      base:
+        OTHER_SWIFT_FLAGS: "$(inherited) -D IBUDO_COMPONENT_TESTS -D IBUDO_ENVIRONMENT_TESTS"
+        PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.environment-tests
+        PRODUCT_NAME: IbudoEnvironmentTests
       configs:
         Debug:
           ENABLE_TESTABILITY: YES
@@ -567,14 +631,14 @@ targets:
       - IbudoTests/Commands/WorkspaceTabActionTests.swift
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
-      - IbudoTests/NativeShortcutBridgeTests.swift
+      - IbudoTests/AppBundleExportTests.swift
+      - IbudoTests/FilePreviewPaneViewTests.swift
+      - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
-      - IbudoTests/TestSupport/TestFixtures.swift
-      - IbudoTests/TerminalRuntime/TerminalMetadataAppHostTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
-      - IbudoTests/WindowAppearancePlanTests.swift
+      - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/WorkspaceTabWindowActionBridgeTests.swift
     settings:
       groups:
@@ -679,10 +743,23 @@ schemes:
           - test
     test:
       config: Debug
-      environmentVariables:
-        IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
       targets:
         - name: IbudoComponentTests
+          parallelizable: false
+    analyze:
+      config: Debug
+  IbudoEnvironmentTests:
+    build:
+      targets:
+        IbudoEnvironmentTests:
+          - test
+    test:
+      config: Debug
+      environmentVariables:
+        IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
+        IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
+      targets:
+        - name: IbudoEnvironmentTests
           parallelizable: false
     analyze:
       config: Debug

@@ -71,6 +71,12 @@ swiftpm-test:
 component-test: generate
     xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
+environment-test: generate
+    xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+
+file-watch-smoke-test: generate
+    IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests
+
 integration-test: generate
     xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
@@ -87,11 +93,8 @@ session-restore-sqlite-inspection-test db_path="$HOME/Library/Caches/ibudo-sessi
     #!/usr/bin/env sh
     set -eu
     db_path="{{db_path}}"
-    marker_path="$HOME/Library/Caches/ibudo-session-restore-inspection-db-path.txt"
     rm -f "$db_path" "$db_path-shm" "$db_path-wal"
-    printf '%s\n' "$db_path" > "$marker_path"
-    trap 'rm -f "$marker_path"' EXIT
-    xcodebuild test -project {{project}} -scheme IbudoComponentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoComponentTests/RuntimeLaunchBootstrapSessionRestoreTests/testSQLiteInspectionHarnessPreservesWorkspaceRowsAfterRuntimeRestore
+    IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL="$db_path" xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SessionRestoreSQLiteInspectionTests/testPreservesWorkspaceRowsAfterRuntimeRestore
     sqlite3 "$db_path" <<'SQL'
     .headers on
     .mode column
@@ -105,6 +108,22 @@ session-restore-sqlite-inspection-test db_path="$HOME/Library/Caches/ibudo-sessi
     select id, workspace_id, position, json_extract(payload, '$.workspaceID') as payload_workspace_id from session_workspace_tabs order by workspace_id, position;
     select id, workspace_tab_id, position, kind, json_extract(payload, '$.terminalContext.requestedCWD') as requested_cwd, json_extract(payload, '$.terminalContext.reportedCWD') as reported_cwd from session_pane_tabs order by workspace_tab_id, position;
     select workspace_tab_id, layout_version, json_extract(payload, '$.layoutState.root') as layout_root from session_layout_snapshots order by workspace_tab_id;
+    SQL
+
+session-persistence-sqlite-inspection-test db_path="$HOME/Library/Caches/ibudo-session-persistence-inspection.sqlite": generate
+    #!/usr/bin/env sh
+    set -eu
+    db_path="{{db_path}}"
+    rm -f "$db_path" "$db_path-shm" "$db_path-wal"
+    IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL="$db_path" xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SessionPersistenceSQLiteInspectionTests/testPersistsProductionDispatchSnapshot
+    sqlite3 "$db_path" <<'SQL'
+    .headers on
+    .mode column
+    select 'session_windows' as table_name, count(*) as row_count from session_windows;
+    select 'session_workspaces' as table_name, count(*) as row_count from session_workspaces;
+    select 'session_workspace_tabs' as table_name, count(*) as row_count from session_workspace_tabs;
+    select 'session_pane_tabs' as table_name, count(*) as row_count from session_pane_tabs;
+    select 'session_layout_snapshots' as table_name, count(*) as row_count from session_layout_snapshots;
     SQL
 
 slow-test-audit test_scheme="IbudoIntegrationTests" result_bundle="$HOME/Desktop/ibudo-tests.xcresult": generate

@@ -154,99 +154,26 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
-  @Test
-  func malformedQuotedStringRejectsConfig() throws {
-    let url = try writeConfig(
-      """
-      [appearance]
-      theme = "gru"vbox"
-      """)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.state == .defaulted)
-    #expect(result.config == .defaults)
-    #expect(result.diagnostics.first?.domain == .config)
-  }
-
-  @Test
-  func invalidKnownValueRejectsConfigAndKeepsFileUntouched() throws {
-    let source = """
-      [appearance]
-      background_opacity = 2.0
-      """
-    let url = try writeConfig(source)
+  @Test(arguments: invalidConfigCases)
+  func invalidConfigIsRejected(testCase: InvalidConfigCase) throws {
+    let url = try writeConfig(testCase.source)
 
     let result = IbudoConfigLoader().loadConfig(from: url)
 
     #expect(result.config == .defaults)
     #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.domain == .config)
-    #expect(result.diagnostics.first?.location == "appearance.background_opacity")
-    #expect(try String(contentsOf: url, encoding: .utf8) == source)
-  }
-
-  @Test
-  func invalidLeaderShortcutRejectsConfigAndKeepsFileUntouched() throws {
-    let source = """
-      [keymap]
-      leader = "cmd-cmd-p"
-      """
-    let url = try writeConfig(source)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.config == .defaults)
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.domain == .config)
-    #expect(result.diagnostics.first?.location == "keymap.leader")
-    #expect(try String(contentsOf: url, encoding: .utf8) == source)
-  }
-
-  @Test
-  func invalidLeaderTimeoutRejectsConfigAndKeepsFileUntouched() throws {
-    let source = """
-      [keymap]
-      leader_timeout_ms = 5001
-      """
-    let url = try writeConfig(source)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.config == .defaults)
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.domain == .config)
-    #expect(result.diagnostics.first?.location == "keymap.leader_timeout_ms")
-    #expect(try String(contentsOf: url, encoding: .utf8) == source)
-  }
-
-  @Test
-  func invalidBackgroundGlassRejectsConfig() throws {
-    let source = """
-      [appearance]
-      background_glass = "frosted"
-      """
-    let url = try writeConfig(source)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.config == .defaults)
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.domain == .config)
-    #expect(result.diagnostics.first?.location == "appearance.background_glass")
-  }
-
-  @Test
-  func invalidTomlRejectsConfigAndKeepsFileUntouched() throws {
-    let source = "[appearance"
-    let url = try writeConfig(source)
-
-    let result = IbudoConfigLoader().loadConfig(from: url)
-
-    #expect(result.config == .defaults)
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.severity == .error)
-    #expect(try String(contentsOf: url, encoding: .utf8) == source)
+    if let expectedDomain = testCase.expectedDomain {
+      #expect(result.diagnostics.first?.domain == expectedDomain)
+    }
+    if let expectedLocation = testCase.expectedLocation {
+      #expect(result.diagnostics.first?.location == expectedLocation)
+    }
+    if let expectedSeverity = testCase.expectedSeverity {
+      #expect(result.diagnostics.first?.severity == expectedSeverity)
+    }
+    if testCase.preservesSource {
+      #expect(try String(contentsOf: url, encoding: .utf8) == testCase.source)
+    }
   }
 
   private func writeConfig(_ source: String) throws -> URL {
@@ -258,3 +185,80 @@ struct IbudoConfigLoaderSwiftPMTests {
     return url
   }
 }
+
+struct InvalidConfigCase: Sendable, CustomStringConvertible {
+  let name: String
+  let source: String
+  let expectedDomain: DiagnosticDomain?
+  let expectedLocation: String?
+  let expectedSeverity: DiagnosticSeverity?
+  let preservesSource: Bool
+
+  var description: String { name }
+}
+
+private let invalidConfigCases = [
+  InvalidConfigCase(
+    name: "malformed quoted string",
+    source: """
+      [appearance]
+      theme = "gru"vbox"
+      """,
+    expectedDomain: .config,
+    expectedLocation: nil,
+    expectedSeverity: nil,
+    preservesSource: false
+  ),
+  InvalidConfigCase(
+    name: "out-of-range background opacity",
+    source: """
+      [appearance]
+      background_opacity = 2.0
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.background_opacity",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "invalid leader shortcut",
+    source: """
+      [keymap]
+      leader = "cmd-cmd-p"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "keymap.leader",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "out-of-range leader timeout",
+    source: """
+      [keymap]
+      leader_timeout_ms = 5001
+      """,
+    expectedDomain: .config,
+    expectedLocation: "keymap.leader_timeout_ms",
+    expectedSeverity: nil,
+    preservesSource: true
+  ),
+  InvalidConfigCase(
+    name: "unsupported background glass",
+    source: """
+      [appearance]
+      background_glass = "frosted"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "appearance.background_glass",
+    expectedSeverity: nil,
+    preservesSource: false
+  ),
+  InvalidConfigCase(
+    name: "malformed TOML",
+    source: "[appearance",
+    expectedDomain: nil,
+    expectedLocation: nil,
+    expectedSeverity: .error,
+    preservesSource: true
+  ),
+]

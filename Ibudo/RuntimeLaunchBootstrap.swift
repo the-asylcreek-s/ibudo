@@ -201,6 +201,8 @@ final class IbudoRuntime {
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let tmuxIdentityRegistry: TmuxIdentityRegistry
   private let tmuxContextProvider: TmuxContextProvider
+  private let tmuxNow: @MainActor @Sendable () -> Date
+  private let tmuxNavigationWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
   private var scheduledTmuxRefreshTasks: [PaneContentID: Task<Void, Never>] = [:]
   private var pendingTmuxSelectionTasks: [UUID: Task<Void, Never>] = [:]
   private var pendingCwdSensitiveTmuxWorkCount = 0
@@ -277,7 +279,12 @@ final class IbudoRuntime {
     paneKeyboardFocusState: PaneKeyboardFocusState,
     pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
-    tmuxContextProvider: TmuxContextProvider = TmuxContextProvider()
+    tmuxContextProvider: TmuxContextProvider = TmuxContextProvider(),
+    tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
+    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+      semaphore, timeout in
+      semaphore.wait(timeout: .now() + timeout) == .success
+    }
   ) {
     self.configuration = configuration
     self.database = database
@@ -321,6 +328,8 @@ final class IbudoRuntime {
     self.pendingBrowserWebViewFocusRequests = pendingBrowserWebViewFocusRequests
     self.tmuxIdentityRegistry = tmuxIdentityRegistry
     self.tmuxContextProvider = tmuxContextProvider
+    self.tmuxNow = tmuxNow
+    self.tmuxNavigationWait = tmuxNavigationWait
   }
 
   var selectedWorkspaceTabStore: WorkspaceTabStore {
@@ -563,7 +572,7 @@ final class IbudoRuntime {
       await scheduledRefresh.value
       return
     }
-    await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: Date())
+    await refreshTmuxTerminalContext(for: target.id, paneKind: target.kind, now: tmuxNow())
   }
 
   func refreshLocalPorts(
@@ -638,7 +647,7 @@ final class IbudoRuntime {
     else {
       return false
     }
-    return currentTmuxProvider(for: target.id, now: Date()).status == .stale
+    return currentTmuxProvider(for: target.id, now: tmuxNow()).status == .stale
   }
 
   private func tmuxPaletteDispatchRefreshTarget(
@@ -804,7 +813,7 @@ final class IbudoRuntime {
         workspaceID: owner.workspaceID,
         workspaceTabID: tabID,
         providers: terminalContextProviderStore.snapshot(),
-        now: Date()
+        now: tmuxNow()
       )
       : nil
     return PaneActionContext(
@@ -835,7 +844,7 @@ final class IbudoRuntime {
       workspaceID: owner.workspaceID,
       workspaceTabID: tabID,
       providers: terminalContextProviderStore.snapshot(),
-      now: Date()
+      now: tmuxNow()
     )
     return TerminalLikeActionContext(
       id: pane.id,
@@ -1029,9 +1038,9 @@ final class IbudoRuntime {
     tmuxIdentityRegistry.identityHint(for: paneID)
   }
 
-  func refreshFocusedTmuxTerminalContext(now: Date = Date()) async {
+  func refreshFocusedTmuxTerminalContext(now: Date? = nil) async {
     let context = workspaceRuntimeAccess.selectedActionContext()
-    await refreshTmuxTerminalContext(in: context, now: now)
+    await refreshTmuxTerminalContext(in: context, now: now ?? tmuxNow())
   }
 
   func waitForPendingTmuxWork() async {
@@ -1053,6 +1062,10 @@ final class IbudoRuntime {
 
   func waitForPendingCommandUsageWrites() async {
     await usageScoreCache.waitForPendingWrites()
+  }
+
+  func waitForPendingCommandUsageLoad() async {
+    await usageScoreCache.waitForPendingLoad()
   }
 
   fileprivate func beginCwdSensitiveTmuxWork() {
@@ -1151,7 +1164,7 @@ final class IbudoRuntime {
     guard usableTmuxIdentityHintExists(for: target.id) else {
       return
     }
-    let provider = currentTmuxProvider(for: target.id, now: Date())
+    let provider = currentTmuxProvider(for: target.id, now: tmuxNow())
     guard
       provider.status == .notRegistered || provider.status == .stale
         || provider.status == .unavailable
@@ -1165,7 +1178,7 @@ final class IbudoRuntime {
       guard let self else {
         return
       }
-      await self.refreshTmuxTerminalContext(in: context, now: Date())
+      await self.refreshTmuxTerminalContext(in: context, now: self.tmuxNow())
       self.scheduledTmuxRefreshTasks.removeValue(forKey: target.id)
     }
     scheduledTmuxRefreshTasks[target.id] = task
@@ -1178,7 +1191,7 @@ final class IbudoRuntime {
     guard usableTmuxIdentityHintExists(for: paneID) else {
       return
     }
-    let provider = currentTmuxProvider(for: paneID, now: Date())
+    let provider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard
       provider.status == .notRegistered || provider.status == .stale
         || provider.status == .unavailable
@@ -1192,7 +1205,11 @@ final class IbudoRuntime {
       guard let self else {
         return
       }
-      await self.refreshTmuxTerminalContext(for: paneID, paneKind: .terminal, now: Date())
+      await self.refreshTmuxTerminalContext(
+        for: paneID,
+        paneKind: .terminal,
+        now: self.tmuxNow()
+      )
       self.scheduledTmuxRefreshTasks.removeValue(forKey: paneID)
     }
     scheduledTmuxRefreshTasks[paneID] = task
@@ -1384,7 +1401,7 @@ final class IbudoRuntime {
     guard paneKind(for: paneID, in: context) == .terminal else {
       return .unavailableEndpoint
     }
-    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard usableTmuxIdentityHintExists(for: paneID) else {
       return .unavailableEndpoint
     }
@@ -1397,7 +1414,7 @@ final class IbudoRuntime {
         paneKind: .terminal,
         previousProvider: cachedProvider,
         preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
-        now: Date()
+        now: tmuxNow()
       )
     else {
       traceRecorder.recordNavigationFailed(
@@ -1477,7 +1494,7 @@ final class IbudoRuntime {
         paneKind: .terminal,
         previousProvider: provider,
         preferredClientTarget: provider.clientIdentity?.clientTarget,
-        now: Date()
+        now: tmuxNow()
       )
     else {
       traceRecorder.recordNavigationFailed(
@@ -1527,7 +1544,7 @@ final class IbudoRuntime {
   ) -> ToolPaneNavigationResult {
     let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
     let owner = paneOwner(for: paneID)
-    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
     else {
       return .unavailableEndpoint
@@ -1541,7 +1558,7 @@ final class IbudoRuntime {
         paneKind: .terminal,
         previousProvider: cachedProvider,
         preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
-        now: Date()
+        now: tmuxNow()
       )
     else {
       return .failedToolAction
@@ -1585,7 +1602,7 @@ final class IbudoRuntime {
         paneKind: .terminal,
         previousProvider: provider,
         preferredClientTarget: provider.clientIdentity?.clientTarget,
-        now: Date()
+        now: tmuxNow()
       )
     else {
       return .failedToolAction
@@ -1634,7 +1651,7 @@ final class IbudoRuntime {
       semaphore.signal()
     }
     let refreshTimeout = tmuxContextProvider.timeout
-    guard semaphore.wait(timeout: .now() + refreshTimeout) == .success else {
+    guard tmuxNavigationWait(semaphore, refreshTimeout) else {
       return nil
     }
     guard let refreshedProvider = resultBox.value else {
@@ -1665,7 +1682,7 @@ final class IbudoRuntime {
       resultBox.set(result)
       semaphore.signal()
     }
-    guard semaphore.wait(timeout: .now() + tmuxContextProvider.timeout) == .success else {
+    guard tmuxNavigationWait(semaphore, tmuxContextProvider.timeout) else {
       return .failure(.timeout)
     }
     return resultBox.value ?? .failure(.commandFailed(1))
@@ -1683,7 +1700,7 @@ final class IbudoRuntime {
       return .unavailableEndpoint
     }
 
-    let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+    let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard usableTmuxIdentityHintExists(for: paneID) else {
       return .unavailableEndpoint
     }
@@ -1694,11 +1711,11 @@ final class IbudoRuntime {
     await refreshTmuxTerminalContext(
       for: paneID,
       paneKind: .terminal,
-      now: Date(),
+      now: tmuxNow(),
       preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
       normalizeActivePaneFromGeometry: true
     )
-    let provider = currentTmuxProvider(for: paneID, now: Date())
+    let provider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard provider.status == .available else {
       return provider.status == .stale ? .staleRequest : .unavailableEndpoint
     }
@@ -1757,11 +1774,11 @@ final class IbudoRuntime {
     await refreshTmuxTerminalContext(
       for: paneID,
       paneKind: .terminal,
-      now: Date(),
+      now: tmuxNow(),
       preferredClientTarget: provider.clientIdentity?.clientTarget,
       normalizeActivePaneFromGeometry: true
     )
-    let refreshedProvider = currentTmuxProvider(for: paneID, now: Date())
+    let refreshedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard refreshedProvider.status == .available else {
       return refreshedProvider.status == .stale ? .staleRequest : .unavailableEndpoint
     }
@@ -1906,7 +1923,7 @@ final class IbudoRuntime {
       return true
     }
     if hasTmuxIdentity {
-      let cachedProvider = currentTmuxProvider(for: paneID, now: Date())
+      let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
       if cachedProvider.status == .available,
         tmuxProviderCanDecideNvimVisibility(cachedProvider)
       {
@@ -1918,7 +1935,7 @@ final class IbudoRuntime {
           paneKind: .terminal,
           previousProvider: cachedProvider,
           preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
-          now: Date()
+          now: tmuxNow()
         )
       else {
         return false
@@ -1979,7 +1996,7 @@ final class IbudoRuntime {
       return .failed(tmuxSelectionFailure(actionID, .unsupportedPaneKind))
     }
 
-    let provider = currentTmuxProvider(for: paneID, now: Date())
+    let provider = currentTmuxProvider(for: paneID, now: tmuxNow())
     guard provider.status == .available else {
       let code: TmuxTerminalContextDiagnosticCode =
         provider.status == .stale ? .staleContext : .invalidContext
@@ -2043,7 +2060,7 @@ final class IbudoRuntime {
         )
         return .failed(tmuxSelectionFailure(actionID, .missing))
       }
-      let currentProvider = currentTmuxProvider(for: paneID, now: Date())
+      let currentProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
       guard
         currentPaneKind(for: paneID) == .terminal,
         usableTmuxIdentityHintExists(for: paneID),
@@ -2153,12 +2170,12 @@ final class IbudoRuntime {
       await refreshTmuxTerminalContext(
         for: paneID,
         paneKind: .terminal,
-        now: Date(),
+        now: tmuxNow(),
         preferredClientTarget: provider.clientIdentity?.clientTarget,
         normalizeActivePaneFromGeometry: true
       )
     case .failure(let error):
-      let now = Date()
+      let now = tmuxNow()
       traceRecorder.recordSelectFailed(
         actionID: actionID,
         workspaceID: context.workspace?.id,
@@ -3385,6 +3402,22 @@ final class PendingBrowserWebViewFocusRequests {
 }
 
 @MainActor
+protocol BrowserFocusRetryScheduling {
+  func schedule(_ action: @escaping @MainActor () -> Void)
+}
+
+@MainActor
+struct BrowserFocusDispatchRetryScheduler: BrowserFocusRetryScheduling {
+  func schedule(_ action: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        action()
+      }
+    }
+  }
+}
+
+@MainActor
 private func browserRuntimeFocusWouldStealBrowserAddressTextInput() -> Bool {
   if let event = NSApp.currentEvent, browserFocusMouseDownEvent(event),
     isBrowserAddressTextInput(browserFocusEventHitView(event))
@@ -3549,8 +3582,15 @@ enum RuntimeLaunchBootstrap {
     },
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
+    browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
+      BrowserFocusDispatchRetryScheduler(),
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
+    tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
+    tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
+      semaphore, timeout in
+      semaphore.wait(timeout: .now() + timeout) == .success
+    },
     localPortScanner: any LocalPortScanning = LocalPortScanner(),
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
@@ -5286,22 +5326,20 @@ enum RuntimeLaunchBootstrap {
         paneID: PaneContentID,
         tabID: WorkspaceTabID
       ) {
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated {
-            guard
-              paneKeyboardFocusState.paneID(in: tabID) == paneID,
-              !browserRuntimeFocusWouldStealBrowserAddressTextInput(),
-              let handle = browserRuntimeStore.handle(for: paneID)
-            else {
-              return
-            }
-            _ = applyBrowserRuntimeFocus(
-              paneID: paneID,
-              tabID: tabID,
-              handle: handle,
-              phase: "deferred_reassertion"
-            )
+        browserFocusRetryScheduler.schedule {
+          guard
+            paneKeyboardFocusState.paneID(in: tabID) == paneID,
+            !browserRuntimeFocusWouldStealBrowserAddressTextInput(),
+            let handle = browserRuntimeStore.handle(for: paneID)
+          else {
+            return
           }
+          _ = applyBrowserRuntimeFocus(
+            paneID: paneID,
+            tabID: tabID,
+            handle: handle,
+            phase: "deferred_reassertion"
+          )
         }
       }
       func focusBrowserRuntimeIfNeeded(
@@ -5519,7 +5557,9 @@ enum RuntimeLaunchBootstrap {
         paneKeyboardFocusState: paneKeyboardFocusState,
         pendingBrowserWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
         tmuxIdentityRegistry: tmuxIdentityRegistry,
-        tmuxContextProvider: tmuxContextProvider
+        tmuxContextProvider: tmuxContextProvider,
+        tmuxNow: tmuxNow,
+        tmuxNavigationWait: tmuxNavigationWait
       )
       runtimeBox.runtime = runtime
       runtime.scheduleInitialSnippetsLoad()
@@ -7480,6 +7520,7 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
   private var isLoading = false
   private var hasLoaded = false
   private var scoreGeneration = 0
+  private var pendingLoadTask: Task<Void, Never>?
   private var pendingWriteTasks: [UUID: Task<Void, Never>] = [:]
   var onScoresChanged: (@MainActor () -> Void)?
   private(set) var scores: [ActionID: Int] = [:]
@@ -7500,7 +7541,7 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
     isLoading = true
     let loadGeneration = scoreGeneration
     let loadScores = loadScores
-    Task.detached(priority: .utility) {
+    pendingLoadTask = Task.detached(priority: .utility) {
       let loadedScores = (try? loadScores()) ?? [:]
       await MainActor.run {
         self.isLoading = false
@@ -7512,6 +7553,10 @@ private final class CommandUsageScoreCache: @unchecked Sendable {
         self.onScoresChanged?()
       }
     }
+  }
+
+  func waitForPendingLoad() async {
+    await pendingLoadTask?.value
   }
 
   func record(_ actionID: ActionID) {

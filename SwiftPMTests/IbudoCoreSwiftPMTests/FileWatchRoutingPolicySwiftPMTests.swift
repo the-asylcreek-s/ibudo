@@ -4,107 +4,17 @@ import Testing
 
 @Suite("FileWatchRoutingPolicySwiftPMTests")
 struct FileWatchRoutingPolicySwiftPMTests {
-  @Test
-  func treeEventRoutesChangedFileToNearestLoadedParent() throws {
+  @Test(arguments: treeRoutingCases)
+  func treeEventRoutesToExpectedDirectory(testCase: TreeRoutingCase) throws {
     let state = try panelState(
       root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"]
+      loadedDirectories: testCase.loadedDirectories,
+      expandedDirectories: testCase.expandedDirectories
     )
-    let event = try treeEvent(kind: .changed, changedPaths: ["/tmp/project/Sources/App/Main.swift"])
+    let event = try treeEvent(kind: testCase.kind, changedPaths: [testCase.changedPath])
 
     let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources/App")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesChangedLoadedExpandedDirectoryToItself() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"]
-    )
-    let event = try treeEvent(kind: .changed, changedPaths: ["/tmp/project/Sources/App"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources/App")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesRemovedLoadedDirectoryToNearestLoadedParent() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"]
-    )
-    let event = try treeEvent(kind: .removed, changedPaths: ["/tmp/project/Sources/App"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesUnknownLoadedDirectoryToNearestLoadedParent() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"]
-    )
-    let event = try treeEvent(kind: .unknown, changedPaths: ["/tmp/project/Sources/App"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesChangedLoadedCollapsedDirectoryToItself() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
-      expandedDirectories: ["/tmp/project/Sources"]
-    )
-    let event = try treeEvent(kind: .changed, changedPaths: ["/tmp/project/Sources/App"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources/App")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesChangedExpandedDirectoryToItselfBeforeItIsLoaded() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources"],
-      expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"]
-    )
-    let event = try treeEvent(kind: .changed, changedPaths: ["/tmp/project/Sources/App"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources/App")
-
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
-  }
-
-  @Test
-  func treeEventRoutesChangedDirectoryToNearestLoadedParentWhenNotExpandedLoaded() throws {
-    let state = try panelState(
-      root: "/tmp/project",
-      loadedDirectories: ["/tmp/project", "/tmp/project/Sources"],
-      expandedDirectories: ["/tmp/project/Sources"]
-    )
-    let event = try treeEvent(kind: .created, changedPaths: ["/tmp/project/Sources/New"])
-
-    let decision = FileWatchRoutingPolicy.routeTreeEvent(event, panelState: state)
-    let expectedKey = try treeKey("/tmp/project/Sources")
+    let expectedKey = try treeKey(testCase.expectedDirectory)
 
     #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [expectedKey]))
   }
@@ -128,11 +38,13 @@ struct FileWatchRoutingPolicySwiftPMTests {
     let sourcesKey = try treeKey("/tmp/project/Sources")
     let testsKey = try treeKey("/tmp/project/Tests")
 
-    #expect(decision == FileWatchTreeRoutingDecision(refreshKeys: [
-      rootKey,
-      sourcesKey,
-      testsKey,
-    ]))
+    #expect(
+      decision
+        == FileWatchTreeRoutingDecision(refreshKeys: [
+          rootKey,
+          sourcesKey,
+          testsKey,
+        ]))
   }
 
   @Test
@@ -173,7 +85,8 @@ struct FileWatchRoutingPolicySwiftPMTests {
         workspaceID: "workspace-1",
         workspaceTabID: "tab-1",
         paneID: "pane-1",
-        context: FilePreviewPaneContext(location: LocalFileLocation(path: "/tmp/project/README.md")),
+        context: FilePreviewPaneContext(
+          location: LocalFileLocation(path: "/tmp/project/README.md")),
         recoveryRootPath: "/tmp/project"
       ),
       kind: .changed,
@@ -181,8 +94,10 @@ struct FileWatchRoutingPolicySwiftPMTests {
       generation: .initial
     )
 
-    #expect(FileWatchRoutingPolicy.routeTreeEvent(otherRootEvent, panelState: state).refreshKeys.isEmpty)
-    #expect(FileWatchRoutingPolicy.routeTreeEvent(previewEvent, panelState: state).refreshKeys.isEmpty)
+    #expect(
+      FileWatchRoutingPolicy.routeTreeEvent(otherRootEvent, panelState: state).refreshKeys.isEmpty)
+    #expect(
+      FileWatchRoutingPolicy.routeTreeEvent(previewEvent, panelState: state).refreshKeys.isEmpty)
   }
 
   @Test
@@ -249,14 +164,17 @@ struct FileWatchRoutingPolicySwiftPMTests {
 
     let decision = FileWatchRoutingPolicy.routePreviewEvent(event)
 
-    #expect(decision == FileWatchPreviewRoutingDecision(refreshKeys: [
-      FileWatchPreviewRefreshKey(
-        workspaceID: "workspace-1",
-        workspaceTabID: "tab-1",
-        paneID: "pane-1",
-        location: try LocalFileLocation(path: "/tmp/project/README.md", rootPath: "/tmp/project")
-      )
-    ]))
+    #expect(
+      decision
+        == FileWatchPreviewRoutingDecision(refreshKeys: [
+          FileWatchPreviewRefreshKey(
+            workspaceID: "workspace-1",
+            workspaceTabID: "tab-1",
+            paneID: "pane-1",
+            location: try LocalFileLocation(
+              path: "/tmp/project/README.md", rootPath: "/tmp/project")
+          )
+        ]))
   }
 
   @Test
@@ -298,7 +216,9 @@ struct FileWatchRoutingPolicySwiftPMTests {
     #expect(Set([previewDecision, previewDecision]).count == 1)
   }
 
-  private func treeEvent(kind: LocalFileWatchEventKind, changedPaths: [String]) throws -> LocalFileWatchEvent {
+  private func treeEvent(kind: LocalFileWatchEventKind, changedPaths: [String]) throws
+    -> LocalFileWatchEvent
+  {
     try LocalFileWatchEvent(
       scope: .treeRoot(
         workspaceID: "workspace-1",
@@ -363,9 +283,10 @@ struct FileWatchRoutingPolicySwiftPMTests {
       )
     }
 
-    let expandedIDs = try Set(expandedDirectories.map {
-      try FileTreePolicy.entryID(rootPath: root, absolutePath: $0)
-    })
+    let expandedIDs = try Set(
+      expandedDirectories.map {
+        try FileTreePolicy.entryID(rootPath: root, absolutePath: $0)
+      })
 
     return FileTreePanelState(
       rootContext: rootContext,
@@ -390,7 +311,78 @@ struct FileWatchRoutingPolicySwiftPMTests {
       workspaceID: "workspace-1",
       workspaceTabID: "tab-1",
       paneID: "pane-1",
-      location: try LocalFileLocation(path: "/tmp/project/Sources/App.swift", rootPath: "/tmp/project")
+      location: try LocalFileLocation(
+        path: "/tmp/project/Sources/App.swift", rootPath: "/tmp/project")
     )
   }
 }
+
+struct TreeRoutingCase: Sendable, CustomStringConvertible {
+  let name: String
+  let kind: LocalFileWatchEventKind
+  let changedPath: String
+  let loadedDirectories: [String]
+  let expandedDirectories: [String]
+  let expectedDirectory: String
+
+  var description: String { name }
+}
+
+private let treeRoutingCases = [
+  TreeRoutingCase(
+    name: "changed file routes to nearest loaded parent",
+    kind: .changed,
+    changedPath: "/tmp/project/Sources/App/Main.swift",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expectedDirectory: "/tmp/project/Sources/App"
+  ),
+  TreeRoutingCase(
+    name: "changed loaded expanded directory routes to itself",
+    kind: .changed,
+    changedPath: "/tmp/project/Sources/App",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expectedDirectory: "/tmp/project/Sources/App"
+  ),
+  TreeRoutingCase(
+    name: "removed loaded directory routes to nearest loaded parent",
+    kind: .removed,
+    changedPath: "/tmp/project/Sources/App",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expectedDirectory: "/tmp/project/Sources"
+  ),
+  TreeRoutingCase(
+    name: "unknown loaded directory routes to nearest loaded parent",
+    kind: .unknown,
+    changedPath: "/tmp/project/Sources/App",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expectedDirectory: "/tmp/project/Sources"
+  ),
+  TreeRoutingCase(
+    name: "changed loaded collapsed directory routes to itself",
+    kind: .changed,
+    changedPath: "/tmp/project/Sources/App",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expandedDirectories: ["/tmp/project/Sources"],
+    expectedDirectory: "/tmp/project/Sources/App"
+  ),
+  TreeRoutingCase(
+    name: "changed expanded directory routes to itself before loading",
+    kind: .changed,
+    changedPath: "/tmp/project/Sources/App",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources"],
+    expandedDirectories: ["/tmp/project/Sources", "/tmp/project/Sources/App"],
+    expectedDirectory: "/tmp/project/Sources/App"
+  ),
+  TreeRoutingCase(
+    name: "created directory routes to nearest loaded parent",
+    kind: .created,
+    changedPath: "/tmp/project/Sources/New",
+    loadedDirectories: ["/tmp/project", "/tmp/project/Sources"],
+    expandedDirectories: ["/tmp/project/Sources"],
+    expectedDirectory: "/tmp/project/Sources"
+  ),
+]

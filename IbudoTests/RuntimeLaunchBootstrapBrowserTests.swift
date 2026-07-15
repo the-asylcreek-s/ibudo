@@ -180,7 +180,11 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
 
   func testPaneFocusFocusesAttachedBrowserWebViewImmediately() throws {
     let factory = TestBrowserWebViewFactory()
-    let runtime = try Self.runtime(browserWebViewFactory: factory)
+    let scheduler = ManualBrowserFocusRetryScheduler()
+    let runtime = try Self.runtime(
+      browserWebViewFactory: factory,
+      browserFocusRetryScheduler: scheduler
+    )
     _ = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("example.com")]),
       context: runtime.currentActionContext()
@@ -214,9 +218,11 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertEqual(webView.focusRequestCount, 1)
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
 
-    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    XCTAssertEqual(scheduler.scheduledCount, 1)
+    scheduler.advance()
 
     XCTAssertEqual(webView.focusRequestCount, 2)
+    XCTAssertEqual(scheduler.scheduledCount, 0)
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
   }
 
@@ -378,7 +384,9 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
 
   private static func runtime(
     browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory(),
-    browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil
+    browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
+    browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
+      BrowserFocusDispatchRetryScheduler()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
@@ -386,7 +394,8 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       browserWebViewFactory: browserWebViewFactory,
-      browserRuntimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride
+      browserRuntimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
+      browserFocusRetryScheduler: browserFocusRetryScheduler
     )
   }
 
@@ -477,6 +486,23 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
   ) throws -> [String: Any] {
     let object = try RuntimeLaunchBootstrapTests.parseTraceObject(from: lines, named: name)
     return try XCTUnwrap(object["attributes"] as? [String: Any])
+  }
+}
+
+@MainActor
+private final class ManualBrowserFocusRetryScheduler: BrowserFocusRetryScheduling {
+  private var actions: [@MainActor () -> Void] = []
+
+  var scheduledCount: Int {
+    actions.count
+  }
+
+  func schedule(_ action: @escaping @MainActor () -> Void) {
+    actions.append(action)
+  }
+
+  func advance() {
+    actions.removeFirst()()
   }
 }
 

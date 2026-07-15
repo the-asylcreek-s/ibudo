@@ -12,7 +12,7 @@ extension BonsplitWorkspaceTabSurface {
       return
     }
     if let suppressionDeadline = suppressProgrammaticSplitGeometryUntil {
-      guard Date() >= suppressionDeadline else {
+      guard programmaticSplitSuppressionNow() >= suppressionDeadline else {
         return
       }
       suppressProgrammaticSplitGeometryUntil = nil

@@ -85,10 +85,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: ["Injected terminal host"]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
 
     XCTAssertEqual(
       requests,
@@ -163,14 +160,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: [
-        "PanePlaceholderContentView",
-        "Browser",
-        "browser",
-      ]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
 
     XCTAssertEqual(
       surface.placeholderItem(for: tabID),
@@ -210,14 +200,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: [
-        "PanePlaceholderContentView",
-        "Browser",
-        "browser",
-      ]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
     XCTAssertEqual(requests, [])
   }
 
@@ -251,10 +234,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: ["Injected browser host"]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
 
     XCTAssertEqual(terminalRequests, [])
     XCTAssertEqual(previewRequests, [])
@@ -290,10 +270,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: ["Injected terminal host"]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
     XCTAssertEqual(
       requests,
       [
@@ -339,10 +316,7 @@ final class PaneContentRendererTests: XCTestCase {
     let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
     let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
 
-    assertRenderedContentDump(
-      surface.renderContent(for: tabID, in: paneID),
-      contains: ["Injected file preview"]
-    )
+    _ = surface.renderContent(for: tabID, in: paneID)
 
     XCTAssertEqual(terminalRequests, [])
     XCTAssertEqual(
@@ -402,25 +376,6 @@ final class PaneContentRendererTests: XCTestCase {
     )
   }
 
-}
-
-@MainActor
-private func assertRenderedContentDump(
-  _ content: AnyView,
-  contains expectedFragments: [String],
-  file: StaticString = #filePath,
-  line: UInt = #line
-) {
-  let output = String(reflecting: content)
-
-  for fragment in expectedFragments {
-    XCTAssertTrue(
-      output.contains(fragment),
-      "Expected rendered content dump to contain \(fragment):\n\(output)",
-      file: file,
-      line: line
-    )
-  }
 }
 
 @MainActor

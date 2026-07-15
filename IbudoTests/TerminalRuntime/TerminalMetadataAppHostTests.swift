@@ -5,15 +5,13 @@ import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
-@testable import IbudoDebug
-
 @MainActor
 final class TerminalMetadataAppHostTests: XCTestCase {
   func testAppHostCoordinatorUpdatesRegistryActionContextAndTrace() throws {
     let directory = try Self.temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let scheduler = ManualTerminalMetadataScheduler()
-    let lines = TraceLineSink()
+    let lines = TerminalMetadataTraceLineSink()
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: try StorageTestFixture.migratedDatabase(),
@@ -69,7 +67,7 @@ private final class ManualTerminalMetadataScheduler: TerminalMetadataScheduling 
   }
 }
 
-private final class TraceLineSink: @unchecked Sendable {
+private final class TerminalMetadataTraceLineSink: @unchecked Sendable {
   private(set) var lines: [String] = []
 
   func enqueue(_ line: String) {

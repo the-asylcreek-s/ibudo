@@ -52,28 +52,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
-  func unterminatedJsonBlockCommentRejectsKeymap() throws {
-    let url = try writeKeymap(
-      """
-      [
-        {
-          "context": "Workspace",
-          "bindings": {
-            "cmd-p": "command_palette.open"
-          }
-        }
-      ]
-      /*
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .defaulted)
-    #expect(result.keymap == .defaults)
-    #expect(result.diagnostics.first?.severity == .error)
-  }
-
-  @Test
   func unknownGroupFieldsAreIgnored() throws {
     let url = try writeKeymap(
       """
@@ -92,29 +70,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
 
     #expect(result.state == .loaded)
     #expect(result.diagnostics.isEmpty)
-  }
-
-  @Test
-  func unknownContextRejectsKeymap() throws {
-    let source = """
-      [
-        {
-          "context": "Editor",
-          "bindings": {
-            "cmd-p": "command_palette.open"
-          }
-        }
-      ]
-      """
-    let url = try writeKeymap(source)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.keymap == .defaults)
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.domain == .keymap)
-    #expect(result.diagnostics.first?.location == "Editor")
-    #expect(try String(contentsOf: url, encoding: .utf8) == source)
   }
 
   @Test
@@ -383,50 +338,6 @@ struct IbudoKeymapLoaderSwiftPMTests {
   }
 
   @Test
-  func invalidLeaderBindingKeysRejectKeymapAtRawLocation() throws {
-    for rawKey in [
-      "<leader>",
-      "<leader>   ",
-      "<leader> g x y",
-      "g <leader>",
-      "g h",
-      "<Leader> g",
-      "<leader> cmd-c",
-      "<leader> command-c",
-      "<leader> ctrl-x",
-      "<leader> shift-a",
-      "<leader> escape",
-    ] {
-      let url = try writeKeymap(
-        """
-        [
-          { "context": "Workspace", "bindings": { "\(rawKey)": "command_palette.open" } }
-        ]
-        """)
-
-      let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-      #expect(result.state == .defaulted)
-      #expect(result.diagnostics.first?.location == rawKey)
-    }
-  }
-
-  @Test
-  func emptyShortcutComponentsRejectKeymap() throws {
-    let url = try writeKeymap(
-      """
-      [
-        { "context": "Workspace", "bindings": { "cmd--p": "command_palette.open" } }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.location == "cmd--p")
-  }
-
-  @Test
   func sameShortcutAcrossContextsDoesNotWarn() throws {
     let url = try writeKeymap(
       """
@@ -442,48 +353,28 @@ struct IbudoKeymapLoaderSwiftPMTests {
     #expect(result.diagnostics.isEmpty)
   }
 
-  @Test
-  func invalidShortcutRejectsKeymap() throws {
-    let url = try writeKeymap(
-      """
-      [
-        { "context": "Workspace", "bindings": { "cmd": "command_palette.open" } }
-      ]
-      """)
+  @Test(arguments: invalidKeymapCases)
+  func invalidKeymapIsRejected(testCase: InvalidKeymapCase) throws {
+    let url = try writeKeymap(testCase.source)
 
     let result = IbudoKeymapLoader().loadKeymap(from: url)
 
     #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.location == "cmd")
-  }
-
-  @Test
-  func whitespaceShortcutKeyRejectsKeymap() throws {
-    let url = try writeKeymap(
-      """
-      [
-        { "context": "Workspace", "bindings": { "cmd- ": "command_palette.open" } }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .defaulted)
-    #expect(result.diagnostics.first?.location == "cmd- ")
-  }
-
-  @Test
-  func escapedNewlineShortcutKeyRejectsKeymap() throws {
-    let url = try writeKeymap(
-      """
-      [
-        { "context": "Workspace", "bindings": { "cmd-\\n": "command_palette.open" } }
-      ]
-      """)
-
-    let result = IbudoKeymapLoader().loadKeymap(from: url)
-
-    #expect(result.state == .defaulted)
+    if testCase.expectsDefaultKeymap {
+      #expect(result.keymap == .defaults)
+    }
+    if let expectedDomain = testCase.expectedDomain {
+      #expect(result.diagnostics.first?.domain == expectedDomain)
+    }
+    if let expectedLocation = testCase.expectedLocation {
+      #expect(result.diagnostics.first?.location == expectedLocation)
+    }
+    if let expectedSeverity = testCase.expectedSeverity {
+      #expect(result.diagnostics.first?.severity == expectedSeverity)
+    }
+    if testCase.preservesSource {
+      #expect(try String(contentsOf: url, encoding: .utf8) == testCase.source)
+    }
   }
 
   private func writeKeymap(_ source: String) throws -> URL {
@@ -495,3 +386,137 @@ struct IbudoKeymapLoaderSwiftPMTests {
     return url
   }
 }
+
+struct InvalidKeymapCase: Sendable, CustomStringConvertible {
+  let name: String
+  let source: String
+  let expectedDomain: DiagnosticDomain?
+  let expectedLocation: String?
+  let expectedSeverity: DiagnosticSeverity?
+  let expectsDefaultKeymap: Bool
+  let preservesSource: Bool
+
+  var description: String { name }
+}
+
+private let invalidKeymapCases =
+  [
+    InvalidKeymapCase(
+      name: "unterminated JSON block comment",
+      source: """
+        [
+          {
+            "context": "Workspace",
+            "bindings": {
+              "cmd-p": "command_palette.open"
+            }
+          }
+        ]
+        /*
+        """,
+      expectedDomain: nil,
+      expectedLocation: nil,
+      expectedSeverity: .error,
+      expectsDefaultKeymap: true,
+      preservesSource: false
+    ),
+    InvalidKeymapCase(
+      name: "unknown context",
+      source: """
+        [
+          {
+            "context": "Editor",
+            "bindings": {
+              "cmd-p": "command_palette.open"
+            }
+          }
+        ]
+        """,
+      expectedDomain: .keymap,
+      expectedLocation: "Editor",
+      expectedSeverity: nil,
+      expectsDefaultKeymap: true,
+      preservesSource: true
+    ),
+    InvalidKeymapCase(
+      name: "empty shortcut component",
+      source: """
+        [
+          { "context": "Workspace", "bindings": { "cmd--p": "command_palette.open" } }
+        ]
+        """,
+      expectedDomain: nil,
+      expectedLocation: "cmd--p",
+      expectedSeverity: nil,
+      expectsDefaultKeymap: false,
+      preservesSource: false
+    ),
+    InvalidKeymapCase(
+      name: "modifier-only shortcut",
+      source: """
+        [
+          { "context": "Workspace", "bindings": { "cmd": "command_palette.open" } }
+        ]
+        """,
+      expectedDomain: nil,
+      expectedLocation: "cmd",
+      expectedSeverity: nil,
+      expectsDefaultKeymap: false,
+      preservesSource: false
+    ),
+    InvalidKeymapCase(
+      name: "whitespace shortcut key",
+      source: """
+        [
+          { "context": "Workspace", "bindings": { "cmd- ": "command_palette.open" } }
+        ]
+        """,
+      expectedDomain: nil,
+      expectedLocation: "cmd- ",
+      expectedSeverity: nil,
+      expectsDefaultKeymap: false,
+      preservesSource: false
+    ),
+    InvalidKeymapCase(
+      name: "escaped newline shortcut key",
+      source: """
+        [
+          { "context": "Workspace", "bindings": { "cmd-\\n": "command_palette.open" } }
+        ]
+        """,
+      expectedDomain: nil,
+      expectedLocation: nil,
+      expectedSeverity: nil,
+      expectsDefaultKeymap: false,
+      preservesSource: false
+    ),
+  ]
+  + invalidLeaderKeys.map { rawKey in
+    InvalidKeymapCase(
+      name: "invalid leader key: \(rawKey)",
+      source: """
+        [
+          { "context": "Workspace", "bindings": { "\(rawKey)": "command_palette.open" } }
+        ]
+        """,
+      expectedDomain: nil,
+      expectedLocation: rawKey,
+      expectedSeverity: nil,
+      expectsDefaultKeymap: false,
+      preservesSource: false
+    )
+  }
+
+private let invalidLeaderKeys = [
+  "<leader>",
+  "<leader>   ",
+  "<leader> g x y",
+  "g <leader>",
+  "g h",
+  "<Leader> g",
+  "<leader> cmd-c",
+  "<leader> command-c",
+  "<leader> ctrl-x",
+  "<leader> shift-a",
+  "<leader> escape",
+]

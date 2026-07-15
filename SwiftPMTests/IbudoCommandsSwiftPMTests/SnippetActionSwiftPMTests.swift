@@ -63,12 +63,12 @@ struct SnippetActionSwiftPMTests {
       ))
   }
 
-  @Test
-  func workspaceTabToggleSnippetsSidebarIsRegistered() throws {
+  @Test(arguments: sidebarCases)
+  func workspaceTabSidebarToggleIsRegistered(testCase: SidebarCase) throws {
     let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.toggle_snippets_sidebar"))
+      try ActionRegistry.builtIns().descriptor(for: testCase.actionID))
 
-    expectEqual(descriptor.title, "Toggle Snippets Sidebar")
+    expectEqual(descriptor.title, testCase.title)
     expectEqual(descriptor.category, .workspaceTab)
     expectEqual(descriptor.context, .workspaceTab)
     expectEqual(descriptor.payloadSchema, .empty)
@@ -76,36 +76,10 @@ struct SnippetActionSwiftPMTests {
     expectFalse(descriptor.requiresConfirmation)
   }
 
-  @Test
-  func workspaceTabToggleFilesSidebarIsRegistered() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.toggle_files_sidebar"))
-
-    expectEqual(descriptor.title, "Toggle Files Sidebar")
-    expectEqual(descriptor.category, .workspaceTab)
-    expectEqual(descriptor.context, .workspaceTab)
-    expectEqual(descriptor.payloadSchema, .empty)
-    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
-    expectFalse(descriptor.requiresConfirmation)
-  }
-
-  @Test
-  func workspaceTabToggleGitSidebarIsRegistered() throws {
-    let descriptor = try #require(
-      try ActionRegistry.builtIns().descriptor(for: "workspace_tab.toggle_git_sidebar"))
-
-    expectEqual(descriptor.title, "Toggle Git Sidebar")
-    expectEqual(descriptor.category, .workspaceTab)
-    expectEqual(descriptor.context, .workspaceTab)
-    expectEqual(descriptor.payloadSchema, .empty)
-    expectTrue(descriptor.sideEffects.contains(.mutatesSession))
-    expectFalse(descriptor.requiresConfirmation)
-  }
-
-  @Test
-  func defaultToggleSnippetsSidebarIsUnavailableUntilRuntimeIsInjected() throws {
+  @Test(arguments: sidebarCases)
+  func defaultSidebarToggleIsUnavailableUntilRuntimeIsInjected(testCase: SidebarCase) throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let request = ActionRequest(id: "workspace_tab.toggle_snippets_sidebar")
+    let request = ActionRequest(id: testCase.actionID)
     let unavailable = ActionUnavailable(
       reason: "Workspace tab runtime is not available yet.",
       diagnosticCode: "missing_workspace_tab_runtime"
@@ -121,114 +95,17 @@ struct SnippetActionSwiftPMTests {
     )
   }
 
-  @Test
-  func defaultToggleFilesSidebarIsUnavailableUntilRuntimeIsInjected() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let request = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
-    let unavailable = ActionUnavailable(
-      reason: "Workspace tab runtime is not available yet.",
-      diagnosticCode: "missing_workspace_tab_runtime"
-    )
-
-    expectEqual(
-      dispatcher.availability(request, context: ActionContextSnapshot()),
-      .unavailable(unavailable)
-    )
-    expectEqual(
-      dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .unavailable(unavailable)
-    )
-  }
-
-  @Test
-  func defaultToggleGitSidebarIsUnavailableUntilRuntimeIsInjected() throws {
-    let dispatcher = ActionDispatcher(registry: try ActionRegistry.builtIns())
-    let request = ActionRequest(id: "workspace_tab.toggle_git_sidebar")
-    let unavailable = ActionUnavailable(
-      reason: "Workspace tab runtime is not available yet.",
-      diagnosticCode: "missing_workspace_tab_runtime"
-    )
-
-    expectEqual(
-      dispatcher.availability(request, context: ActionContextSnapshot()),
-      .unavailable(unavailable)
-    )
-    expectEqual(
-      dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .unavailable(unavailable)
-    )
-  }
-
-  @Test
-  func injectedToggleSnippetsSidebarHandlerCanDispatch() throws {
+  @Test(arguments: sidebarCases)
+  func injectedSidebarToggleHandlerCanDispatch(testCase: SidebarCase) throws {
     let dispatcher = ActionDispatcher(
       registry: try ActionRegistry.builtIns(
-        workspaceTabActions: Self.workspaceTabActions(
-          toggleSnippetsSidebarAvailability: { _, _ in .available },
-          toggleSnippetsSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          },
-          toggleFilesSidebarAvailability: { _, _ in .available },
-          toggleFilesSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          }
-        )))
-    let request = ActionRequest(id: "workspace_tab.toggle_snippets_sidebar")
+        workspaceTabActions: Self.availableWorkspaceTabActions()))
+    let request = ActionRequest(id: testCase.actionID)
 
     expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
     expectEqual(
       dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_snippets_sidebar"))
-    )
-  }
-
-  @Test
-  func injectedToggleFilesSidebarHandlerCanDispatch() throws {
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(
-        workspaceTabActions: Self.workspaceTabActions(
-          toggleSnippetsSidebarAvailability: { _, _ in .available },
-          toggleSnippetsSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          },
-          toggleFilesSidebarAvailability: { _, _ in .available },
-          toggleFilesSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          }
-        )))
-    let request = ActionRequest(id: "workspace_tab.toggle_files_sidebar")
-
-    expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
-    expectEqual(
-      dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_files_sidebar"))
-    )
-  }
-
-  @Test
-  func injectedToggleGitSidebarHandlerCanDispatch() throws {
-    let dispatcher = ActionDispatcher(
-      registry: try ActionRegistry.builtIns(
-        workspaceTabActions: Self.workspaceTabActions(
-          toggleSnippetsSidebarAvailability: { _, _ in .available },
-          toggleSnippetsSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          },
-          toggleFilesSidebarAvailability: { _, _ in .available },
-          toggleFilesSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          },
-          toggleGitSidebarAvailability: { _, _ in .available },
-          toggleGitSidebar: { request, _, _ in
-            .succeeded(ActionDispatchReceipt(actionID: request.id))
-          }
-        )))
-    let request = ActionRequest(id: "workspace_tab.toggle_git_sidebar")
-
-    expectEqual(dispatcher.availability(request, context: ActionContextSnapshot()), .available)
-    expectEqual(
-      dispatcher.dispatch(request, context: ActionContextSnapshot()),
-      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.toggle_git_sidebar"))
+      .succeeded(ActionDispatchReceipt(actionID: testCase.actionID))
     )
   }
 
@@ -575,29 +452,22 @@ struct SnippetActionSwiftPMTests {
     )
   }
 
-  private static func workspaceTabActions(
-    toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleSnippetsSidebar: @escaping ActionHandler,
-    toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleFilesSidebar: @escaping ActionHandler,
-    toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
-      .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
-    },
-    toggleGitSidebar: @escaping ActionHandler = { _, _, _ in
-      .unavailable(ActionUnavailable(reason: "Hidden", diagnosticCode: "hidden"))
+  private static func availableWorkspaceTabActions() -> WorkspaceTabActionHandlers {
+    let available: ActionAvailabilityEvaluator = { _, _ in .available }
+    let dispatch: ActionHandler = { request, _, _ in
+      .succeeded(ActionDispatchReceipt(actionID: request.id))
     }
-  ) -> WorkspaceTabActionHandlers {
-    WorkspaceTabActionHandlers(
+    return WorkspaceTabActionHandlers(
       create: unavailableWorkspaceTabHandler,
       select: unavailableWorkspaceTabHandler,
       rename: unavailableWorkspaceTabHandler,
       close: unavailableWorkspaceTabHandler,
-      toggleSnippetsSidebarAvailability: toggleSnippetsSidebarAvailability,
-      toggleSnippetsSidebar: toggleSnippetsSidebar,
-      toggleFilesSidebarAvailability: toggleFilesSidebarAvailability,
-      toggleFilesSidebar: toggleFilesSidebar,
-      toggleGitSidebarAvailability: toggleGitSidebarAvailability,
-      toggleGitSidebar: toggleGitSidebar
+      toggleSnippetsSidebarAvailability: available,
+      toggleSnippetsSidebar: dispatch,
+      toggleFilesSidebarAvailability: available,
+      toggleFilesSidebar: dispatch,
+      toggleGitSidebarAvailability: available,
+      toggleGitSidebar: dispatch
     )
   }
 
@@ -623,7 +493,8 @@ struct SnippetActionSwiftPMTests {
 
   private static func context(kind: PaneKind) -> ActionContextSnapshot {
     ActionContextSnapshot(
-      deliveryTargetPane: PaneActionContext(id: "pane-1", index: 0, kind: kind, title: kind.rawValue)
+      deliveryTargetPane: PaneActionContext(
+        id: "pane-1", index: 0, kind: kind, title: kind.rawValue)
     )
   }
 
@@ -643,6 +514,32 @@ struct SnippetActionSwiftPMTests {
     }
   }
 }
+
+struct SidebarCase: Sendable, CustomStringConvertible {
+  let name: String
+  let actionID: ActionID
+  let title: String
+
+  var description: String { name }
+}
+
+private let sidebarCases = [
+  SidebarCase(
+    name: "snippets",
+    actionID: "workspace_tab.toggle_snippets_sidebar",
+    title: "Toggle Snippets Sidebar"
+  ),
+  SidebarCase(
+    name: "files",
+    actionID: "workspace_tab.toggle_files_sidebar",
+    title: "Toggle Files Sidebar"
+  ),
+  SidebarCase(
+    name: "git",
+    actionID: "workspace_tab.toggle_git_sidebar",
+    title: "Toggle Git Sidebar"
+  ),
+]
 
 private final class PasteRecorder: @unchecked Sendable {
   var events: [(PaneContentID, String)] = []

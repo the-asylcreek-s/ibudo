@@ -48,30 +48,36 @@ struct LocalPortScannerSwiftPMTests {
   @Test
   func unavailableExecutableProducesUnavailableSnapshot() async {
     let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [.unavailable(message: "missing lsof")])
+      processRunner: RecordingLocalPortProcessRunner(results: [
+        .unavailable(message: "missing lsof")
+      ])
     )
 
     let snapshot = await scanner.scan()
 
     #expect(snapshot.status == .unavailable)
     #expect(snapshot.listeners.isEmpty)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanUnavailable, message: "missing lsof")
+      ])
   }
 
   @Test
   func spawnFailureProducesSpawnFailedSnapshot() async {
     let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [.spawnFailed(message: "posix spawn failed")])
+      processRunner: RecordingLocalPortProcessRunner(results: [
+        .spawnFailed(message: "posix spawn failed")
+      ])
     )
 
     let snapshot = await scanner.scan()
 
     #expect(snapshot.status == .failed)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanSpawnFailed, message: "posix spawn failed")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanSpawnFailed, message: "posix spawn failed")
+      ])
   }
 
   @Test
@@ -85,9 +91,10 @@ struct LocalPortScannerSwiftPMTests {
     let snapshot = await scanner.scan()
 
     #expect(snapshot.status == .failed)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanCommandFailed, message: "lsof: permission denied")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanCommandFailed, message: "lsof: permission denied")
+      ])
   }
 
   @Test
@@ -108,45 +115,55 @@ struct LocalPortScannerSwiftPMTests {
   @Test
   func timeoutProducesTimeoutSnapshot() async {
     let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [.timeout(stderr: Data("slow lsof".utf8))])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .failed)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanTimeout, message: "slow lsof")
-    ])
-  }
-
-  @Test
-  func cancellationProducesCancelledSnapshot() async {
-    let scanner = LocalPortScanner(
-      processRunner: RecordingLocalPortProcessRunner(results: [.cancelled(stderr: Data("cancelled".utf8))])
-    )
-
-    let snapshot = await scanner.scan()
-
-    #expect(snapshot.status == .cancelled)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled")
-    ])
-  }
-
-  @Test
-  func stdoutLimitFailureProducesOutputLimitSnapshot() async {
-    let scanner = LocalPortScanner(
       processRunner: RecordingLocalPortProcessRunner(results: [
-        .exit(code: 0, stdout: Data("p1\ncnode\nn127.0.0.1:1\n".utf8), stderr: Data(), stdoutLimitExceeded: true)
+        .timeout(stderr: Data("slow lsof".utf8))
       ])
     )
 
     let snapshot = await scanner.scan()
 
     #expect(snapshot.status == .failed)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanOutputLimit, message: "lsof stdout exceeded output limit")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanTimeout, message: "slow lsof")
+      ])
+  }
+
+  @Test
+  func cancellationProducesCancelledSnapshot() async {
+    let scanner = LocalPortScanner(
+      processRunner: RecordingLocalPortProcessRunner(results: [
+        .cancelled(stderr: Data("cancelled".utf8))
+      ])
+    )
+
+    let snapshot = await scanner.scan()
+
+    #expect(snapshot.status == .cancelled)
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanCancelled, message: "cancelled")
+      ])
+  }
+
+  @Test
+  func stdoutLimitFailureProducesOutputLimitSnapshot() async {
+    let scanner = LocalPortScanner(
+      processRunner: RecordingLocalPortProcessRunner(results: [
+        .exit(
+          code: 0, stdout: Data("p1\ncnode\nn127.0.0.1:1\n".utf8), stderr: Data(),
+          stdoutLimitExceeded: true)
+      ])
+    )
+
+    let snapshot = await scanner.scan()
+
+    #expect(snapshot.status == .failed)
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(
+          code: .portsScanOutputLimit, message: "lsof stdout exceeded output limit")
+      ])
   }
 
   @Test
@@ -160,9 +177,11 @@ struct LocalPortScannerSwiftPMTests {
     let snapshot = await scanner.scan()
 
     #expect(snapshot.status == .failed)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanOutputLimit, message: "lsof stderr exceeded output limit")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(
+          code: .portsScanOutputLimit, message: "lsof stderr exceeded output limit")
+      ])
   }
 
   @Test
@@ -177,12 +196,13 @@ struct LocalPortScannerSwiftPMTests {
 
     #expect(snapshot.status == .failed)
     #expect(snapshot.listeners.isEmpty)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(
-        code: .portsScanParseFailed,
-        message: "lsof output did not contain valid listener endpoints."
-      )
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(
+          code: .portsScanParseFailed,
+          message: "lsof output did not contain valid listener endpoints."
+        )
+      ])
   }
 
   @Test
@@ -198,14 +218,16 @@ struct LocalPortScannerSwiftPMTests {
     let invocations = await runner.invocations
     #expect(invocations.count == 2)
     #expect(invocations[1].executablePath == "/bin/ps")
-    #expect(invocations[1].arguments == ["-p", "303", "-o", "pid=", "-o", "comm=", "-o", "command="])
+    #expect(
+      invocations[1].arguments == ["-p", "303", "-o", "pid=", "-o", "comm=", "-o", "command="])
     #expect(invocations[1].stdoutLimit == 1_048_576)
     #expect(snapshot.status == .partial)
     #expect(snapshot.listeners.map(\.port) == [8303])
     #expect(snapshot.listeners.first?.process.pid == 303)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps failed")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsMetadataPartial, message: "ps failed")
+      ])
   }
 
   @Test
@@ -220,9 +242,10 @@ struct LocalPortScannerSwiftPMTests {
 
     #expect(snapshot.status == .cancelled)
     #expect(snapshot.listeners.isEmpty)
-    #expect(snapshot.diagnostics == [
-      LocalPortDiagnostic(code: .portsScanCancelled, message: "ps cancelled")
-    ])
+    #expect(
+      snapshot.diagnostics == [
+        LocalPortDiagnostic(code: .portsScanCancelled, message: "ps cancelled")
+      ])
   }
 
   @Test
@@ -270,26 +293,6 @@ struct LocalPortScannerSwiftPMTests {
     #expect(listener.process.quality == .complete)
   }
 
-  @Test
-  func realMacOSScannerFindsAndDropsLoopbackListener() async throws {
-    let listener = try LoopbackTCPListener()
-    defer { listener.close() }
-    let scanner = LocalPortScanner()
-
-    let first = await scanner.scan()
-
-    let found = try #require(first.listeners.first { $0.port == listener.port })
-    #expect(found.endpoints.contains { $0.scope == .loopback })
-    if found.process.pid != nil {
-      #expect(found.process.quality == .complete || found.process.quality == .partial)
-    }
-
-    listener.close()
-
-    let second = await scanner.scan()
-    #expect(!second.listeners.contains { $0.port == listener.port })
-  }
-
   private static func lsofData(_ records: [String]) -> Data {
     Data(records.joined(separator: "\n").utf8)
   }
@@ -326,71 +329,5 @@ private actor MainThreadRecordingLocalPortProcessRunner: LocalPortProcessRunning
     ranOnMainThread.append(pthread_main_np() == 1)
     let result = results.isEmpty ? .spawnFailed(message: "no fake result") : results.removeFirst()
     return result
-  }
-}
-
-private final class LoopbackTCPListener {
-  private(set) var port: Int = 0
-  private var descriptor: Int32 = -1
-
-  init() throws {
-    let socketDescriptor = socket(AF_INET, SOCK_STREAM, 0)
-    guard socketDescriptor >= 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-
-    var reuse: Int32 = 1
-    setsockopt(socketDescriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-
-    var address = sockaddr_in()
-    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_port = 0
-    address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-
-    let bindResult = withUnsafePointer(to: &address) { pointer in
-      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        bind(socketDescriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-      }
-    }
-    guard bindResult == 0 else {
-      let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-      Darwin.close(socketDescriptor)
-      throw error
-    }
-
-    guard listen(socketDescriptor, SOMAXCONN) == 0 else {
-      let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-      Darwin.close(socketDescriptor)
-      throw error
-    }
-
-    var bound = sockaddr_in()
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    let nameResult = withUnsafeMutablePointer(to: &bound) { pointer in
-      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        getsockname(socketDescriptor, $0, &length)
-      }
-    }
-    guard nameResult == 0 else {
-      let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-      Darwin.close(socketDescriptor)
-      throw error
-    }
-
-    port = Int(UInt16(bigEndian: bound.sin_port))
-    descriptor = socketDescriptor
-  }
-
-  func close() {
-    guard descriptor >= 0 else {
-      return
-    }
-    Darwin.close(descriptor)
-    descriptor = -1
-  }
-
-  deinit {
-    close()
   }
 }

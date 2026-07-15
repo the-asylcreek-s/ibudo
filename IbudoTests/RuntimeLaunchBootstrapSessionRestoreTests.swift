@@ -309,56 +309,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     XCTAssertFalse(harness.traceLines.contains(#""argv""#))
   }
 
-  func testSQLiteInspectionHarnessPreservesWorkspaceRowsAfterRuntimeRestore() throws {
-    let databaseURL = try Self.sqliteInspectionDatabaseURL()
-    try? FileManager.default.removeItem(at: databaseURL)
-    let database = try AppDatabase.open(at: databaseURL)
-    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let sessionStore = SessionStore(database: database)
-    let savedRows = try Self.inspectionRows()
-    try sessionStore.replaceCurrentSession(savedRows, updatedAt: savedRows.updatedAt)
-
-    let planner = SessionRestorePlanner(defaultTerminalCWD: "/Users/example")
-    let plan = try planner.plan(from: savedRows, restoreOnStartup: .lastSession)
-    let adapter = RecordingSessionRestoreTerminalAdapter()
-    _ = try RuntimeLaunchBootstrap.runtime(
-      configuration: Self.configuration(restoreOnStartup: .lastSession),
-      database: database,
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
-      copyToPasteboard: { _ in },
-      restorePlan: plan,
-      sessionPersistenceScheduler: TestSessionPersistenceScheduler(),
-      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/Users/example",
-      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
-    )
-
-    let restoredRows = try sessionStore.currentSessionRows()
-    XCTAssertEqual(plan.mode, .restored)
-    XCTAssertEqual(restoredRows, savedRows)
-    XCTAssertEqual(restoredRows.workspaces.map(\.id), ["base", "workspace-main"])
-    XCTAssertEqual(restoredRows.windows.map(\.selectedWorkspaceID), ["workspace-main"])
-    XCTAssertEqual(restoredRows.workspaceTabs.map(\.workspaceID), ["base", "workspace-main"])
-    XCTAssertEqual(restoredRows.workspaceTabs.map(\.id), ["tab-a", "tab-b"])
-    XCTAssertEqual(restoredRows.paneTabs.map(\.id), ["pane-a", "pane-b", "pane-c"])
-    XCTAssertEqual(restoredRows.layoutSnapshots.map(\.workspaceTabID), ["tab-a", "tab-b"])
-    XCTAssertEqual(
-      adapter.prepareRequests.map(\.paneContentID),
-      ["pane-a", "pane-b", "pane-c"]
-    )
-    XCTAssertEqual(Set(adapter.prepareRequests.map(\.requestedCWD)).count, 2)
-
-    let summary = try DatabaseSummaryStore(database: database).summary(
-      databaseURL: databaseURL,
-      recoveryState: .opened
-    )
-    XCTAssertEqual(summary.rowCounts["session_windows"], 1)
-    XCTAssertEqual(summary.rowCounts["session_workspaces"], 2)
-    XCTAssertEqual(summary.rowCounts["session_workspace_tabs"], 2)
-    XCTAssertEqual(summary.rowCounts["session_pane_tabs"], 3)
-    XCTAssertEqual(summary.rowCounts["session_layout_snapshots"], 2)
-  }
-
   func testRestoredPlanPreparesFreshLocalTerminalHandlesForAllRestoredWorkspaces() throws {
     let harness = try Self.harness(restoreOnStartup: .lastSession)
 
@@ -492,14 +442,32 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
 
     let fileURL = directory.appendingPathComponent("durable-preview.txt")
-    try "Durable restored preview".write(to: fileURL, atomically: true, encoding: .utf8)
 
     let savedRows = try Self.multiWorkspaceRowsWithFilePreview(fileURL: fileURL)
-    let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
+    let harness = try Self.harness(
+      restoreOnStartup: .lastSession,
+      savedRows: savedRows,
+      localFilePreviewLoader: { request in
+        FilePreviewRuntimeLoadResult(
+          request: request,
+          resolution: .text(.complete),
+          metadata: FilePreviewPersistedMetadata(
+            displayName: "durable-preview.txt",
+            detectedType: .text
+          ),
+          content: .text(LocalFilePreviewTextContent(text: "Preview", totalByteCount: 7))
+        )
+      }
+    )
 
     await harness.runtime.reconcileFilePreviewRuntimes()
     harness.scheduler.runScheduled()
 
+    XCTAssertTrue(
+      harness.traceLines.records(named: "storage.session.write").contains {
+        $0.contains(#""reason":"file_preview.metadata""#)
+      }
+    )
     let rows = try harness.sessionStore.currentSessionRows()
     let previewPayload = try XCTUnwrap(
       rows.paneTabs.first { $0.id == "pane-preview" }?.payload
@@ -510,11 +478,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     )
     XCTAssertEqual(payload.filePreviewContext?.metadata?.detectedType, .text)
     XCTAssertEqual(payload.filePreviewContext?.metadata?.displayName, "durable-preview.txt")
-    XCTAssertTrue(
-      harness.traceLines.records(named: "storage.session.write").contains {
-        $0.contains(#""reason":"file_preview.metadata""#)
-      }
-    )
   }
 
   func testRestoredSSHLaunchFailureRecordsSSHActivityWithoutRawArgv() throws {
@@ -815,7 +778,8 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     terminalMetadataSignalsDuringPrepare: [TerminalMetadataSignal] = [],
     restoreApplicationCoordinatorHook: (@MainActor (SessionPersistenceCoordinator) -> Void)? = nil,
     localFileTreeLoader: LocalFileTreeRuntimeLoader? = nil,
-    localFileWatchStarter: LocalFileWatchStarter? = nil
+    localFileWatchStarter: LocalFileWatchStarter? = nil,
+    localFilePreviewLoader: FilePreviewRuntimeLoader? = nil
   ) throws -> SessionRestoreHarness {
     let database = try StorageTestFixture.migratedDatabase()
     let sessionStore = SessionStore(database: database)
@@ -832,7 +796,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     adapter.failedSSHPaneIDs = failedSSHTerminalPaneIDs
     adapter.metadataSignalsDuringPrepare = terminalMetadataSignalsDuringPrepare
     let scheduler = TestSessionPersistenceScheduler()
-    let traceLines = TraceLineSink()
+    let traceLines = SessionRestoreTraceLineSink()
     let activityEventStore = ActivityEventStore(database: database)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: Self.configuration(restoreOnStartup: restoreOnStartup),
@@ -846,6 +810,7 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
       defaultTerminalCWD: "/Users/example",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       restoreApplicationCoordinatorHook: restoreApplicationCoordinatorHook,
+      localFilePreviewLoader: localFilePreviewLoader,
       localFileTreeLoader: localFileTreeLoader,
       localFileWatchStarter: localFileWatchStarter
     )
@@ -1251,105 +1216,6 @@ final class RuntimeLaunchBootstrapSessionRestoreTests: XCTestCase {
     return try JSONDecoder().decode(SessionPanePayloadV1.self, from: browserPayloadData)
   }
 
-  private static func inspectionRows() throws -> SessionRowSnapshot {
-    let baseWorkspaceID = WorkspaceStore.defaultWorkspaceID
-    let restoredWorkspaceID = SessionRestoreFixture.workspaceID
-    let tabA = WorkspaceTabID("tab-a")
-    let tabB = WorkspaceTabID("tab-b")
-    let paneA = PaneContentID("pane-a")
-    let paneB = PaneContentID("pane-b")
-    let paneC = PaneContentID("pane-c")
-    let homeCWD = FileManager.default.homeDirectoryForCurrentUser.path
-    let tempCWD = "/private/tmp"
-
-    return try SessionRestoreFixture.rows(
-      selectedTabID: tabB,
-      selectedWorkspaceID: restoredWorkspaceID,
-      workspaceRows: [
-        SessionRestoreFixture.workspaceRow(
-          id: baseWorkspaceID,
-          position: 0,
-          name: "base",
-          isDefault: true,
-          selectedTabID: tabA
-        ),
-        SessionRestoreFixture.workspaceRow(
-          id: restoredWorkspaceID,
-          position: 1,
-          name: "Feature",
-          selectedTabID: tabB
-        ),
-      ],
-      tabs: [
-        SessionRestoreFixture.tabPayload(
-          id: tabA,
-          generatedTitle: "Base",
-          focusedPaneID: paneA,
-          lastFocusedTerminalLikePaneID: paneB,
-          focusHistory: [paneA, paneB]
-        ),
-        SessionRestoreFixture.tabPayload(
-          id: tabB,
-          generatedTitle: "Feature",
-          focusedPaneID: paneC
-        ),
-      ],
-      tabWorkspaceIDs: [baseWorkspaceID, restoredWorkspaceID],
-      tabPositions: [1, 1],
-      panes: [
-        SessionRestoreFixture.panePayload(
-          id: paneA,
-          tabID: tabA,
-          terminalContext: SessionRestoreFixture.terminalContext(
-            requestedCWD: "/stale",
-            reportedCWD: homeCWD
-          )
-        ),
-        SessionRestoreFixture.panePayload(
-          id: paneB,
-          tabID: tabA,
-          terminalContext: SessionRestoreFixture.terminalContext(requestedCWD: tempCWD)
-        ),
-        SessionRestoreFixture.panePayload(
-          id: paneC,
-          tabID: tabB,
-          terminalContext: SessionRestoreFixture.terminalContext(requestedCWD: homeCWD)
-        ),
-      ],
-      panePositions: [
-        paneA.rawValue: 1, paneB.rawValue: 2, paneC.rawValue: 1,
-      ],
-      layouts: [
-        SessionRestoreFixture.layoutPayload(
-          tabID: tabA,
-          paneIDs: [paneA, paneB],
-          slotIDs: ["stable-slot-a", "stable-slot-b"]
-        ),
-        SessionRestoreFixture.layoutPayload(
-          tabID: tabB,
-          paneIDs: [paneC],
-          slotIDs: ["stable-slot-c"]
-        ),
-      ]
-    )
-  }
-
-  private static func sqliteInspectionDatabaseURL() throws -> URL {
-    let environmentKey = "IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL"
-    if let rawValue = ProcessInfo.processInfo.environment[environmentKey], !rawValue.isEmpty {
-      return URL(fileURLWithPath: rawValue)
-    }
-    let markerURL = FileManager.default.homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/Caches/ibudo-session-restore-inspection-db-path.txt")
-    guard
-      let marker = try? String(contentsOf: markerURL, encoding: .utf8)
-        .trimmingCharacters(in: .whitespacesAndNewlines),
-      !marker.isEmpty
-    else {
-      throw XCTSkip("\(environmentKey) is not set")
-    }
-    return URL(fileURLWithPath: marker)
-  }
 }
 
 extension FilePreviewLoadState {
@@ -1404,7 +1270,30 @@ private final class SessionRestoreRecordingFileWatchSubscription: LocalFileWatch
   func stop() {}
 }
 
-extension TraceLineSink {
+private final class SessionRestoreTraceLineSink: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedLines: [String] = []
+
+  var lines: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storedLines
+  }
+
+  func enqueue(_ line: String) {
+    lock.lock()
+    storedLines.append(line)
+    lock.unlock()
+  }
+
+  func contains(_ pattern: String) -> Bool {
+    lines.contains { $0.contains(pattern) }
+  }
+
+  func records(named name: String) -> [String] {
+    lines.filter { $0.contains(#""name":"\#(name)""#) }
+  }
+
   func attributes(named name: String) throws -> [String: Any] {
     let record = try XCTUnwrap(records(named: name).first)
     let object = try XCTUnwrap(
@@ -1437,7 +1326,7 @@ private struct SessionRestoreHarness {
   let plan: SessionRestorePlan
   let adapter: RecordingSessionRestoreTerminalAdapter
   let scheduler: TestSessionPersistenceScheduler
-  let traceLines: TraceLineSink
+  let traceLines: SessionRestoreTraceLineSink
   let activityEventStore: ActivityEventStore
 
   func dispatchSuccessfulDurableAction() throws {

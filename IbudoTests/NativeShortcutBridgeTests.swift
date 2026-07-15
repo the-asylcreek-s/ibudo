@@ -1,8 +1,6 @@
 import AppKit
 import XCTest
 
-@testable import IbudoDebug
-
 @MainActor
 final class NativeShortcutBridgeTests: XCTestCase {
   func testKeyEquivalentReturnsTrueWhenShortcutRouterHandlesEvent() {

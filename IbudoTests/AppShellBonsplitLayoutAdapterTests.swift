@@ -604,14 +604,16 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
     XCTAssertEqual(surface.controller.allPaneIds.count, 1)
   }
 
-  func testRecordsSplitAndValidationFailureCallbacks() async throws {
+  func testRecordsSplitAndValidationFailureCallbacks() {
     let harness = BonsplitSurfaceHarness()
     let recorder = RecordingPaneLayoutLifecycleRecorder()
     let surface = harness.makeSurface(layoutLifecycleRecorder: recorder)
+    let now = Date(timeIntervalSince1970: 1)
+    surface.programmaticSplitSuppressionNow = { now }
     harness.applyResult = .rejected("invalid_layout")
 
     surface.splitRight(from: surface.controller.focusedPaneId!)
-    try await Task.sleep(for: .milliseconds(200))
+    surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
 
     XCTAssertEqual(
       recorder.events,
@@ -688,16 +690,21 @@ final class AppShellBonsplitLayoutAdapterTests: XCTestCase {
       ])
   }
 
-  func testRapidProgrammaticSplitsDoNotSuppressLaterGeometryReconcile() async throws {
+  func testRapidProgrammaticSplitsDoNotSuppressLaterGeometryReconcile() {
     let harness = BonsplitSurfaceHarness()
     let recorder = RecordingPaneLayoutLifecycleRecorder()
     let surface = harness.makeSurface(layoutLifecycleRecorder: recorder)
+    var now = Date(timeIntervalSince1970: 1)
+    surface.programmaticSplitSuppressionNow = { now }
 
     surface.splitRight(from: surface.controller.focusedPaneId!)
     surface.splitDown(from: surface.controller.focusedPaneId!)
-    try await Task.sleep(for: .milliseconds(350))
 
     let eventCountAfterProgrammaticSplits = recorder.events.count
+    surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
+    XCTAssertEqual(recorder.events.count, eventCountAfterProgrammaticSplits)
+
+    now.addTimeInterval(0.25)
     surface.splitTabBar(surface.controller, didChangeGeometry: surface.controller.layoutSnapshot())
 
     XCTAssertEqual(recorder.events.count, eventCountAfterProgrammaticSplits + 1)

@@ -1187,122 +1187,71 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(unstageRequests, [])
   }
 
-  func testDuplicateStageForPendingRowIsRejectedBeforeSecondMutation() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let refresher = RecordingGitRefreshService(
-      snapshots: [
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
-          ]
-        ),
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-          ]
-        ),
-      ]
-    )
-    let mutations = DeferredGitMutationService()
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: repo.path,
-      gitRepositoryRefresh: { request in await refresher.refresh(request) },
-      gitStageFile: { request in try await mutations.stage(request) }
-    )
+  func testDuplicatePendingRowOperationsAreRejectedBeforeSecondMutation() async throws {
+    for operation in PendingGitFileOperation.allCases {
+      let repo = try makeGitRepository()
+      defer { try? FileManager.default.removeItem(at: repo) }
+      let refresher = RecordingGitRefreshService(
+        snapshots: [
+          snapshot(repoRoot: canonicalPath(repo), files: [operation.initialFile]),
+          snapshot(repoRoot: canonicalPath(repo), files: [operation.completedFile]),
+        ]
+      )
+      let mutations = DeferredGitMutationService()
+      let runtime = try makeRuntime(
+        defaultTerminalCWD: repo.path,
+        gitRepositoryRefresh: { request in await refresher.refresh(request) },
+        gitStageFile: { request in try await mutations.stage(request) },
+        gitUnstageFile: { request in try await mutations.unstage(request) }
+      )
 
-    await runtime.reconcileGitFocusedRepoRuntime()
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
-    )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext()
-      ),
-      .unavailable(
-        ActionUnavailable(
-          reason: "A Git operation is already pending for this file.",
-          diagnosticCode: "git_file_operation_pending"
-        ))
-    )
+      await runtime.reconcileGitFocusedRepoRuntime()
+      XCTAssertEqual(
+        runtime.actionDispatcher.dispatch(
+          operation.request,
+          context: runtime.currentActionContext()
+        ),
+        .succeeded(ActionDispatchReceipt(actionID: operation.actionID)),
+        operation.label
+      )
+      XCTAssertEqual(
+        runtime.actionDispatcher.dispatch(
+          operation.request,
+          context: runtime.currentActionContext()
+        ),
+        .unavailable(
+          ActionUnavailable(
+            reason: "A Git operation is already pending for this file.",
+            diagnosticCode: "git_file_operation_pending"
+          )),
+        operation.label
+      )
 
-    await mutations.waitForStageCount(1)
-    let stageRequests = await mutations.stageRequests()
-    XCTAssertEqual(stageRequests.count, 1)
-    await mutations.completeStage(
-      at: 0,
-      with: .success(GitOperationCompletion(refreshDomains: [.status]))
-    )
-    let cleared = await waitUntilGitContext {
-      (try? focusedGitModel(in: runtime).pendingRowOperations) == [:]
+      switch operation {
+      case .stage:
+        await mutations.waitForStageCount(1)
+        let requests = await mutations.stageRequests()
+        XCTAssertEqual(requests.count, 1, operation.label)
+        XCTAssertEqual(requests.map(\.file.path), ["README.md"], operation.label)
+        await mutations.completeStage(
+          at: 0,
+          with: .success(GitOperationCompletion(refreshDomains: [.status]))
+        )
+      case .unstage:
+        await mutations.waitForUnstageCount(1)
+        let requests = await mutations.unstageRequests()
+        XCTAssertEqual(requests.count, 1, operation.label)
+        XCTAssertEqual(requests.map(\.file.path), ["README.md"], operation.label)
+        await mutations.completeUnstage(
+          at: 0,
+          with: .success(GitOperationCompletion(refreshDomains: [.status]))
+        )
+      }
+      let cleared = await waitUntilGitContext {
+        (try? focusedGitModel(in: runtime).pendingRowOperations) == [:]
+      }
+      XCTAssertTrue(cleared, operation.label)
     }
-    XCTAssertTrue(cleared)
-  }
-
-  func testDuplicateUnstageForPendingRowIsRejectedBeforeSecondMutation() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let refresher = RecordingGitRefreshService(
-      snapshots: [
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-          ]
-        ),
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
-          ]
-        ),
-      ]
-    )
-    let mutations = DeferredGitMutationService()
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: repo.path,
-      gitRepositoryRefresh: { request in await refresher.refresh(request) },
-      gitUnstageFile: { request in try await mutations.unstage(request) }
-    )
-
-    await runtime.reconcileGitFocusedRepoRuntime()
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.unstage_file"))
-    )
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext()
-      ),
-      .unavailable(
-        ActionUnavailable(
-          reason: "A Git operation is already pending for this file.",
-          diagnosticCode: "git_file_operation_pending"
-        ))
-    )
-
-    await mutations.waitForUnstageCount(1)
-    let unstageRequests = await mutations.unstageRequests()
-    XCTAssertEqual(unstageRequests.count, 1)
-    await mutations.completeUnstage(
-      at: 0,
-      with: .success(GitOperationCompletion(refreshDomains: [.status]))
-    )
-    let cleared = await waitUntilGitContext {
-      (try? focusedGitModel(in: runtime).pendingRowOperations) == [:]
-    }
-    XCTAssertTrue(cleared)
   }
 
   func testCommitDraftUpdateRequiresResolvedMatchingContextAndPreservesSameRetarget()
@@ -1926,100 +1875,52 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(stageRequests, [])
   }
 
-  func testUnstageFailureRecordsInlineFailureAndActivity() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let refresher = RecordingGitRefreshService(
-      snapshots: [
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-          ]
-        )
-      ]
-    )
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: repo.path,
-      gitRepositoryRefresh: { request in await refresher.refresh(request) },
-      gitUnstageFile: { request in
-        throw GitContractError(
-          code: .commandFailed,
-          repoRoot: request.repoRoot,
-          operationFamily: .unstage,
-          diagnosticCode: "git_unstage_failed",
-          retrySuitability: .retryable,
-          message: "Unstage failed."
-        )
+  func testMutationFailuresRecordInlineFailureAndActivity() async throws {
+    for operation in GitFailureOperation.allCases {
+      let repo = try makeGitRepository()
+      defer { try? FileManager.default.removeItem(at: repo) }
+      let refresher = RecordingGitRefreshService(
+        snapshots: [
+          snapshot(
+            repoRoot: canonicalPath(repo),
+            files: [
+              GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+            ]
+          )
+        ]
+      )
+      let runtime = try makeRuntime(
+        defaultTerminalCWD: repo.path,
+        gitRepositoryRefresh: { request in await refresher.refresh(request) },
+        gitUnstageFile: { request in
+          throw GitFailureOperation.unstage.error(for: request.repoRoot)
+        },
+        gitCommit: { request in throw GitFailureOperation.commit.error(for: request.repoRoot) }
+      )
+
+      await runtime.reconcileGitFocusedRepoRuntime()
+      XCTAssertEqual(
+        runtime.actionDispatcher.dispatch(
+          operation.request,
+          context: runtime.currentActionContext()
+        ),
+        .succeeded(ActionDispatchReceipt(actionID: operation.actionID)),
+        operation.label
+      )
+
+      let failed = await waitUntilGitContext {
+        (try? focusedGitModel(in: runtime).lastInlineFailure?.diagnosticCode)
+          == operation.diagnosticCode
       }
-    )
-
-    await runtime.reconcileGitFocusedRepoRuntime()
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.unstage_file"))
-    )
-
-    let failed = await waitUntilGitContext {
-      (try? focusedGitModel(in: runtime).lastInlineFailure?.diagnosticCode)
-        == "git_unstage_failed"
+      XCTAssertTrue(failed, operation.label)
+      let event = try XCTUnwrap(
+        try runtime.activityEventStore.recent(limit: 10).first?.draft,
+        operation.label
+      )
+      XCTAssertEqual(event.eventType, operation.eventType, operation.label)
+      XCTAssertEqual(event.actionID, operation.actionID, operation.label)
+      XCTAssertEqual(event.diagnosticCode, operation.diagnosticCode, operation.label)
     }
-    XCTAssertTrue(failed)
-    let event = try XCTUnwrap(try runtime.activityEventStore.recent(limit: 10).first?.draft)
-    XCTAssertEqual(event.eventType, "git.unstage_file.failed")
-    XCTAssertEqual(event.actionID, "git.unstage_file")
-    XCTAssertEqual(event.diagnosticCode, "git_unstage_failed")
-  }
-
-  func testCommitFailureRecordsInlineFailureAndActivity() async throws {
-    let repo = try makeGitRepository()
-    defer { try? FileManager.default.removeItem(at: repo) }
-    let refresher = RecordingGitRefreshService(
-      snapshots: [
-        snapshot(
-          repoRoot: canonicalPath(repo),
-          files: [
-            GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
-          ]
-        )
-      ]
-    )
-    let runtime = try makeRuntime(
-      defaultTerminalCWD: repo.path,
-      gitRepositoryRefresh: { request in await refresher.refresh(request) },
-      gitCommit: { request in
-        throw GitContractError(
-          code: .commandFailed,
-          repoRoot: request.repoRoot,
-          operationFamily: .commit,
-          diagnosticCode: "git_commit_failed",
-          retrySuitability: .retryable,
-          message: "Commit failed."
-        )
-      }
-    )
-
-    await runtime.reconcileGitFocusedRepoRuntime()
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.commit", payload: ["message": .string("ship it")]),
-        context: runtime.currentActionContext()
-      ),
-      .succeeded(ActionDispatchReceipt(actionID: "git.commit"))
-    )
-
-    let failed = await waitUntilGitContext {
-      (try? focusedGitModel(in: runtime).lastInlineFailure?.diagnosticCode)
-        == "git_commit_failed"
-    }
-    XCTAssertTrue(failed)
-    let event = try XCTUnwrap(try runtime.activityEventStore.recent(limit: 10).first?.draft)
-    XCTAssertEqual(event.eventType, "git.commit.failed")
-    XCTAssertEqual(event.actionID, "git.commit")
-    XCTAssertEqual(event.diagnosticCode, "git_commit_failed")
   }
 
   func testCommitDraftClearsOnRetargetAndUnavailableTransition() async throws {
@@ -2212,6 +2113,125 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertTrue(staleDiscarded)
     XCTAssertNil(try focusedGitModel(in: runtime).lastInlineFailure)
     XCTAssertTrue(try runtime.activityEventStore.recent(limit: 10).isEmpty)
+  }
+}
+
+private enum PendingGitFileOperation: CaseIterable {
+  case stage
+  case unstage
+
+  var label: String {
+    switch self {
+    case .stage:
+      "duplicate stage"
+    case .unstage:
+      "duplicate unstage"
+    }
+  }
+
+  var actionID: ActionID {
+    switch self {
+    case .stage:
+      "git.stage_file"
+    case .unstage:
+      "git.unstage_file"
+    }
+  }
+
+  var request: ActionRequest {
+    ActionRequest(id: actionID, payload: ["path": .string("README.md")])
+  }
+
+  var initialFile: GitChangedFile {
+    switch self {
+    case .stage:
+      GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
+    case .unstage:
+      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+    }
+  }
+
+  var completedFile: GitChangedFile {
+    switch self {
+    case .stage:
+      GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)
+    case .unstage:
+      GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
+    }
+  }
+}
+
+private enum GitFailureOperation: CaseIterable {
+  case unstage
+  case commit
+
+  var label: String {
+    switch self {
+    case .unstage:
+      "unstage failure"
+    case .commit:
+      "commit failure"
+    }
+  }
+
+  var actionID: ActionID {
+    switch self {
+    case .unstage:
+      "git.unstage_file"
+    case .commit:
+      "git.commit"
+    }
+  }
+
+  var request: ActionRequest {
+    switch self {
+    case .unstage:
+      ActionRequest(id: actionID, payload: ["path": .string("README.md")])
+    case .commit:
+      ActionRequest(id: actionID, payload: ["message": .string("ship it")])
+    }
+  }
+
+  var operationFamily: GitOperationFamily {
+    switch self {
+    case .unstage:
+      .unstage
+    case .commit:
+      .commit
+    }
+  }
+
+  var diagnosticCode: String {
+    switch self {
+    case .unstage:
+      "git_unstage_failed"
+    case .commit:
+      "git_commit_failed"
+    }
+  }
+
+  var eventType: String {
+    "\(actionID.rawValue).failed"
+  }
+
+  var message: String {
+    switch self {
+    case .unstage:
+      "Unstage failed."
+    case .commit:
+      "Commit failed."
+    }
+  }
+
+  func error(for repoRoot: String) -> GitContractError {
+    GitContractError(
+      code: .commandFailed,
+      repoRoot: repoRoot,
+      operationFamily: operationFamily,
+      diagnosticCode: diagnosticCode,
+      retrySuitability: .retryable,
+      message: message
+    )
   }
 }
 

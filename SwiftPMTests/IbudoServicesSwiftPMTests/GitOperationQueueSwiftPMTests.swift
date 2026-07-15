@@ -5,105 +5,127 @@ import Testing
 
 @Suite("GitOperationQueueSwiftPMTests")
 struct GitOperationQueueSwiftPMTests {
-  @Test
-  func sameRepoMutationsRunInFIFOOrder() async throws {
-    let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 10)).now)
-    let gate = AsyncGate()
-    let recorder = OperationRecorder()
-
-    async let first = queue.enqueue(Self.request(id: "first", repoRoot: "/repo")) { context in
-      await recorder.record("start-\(context.request.operationID.rawValue)")
-      await gate.wait()
-      await recorder.record("finish-\(context.request.operationID.rawValue)")
-      return GitOperationCompletion()
-    }
-    await recorder.waitForCount(1)
-
-    async let second = queue.enqueue(Self.request(id: "second", repoRoot: "/repo")) { context in
-      await recorder.record("start-\(context.request.operationID.rawValue)")
-      await recorder.record("finish-\(context.request.operationID.rawValue)")
-      return GitOperationCompletion()
-    }
-
-    await Task.yield()
-    #expect(await recorder.events == ["start-first"])
-
-    await gate.open()
-    _ = try await [first, second]
-
-    #expect(await recorder.events == ["start-first", "finish-first", "start-second", "finish-second"])
-  }
-
-  @Test
-  func sameRepoMutationsRunInFIFOOrderWithStoreAttached() async throws {
-    let store = GitRepositoryStore(clock: TestClock(Date(timeIntervalSince1970: 15)).now)
-    let queue = GitOperationQueue(repositoryStore: store, clock: TestClock(Date(timeIntervalSince1970: 15)).now)
-    let gate = AsyncGate()
-    let recorder = OperationRecorder()
-
-    async let first = queue.enqueue(Self.request(id: "store-first", repoRoot: "/repo")) { context in
-      await recorder.record("start-\(context.request.operationID.rawValue)")
-      await gate.wait()
-      await recorder.record("finish-\(context.request.operationID.rawValue)")
-      return GitOperationCompletion()
-    }
-    await recorder.waitForCount(1)
-
-    async let second = queue.enqueue(Self.request(id: "store-second", repoRoot: "/repo")) { context in
-      await recorder.record("start-\(context.request.operationID.rawValue)")
-      await recorder.record("finish-\(context.request.operationID.rawValue)")
-      return GitOperationCompletion()
-    }
-
-    await Task.yield()
-    #expect(await recorder.events == ["start-store-first"])
-
-    await gate.open()
-    _ = try await [first, second]
-
-    #expect(
-      await recorder.events == [
-        "start-store-first",
-        "finish-store-first",
-        "start-store-second",
-        "finish-store-second",
-      ]
+  @Test(arguments: fifoQueueCases)
+  func sameRepoMutationsRunInFIFOOrder(testCase: FIFOQueueCase) async throws {
+    let enqueueObserved = OperationReadiness()
+    let queueClock = TestClock(
+      Date(timeIntervalSince1970: testCase.attachStore ? 15 : 10),
+      onRead: { Task { await enqueueObserved.signal() } }
     )
-    #expect(await store.model(for: "/repo")?.pendingOperations.isEmpty == true)
+    let store =
+      testCase.attachStore
+      ? GitRepositoryStore(clock: TestClock(Date(timeIntervalSince1970: 15)).now)
+      : nil
+    let queue = GitOperationQueue(
+      repositoryStore: store,
+      clock: queueClock.now
+    )
+    let gate = AsyncGate()
+    let recorder = OperationRecorder()
+    let firstID = "\(testCase.operationPrefix)first"
+    let secondID = "\(testCase.operationPrefix)second"
+
+    async let first = queue.enqueue(Self.request(id: firstID, repoRoot: "/repo")) { context in
+      await recorder.record("start-\(context.request.operationID.rawValue)")
+      await gate.wait()
+      await recorder.record("finish-\(context.request.operationID.rawValue)")
+      return GitOperationCompletion()
+    }
+    var second: Task<GitOperationCompletion, any Error>?
+    do {
+      try await recorder.waitForCount(1)
+
+      second = Task {
+        try await queue.enqueue(Self.request(id: secondID, repoRoot: "/repo")) { context in
+          await recorder.record("start-\(context.request.operationID.rawValue)")
+          await recorder.record("finish-\(context.request.operationID.rawValue)")
+          return GitOperationCompletion()
+        }
+      }
+
+      try await enqueueObserved.waitForCount(2)
+      #expect(await queue.pendingOperations(repoRoot: "/repo").count == 2)
+      #expect(await recorder.events == ["start-\(firstID)"])
+
+      await gate.open()
+      _ = try await first
+      let launchedSecond = try #require(second)
+      _ = try await launchedSecond.value
+
+      #expect(
+        await recorder.events == [
+          "start-\(firstID)",
+          "finish-\(firstID)",
+          "start-\(secondID)",
+          "finish-\(secondID)",
+        ]
+      )
+      if let store {
+        #expect(await store.model(for: "/repo")?.pendingOperations.isEmpty == true)
+      }
+    } catch {
+      await gate.open()
+      second?.cancel()
+      _ = try? await second?.value
+      throw error
+    }
   }
 
   @Test
   func symlinkedRepoRootsUseTheSameQueueSerializationKey() async throws {
     let paths = try TemporarySymlinkedRepositoryRoot()
     defer { try? paths.remove() }
-    let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 16)).now)
+    let enqueueObserved = OperationReadiness()
+    let queueClock = TestClock(
+      Date(timeIntervalSince1970: 16),
+      onRead: { Task { await enqueueObserved.signal() } }
+    )
+    let queue = GitOperationQueue(clock: queueClock.now)
     let gate = AsyncGate()
     let recorder = OperationRecorder()
 
-    async let first = queue.enqueue(Self.request(id: "real", repoRoot: paths.real.path)) { context in
+    async let first = queue.enqueue(Self.request(id: "real", repoRoot: paths.real.path)) {
+      context in
       #expect(context.request.repoRoot == paths.canonicalRoot)
       await recorder.record("start-real")
       await gate.wait()
       await recorder.record("finish-real")
       return GitOperationCompletion()
     }
-    await recorder.waitForCount(1)
+    var second: Task<GitOperationCompletion, any Error>?
+    do {
+      try await recorder.waitForCount(1)
 
-    async let second = queue.enqueue(Self.request(id: "symlink", repoRoot: paths.symlink.path)) { context in
-      #expect(context.request.repoRoot == paths.canonicalRoot)
-      await recorder.record("start-symlink")
-      await recorder.record("finish-symlink")
-      return GitOperationCompletion()
+      second = Task {
+        try await queue.enqueue(Self.request(id: "symlink", repoRoot: paths.symlink.path)) {
+          context in
+          #expect(context.request.repoRoot == paths.canonicalRoot)
+          await recorder.record("start-symlink")
+          await recorder.record("finish-symlink")
+          return GitOperationCompletion()
+        }
+      }
+
+      try await enqueueObserved.waitForCount(2)
+      #expect(await recorder.events == ["start-real"])
+      #expect(
+        await queue.pendingOperations(repoRoot: paths.symlink.path).map(\.repoRoot)
+          == [paths.canonicalRoot, paths.canonicalRoot])
+
+      await gate.open()
+      _ = try await first
+      let launchedSecond = try #require(second)
+      _ = try await launchedSecond.value
+
+      #expect(
+        await recorder.events
+          == ["start-real", "finish-real", "start-symlink", "finish-symlink"])
+    } catch {
+      await gate.open()
+      second?.cancel()
+      _ = try? await second?.value
+      throw error
     }
-
-    try await Task.sleep(nanoseconds: 50_000_000)
-    #expect(await recorder.events == ["start-real"])
-    #expect(await queue.pendingOperations(repoRoot: paths.symlink.path).map(\.repoRoot) == [paths.canonicalRoot, paths.canonicalRoot])
-
-    await gate.open()
-    _ = try await [first, second]
-
-    #expect(await recorder.events == ["start-real", "finish-real", "start-symlink", "finish-symlink"])
   }
 
   @Test
@@ -124,14 +146,18 @@ struct GitOperationQueueSwiftPMTests {
       await recorder.record("finish-\(context.request.repoRoot)")
       return GitOperationCompletion()
     }
+    do {
+      try await recorder.waitForCount(2)
+      let started = await recorder.events
+      #expect(started.contains("start-/repo-one"))
+      #expect(started.contains("start-/repo-two"))
 
-    await recorder.waitForCount(2)
-    let started = await recorder.events
-    #expect(started.contains("start-/repo-one"))
-    #expect(started.contains("start-/repo-two"))
-
-    await gate.open()
-    _ = try await [first, second]
+      await gate.open()
+      _ = try await [first, second]
+    } catch {
+      await gate.open()
+      throw error
+    }
   }
 
   @Test
@@ -139,25 +165,33 @@ struct GitOperationQueueSwiftPMTests {
     let clock = TestClock(Date(timeIntervalSince1970: 30))
     let queue = GitOperationQueue(clock: clock.now)
     let gate = AsyncGate()
+    let readiness = OperationReadiness()
     let request = Self.request(id: "pending", repoRoot: "/repo", requestID: "request")
 
     async let result = queue.enqueue(request) { _ in
+      await readiness.signal()
       await gate.wait()
       return GitOperationCompletion()
     }
+    do {
+      try await readiness.waitForCount(1)
+      let pending = try #require(
+        await queue.pendingOperations().first { $0.id == request.operationID })
+      #expect(pending.id == request.operationID)
+      #expect(pending.family == .commit)
+      #expect(pending.repoRoot == "/repo")
+      #expect(pending.requestID == GitRequestID("request"))
+      #expect(pending.startedAt == Date(timeIntervalSince1970: 30))
+      #expect(pending.retrySuitability == .notRetryable)
 
-    let pending = try await queue.waitForPendingOperation(id: request.operationID)
-    #expect(pending.id == request.operationID)
-    #expect(pending.family == .commit)
-    #expect(pending.repoRoot == "/repo")
-    #expect(pending.requestID == GitRequestID("request"))
-    #expect(pending.startedAt == Date(timeIntervalSince1970: 30))
-    #expect(pending.retrySuitability == .notRetryable)
+      await gate.open()
+      _ = try await result
 
-    await gate.open()
-    _ = try await result
-
-    #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+      #expect(await queue.pendingOperations(repoRoot: "/repo").isEmpty)
+    } catch {
+      await gate.open()
+      throw error
+    }
   }
 
   @Test
@@ -183,50 +217,57 @@ struct GitOperationQueueSwiftPMTests {
   @Test
   func duplicateActiveOperationIDFailsBeforeReplacingPendingState() async throws {
     let store = GitRepositoryStore(clock: TestClock(Date(timeIntervalSince1970: 45)).now)
-    let queue = GitOperationQueue(repositoryStore: store, clock: TestClock(Date(timeIntervalSince1970: 45)).now)
+    let queue = GitOperationQueue(
+      repositoryStore: store, clock: TestClock(Date(timeIntervalSince1970: 45)).now)
     let gate = AsyncGate()
+    let readiness = OperationReadiness()
     let firstRequest = Self.request(id: "duplicate", repoRoot: "/repo-one", requestID: "first")
     let secondRequest = Self.request(id: "duplicate", repoRoot: "/repo-two", requestID: "second")
 
     async let first = queue.enqueue(firstRequest) { _ in
+      await readiness.signal()
       await gate.wait()
       return GitOperationCompletion()
     }
-
-    _ = try await queue.waitForPendingOperation(id: firstRequest.operationID)
-
     do {
-      _ = try await queue.enqueue(secondRequest) { _ in
-        Issue.record("Duplicate operation should not execute")
-        return GitOperationCompletion()
+      try await readiness.waitForCount(1)
+
+      do {
+        _ = try await queue.enqueue(secondRequest) { _ in
+          Issue.record("Duplicate operation should not execute")
+          return GitOperationCompletion()
+        }
+        Issue.record("Expected duplicate operation ID to fail")
+      } catch let error as GitContractError {
+        #expect(error.code == .operationBusy)
+        #expect(error.repoRoot == "/repo-two")
+        #expect(error.operationFamily == .commit)
+        #expect(error.diagnosticCode == "git_operation_busy")
+        #expect(error.retrySuitability == .retryAfterUserAction)
       }
-      Issue.record("Expected duplicate operation ID to fail")
-    } catch let error as GitContractError {
-      #expect(error.code == .operationBusy)
-      #expect(error.repoRoot == "/repo-two")
-      #expect(error.operationFamily == .commit)
-      #expect(error.diagnosticCode == "git_operation_busy")
-      #expect(error.retrySuitability == .retryAfterUserAction)
+
+      let pending = await queue.pendingOperations()
+      #expect(pending.count == 1)
+      #expect(pending.first?.id == firstRequest.operationID)
+      #expect(pending.first?.repoRoot == "/repo-one")
+      #expect(pending.first?.requestID == GitRequestID("first"))
+
+      let storePending = await store.model(for: "/repo-one")?.pendingOperations
+      #expect(storePending?.count == 1)
+      #expect(storePending?.first?.id == firstRequest.operationID)
+      #expect(storePending?.first?.repoRoot == "/repo-one")
+      #expect(storePending?.first?.requestID == GitRequestID("first"))
+      #expect(await store.model(for: "/repo-two") == nil)
+
+      await gate.open()
+      _ = try await first
+
+      #expect(await queue.pendingOperations().isEmpty)
+      #expect(await store.model(for: "/repo-one")?.pendingOperations.isEmpty == true)
+    } catch {
+      await gate.open()
+      throw error
     }
-
-    let pending = await queue.pendingOperations()
-    #expect(pending.count == 1)
-    #expect(pending.first?.id == firstRequest.operationID)
-    #expect(pending.first?.repoRoot == "/repo-one")
-    #expect(pending.first?.requestID == GitRequestID("first"))
-
-    let storePending = await store.model(for: "/repo-one")?.pendingOperations
-    #expect(storePending?.count == 1)
-    #expect(storePending?.first?.id == firstRequest.operationID)
-    #expect(storePending?.first?.repoRoot == "/repo-one")
-    #expect(storePending?.first?.requestID == GitRequestID("first"))
-    #expect(await store.model(for: "/repo-two") == nil)
-
-    await gate.open()
-    _ = try await first
-
-    #expect(await queue.pendingOperations().isEmpty)
-    #expect(await store.model(for: "/repo-one")?.pendingOperations.isEmpty == true)
   }
 
   @Test
@@ -245,7 +286,12 @@ struct GitOperationQueueSwiftPMTests {
 
   @Test
   func sameRepoFIFOStillWorksAcrossCompletedTailPruning() async throws {
-    let queue = GitOperationQueue(clock: TestClock(Date(timeIntervalSince1970: 47)).now)
+    let enqueueObserved = OperationReadiness()
+    let queueClock = TestClock(
+      Date(timeIntervalSince1970: 47),
+      onRead: { Task { await enqueueObserved.signal() } }
+    )
+    let queue = GitOperationQueue(clock: queueClock.now)
     let firstGate = AsyncGate()
     let secondGate = AsyncGate()
     let recorder = OperationRecorder()
@@ -256,44 +302,55 @@ struct GitOperationQueueSwiftPMTests {
       await recorder.record("finish-first")
       return GitOperationCompletion()
     }
+    var second: Task<GitOperationCompletion, any Error>?
+    do {
+      try await recorder.waitForCount(1)
 
-    _ = try await queue.waitForPendingOperation(id: GitOperationID("tail-first"))
+      second = Task {
+        try await queue.enqueue(Self.request(id: "tail-second", repoRoot: "/repo")) { _ in
+          await recorder.record("start-second")
+          await secondGate.wait()
+          await recorder.record("finish-second")
+          return GitOperationCompletion()
+        }
+      }
 
-    async let second = queue.enqueue(Self.request(id: "tail-second", repoRoot: "/repo")) { _ in
-      await recorder.record("start-second")
-      await secondGate.wait()
-      await recorder.record("finish-second")
-      return GitOperationCompletion()
+      try await enqueueObserved.waitForCount(2)
+      #expect(await recorder.events == ["start-first"])
+
+      await firstGate.open()
+      _ = try await first
+
+      try await recorder.waitForCount(3)
+      #expect(await recorder.events == ["start-first", "finish-first", "start-second"])
+
+      await secondGate.open()
+      let launchedSecond = try #require(second)
+      _ = try await launchedSecond.value
+
+      _ = try await queue.enqueue(Self.request(id: "tail-third", repoRoot: "/repo")) { _ in
+        await recorder.record("start-third")
+        await recorder.record("finish-third")
+        return GitOperationCompletion()
+      }
+
+      #expect(
+        await recorder.events == [
+          "start-first",
+          "finish-first",
+          "start-second",
+          "finish-second",
+          "start-third",
+          "finish-third",
+        ]
+      )
+    } catch {
+      await firstGate.open()
+      await secondGate.open()
+      second?.cancel()
+      _ = try? await second?.value
+      throw error
     }
-
-    await recorder.waitForCount(1)
-    #expect(await recorder.events == ["start-first"])
-
-    await firstGate.open()
-    _ = try await first
-
-    await recorder.waitForCount(3)
-    #expect(await recorder.events == ["start-first", "finish-first", "start-second"])
-
-    await secondGate.open()
-    _ = try await second
-
-    _ = try await queue.enqueue(Self.request(id: "tail-third", repoRoot: "/repo")) { _ in
-      await recorder.record("start-third")
-      await recorder.record("finish-third")
-      return GitOperationCompletion()
-    }
-
-    #expect(
-      await recorder.events == [
-        "start-first",
-        "finish-first",
-        "start-second",
-        "finish-second",
-        "start-third",
-        "finish-third",
-      ]
-    )
   }
 
   @Test
@@ -406,7 +463,9 @@ struct GitOperationQueueSwiftPMTests {
     )
   }
 
-  private static func pending(id: String, repoRoot: String, requestID: String) -> GitPendingOperation {
+  private static func pending(id: String, repoRoot: String, requestID: String)
+    -> GitPendingOperation
+  {
     GitPendingOperation(
       id: GitOperationID(id),
       family: .commit,
@@ -420,43 +479,109 @@ struct GitOperationQueueSwiftPMTests {
 
 private actor AsyncGate {
   private var isOpen = false
-  private var waiters: [CheckedContinuation<Void, Never>] = []
+  private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
   func wait() async {
-    if isOpen { return }
-    await withCheckedContinuation { continuation in
-      waiters.append(continuation)
+    if isOpen || Task.isCancelled { return }
+    let id = UUID()
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if isOpen || Task.isCancelled {
+          continuation.resume()
+        } else {
+          waiters[id] = continuation
+        }
+      }
+    } onCancel: {
+      Task { await self.cancelWaiter(id: id) }
     }
   }
 
   func open() {
     isOpen = true
-    let continuations = waiters
+    let continuations = waiters.values
     waiters.removeAll()
-    continuations.forEach { $0.resume() }
+    for continuation in continuations {
+      continuation.resume()
+    }
+  }
+
+  private func cancelWaiter(id: UUID) {
+    waiters.removeValue(forKey: id)?.resume()
+  }
+}
+
+private actor OperationReadiness {
+  private var signalCount = 0
+  private var waiters: [UUID: (count: Int, continuation: CheckedContinuation<Void, any Error>)] =
+    [:]
+
+  func signal() {
+    signalCount += 1
+    let readyIDs = waiters.compactMap { id, waiter in
+      waiter.count <= signalCount ? id : nil
+    }
+    for id in readyIDs {
+      waiters.removeValue(forKey: id)?.continuation.resume()
+    }
+  }
+
+  func waitForCount(_ count: Int, timeout: Duration = .seconds(10)) async throws {
+    if signalCount >= count { return }
+    let id = UUID()
+    try await withCheckedThrowingContinuation { continuation in
+      waiters[id] = (count, continuation)
+      Task {
+        try? await Task.sleep(for: timeout)
+        failWaiter(id: id, expectedCount: count)
+      }
+    }
+  }
+
+  private func failWaiter(id: UUID, expectedCount: Int) {
+    waiters.removeValue(forKey: id)?.continuation.resume(
+      throwing: ReadinessTimeoutError(
+        description: "Timed out waiting for \(expectedCount) operation readiness signal(s)."
+      ))
   }
 }
 
 private actor OperationRecorder {
   private(set) var events: [String] = []
-  private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
+  private var waiters: [UUID: (count: Int, continuation: CheckedContinuation<Void, any Error>)] =
+    [:]
 
   func record(_ event: String) {
     events.append(event)
     resumeReadyWaiters()
   }
 
-  func waitForCount(_ count: Int) async {
+  func waitForCount(_ count: Int, timeout: Duration = .seconds(10)) async throws {
     if events.count >= count { return }
-    await withCheckedContinuation { continuation in
-      waiters.append((count, continuation))
+    let id = UUID()
+    try await withCheckedThrowingContinuation { continuation in
+      waiters[id] = (count, continuation)
+      Task {
+        try? await Task.sleep(for: timeout)
+        failWaiter(id: id, expectedCount: count)
+      }
     }
   }
 
   private func resumeReadyWaiters() {
-    let ready = waiters.filter { events.count >= $0.0 }
-    waiters.removeAll { events.count >= $0.0 }
-    ready.forEach { $0.1.resume() }
+    let readyIDs = waiters.compactMap { id, waiter in
+      events.count >= waiter.count ? id : nil
+    }
+    for id in readyIDs {
+      waiters.removeValue(forKey: id)?.continuation.resume()
+    }
+  }
+
+  private func failWaiter(id: UUID, expectedCount: Int) {
+    waiters.removeValue(forKey: id)?.continuation.resume(
+      throwing: ReadinessTimeoutError(
+        description: "Timed out waiting for \(expectedCount) recorded operation event(s)."
+      ))
   }
 }
 
@@ -470,19 +595,39 @@ private actor AttemptCounter {
 
 private final class TestClock: @unchecked Sendable {
   private let date: Date
+  private let onRead: @Sendable () -> Void
 
-  init(_ date: Date) {
+  init(_ date: Date, onRead: @escaping @Sendable () -> Void = {}) {
     self.date = date
+    self.onRead = onRead
   }
 
   func now() -> Date {
-    date
+    onRead()
+    return date
   }
+}
+
+private struct ReadinessTimeoutError: Error, CustomStringConvertible {
+  let description: String
 }
 
 private struct QueueTestFailure: Error, CustomStringConvertible {
   let description: String
 }
+
+struct FIFOQueueCase: Sendable, CustomStringConvertible {
+  let name: String
+  let attachStore: Bool
+  let operationPrefix: String
+
+  var description: String { name }
+}
+
+private let fifoQueueCases = [
+  FIFOQueueCase(name: "without repository store", attachStore: false, operationPrefix: ""),
+  FIFOQueueCase(name: "with repository store", attachStore: true, operationPrefix: "store-"),
+]
 
 private struct TemporarySymlinkedRepositoryRoot {
   let base: URL
@@ -502,17 +647,5 @@ private struct TemporarySymlinkedRepositoryRoot {
 
   func remove() throws {
     try FileManager.default.removeItem(at: base)
-  }
-}
-
-private extension GitOperationQueue {
-  func waitForPendingOperation(id: GitOperationID) async throws -> GitPendingOperation {
-    for _ in 0..<100 {
-      if let pending = pendingOperations().first(where: { $0.id == id }) {
-        return pending
-      }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    throw GitErrorClassifier.operationBusy(repoRoot: nil, operationFamily: .commit, message: "Pending operation not observed.")
   }
 }

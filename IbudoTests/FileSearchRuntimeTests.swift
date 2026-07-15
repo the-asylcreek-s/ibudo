@@ -2139,7 +2139,8 @@ final class FileSearchRuntimeTests: XCTestCase {
   }
 
   func testRetargetAfterRecordReplaceSkipsFinalStaleStatusWrite() async throws {
-    let harness = FileSearchRuntimeHarness(replaceDelayNanoseconds: 40_000_000)
+    let harness = FileSearchRuntimeHarness()
+    harness.suspendReplaceAfterWrite = true
     let firstRoot = try fileTreeRootContext(
       rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
     let secondRoot = try fileTreeRootContext(
@@ -2162,13 +2163,27 @@ final class FileSearchRuntimeTests: XCTestCase {
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.waitForReplaceStartCount(1)
+    do {
+      try await harness.waitForReplacePostWriteStart()
+    } catch {
+      harness.releaseReplaceAfterWrite()
+      throw error
+    }
+    let replacedRootPathsBeforeRetarget = await harness.replacedRootPaths()
+    XCTAssertEqual(replacedRootPathsBeforeRetarget, ["/workspace/one"])
+    let releaseTask = Task.detached {
+      defer { harness.releaseReplaceAfterWrite() }
+      try await harness.waitForRootInvalidationStart()
+      harness.releaseReplaceAfterWrite()
+      try await harness.waitForReplaceCompletion()
+    }
     await store.reconcileSelectedTab(
       context: actionContext(localCWD: "/workspace/two"),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    try await releaseTask.value
+    try await harness.waitForStaleResultDiscard()
 
     let firstRootStatusWrites = await harness.writtenStatuses(for: "/workspace/one")
     XCTAssertEqual(firstRootStatusWrites, [.queued])
@@ -2176,7 +2191,7 @@ final class FileSearchRuntimeTests: XCTestCase {
   }
 
   func testRetargetDuringFinalStatusWriteDoesNotPersistStaleReadyStatus() async throws {
-    let harness = FileSearchRuntimeHarness(statusWriteDelayNanoseconds: 40_000_000)
+    let harness = FileSearchRuntimeHarness()
     let firstRoot = try fileTreeRootContext(
       rootPath: "/workspace/one", generation: FileTreeContextGeneration(1))
     let secondRoot = try fileTreeRootContext(
@@ -2192,6 +2207,10 @@ final class FileSearchRuntimeTests: XCTestCase {
       status: .ready(FileSearchIndexSummary(indexedCount: 1)),
       records: [searchRecord(rootPath: "/workspace/one", path: "/workspace/one/stale.swift")]
     )
+    harness.suspendStatusWrite(
+      rootPath: "/workspace/one",
+      status: .ready(FileSearchIndexSummary(indexedCount: 1))
+    )
     let store = harness.store()
 
     await store.reconcileSelectedTab(
@@ -2199,13 +2218,15 @@ final class FileSearchRuntimeTests: XCTestCase {
       fileTreePanelState: FileTreePanelState(rootContext: firstRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.waitForStatusWriteStartCount(2)
+    try await harness.waitForSuspendedStatusWriteStart()
     await store.reconcileSelectedTab(
       context: actionContext(localCWD: "/workspace/two"),
       fileTreePanelState: FileTreePanelState(rootContext: secondRoot),
       liveTabIDs: ["tab-1"]
     )
-    await harness.drain()
+    harness.releaseSuspendedStatusWrite()
+    try await harness.waitForSuspendedStatusWriteCompletion()
+    try await harness.waitForStaleResultDiscard()
 
     let firstRootStatusWrites = await harness.writtenStatuses(for: "/workspace/one")
     XCTAssertEqual(firstRootStatusWrites, [.queued])
@@ -2633,24 +2654,27 @@ final class FileSearchRuntimeTests: XCTestCase {
       fileTreePanelState: FileTreePanelState(rootContext: rootContext),
       liveTabIDs: ["tab-1"]
     )
-    await harness.waitForReplacePostCancellationCheckStartCount(1)
-    let resetTask = Task { @MainActor in
-      store.resetCurrentRoot(
-        actionID: "diagnostics.reset_file_search_index",
-        target: FileSearchDiagnosticActionTarget(
-          actionID: "diagnostics.reset_file_search_index",
-          rootPath: "/workspace"
-        ),
-        context: actionContext()
-      )
-    }
-    Task.detached {
-      try? await Task.sleep(nanoseconds: 20_000_000)
+    do {
+      try await harness.waitForReplacePostCancellationCheckStart()
+    } catch {
       harness.releaseReplaceAfterCancellationCheck()
+      throw error
     }
-    let result = await resetTask.value
-    harness.releaseReplaceAfterCancellationCheck()
-    await harness.drain()
+    let releaseTask = Task.detached {
+      defer { harness.releaseReplaceAfterCancellationCheck() }
+      try await harness.waitForResetStart()
+      harness.releaseReplaceAfterCancellationCheck()
+      try await harness.waitForReplaceCompletion()
+    }
+    let result = store.resetCurrentRoot(
+      actionID: "diagnostics.reset_file_search_index",
+      target: FileSearchDiagnosticActionTarget(
+        actionID: "diagnostics.reset_file_search_index",
+        rootPath: "/workspace"
+      ),
+      context: actionContext()
+    )
+    try await releaseTask.value
 
     XCTAssertEqual(result, .succeeded)
     let replacedRootPaths = await harness.replacedRootPaths()
@@ -2994,6 +3018,95 @@ private actor FileSearchRuntimeSuspensionGate {
   }
 }
 
+private final class FileSearchAsyncTestGate: @unchecked Sendable {
+  private let started = FileSearchAsyncTestSignal()
+  private let released = FileSearchAsyncTestSignal()
+  private let completed = FileSearchAsyncTestSignal()
+
+  func enter() async throws {
+    started.signal()
+    defer { completed.signal() }
+    try await released.wait()
+  }
+
+  func waitUntilStarted() async throws {
+    try await started.wait()
+  }
+
+  func release() {
+    released.signal()
+  }
+
+  func waitUntilCompleted() async throws {
+    try await completed.wait()
+  }
+}
+
+private final class FileSearchAsyncTestSignal: @unchecked Sendable {
+  private let lock = NSLock()
+  private var pendingSignals = 0
+  private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+  func signal() {
+    let waiter = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+      guard let entry = waiters.first else {
+        pendingSignals += 1
+        return nil
+      }
+      waiters[entry.key] = nil
+      return entry.value
+    }
+    waiter?.resume()
+  }
+
+  func wait() async throws {
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      group.addTask {
+        try await self.waitForSignal()
+      }
+      group.addTask {
+        try await Task.sleep(for: .seconds(10))
+        throw FileSearchAsyncTestSignalError.timedOut
+      }
+      defer { group.cancelAll() }
+      try await group.next()
+    }
+  }
+
+  private func waitForSignal() async throws {
+    let waiterID = UUID()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let resumesImmediately = lock.withLock {
+          if Task.isCancelled {
+            return true
+          }
+          if pendingSignals > 0 {
+            pendingSignals -= 1
+            return true
+          }
+          waiters[waiterID] = continuation
+          return false
+        }
+        if resumesImmediately {
+          if Task.isCancelled {
+            continuation.resume(throwing: CancellationError())
+          } else {
+            continuation.resume()
+          }
+        }
+      }
+    } onCancel: {
+      let waiter = self.lock.withLock { self.waiters.removeValue(forKey: waiterID) }
+      waiter?.resume(throwing: CancellationError())
+    }
+  }
+}
+
+private enum FileSearchAsyncTestSignalError: Error {
+  case timedOut
+}
+
 private final class FileSearchRuntimeHarness: @unchecked Sendable {
   var storedSnapshots: [String: FileSearchStoredSnapshot] = [:]
   var storedSnapshotsByIdentity: [FileSearchRootIdentity: FileSearchStoredSnapshot] = [:]
@@ -3004,6 +3117,7 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
   var throwingClearRoots: Set<String> = []
   var delayReplaceBeforeWrite = false
   var suspendReplaceAfterCancellationCheck = false
+  var suspendReplaceAfterWrite = false
   var suspendReplaceBeforeGate = false
   private let scanDelayNanoseconds: UInt64
   private let searchDelayNanoseconds: UInt64
@@ -3014,12 +3128,19 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
   private let snapshotLoadGate = FileSearchRuntimeSuspensionGate()
   private let searchGate = FileSearchRuntimeSuspensionGate()
   private let rebuildGate = FileSearchRuntimeSuspensionGate()
+  private let suspendedStatusWriteGate = FileSearchAsyncTestGate()
+  private let replacePostCancellationCheckSignal = FileSearchAsyncTestSignal()
+  private let replacePostWriteSignal = FileSearchAsyncTestSignal()
+  private let replaceCompletionSignal = FileSearchAsyncTestSignal()
+  private let rootInvalidationStartSignal = FileSearchAsyncTestSignal()
+  private let resetStartSignal = FileSearchAsyncTestSignal()
+  private let staleResultDiscardSignal = FileSearchAsyncTestSignal()
   private let replaceCondition = NSCondition()
+  private var suspendedStatusWrite: (rootPath: String, status: FileSearchIndexStatus)?
   private var statusWriteStarts: [String] = []
   private var snapshotLoadStarts: [String] = []
   private var replaceStarts: [String] = []
   private var replacePreGateStarts: [String] = []
-  private var replacePostCancellationCheckStarts: [String] = []
   private var releaseSuspendedReplace = false
   private var scanStarts: [String] = []
   private var searchStarts: [String] = []
@@ -3103,9 +3224,7 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
         }
         try Task.checkCancellation()
         if suspendReplaceAfterCancellationCheck {
-          lock.withLock {
-            replacePostCancellationCheckStarts.append(root.rootPath)
-          }
+          replacePostCancellationCheckSignal.signal()
           replaceCondition.lock()
           while !releaseSuspendedReplace {
             replaceCondition.wait()
@@ -3122,13 +3241,29 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
             records: records
           )
         }
+        if suspendReplaceAfterWrite {
+          replacePostWriteSignal.signal()
+          replaceCondition.lock()
+          while !releaseSuspendedReplace {
+            replaceCondition.wait()
+          }
+          replaceCondition.unlock()
+        }
         if !delayReplaceBeforeWrite, replaceDelayNanoseconds > 0 {
           Thread.sleep(forTimeInterval: TimeInterval(replaceDelayNanoseconds) / 1_000_000_000)
         }
+        replaceCompletionSignal.signal()
       },
-      statusWriteWillEnterGate: { [self] root, _ in
+      statusWriteWillEnterGate: { [self] root, status in
         lock.withLock {
           statusWriteStarts.append(root.rootPath)
+        }
+        let shouldSuspend = lock.withLock {
+          suspendedStatusWrite?.rootPath == root.rootPath
+            && suspendedStatusWrite?.status == status
+        }
+        if shouldSuspend {
+          try await suspendedStatusWriteGate.enter()
         }
         if statusWriteDelayNanoseconds > 0 {
           try await Task.sleep(nanoseconds: statusWriteDelayNanoseconds)
@@ -3146,6 +3281,9 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 5_000_000)
           }
         }
+      },
+      rootInvalidationWillEnterGate: { [self] _ in
+        rootInvalidationStartSignal.signal()
       },
       clearRoot: { [self] root in
         if throwingClearRoots.contains(root.rootPath) {
@@ -3237,8 +3375,56 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
         lock.withLock {
           traceLines.append(line)
         }
+        if line.contains("\"name\":\"file.search.reset_started\"") {
+          resetStartSignal.signal()
+        }
+        if line.contains("\"name\":\"file.search.result_stale_discarded\"") {
+          staleResultDiscardSignal.signal()
+        }
       })
     )
+  }
+
+  func suspendStatusWrite(rootPath: String, status: FileSearchIndexStatus) {
+    lock.withLock {
+      suspendedStatusWrite = (rootPath, status)
+    }
+  }
+
+  func waitForSuspendedStatusWriteStart() async throws {
+    try await suspendedStatusWriteGate.waitUntilStarted()
+  }
+
+  func releaseSuspendedStatusWrite() {
+    suspendedStatusWriteGate.release()
+  }
+
+  func waitForSuspendedStatusWriteCompletion() async throws {
+    try await suspendedStatusWriteGate.waitUntilCompleted()
+  }
+
+  func waitForReplacePostCancellationCheckStart() async throws {
+    try await replacePostCancellationCheckSignal.wait()
+  }
+
+  func waitForReplacePostWriteStart() async throws {
+    try await replacePostWriteSignal.wait()
+  }
+
+  func waitForReplaceCompletion() async throws {
+    try await replaceCompletionSignal.wait()
+  }
+
+  func waitForRootInvalidationStart() async throws {
+    try await rootInvalidationStartSignal.wait()
+  }
+
+  func waitForResetStart() async throws {
+    try await resetStartSignal.wait()
+  }
+
+  func waitForStaleResultDiscard() async throws {
+    try await staleResultDiscardSignal.wait()
   }
 
   func suspendSnapshotLoad(rootPath: String) async {
@@ -3318,20 +3504,15 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
     }
   }
 
-  func waitForReplacePostCancellationCheckStartCount(_ count: Int) async {
-    for _ in 0..<100 {
-      if await replacePostCancellationCheckRootPaths().count >= count {
-        return
-      }
-      try? await Task.sleep(nanoseconds: 5_000_000)
-    }
-  }
-
   func releaseReplaceAfterCancellationCheck() {
     replaceCondition.lock()
     releaseSuspendedReplace = true
     replaceCondition.broadcast()
     replaceCondition.unlock()
+  }
+
+  func releaseReplaceAfterWrite() {
+    releaseReplaceAfterCancellationCheck()
   }
 
   func waitForSearchStartCount(_ count: Int) async {
@@ -3387,10 +3568,6 @@ private final class FileSearchRuntimeHarness: @unchecked Sendable {
 
   func replacePreGateRootPaths() async -> [String] {
     lock.withLock { replacePreGateStarts }
-  }
-
-  func replacePostCancellationCheckRootPaths() async -> [String] {
-    lock.withLock { replacePostCancellationCheckStarts }
   }
 
   func searchStartRootPaths() async -> [String] {
