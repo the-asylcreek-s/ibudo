@@ -54,139 +54,129 @@ public struct GitActionHandlers: Sendable {
       GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) }
   ) {
     self.openChangesAvailability = openChangesAvailability
-    self.openChanges = { request, context in
-      if let result = Self.unavailableResult(openChangesAvailability(request, context)) {
+    self.openChanges = Self.optionalPathAction(openChangesAvailability, openChanges)
+    self.refreshAvailability = refreshAvailability
+    self.refresh = Self.repositoryAction(refreshAvailability, refresh)
+    self.stageAllAvailability = stageAllAvailability
+    self.stageAll = Self.repositoryAction(stageAllAvailability, stageAll)
+    self.unstageAllAvailability = unstageAllAvailability
+    self.unstageAll = Self.repositoryAction(unstageAllAvailability, unstageAll)
+    self.stageFileAvailability = stageFileAvailability
+    self.stageFile = Self.requiredPathAction(stageFileAvailability, stageFile)
+    self.unstageFileAvailability = unstageFileAvailability
+    self.unstageFile = Self.requiredPathAction(unstageFileAvailability, unstageFile)
+    self.commitAvailability = commitAvailability
+    self.commit = Self.optionalTrimmedMessageAction(commitAvailability, commit)
+  }
+
+  private enum PayloadResolution<Payload: Sendable>: Sendable {
+    case valid(Payload)
+    case invalid(ActionUnavailable)
+  }
+
+  private static func action<Payload: Sendable>(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    payload: @escaping @Sendable (ActionRequest) -> PayloadResolution<Payload>,
+    operation:
+      @escaping @MainActor @Sendable (RepoActionContext, Payload, ActionContextSnapshot) ->
+      GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    { request, context in
+      if let result = unavailableResult(availability(request, context)) {
         return result
       }
       guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
+        return .unavailable(missingResolvedRepo())
       }
-      let selectedPath: String?
-      switch Self.optionalStringPayload("path", in: request, missing: Self.missingGitPath()) {
-      case .valid(let path):
-        selectedPath = path
+      let resolvedPayload: Payload
+      switch payload(request) {
+      case .valid(let value):
+        resolvedPayload = value
       case .invalid(let unavailable):
         return .unavailable(unavailable)
       }
       guard Thread.isMainThread else {
         return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
+          failure(request.id, "Git actions must run on the main thread.", "git_off_main_thread")
         )
       }
-      return Self.dispatch(
-        request.id, MainActor.assumeIsolated { openChanges(repo, selectedPath, context) })
+      return dispatch(
+        request.id,
+        MainActor.assumeIsolated { operation(repo, resolvedPayload, context) }
+      )
     }
-    self.refreshAvailability = refreshAvailability
-    self.refresh = { request, context in
-      if let result = Self.unavailableResult(refreshAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { refresh(repo, context) })
-    }
-    self.stageAllAvailability = stageAllAvailability
-    self.stageAll = { request, context in
-      if let result = Self.unavailableResult(stageAllAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { stageAll(repo, context) })
-    }
-    self.unstageAllAvailability = unstageAllAvailability
-    self.unstageAll = { request, context in
-      if let result = Self.unavailableResult(unstageAllAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { unstageAll(repo, context) })
-    }
-    self.stageFileAvailability = stageFileAvailability
-    self.stageFile = { request, context in
-      if let result = Self.unavailableResult(stageFileAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      guard let path = Self.stringPayload("path", in: request) else {
-        return .unavailable(Self.missingGitPath())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { stageFile(repo, path, context) })
-    }
-    self.unstageFileAvailability = unstageFileAvailability
-    self.unstageFile = { request, context in
-      if let result = Self.unavailableResult(unstageFileAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      guard let path = Self.stringPayload("path", in: request) else {
-        return .unavailable(Self.missingGitPath())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(
-        request.id, MainActor.assumeIsolated { unstageFile(repo, path, context) })
-    }
-    self.commitAvailability = commitAvailability
-    self.commit = { request, context in
-      if let result = Self.unavailableResult(commitAvailability(request, context)) {
-        return result
-      }
-      guard let repo = context.repo else {
-        return .unavailable(Self.missingResolvedRepo())
-      }
-      let message: String?
-      switch Self.optionalTrimmedStringPayload("message", in: request) {
-      case .valid(let payloadMessage):
-        message = payloadMessage
-      case .invalid:
-        return .unavailable(Self.emptyCommitMessage())
-      }
-      guard Thread.isMainThread else {
-        return .failed(
-          Self.failure(
-            request.id, "Git actions must run on the main thread.", "git_off_main_thread")
-        )
-      }
-      return Self.dispatch(request.id, MainActor.assumeIsolated { commit(repo, message, context) })
-    }
+  }
+
+  private static func repositoryAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, ActionContextSnapshot) -> GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    action(
+      availability,
+      payload: { _ in .valid(()) },
+      operation: { repo, _, context in operation(repo, context) }
+    )
+  }
+
+  private static func requiredPathAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, String, ActionContextSnapshot) ->
+      GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    action(
+      availability,
+      payload: { request in
+        guard let path = stringPayload("path", in: request) else {
+          return .invalid(missingGitPath())
+        }
+        return .valid(path)
+      },
+      operation: operation
+    )
+  }
+
+  private static func optionalPathAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
+      GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    action(
+      availability,
+      payload: { request in
+        guard request.payload["path"] != nil else {
+          return .valid(nil)
+        }
+        guard let path = stringPayload("path", in: request) else {
+          return .invalid(missingGitPath())
+        }
+        return .valid(path)
+      },
+      operation: operation
+    )
+  }
+
+  private static func optionalTrimmedMessageAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
+      GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    action(
+      availability,
+      payload: { request in
+        guard request.payload["message"] != nil else {
+          return .valid(nil)
+        }
+        guard let message = trimmedStringPayload("message", in: request) else {
+          return .invalid(emptyCommitMessage())
+        }
+        return .valid(message)
+      },
+      operation: operation
+    )
   }
 
   public static let unavailable = GitActionHandlers(
@@ -351,38 +341,6 @@ public struct GitActionHandlers: Sendable {
       return nil
     }
     return value
-  }
-
-  private enum OptionalStringPayload {
-    case valid(String?)
-    case invalid(ActionUnavailable)
-  }
-
-  private static func optionalTrimmedStringPayload(
-    _ key: String,
-    in request: ActionRequest
-  ) -> OptionalStringPayload {
-    guard request.payload[key] != nil else {
-      return .valid(nil)
-    }
-    guard let value = trimmedStringPayload(key, in: request) else {
-      return .invalid(missingGitPath())
-    }
-    return .valid(value)
-  }
-
-  private static func optionalStringPayload(
-    _ key: String,
-    in request: ActionRequest,
-    missing: ActionUnavailable
-  ) -> OptionalStringPayload {
-    guard request.payload[key] != nil else {
-      return .valid(nil)
-    }
-    guard let value = stringPayload(key, in: request) else {
-      return .invalid(missing)
-    }
-    return .valid(value)
   }
 
   private static func failure(
