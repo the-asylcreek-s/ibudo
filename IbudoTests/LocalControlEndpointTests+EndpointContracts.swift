@@ -1,0 +1,493 @@
+import Darwin
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+@_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
+import XCTest
+
+extension LocalControlEndpointTests {
+  func testEndpointOwnedIntentsReturnContractFields() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+
+    let ping = try fixture.response(
+      from: endpoint,
+      request: Self.request(intent: ["kind": "app.ping"], requestID: "ping-contract")
+    )
+    XCTAssertTrue(ping.ok)
+    XCTAssertEqual(ping.body?["protocol"], .string(LocalControlProtocol.name))
+    XCTAssertEqual(ping.body?["schema_version"], .number(1))
+    XCTAssertEqual(ping.body?["app_boot_id"], .string("boot-1"))
+    XCTAssertEqual(ping.body?["instance_id"], .string("instance-1"))
+    XCTAssertEqual(ping.body?["ready"], .bool(true))
+
+    let identify = try fixture.response(
+      from: endpoint,
+      request: Self.request(intent: ["kind": "app.identify"], requestID: "identify-contract")
+    )
+    XCTAssertTrue(identify.ok)
+    XCTAssertEqual(identify.body?["bundle_id"], .string("com.ibudo.tests"))
+    XCTAssertEqual(
+      identify.body?["selected_workspace"]?.objectValue?["handle"], .string("workspace:base"))
+    XCTAssertEqual(identify.body?["selected_tab"]?.objectValue?["handle"], .string("tab:tab-one-a"))
+    XCTAssertEqual(
+      identify.body?["selected_pane"]?.objectValue?["handle"], .string("pane:pane-one-a-1"))
+    XCTAssertEqual(
+      identify.body?["delivery_target_pane"]?.objectValue?["handle"],
+      .string("pane:pane-one-a-1"))
+    XCTAssertEqual(identify.body?["keyboard_owner_pane"], .null)
+    XCTAssertEqual(identify.body?["focused_pane"], .null)
+    XCTAssertTrue(
+      identify.body?["capabilities"]?.arrayValue?.contains(.string("action.run")) == true)
+    XCTAssertTrue(
+      identify.body?["capabilities"]?.arrayValue?.contains(.string("action.availability"))
+        == true)
+    XCTAssertFalse(
+      identify.body?["capabilities"]?.arrayValue?.contains(.string("pane.focus")) == true)
+
+    let capabilities = try fixture.response(
+      from: endpoint,
+      request: Self.request(intent: ["kind": "app.capabilities"], requestID: "cap-contract")
+    )
+    XCTAssertTrue(capabilities.ok)
+    XCTAssertEqual(capabilities.body?["schema_version"], .number(1))
+    XCTAssertTrue(
+      capabilities.body?["endpoint_intents"]?.arrayValue?.contains(.string("context.current"))
+        == true)
+    XCTAssertTrue(
+      capabilities.body?["endpoint_intents"]?.arrayValue?.contains(.string("action.run")) == true)
+    XCTAssertTrue(
+      capabilities.body?["endpoint_intents"]?.arrayValue?.contains(.string("action.availability"))
+        == true)
+    XCTAssertTrue(
+      capabilities.body?["action_ids"]?.arrayValue?.contains(.string("pane.focus")) == true)
+    XCTAssertFalse(
+      capabilities.body?["action_ids"]?.arrayValue?.contains(.string("action.run")) == true)
+  }
+
+  func testEndpointOwnedPaneAddressRequiresFreshness() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    for kind in ["app.ping", "app.identify", "app.capabilities"] {
+      var staleAddress = fixture.validPaneAddress()
+      staleAddress["context_generation"] = fixture.identity.contextGeneration + 1
+
+      let response = try fixture.response(
+        from: endpoint,
+        request: Self.request(
+          address: staleAddress,
+          intent: ["kind": kind],
+          requestID: "\(kind)-stale-pane"
+        )
+      )
+
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, .staleRequest)
+      XCTAssertEqual(response.error?.diagnosticCode, "context_generation_mismatch")
+    }
+  }
+
+  func testEndpointRejectsInvalidMalformedProtocolAndSourceBeforeResolution() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+
+    let invalidJSON = try fixture.responseData(from: endpoint, data: Data("{".utf8))
+    XCTAssertEqual(invalidJSON.error?.code, .invalidJSON)
+
+    let malformed = try fixture.response(
+      from: endpoint,
+      request: [
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "bad",
+        "source": ["kind": "helper", "tool": "tests"],
+      ]
+    )
+    XCTAssertEqual(malformed.error?.code, .invalidRequest)
+    XCTAssertEqual(malformed.requestID, "bad")
+
+    let unsupportedProtocol = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        protocolName: "other",
+        intent: ["kind": "app.ping"],
+        requestID: "bad-protocol"
+      )
+    )
+    XCTAssertEqual(unsupportedProtocol.error?.code, .unsupportedProtocol)
+    XCTAssertEqual(unsupportedProtocol.requestID, "bad-protocol")
+
+    let missingSource = try fixture.response(
+      from: endpoint,
+      request: [
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "missing-source",
+        "intent": ["kind": "app.ping"],
+      ]
+    )
+    XCTAssertEqual(missingSource.error?.code, .unauthorizedSource)
+    XCTAssertEqual(missingSource.requestID, "missing-source")
+
+    let malformedSource = try fixture.response(
+      from: endpoint,
+      request: Self.request(source: ["kind": "helper", "tool": ""], intent: ["kind": "app.ping"])
+    )
+    XCTAssertEqual(malformedSource.error?.code, .unauthorizedSource)
+    XCTAssertEqual(malformedSource.error?.diagnosticCode, "malformed_source")
+
+    let unsupportedSource = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "daemon", "tool": "tests"], intent: ["kind": "app.ping"])
+    )
+    XCTAssertEqual(unsupportedSource.error?.code, .unsupportedSource)
+
+    let untrustedTool = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "bad tool"], intent: ["kind": "app.ping"])
+    )
+    XCTAssertEqual(untrustedTool.error?.code, .unauthorizedSource)
+
+    let unsupportedTool = try fixture.response(
+      from: fixture.endpoint(
+        sourcePolicy: LocalControlSourcePolicy(unsupportedTools: ["old-helper"])),
+      request: Self.request(
+        source: ["kind": "helper", "tool": "old-helper"], intent: ["kind": "app.ping"])
+    )
+    XCTAssertEqual(unsupportedTool.error?.code, .unsupportedSource)
+  }
+
+  func testActionAvailabilityDoesNotRunHandlerAndRunDispatchesWithoutUsage() throws {
+    let fixture = LocalControlEndpointFixture()
+    let handlerCalls = LocalControlEndpointCounter()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(descriptors: [
+        LocalControlEndpointFixture.descriptor(
+          id: "pane.focus",
+          fields: [
+            "workspace_tab_id": ActionPayloadField(.string),
+            "pane_id": ActionPayloadField(.string),
+          ],
+          handler: { request, _, _ in
+            handlerCalls.increment()
+            return .succeeded(ActionDispatchReceipt(actionID: request.id))
+          })
+      ]))
+    let endpoint = fixture.endpoint(dispatcher: dispatcher)
+    let address = fixture.validPaneAddress()
+
+    let availability = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: address,
+        intent: ["kind": "action.availability", "action_id": "pane.focus"],
+        requestID: "availability"
+      )
+    )
+    XCTAssertTrue(availability.ok)
+    XCTAssertEqual(handlerCalls.value, 0)
+
+    let run = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: address,
+        intent: ["kind": "action.run", "action_id": "pane.focus"],
+        requestID: "run"
+      )
+    )
+    XCTAssertTrue(run.ok)
+    XCTAssertEqual(handlerCalls.value, 1)
+  }
+
+  func testActionRunDispatchesWithLocalControlSourceTrace() throws {
+    let fixture = LocalControlEndpointFixture()
+    let lines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+    let dispatcher = ActionDispatcher(registry: LocalControlEndpointFixture.registry())
+    var observedPostDispatches: [ActionRequest] = []
+    let commandRoutingRuntime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: nil,
+      registry: LocalControlEndpointFixture.registry(),
+      dispatcher: dispatcher
+    )
+    let endpoint = fixture.endpoint(
+      dispatcher: dispatcher,
+      runAction: { request, context, confirmation in
+        XCTAssertEqual(confirmation, .none)
+        return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+          request,
+          context: context,
+          runtime: commandRoutingRuntime,
+          source: "local_control",
+          tracing: ActionDispatchTraceContext(
+            runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+          ),
+          confirmAction: { _, _, _ in false },
+          postDispatchObserver: { request, _ in observedPostDispatches.append(request) }
+        )
+      }
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "action.run", "action_id": "pane.focus"],
+        requestID: "source-trace"
+      )
+    )
+
+    XCTAssertTrue(response.ok)
+    let dispatchTrace = try XCTUnwrap(
+      lines.lines.first { $0.contains("\"name\":\"action.dispatch\"") })
+    XCTAssertTrue(dispatchTrace.contains("\"action.source\":\"local_control\""))
+    XCTAssertEqual(observedPostDispatches.map(\.id), ["pane.focus"])
+  }
+
+  func testConfirmationRequiredReturnsFailureWithoutRetry() throws {
+    let fixture = LocalControlEndpointFixture()
+    let handlerCalls = LocalControlEndpointCounter()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry(descriptors: [
+        LocalControlEndpointFixture.descriptor(
+          id: "workspace_tab.close",
+          fields: ["workspace_tab_id": ActionPayloadField(.string)],
+          requiresConfirmation: true,
+          handler: { _, _, _ in
+            handlerCalls.increment()
+            return .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+          }
+        )
+      ]))
+    let response = try fixture.response(
+      from: fixture.endpoint(dispatcher: dispatcher),
+      request: Self.request(
+        address: fixture.validTabAddress(),
+        intent: ["kind": "action.run", "action_id": "workspace_tab.close"]
+      )
+    )
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, .confirmationRequired)
+    XCTAssertEqual(handlerCalls.value, 0)
+  }
+
+  func testContextCurrentAndAddressedDispatchUseCanonicalTargets() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let address = fixture.validPaneAddress(
+      workspace: "workspace:workspace-two",
+      workspaceTab: "tab:tab-two-b",
+      pane: "pane:pane-two-b-1"
+    )
+
+    let context = try fixture.response(
+      from: endpoint,
+      request: Self.request(address: address, intent: ["kind": "context.current"])
+    )
+    XCTAssertTrue(context.ok)
+    XCTAssertEqual(
+      context.target?["workspace"], "workspace:workspace-two")
+    XCTAssertEqual(
+      context.target?["workspace_tab"], "tab:tab-two-b")
+    XCTAssertEqual(context.target?["pane"], "pane:pane-two-b-1")
+    XCTAssertNil(context.data?["targets"])
+
+    let run = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        address: address,
+        intent: ["kind": "action.run", "action_id": "pane.focus"]
+      )
+    )
+    XCTAssertTrue(run.ok)
+    XCTAssertEqual(
+      run.target?["workspace"], "workspace:workspace-two")
+    XCTAssertNil(run.data?["targets"])
+    XCTAssertEqual(fixture.workspaceStore.selectedWorkspaceID, "base")
+    XCTAssertEqual(fixture.workspaceStore.selectedTabStore.selectedTabID, "tab-one-a")
+  }
+
+  func testContextCurrentReportsResolverDerivedLocalTerminalContext() throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.recordNvimProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: "/provider-cwd",
+        instanceID: "nvim-1",
+        lastSeenAt: fixture.now,
+        staleAfter: fixture.now.addingTimeInterval(30).timeIntervalSince1970
+      ),
+      for: "pane-two-b-1"
+    )
+    let endpoint = fixture.endpoint()
+    let address = fixture.validPaneAddress(
+      workspace: "workspace:workspace-two",
+      workspaceTab: "tab:tab-two-b",
+      pane: "pane:pane-two-b-1"
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(address: address, intent: ["kind": "context.current"])
+    )
+
+    XCTAssertTrue(response.ok)
+    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolved["pane_id"], .string("pane-two-b-1"))
+    XCTAssertEqual(resolved["pane_kind"], .string("terminal"))
+    XCTAssertEqual(resolved["cwd_source"], .string("nvim_plugin"))
+    XCTAssertEqual(resolved["has_local_cwd"], .bool(true))
+    XCTAssertEqual(resolved["has_remote_cwd"], .bool(false))
+    XCTAssertNil(resolved["provider_generation"])
+    XCTAssertTrue(
+      resolved["provider_statuses"]?.arrayValue?.contains {
+        $0.objectValue?["kind"] == .string("nvim")
+          && $0.objectValue?["status"] == .string("available")
+      } == true
+    )
+    XCTAssertEqual(response.body?["keyboard_owner_pane"], .null)
+    XCTAssertEqual(response.body?["focused_pane"], .null)
+    XCTAssertEqual(
+      response.body?["delivery_target_pane"]?.objectValue?["kind"], .string("terminal"))
+  }
+
+  func testContextCurrentUsesAsyncPreflightForAddressedTmuxTerminalContext() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let address = fixture.validPaneAddress()
+    let endpoint = fixture.endpoint(
+      contextPreflight: { context in
+        fixture.recordTmuxProvider(Self.freshTmuxProvider(cwd: "/fresh-tmux"), for: "pane-one-a-1")
+        return fixture.refreshedContext(for: context)
+      }
+    )
+
+    let response = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(address: address, intent: ["kind": "context.current"])
+    )
+
+    XCTAssertTrue(response.ok)
+    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertEqual(resolved["pane_id"], .string("pane-one-a-1"))
+    XCTAssertEqual(resolved["cwd_source"], .string("tmux_active_pane"))
+    XCTAssertEqual(resolved["has_local_cwd"], .bool(true))
+    XCTAssertTrue(
+      resolved["provider_statuses"]?.arrayValue?.contains {
+        $0.objectValue?["kind"] == .string("tmux")
+          && $0.objectValue?["status"] == .string("available")
+      } == true
+    )
+  }
+
+  func testContextCurrentFallsBackCleanlyWhenTmuxPreflightDegradesProvider() async throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      contextPreflight: { context in
+        fixture.recordTmuxProvider(Self.degradedTmuxProvider(), for: "pane-one-a-1")
+        return fixture.refreshedContext(for: context)
+      }
+    )
+
+    let response = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(
+        address: fixture.validPaneAddress(), intent: ["kind": "context.current"])
+    )
+
+    XCTAssertTrue(response.ok)
+    let resolved = try XCTUnwrap(response.body?["resolved_terminal_context"]?.objectValue)
+    XCTAssertNotEqual(resolved["cwd_source"], .string("tmux_active_pane"))
+    XCTAssertTrue(
+      resolved["provider_statuses"]?.arrayValue?.contains {
+        $0.objectValue?["kind"] == .string("tmux")
+          && $0.objectValue?["status"] == .string("stale")
+      } == true
+    )
+  }
+
+  func testHelperOriginatedTmuxActionsRemainDisallowed() throws {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint(
+      dispatcher: ActionDispatcher(
+        registry: try ActionRegistry(descriptors: [
+          LocalControlEndpointFixture.descriptor(
+            id: "tool.tmux.switch_window",
+            fields: [
+              "pane_id": ActionPayloadField(.string),
+              "tmux_window_id": ActionPayloadField(.string),
+            ]
+          )
+        ]))
+    )
+
+    let response = try fixture.response(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "tmux-1"],
+        address: fixture.validPaneAddress(),
+        intent: [
+          "kind": "action.run",
+          "action_id": "tool.tmux.switch_window",
+          "payload": [
+            "pane_id": "pane-one-a-1",
+            "tmux_window_id": "@5",
+          ],
+        ],
+        requestID: "tmux-helper-action"
+      )
+    )
+
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.diagnosticCode, "action_not_allowlisted")
+  }
+
+}
+
+extension LocalControlEndpointTests {
+
+  private static func freshTmuxProvider(cwd: String) -> TmuxTerminalContextProviderSnapshot {
+    TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      socketPath: "/private/tmp/tmux-501/default",
+      activeSessionID: "$1",
+      activeWindowID: "@2",
+      activePaneID: "%3",
+      activePaneCWD: cwd,
+      lastSeenAt: Date(timeIntervalSinceReferenceDate: 1_000),
+      staleAfter: Date(timeIntervalSinceReferenceDate: 1_030).timeIntervalSince1970,
+      capabilities: [.reportActivePane, .reportLocalCWD]
+    )
+  }
+
+  private static func degradedTmuxProvider() -> TmuxTerminalContextProviderSnapshot {
+    TmuxTerminalContextProviderSnapshot(
+      status: .stale,
+      socketPath: "/private/tmp/tmux-501/default",
+      toolContext: TerminalToolContextSnapshot(
+        providerKind: .tmux,
+        displayDetails: ["tmux_timeout"]
+      ),
+      unavailableReasons: [.staleContext]
+    )
+  }
+}
+
+private final class LocalControlEndpointCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+
+  func increment() {
+    lock.lock()
+    count += 1
+    lock.unlock()
+  }
+
+  var value: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return count
+  }
+}

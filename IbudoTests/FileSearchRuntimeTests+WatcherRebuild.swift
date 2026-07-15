@@ -1,0 +1,245 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import IbudoStorage
+import XCTest
+
+@MainActor
+extension FileSearchRuntimeTests {
+  func testFreshRuntimeLoadsLatestWatcherGeneratedSnapshotForRootScope() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let baseRoot = try rootIdentity(from: rootContext)
+    harness.storedSnapshotsByIdentity[baseRoot] = FileSearchStoredSnapshot(
+      root: baseRoot,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [try searchRecord(rootPath: "/workspace", path: "/workspace/old.swift")]
+    )
+    let firstStore = harness.store()
+
+    await firstStore.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    firstStore.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/workspace",
+        sourcePaneContentID: "pane-1"
+      ),
+      reason: "changed"
+    )
+    await harness.waitForScanCount(1)
+    await harness.drain()
+
+    let freshStore = harness.store()
+    await freshStore.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    let snapshot = try XCTUnwrap(freshStore.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.root.indexGeneration, FileSearchIndexGeneration(1))
+    XCTAssertEqual(snapshot.root.contentRevision, FileSearchContentRevision(1))
+    XCTAssertEqual(snapshot.status, .ready(FileSearchIndexSummary(indexedCount: 1)))
+    XCTAssertEqual(snapshot.records.map(\.relativePath), ["rebuilt.swift"])
+  }
+
+  func testWatcherEventForActiveMatchingRootMarksStaleAndEnqueuesRebuild() async throws {
+    let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let storedRecord = try searchRecord(rootPath: "/workspace", path: "/workspace/README.md")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [storedRecord]
+    )
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    store.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/workspace",
+        sourcePaneContentID: "pane-1"
+      ),
+      reason: "changed"
+    )
+    XCTAssertEqual(
+      store.currentRootSnapshot(for: "tab-1")?.records.map(\.relativePath), ["README.md"])
+    await harness.waitForScanCount(1)
+
+    let staleRootPaths = await harness.staleRootPaths()
+    XCTAssertEqual(staleRootPaths, ["/workspace"])
+  }
+
+  func testWatcherEventForOldRootSourceOrTabIsDiscarded() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    store.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: "workspace-1",
+        workspaceTabID: "old-tab",
+        rootPath: "/workspace",
+        sourcePaneContentID: "pane-1"
+      ),
+      reason: "changed"
+    )
+    store.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/workspace",
+        sourcePaneContentID: "old-pane"
+      ),
+      reason: "changed"
+    )
+    await harness.drain()
+
+    let scanRootPaths = await harness.scanRootPaths()
+    let staleRootPaths = await harness.staleRootPaths()
+    XCTAssertEqual(scanRootPaths, [])
+    XCTAssertEqual(staleRootPaths, [])
+  }
+
+  func testStopCancelsPendingStaleMarkerWork() async throws {
+    let harness = FileSearchRuntimeHarness(staleMarkDelayNanoseconds: 40_000_000)
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .ready(FileSearchIndexSummary(indexedCount: 1)),
+      records: [searchRecord(rootPath: "/workspace", path: "/workspace/README.md")]
+    )
+    let store = harness.store()
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+
+    store.markActiveRootStaleAndRebuild(
+      scope: try .treeRoot(
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        rootPath: "/workspace",
+        sourcePaneContentID: "pane-1"
+      ),
+      reason: "changed"
+    )
+    store.stop()
+    await harness.drain()
+
+    let staleRootPaths = await harness.staleRootPaths()
+    XCTAssertEqual(staleRootPaths, [])
+  }
+
+  func testStaleSuccessfulRecordsRemainVisibleWhenBackgroundRebuildFails() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let storedRecord = try searchRecord(rootPath: "/workspace", path: "/workspace/README.md")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(
+      root: rootContext,
+      status: .stale(FileSearchIndexSummary(indexedCount: 1)),
+      records: [storedRecord]
+    )
+    harness.rebuildResults["/workspace"] = try indexResult(
+      root: rootContext,
+      status: .failed(.failedIndexing, FileSearchIndexSummary(indexedCount: 1)),
+      records: []
+    )
+    let store = harness.store()
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForScanCount(1)
+    await harness.drain()
+
+    let snapshot = try XCTUnwrap(store.currentRootSnapshot(for: "tab-1"))
+    XCTAssertEqual(snapshot.records.map(\.relativePath), ["README.md"])
+    XCTAssertEqual(
+      snapshot.status, .failed(.failedIndexing, FileSearchIndexSummary(indexedCount: 1)))
+    let activities = await harness.activityDraftsSnapshot()
+    let activity = try XCTUnwrap(activities.first)
+    XCTAssertEqual(activities.map(\.eventType), ["file_search.rebuild.failed"])
+    XCTAssertEqual(activity.category, .fileTree)
+    XCTAssertEqual(activity.severity, .error)
+    XCTAssertEqual(activity.status, .failed)
+    XCTAssertNil(activity.actionID)
+    XCTAssertEqual(activity.diagnosticCode, "file_search_rebuild_failed")
+    XCTAssertEqual(activity.metadata["scope"], .string("file_search"))
+    XCTAssertEqual(activity.metadata["index_scope"], .string("file_index"))
+  }
+
+  func testFailedRebuildTracesIndexFailed() async throws {
+    let harness = FileSearchRuntimeHarness()
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    harness.rebuildResults["/workspace"] = try indexResult(
+      root: rootContext,
+      status: .failed(.failedIndexing, nil),
+      records: []
+    )
+    let store = harness.store()
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    await harness.waitForScanCount(1)
+    await harness.drain()
+
+    let traceNames = await harness.traceNames()
+    XCTAssertTrue(traceNames.contains("file.search.index_failed"))
+    XCTAssertFalse(traceNames.contains("file.search.index_completed"))
+  }
+
+  func testActiveQueryIsReissuedAfterIndexRebuildCompletes() async throws {
+    let harness = FileSearchRuntimeHarness(scanDelayNanoseconds: 40_000_000)
+    let rootContext = try fileTreeRootContext(rootPath: "/workspace")
+    let query = FileSearchQuery(rawText: "rebuilt")
+    harness.storedSnapshots["/workspace"] = try storedSnapshot(root: rootContext, status: .idle)
+    harness.searchResults["/workspace"] = try storedResult(
+      root: rootContext, query: query, records: [])
+    let store = harness.store()
+
+    await store.reconcileSelectedTab(
+      context: actionContext(),
+      fileTreePanelState: FileTreePanelState(rootContext: rootContext),
+      liveTabIDs: ["tab-1"]
+    )
+    store.searchCurrentRoot(tabID: "tab-1", query: query)
+    await harness.waitForSearchStartCount(1)
+    await harness.waitForScanCount(1)
+    await harness.drain()
+
+    let searchStartRootPaths = await harness.searchStartRootPaths()
+    XCTAssertEqual(searchStartRootPaths, ["/workspace", "/workspace"])
+  }
+
+}

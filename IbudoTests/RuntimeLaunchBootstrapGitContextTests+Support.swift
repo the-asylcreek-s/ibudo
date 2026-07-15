@@ -1,0 +1,375 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoServices
+import IbudoStorage
+import Observation
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+func makeRuntime(
+  workspaceTabIDGenerator: WorkspaceTabIDGenerator = .uuid(),
+  defaultTerminalCWD: String,
+  lineSink: @escaping @Sendable (String) -> Void = { _ in },
+  gitFocusedRepoResolver: GitFocusedRepoRuntimeResolver? = nil,
+  gitRepositoryCacheLookup: GitFocusedRepoRuntimeCacheLookup? = nil,
+  gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
+  gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+  gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+  gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+  gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
+  gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil
+) throws -> IbudoRuntime {
+  try RuntimeLaunchBootstrap.runtime(
+    configuration: nil,
+    database: StorageTestFixture.migratedDatabase(),
+    runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: lineSink),
+    copyToPasteboard: { _ in },
+    workspaceTabIDGenerator: workspaceTabIDGenerator,
+    defaultTerminalCWD: defaultTerminalCWD,
+    gitFocusedRepoResolver: gitFocusedRepoResolver,
+    gitRepositoryCacheLookup: gitRepositoryCacheLookup,
+    gitRepositoryRefresh: gitRepositoryRefresh,
+    gitStageFile: gitStageFile,
+    gitUnstageFile: gitUnstageFile,
+    gitStageAll: gitStageAll,
+    gitUnstageAll: gitUnstageAll,
+    gitCommit: gitCommit
+  )
+}
+
+@MainActor
+func resolvedContext(in runtime: IbudoRuntime) throws -> GitFocusedRepoContext {
+  let model = try XCTUnwrap(
+    runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID))
+  switch model.state {
+  case .resolved(let context):
+    return context
+  case .refreshFailed(let context, _):
+    return context
+  case .unavailable(let state):
+    throw NSError(
+      domain: "RuntimeLaunchBootstrapGitContextTests",
+      code: 2,
+      userInfo: [
+        NSLocalizedDescriptionKey:
+          "Expected resolved Git context, got unavailable \(state.reason.rawValue)"
+      ]
+    )
+  case .resolving:
+    throw NSError(
+      domain: "RuntimeLaunchBootstrapGitContextTests",
+      code: 3,
+      userInfo: [NSLocalizedDescriptionKey: "Expected resolved Git context, got resolving"]
+    )
+  }
+}
+
+@MainActor
+func focusedGitModel(in runtime: IbudoRuntime) throws -> GitFocusedRepoRuntimeModel {
+  try XCTUnwrap(
+    runtime.gitFocusedRepoRuntimeStore.model(for: runtime.workspaceTabStore.selectedTabID))
+}
+
+func refreshFailedError() -> GitContractError {
+  GitContractError(
+    code: .commandFailed,
+    operationFamily: .refresh,
+    diagnosticCode: "git_refresh_failed",
+    retrySuitability: .retryable,
+    message: "Refresh failed."
+  )
+}
+
+func makeGitRepository() throws -> URL {
+  let directory = try runtimeTemporaryDirectory()
+  try runGit(["init"], in: directory)
+  return directory
+}
+
+private func runGit(_ arguments: [String], in directory: URL) throws {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+  process.arguments = ["git"] + arguments
+  process.currentDirectoryURL = directory
+  let pipe = Pipe()
+  process.standardOutput = pipe
+  process.standardError = pipe
+  try process.run()
+  process.waitUntilExit()
+  if process.terminationStatus != 0 {
+    let output =
+      String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    throw NSError(
+      domain: "RuntimeLaunchBootstrapGitContextTests",
+      code: Int(process.terminationStatus),
+      userInfo: [NSLocalizedDescriptionKey: output]
+    )
+  }
+}
+
+func canonicalPath(_ url: URL) -> String {
+  url.resolvingSymlinksInPath().standardizedFileURL.path
+}
+
+func snapshot(
+  repoRoot: String,
+  branch: String? = nil,
+  files: [GitChangedFile] = []
+) -> GitRepositorySnapshot {
+  GitRepositorySnapshot(
+    repositoryID: GitRepositoryID(root: repoRoot),
+    displayName: URL(fileURLWithPath: repoRoot).lastPathComponent,
+    branch: GitBranchSnapshot(currentName: branch),
+    workingTree: GitWorkingTreeSnapshot(
+      statusBuckets: Array(Set(files.map(\.bucket))).sorted { $0.rawValue < $1.rawValue },
+      changedFiles: files
+    ),
+    availability: GitRepositoryAvailability(state: .available)
+  )
+}
+
+@MainActor
+func waitUntilGitContext(
+  timeout: TimeInterval = 2,
+  condition: @escaping @MainActor () -> Bool
+) async -> Bool {
+  let deadline = Date().addingTimeInterval(timeout)
+  while Date() < deadline {
+    if condition() {
+      return true
+    }
+    try? await Task.sleep(nanoseconds: 10_000_000)
+  }
+  return condition()
+}
+
+func localProvider(workingDirectory: String) -> NvimTerminalContextProviderSnapshot {
+  NvimTerminalContextProviderSnapshot(
+    status: .available,
+    workingDirectory: workingDirectory,
+    instanceID: "nvim-test",
+    lastSeenAt: Date(),
+    staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+  )
+}
+
+@MainActor
+func replaceSelectedPane(
+  in runtime: IbudoRuntime,
+  withKind kind: PaneKind,
+  terminalContext: TerminalPaneContext? = nil,
+  browserContext: BrowserPaneContext? = nil,
+  sshTerminalContext: SSHTerminalPaneContext? = nil
+) throws {
+  let tabID = runtime.workspaceTabStore.selectedTabID
+  let pane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
+  let replacement = PaneContentRecord(
+    id: pane.id,
+    displayIndex: pane.displayIndex,
+    kind: kind,
+    terminalContext: terminalContext,
+    sshTerminalContext: sshTerminalContext,
+    browserContext: browserContext,
+    fallbackTitle: kind.rawValue
+  )
+  guard
+    case .replaced = runtime.workspaceTabStore.replacePaneContent(
+      pane.id, with: replacement, in: tabID)
+  else {
+    throw NSError(domain: "RuntimeLaunchBootstrapGitContextTests", code: 6)
+  }
+}
+
+actor RecordingGitRefreshService {
+  private var snapshots: [GitRepositorySnapshot]
+  private var recordedRequests: [GitRefreshRequest] = []
+  private var sliceRequests: [Set<GitRepositoryRefreshSlice>] = []
+
+  init(snapshots: [GitRepositorySnapshot]) {
+    self.snapshots = snapshots
+  }
+
+  func refresh(_ request: GitFocusedRepoRuntimeRefreshRequest) -> GitRepositoryRefreshOutcome {
+    sliceRequests.append(request.slices)
+    let snapshot = snapshots.isEmpty ? nil : snapshots.removeFirst()
+    let refreshRequest = GitRefreshRequest(
+      repoRoot: request.repoRoot,
+      requestID: GitRequestID(UUID().uuidString),
+      refreshGeneration: recordedRequests.count + 1,
+      operationID: request.operationID,
+      workspaceID: request.workspaceID,
+      workspaceTabID: request.workspaceTabID,
+      paneContentID: request.sourcePaneContentID,
+      panelMode: request.panelMode.rawValue,
+      diffSource: request.diffSource
+    )
+    recordedRequests.append(refreshRequest)
+    return GitRepositoryRefreshOutcome(
+      request: refreshRequest,
+      snapshot: snapshot,
+      model: snapshot.map {
+        GitRepositoryStoreModel(
+          repoRoot: request.repoRoot, currentSnapshot: $0, lastKnownGoodSnapshot: $0)
+      },
+      error: nil
+    )
+  }
+
+  func requests() -> [GitRefreshRequest] {
+    recordedRequests
+  }
+
+  func requestedSlices() -> [Set<GitRepositoryRefreshSlice>] {
+    sliceRequests
+  }
+}
+
+actor RecordingGitMutationService {
+  private var stages: [GitFocusedRepoRuntimeFileMutationRequest] = []
+  private var unstages: [GitFocusedRepoRuntimeFileMutationRequest] = []
+  private var commits: [GitFocusedRepoRuntimeCommitRequest] = []
+
+  func stage(_ request: GitFocusedRepoRuntimeFileMutationRequest) throws -> GitOperationCompletion {
+    stages.append(request)
+    return GitOperationCompletion(refreshDomains: [.status])
+  }
+
+  func unstage(_ request: GitFocusedRepoRuntimeFileMutationRequest) throws
+    -> GitOperationCompletion
+  {
+    unstages.append(request)
+    return GitOperationCompletion(refreshDomains: [.status])
+  }
+
+  func commit(_ request: GitFocusedRepoRuntimeCommitRequest) throws -> GitOperationCompletion {
+    commits.append(request)
+    return GitOperationCompletion(refreshDomains: [.branch, .status, .history])
+  }
+
+  func stageRequests() -> [GitFocusedRepoRuntimeFileMutationRequest] {
+    stages
+  }
+
+  func waitForStageCount(_ count: Int, timeout: TimeInterval = 2) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if stages.count >= count {
+        return true
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return stages.count >= count
+  }
+
+  func unstageRequests() -> [GitFocusedRepoRuntimeFileMutationRequest] {
+    unstages
+  }
+
+  func commitRequests() -> [GitFocusedRepoRuntimeCommitRequest] {
+    commits
+  }
+}
+
+actor DeferredGitMutationService {
+  private struct PendingStage {
+    let request: GitFocusedRepoRuntimeFileMutationRequest
+    let continuation: CheckedContinuation<GitOperationCompletion, Error>
+  }
+
+  private struct PendingUnstage {
+    let request: GitFocusedRepoRuntimeFileMutationRequest
+    let continuation: CheckedContinuation<GitOperationCompletion, Error>
+  }
+
+  private struct PendingCommit {
+    let request: GitFocusedRepoRuntimeCommitRequest
+    let continuation: CheckedContinuation<GitOperationCompletion, Error>
+  }
+
+  private var stages: [PendingStage] = []
+  private var unstages: [PendingUnstage] = []
+  private var commits: [PendingCommit] = []
+
+  func stage(_ request: GitFocusedRepoRuntimeFileMutationRequest) async throws
+    -> GitOperationCompletion
+  {
+    try await withCheckedThrowingContinuation { continuation in
+      stages.append(PendingStage(request: request, continuation: continuation))
+    }
+  }
+
+  func unstage(_ request: GitFocusedRepoRuntimeFileMutationRequest) async throws
+    -> GitOperationCompletion
+  {
+    try await withCheckedThrowingContinuation { continuation in
+      unstages.append(PendingUnstage(request: request, continuation: continuation))
+    }
+  }
+
+  func commit(_ request: GitFocusedRepoRuntimeCommitRequest) async throws
+    -> GitOperationCompletion
+  {
+    try await withCheckedThrowingContinuation { continuation in
+      commits.append(PendingCommit(request: request, continuation: continuation))
+    }
+  }
+
+  func waitForStageCount(_ count: Int) async {
+    while stages.count < count {
+      await Task.yield()
+    }
+  }
+
+  func waitForUnstageCount(_ count: Int) async {
+    while unstages.count < count {
+      await Task.yield()
+    }
+  }
+
+  func waitForCommitCount(_ count: Int) async {
+    while commits.count < count {
+      await Task.yield()
+    }
+  }
+
+  func stageRequests() -> [GitFocusedRepoRuntimeFileMutationRequest] {
+    stages.map(\.request)
+  }
+
+  func unstageRequests() -> [GitFocusedRepoRuntimeFileMutationRequest] {
+    unstages.map(\.request)
+  }
+
+  func commitRequests() -> [GitFocusedRepoRuntimeCommitRequest] {
+    commits.map(\.request)
+  }
+
+  func completeStage(at index: Int, with result: Result<GitOperationCompletion, Error>) {
+    guard stages.indices.contains(index) else {
+      return
+    }
+    let pending = stages.remove(at: index)
+    pending.continuation.resume(with: result)
+  }
+
+  func completeUnstage(at index: Int, with result: Result<GitOperationCompletion, Error>) {
+    guard unstages.indices.contains(index) else {
+      return
+    }
+    let pending = unstages.remove(at: index)
+    pending.continuation.resume(with: result)
+  }
+
+  func completeCommit(at index: Int, with result: Result<GitOperationCompletion, Error>) {
+    guard commits.indices.contains(index) else {
+      return
+    }
+    let pending = commits.remove(at: index)
+    pending.continuation.resume(with: result)
+  }
+}

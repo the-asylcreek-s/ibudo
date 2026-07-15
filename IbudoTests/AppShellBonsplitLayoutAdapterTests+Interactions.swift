@@ -1,0 +1,410 @@
+import Bonsplit
+import CoreGraphics
+import IbudoCommands
+import IbudoCore
+import IbudoPaneRuntime
+import XCTest
+
+@testable import IbudoAppShell
+
+extension AppShellBonsplitLayoutAdapterTests {
+  func testInitialSurfaceCleansWelcomeTabAndMapsOnePane() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    let focusedPaneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    XCTAssertEqual(surface.ibudoPaneCount, 1)
+    XCTAssertEqual(surface.mappedTabCount, 1)
+    XCTAssertEqual(surface.controller.allTabIds.count, 1)
+    XCTAssertEqual(surface.controller.selectedTab(inPane: focusedPaneID)?.kind, "terminal")
+  }
+
+  func testSurfaceUsesClearBonsplitLocalBackdrops() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    let appearance = surface.controller.configuration.appearance
+
+    XCTAssertTrue(appearance.usesSharedBackdrop)
+    XCTAssertEqual(appearance.chromeColors.backgroundHex, IbudoTheme.backgroundHex)
+    XCTAssertEqual(appearance.chromeColors.tabBarBackgroundHex, "#00000000")
+    XCTAssertEqual(appearance.chromeColors.splitButtonBackdropHex, "#00000000")
+    XCTAssertEqual(appearance.chromeColors.paneBackgroundHex, "#00000000")
+  }
+
+  func testBonsplitConfigurationHidesBundledSplitButtonsButAllowsProgrammaticSplits() {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+
+    let appearance = surface.controller.configuration.appearance
+
+    XCTAssertFalse(appearance.showSplitButtons)
+    XCTAssertFalse(appearance.showContextMenus)
+    XCTAssertTrue(surface.controller.configuration.allowSplits)
+    XCTAssertFalse(surface.controller.configuration.allowTabReordering)
+    XCTAssertFalse(surface.controller.configuration.allowCrossPaneTabMove)
+  }
+
+  func testVisibleSplitRightControlDispatchesSplitRightActionWithWorkspaceTabAndPaneIDs() {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+
+    _ = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_right")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+  }
+
+  func testVisibleSplitDownControlDispatchesSplitDownActionWithWorkspaceTabAndPaneIDs() {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+
+    _ = surface.requestSplitDownFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_down")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+  }
+
+  func testRejectedVisibleSplitRightRequestDoesNotMutateMappings() {
+    let recorder = ActionDispatchRecorder(
+      result: .unavailable(
+        ActionUnavailable(reason: "rejected", diagnosticCode: "pane_action_rejected"))
+    )
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let before = surface.mappedTabCount
+
+    let result = surface.requestSplitRightFromVisibleControl(paneContentID: "pane-1")
+
+    XCTAssertEqual(
+      result,
+      ActionDispatchResult.unavailable(
+        ActionUnavailable(reason: "rejected", diagnosticCode: "pane_action_rejected")
+      )
+    )
+    XCTAssertEqual(surface.mappedTabCount, before)
+  }
+
+  func testBonsplitChromeRequestsDispatchActionsAndSuppressDefaultMutation() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    let selectAllowsDefault = surface.controller.onTabSelectRequest?(tabID, paneID)
+    let closeAllowsDefault = surface.controller.onTabCloseRequest?(tabID, paneID)
+    let focusAllowsDefault = surface.controller.onPaneFocusRequest?(paneID)
+    let zoomAllowsDefault = surface.controller.onPaneZoomRequest?(paneID)
+
+    XCTAssertEqual(
+      recorder.requests.map(\.id),
+      [
+        ActionID("pane.focus"),
+        ActionID("pane.close"),
+        ActionID("pane.focus"),
+        ActionID("pane.toggle_maximize"),
+      ]
+    )
+    XCTAssertEqual(
+      recorder.requests.map { $0.payload["workspace_tab_id"] },
+      Array(repeating: .string("tab-1"), count: 4))
+    XCTAssertEqual(
+      recorder.requests.map { $0.payload["pane_id"] }, Array(repeating: .string("pane-1"), count: 4)
+    )
+    XCTAssertEqual(selectAllowsDefault, false)
+    XCTAssertEqual(closeAllowsDefault, false)
+    XCTAssertEqual(focusAllowsDefault, false)
+    XCTAssertEqual(zoomAllowsDefault, false)
+  }
+
+  func testLocalSameSlotDropDispatchesReorderInSlot() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .insert(targetPane: sourcePaneID, targetIndex: 0)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.reorder_in_slot")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-2"))
+    XCTAssertEqual(recorder.requests[0].payload["target_index"], .number(0))
+  }
+
+  func testLocalCrossSlotDropDispatchesMoveToSlot() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    let targetPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .insert(targetPane: targetPaneID, targetIndex: 0)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.move_to_slot")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+    XCTAssertEqual(recorder.requests[0].payload["target_slot_id"], .string("slot-2"))
+    XCTAssertEqual(recorder.requests[0].payload["target_index"], .number(0))
+  }
+
+  func testLocalCenterPaneDropDispatchesMoveToSlotWithoutTargetIndex() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    let targetPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .insert(targetPane: targetPaneID, targetIndex: nil)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.move_to_slot")])
+    XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+    XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-1"))
+    XCTAssertEqual(recorder.requests[0].payload["target_slot_id"], .string("slot-2"))
+    XCTAssertNil(recorder.requests[0].payload["target_index"])
+  }
+
+  func testLocalEdgeDropsDispatchSplitWithPane() throws {
+    let cases: [(BonsplitController.LocalTabDropEdge, String)] = [
+      (.left, "left"),
+      (.right, "right"),
+      (.up, "up"),
+      (.down, "down"),
+    ]
+
+    for (dropEdge, payloadEdge) in cases {
+      let recorder = ActionDispatchRecorder()
+      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+
+      let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+      let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+      let targetPaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+      let handled = surface.controller.onLocalTabDrop?(
+        .init(
+          tabId: draggedTabID,
+          sourcePaneId: sourcePaneID,
+          destination: .split(targetPane: targetPaneID, edge: dropEdge)
+        )
+      )
+
+      XCTAssertEqual(handled, true)
+      XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.split_with_pane")])
+      XCTAssertEqual(recorder.requests[0].payload["workspace_tab_id"], .string("tab-1"))
+      XCTAssertEqual(recorder.requests[0].payload["pane_id"], .string("pane-2"))
+      XCTAssertEqual(recorder.requests[0].payload["target_slot_id"], .string("slot-1"))
+      XCTAssertEqual(recorder.requests[0].payload["edge"], .string(payloadEdge))
+    }
+  }
+
+  func testSinglePaneSelfEdgeDropHandlesWithoutDispatchOrMutation() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let before = BonsplitSurfaceSnapshot(surface)
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .split(targetPane: sourcePaneID, edge: .right)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(recorder.requests, [])
+    XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+  }
+
+  func testRejectedLocalDropPreservesState() throws {
+    let rejectedResults: [ActionDispatchResult] = [
+      .unavailable(ActionUnavailable(reason: "unavailable", diagnosticCode: "unavailable")),
+      .failed(
+        ActionDispatchFailure(
+          message: "failed",
+          diagnostic: ActionDispatchDiagnostic(
+            actionID: "pane.move_to_slot",
+            domain: .system,
+            severity: .error,
+            recovery: .degraded,
+            message: "failed",
+            diagnosticCode: "failed"
+          )
+        )
+      ),
+      .requiresConfirmation(
+        ActionConfirmationPrompt(title: "Confirm", message: "Continue?", destructive: false)
+      ),
+    ]
+
+    for result in rejectedResults {
+      let recorder = ActionDispatchRecorder(result: result)
+      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      let before = BonsplitSurfaceSnapshot(surface)
+
+      let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+      let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+      let targetPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+      let handled = surface.controller.onLocalTabDrop?(
+        .init(
+          tabId: draggedTabID,
+          sourcePaneId: sourcePaneID,
+          destination: .insert(targetPane: targetPaneID, targetIndex: nil)
+        )
+      )
+
+      XCTAssertEqual(handled, true)
+      XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+      XCTAssertEqual(recorder.requests.map(\.id), [ActionID("pane.move_to_slot")])
+    }
+  }
+
+  func testDefaultUnavailableLocalDropPreservesState() throws {
+    let surface = BonsplitSurfaceHarness().makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    let before = BonsplitSurfaceSnapshot(surface)
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-1"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-1"))
+    let targetPaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .insert(targetPane: targetPaneID, targetIndex: nil)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+  }
+
+  func testInvalidLocalDropIDsRejectWithoutDispatch() throws {
+    let cases: [(invalidTab: Bool, invalidSourcePane: Bool, invalidTargetPane: Bool)] = [
+      (true, false, false),
+      (false, true, false),
+      (false, false, true),
+    ]
+
+    for testCase in cases {
+      let recorder = ActionDispatchRecorder()
+      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      let before = BonsplitSurfaceSnapshot(surface)
+
+      let tabID = testCase.invalidTab ? TabID() : try XCTUnwrap(surface.tabID(for: "pane-1"))
+      let sourcePaneID =
+        testCase.invalidSourcePane ? PaneID() : try XCTUnwrap(surface.paneID(for: "pane-1"))
+      let targetPaneID =
+        testCase.invalidTargetPane ? PaneID() : try XCTUnwrap(surface.paneID(for: "pane-2"))
+      let handled = surface.controller.onLocalTabDrop?(
+        .init(
+          tabId: tabID,
+          sourcePaneId: sourcePaneID,
+          destination: .insert(targetPane: targetPaneID, targetIndex: 0)
+        )
+      )
+
+      XCTAssertEqual(handled, true)
+      XCTAssertEqual(recorder.requests, [])
+      XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+    }
+  }
+
+  func testSameSlotNilInsertRejectsWithoutDispatchOrMutation() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+    _ = surface.performMoveToSlot(paneContentID: "pane-2", targetSlotID: "slot-1", targetIndex: nil)
+    let before = BonsplitSurfaceSnapshot(surface)
+
+    let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+    let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+    let handled = surface.controller.onLocalTabDrop?(
+      .init(
+        tabId: draggedTabID,
+        sourcePaneId: sourcePaneID,
+        destination: .insert(targetPane: sourcePaneID, targetIndex: nil)
+      )
+    )
+
+    XCTAssertEqual(handled, true)
+    XCTAssertEqual(recorder.requests, [])
+    XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+  }
+
+  func testSameSlotNoOpIndexesHandleWithoutDispatchOrMutation() throws {
+    for offset in [0, 1] {
+      let recorder = ActionDispatchRecorder()
+      let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+      _ = surface.performSplitRight(targetPaneContentID: "pane-1")
+      _ = surface.performMoveToSlot(
+        paneContentID: "pane-2",
+        targetSlotID: "slot-1",
+        targetIndex: nil
+      )
+      let before = BonsplitSurfaceSnapshot(surface)
+
+      let draggedTabID = try XCTUnwrap(surface.tabID(for: "pane-2"))
+      let sourcePaneID = try XCTUnwrap(surface.paneID(for: "pane-2"))
+      let sourceIndex = try XCTUnwrap(surface.sourceIndex(for: draggedTabID, in: sourcePaneID))
+      let handled = surface.controller.onLocalTabDrop?(
+        .init(
+          tabId: draggedTabID,
+          sourcePaneId: sourcePaneID,
+          destination: .insert(targetPane: sourcePaneID, targetIndex: sourceIndex + offset)
+        )
+      )
+
+      XCTAssertEqual(handled, true)
+      XCTAssertEqual(recorder.requests, [])
+      XCTAssertEqual(BonsplitSurfaceSnapshot(surface), before)
+    }
+  }
+
+  func testExternalTabDropIsRejectedWithoutDispatch() throws {
+    let recorder = ActionDispatchRecorder()
+    let surface = BonsplitSurfaceHarness(dispatchAction: recorder.dispatch).makeSurface()
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let onExternalTabDrop = try XCTUnwrap(surface.controller.onExternalTabDrop)
+
+    let handled = onExternalTabDrop(
+      .init(
+        tabId: tabID,
+        sourcePaneId: paneID,
+        destination: .insert(targetPane: paneID, targetIndex: 0)
+      )
+    )
+
+    XCTAssertEqual(handled, false)
+    XCTAssertEqual(recorder.requests, [])
+  }
+
+}
