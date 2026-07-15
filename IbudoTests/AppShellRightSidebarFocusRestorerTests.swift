@@ -6,7 +6,7 @@ import XCTest
 
 @MainActor
 final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
-  func testCloseRestoresPaneThroughCoordinatorWhenAvailable() {
+  func testCloseRestoresCurrentPaneThroughCoordinator() {
     var coordinatorRequests: [(PaneContentID, ActionContextSnapshot)] = []
     var fallbackRequests: [ActionRequest] = []
     let coordinator = FocusTransitionCoordinator(
@@ -24,12 +24,22 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     )
 
     restorer.restorePaneFocusAfterSidebarClose(
-      openedContext: Self.context(tabID: "tab-1", paneID: "pane-1"),
-      currentContext: Self.context(tabID: "tab-1", paneID: "pane-2")
+      openedContext: Self.context(tabID: "tab-1", paneID: "pane-6"),
+      currentContext: Self.context(
+        tabID: "tab-1",
+        keyboardOwnerPane: PaneActionContext(
+          id: "pane-current",
+          index: 1,
+          kind: .browser,
+          title: "Browser"
+        )
+      )
     )
 
-    XCTAssertEqual(coordinatorRequests.map(\.0.rawValue), ["pane-1"])
+    XCTAssertEqual(coordinatorRequests.map(\.0.rawValue), ["pane-current"])
     XCTAssertEqual(coordinatorRequests.first?.1.workspaceTab?.id.rawValue, "tab-1")
+    XCTAssertEqual(coordinatorRequests.first?.1.keyboardOwnerPane?.id.rawValue, "pane-current")
+    XCTAssertEqual(coordinatorRequests.first?.1.keyboardOwnerPane?.kind, .browser)
     XCTAssertTrue(fallbackRequests.isEmpty)
   }
 
@@ -50,7 +60,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
 
     XCTAssertEqual(fallbackRequests.map(\.id), ["pane.focus"])
     XCTAssertEqual(fallbackRequests.first?.payload["workspace_tab_id"], .string("tab-1"))
-    XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("pane-1"))
+    XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("pane-2"))
   }
 
   func testCloseSkipsRestoreWhenTabChanged() {
@@ -79,7 +89,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     XCTAssertTrue(coordinatorRequests.isEmpty)
   }
 
-  func testCloseRestoresDeliveryTargetWhenFocusedPaneIsNil() {
+  func testCloseFallsBackToOpenedPaneWhenCurrentContextHasNoPaneTarget() {
     var coordinatorRequests: [(PaneContentID, ActionContextSnapshot)] = []
     let coordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { paneID, context in
@@ -105,14 +115,15 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
         deliveryTargetPaneID: "delivery-pane",
         lastTerminalLikePaneID: "terminal-pane"
       ),
-      currentContext: Self.context(tabID: "tab-1", paneID: "current-pane")
+      currentContext: Self.context(tabID: "tab-1", keyboardOwnerPane: nil)
     )
 
     XCTAssertEqual(coordinatorRequests.map(\.0.rawValue), ["delivery-pane"])
     XCTAssertEqual(coordinatorRequests.first?.1.workspaceTab?.id.rawValue, "tab-1")
+    XCTAssertNil(coordinatorRequests.first?.1.keyboardOwnerPane)
   }
 
-  func testCloseRestoresSelectedPaneWhenFocusedAndDeliveryTargetsAreNil() {
+  func testCloseRestoresCurrentSelectedPaneWhenKeyboardOwnerAndDeliveryTargetAreNil() {
     var coordinatorRequests: [PaneContentID] = []
     let coordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { paneID, _ in
@@ -138,13 +149,17 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
         deliveryTargetPaneID: nil,
         lastTerminalLikePaneID: "terminal-pane"
       ),
-      currentContext: Self.context(tabID: "tab-1", paneID: "current-pane")
+      currentContext: Self.context(
+        tabID: "tab-1",
+        keyboardOwnerPane: nil,
+        selectedPaneID: "current-selected-pane"
+      )
     )
 
-    XCTAssertEqual(coordinatorRequests.map(\.rawValue), ["selected-pane"])
+    XCTAssertEqual(coordinatorRequests.map(\.rawValue), ["current-selected-pane"])
   }
 
-  func testCloseFallbackDispatchUsesBestOpenedPaneTargetWithoutCoordinator() {
+  func testCloseFallbackDispatchUsesCurrentPaneTargetWithoutCoordinator() {
     var fallbackRequests: [ActionRequest] = []
     let restorer = AppShellRightSidebarFocusRestorer(
       focusTransitionCoordinator: nil,
@@ -166,7 +181,7 @@ final class AppShellRightSidebarFocusRestorerTests: XCTestCase {
     )
 
     XCTAssertEqual(fallbackRequests.map(\.id), ["pane.focus"])
-    XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("delivery-pane"))
+    XCTAssertEqual(fallbackRequests.first?.payload["pane_id"], .string("current-pane"))
   }
 
   private static func context(tabID: WorkspaceTabID, paneID: PaneContentID)

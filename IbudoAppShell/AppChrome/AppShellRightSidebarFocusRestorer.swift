@@ -14,7 +14,8 @@ struct AppShellRightSidebarFocusRestorer {
       let openedTabID = openedContext.workspaceTab?.id,
       let currentTabID = currentContext.workspaceTab?.id,
       openedTabID == currentTabID,
-      let targetPaneID = restoreTargetPaneID(in: openedContext)
+      let targetPaneID = restoreTargetPaneID(in: currentContext)
+        ?? restoreTargetPaneID(in: openedContext)
     else {
       return
     }
@@ -22,7 +23,7 @@ struct AppShellRightSidebarFocusRestorer {
     if let focusTransitionCoordinator {
       focusTransitionCoordinator.focusPane(
         targetPaneID,
-        context: openedContext,
+        context: currentContext,
         reason: .rightSidebarClosed
       )
       return
@@ -32,7 +33,7 @@ struct AppShellRightSidebarFocusRestorer {
       ActionRequest(
         id: "pane.focus",
         payload: [
-          "workspace_tab_id": .string(openedTabID.rawValue),
+          "workspace_tab_id": .string(currentTabID.rawValue),
           "pane_id": .string(targetPaneID.rawValue),
         ]
       )
