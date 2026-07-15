@@ -1,0 +1,297 @@
+import AppKit
+import IbudoAppShell
+import IbudoCore
+import IbudoTerminalRuntime
+import SwiftUI
+
+@MainActor
+func terminalHostView(
+  registry: TerminalRuntimeRegistry,
+  repairCoordinator: TerminalHostRepairCoordinator,
+  paneContentID: PaneContentID,
+  isFocused: Bool
+) -> some View {
+  TerminalHostView(
+    registry: registry,
+    repairCoordinator: repairCoordinator,
+    paneContentID: paneContentID,
+    isFocused: isFocused
+  )
+}
+
+@MainActor
+final class TerminalHostRepairCoordinator {
+  private var containers: [WeakTerminalHostContainer] = []
+
+  func register(_ container: TerminalHostContainerView) {
+    pruneContainers()
+    guard !containers.contains(where: { $0.value === container }) else {
+      return
+    }
+    containers.append(WeakTerminalHostContainer(container))
+  }
+
+  func unregister(_ container: TerminalHostContainerView) {
+    containers.removeAll { $0.value == nil || $0.value === container }
+  }
+
+  func schedulePostLayoutRepair(for requests: [PaneContentRenderRequest]) {
+    repairVisibleHosts(requests)
+    Task { @MainActor [weak self] in
+      self?.repairVisibleHosts(requests)
+    }
+  }
+
+  func repairVisibleHosts(_ requests: [PaneContentRenderRequest]) {
+    pruneContainers()
+    for request in requests where request.kind.isTerminalLike {
+      container(for: request.paneContentID)?.repairHost()
+    }
+  }
+
+  private func container(for paneContentID: PaneContentID) -> TerminalHostContainerView? {
+    let matches = containers.compactMap(\.value).filter { $0.currentPaneContentID == paneContentID }
+    return matches.first(where: { $0.window != nil }) ?? matches.first
+  }
+
+  private func pruneContainers() {
+    containers.removeAll { $0.value == nil }
+  }
+}
+
+private final class WeakTerminalHostContainer {
+  weak var value: TerminalHostContainerView?
+
+  init(_ value: TerminalHostContainerView) {
+    self.value = value
+  }
+}
+
+@MainActor
+final class TerminalHostContainerView: NSView {
+  private let registry: TerminalRuntimeRegistry
+  private let repairCoordinator: TerminalHostRepairCoordinator
+  private var paneContentID: PaneContentID
+  private var isFocused: Bool
+  private var focusedPaneContentID: PaneContentID?
+  private var focusPresentation: TerminalHostFocusPresentation?
+  private var hostedView: NSView?
+  private var lastResize: TerminalHostResize?
+
+  var currentPaneContentID: PaneContentID {
+    paneContentID
+  }
+
+  init(
+    registry: TerminalRuntimeRegistry,
+    repairCoordinator: TerminalHostRepairCoordinator = TerminalHostRepairCoordinator(),
+    paneContentID: PaneContentID,
+    isFocused: Bool
+  ) {
+    self.registry = registry
+    self.repairCoordinator = repairCoordinator
+    self.paneContentID = paneContentID
+    self.isFocused = isFocused
+    super.init(frame: .zero)
+    repairCoordinator.register(self)
+    installHost(for: paneContentID)
+    routeFocusPresentationIfNeeded()
+  }
+
+  deinit {
+    MainActor.assumeIsolated {
+      repairCoordinator.unregister(self)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder _: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func update(paneContentID: PaneContentID, isFocused: Bool) {
+    let paneChanged = paneContentID != self.paneContentID
+    self.isFocused = isFocused
+
+    let needsHostInstall = paneChanged || !hostedViewIsAttached
+    guard needsHostInstall else {
+      applyHostedFrame()
+      routeResizeIfNeeded()
+      routeFocusPresentationIfNeeded()
+      return
+    }
+
+    self.paneContentID = paneContentID
+    installHost(for: paneContentID)
+    routeFocusPresentationIfNeeded()
+  }
+
+  func repairHost() {
+    ensureHostedViewAttached()
+    applyHostedFrame()
+    routeResizeIfNeeded()
+    if let window, hostedView?.window === window {
+      registry.hostDidAttach(paneContentID)
+    }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    applyHostedFrame()
+    routeResizeIfNeeded()
+  }
+
+  override func layout() {
+    super.layout()
+    applyHostedFrame()
+    routeResizeIfNeeded()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      ensureHostedViewAttached()
+    }
+    routeResizeIfNeeded()
+    guard window != nil else {
+      focusedPaneContentID = nil
+      focusPresentation = nil
+      return
+    }
+
+    focusedPaneContentID = nil
+    focusPresentation = nil
+    if !isFocused, !registry.isFocusRealized(paneContentID) {
+      routeFocusPresentationIfNeeded()
+    }
+    if hostedView != nil {
+      registry.hostDidAttach(paneContentID)
+    }
+    if isFocused {
+      routeFocusPresentationIfNeeded()
+    }
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    routeResizeIfNeeded()
+  }
+
+  private func installHost(for paneContentID: PaneContentID) {
+    hostedView?.removeFromSuperview()
+    let nextHostedView = registry.hostView(for: paneContentID)
+    if nextHostedView.superview !== self {
+      nextHostedView.removeFromSuperview()
+    }
+    nextHostedView.frame = bounds
+    nextHostedView.autoresizingMask = [.width, .height]
+    addSubview(nextHostedView)
+    hostedView = nextHostedView
+    lastResize = nil
+    routeResizeIfNeeded()
+  }
+
+  private var hostedViewIsAttached: Bool {
+    guard let hostedView else {
+      return false
+    }
+    return hostedView.superview === self
+  }
+
+  private func ensureHostedViewAttached() {
+    guard !hostedViewIsAttached else {
+      return
+    }
+    installHost(for: paneContentID)
+  }
+
+  private func applyHostedFrame() {
+    hostedView?.frame = bounds
+  }
+
+  private func routeResizeIfNeeded() {
+    let size = bounds.size
+    guard size.width > 0, size.height > 0 else {
+      return
+    }
+
+    let resize = TerminalHostResize(
+      paneContentID: paneContentID,
+      size: size,
+      scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+    )
+    guard resize != lastResize else {
+      return
+    }
+
+    lastResize = resize
+    registry.resize(paneContentID, to: resize.size, scale: resize.scale)
+  }
+
+  private func routeFocusPresentationIfNeeded() {
+    let desiredPresentation = TerminalHostFocusPresentation(
+      paneContentID: paneContentID,
+      isFocused: isFocused
+    )
+    guard focusPresentation != desiredPresentation else {
+      return
+    }
+
+    if case .active(let previousPaneContentID) = focusPresentation,
+      case .inactive(let nextPaneContentID) = desiredPresentation,
+      previousPaneContentID != nextPaneContentID
+    {
+      registry.blur(previousPaneContentID)
+    }
+
+    switch desiredPresentation {
+    case .active(let paneContentID):
+      guard window != nil else {
+        return
+      }
+      registry.presentActive(paneContentID)
+      focusedPaneContentID = paneContentID
+    case .inactive(let paneContentID):
+      registry.presentInactive(paneContentID)
+      focusedPaneContentID = nil
+    }
+    focusPresentation = desiredPresentation
+  }
+
+}
+
+private struct TerminalHostResize: Equatable {
+  var paneContentID: PaneContentID
+  var size: CGSize
+  var scale: CGFloat
+}
+
+private enum TerminalHostFocusPresentation: Equatable {
+  case active(PaneContentID)
+  case inactive(PaneContentID)
+
+  init(paneContentID: PaneContentID, isFocused: Bool) {
+    self = isFocused ? .active(paneContentID) : .inactive(paneContentID)
+  }
+
+}
+
+private struct TerminalHostView: NSViewRepresentable {
+  let registry: TerminalRuntimeRegistry
+  let repairCoordinator: TerminalHostRepairCoordinator
+  let paneContentID: PaneContentID
+  let isFocused: Bool
+
+  func makeNSView(context: Context) -> TerminalHostContainerView {
+    return TerminalHostContainerView(
+      registry: registry,
+      repairCoordinator: repairCoordinator,
+      paneContentID: paneContentID,
+      isFocused: isFocused
+    )
+  }
+
+  func updateNSView(_ nsView: TerminalHostContainerView, context: Context) {
+    nsView.update(paneContentID: paneContentID, isFocused: isFocused)
+  }
+}

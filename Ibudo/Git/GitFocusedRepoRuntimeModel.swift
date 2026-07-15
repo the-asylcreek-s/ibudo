@@ -11,14 +11,6 @@ typealias GitFocusedRepoRuntimeRefresher =
   @Sendable (GitFocusedRepoRuntimeRefreshRequest) async -> GitRepositoryRefreshOutcome
 typealias GitFocusedRepoRuntimeCacheLookup =
   @Sendable (String) async -> GitRepositoryStoreModel?
-typealias GitFocusedRepoRuntimeFileMutation =
-  @Sendable (GitFocusedRepoRuntimeFileMutationRequest) async throws -> GitOperationCompletion
-typealias GitFocusedRepoRuntimeBulkMutation =
-  @Sendable (GitFocusedRepoRuntimeBulkMutationRequest) async throws -> GitOperationCompletion
-typealias GitFocusedRepoRuntimeCommitMutation =
-  @Sendable (GitFocusedRepoRuntimeCommitRequest) async throws -> GitOperationCompletion
-typealias GitFocusedRepoRuntimeActivityRecorder =
-  @MainActor @Sendable (ActivityEventDraft) -> Void
 
 enum GitFocusedRepoPanelTab: String, Sendable, Codable, Equatable {
   case changes
@@ -34,78 +26,6 @@ struct GitFocusedRepoRuntimeRefreshRequest: Sendable, Equatable {
   let sourcePaneContentID: PaneContentID
   let panelMode: PanelModeID
   let diffSource: String?
-}
-
-struct GitFocusedRepoRuntimeFileMutationRequest: Sendable, Equatable {
-  let repoRoot: String
-  let file: GitChangedFile
-  let operationID: GitOperationID
-  let requestID: GitRequestID
-}
-
-struct GitFocusedRepoRuntimeBulkMutationRequest: Sendable, Equatable {
-  let repoRoot: String
-  let operationID: GitOperationID
-  let requestID: GitRequestID
-}
-
-struct GitFocusedRepoRuntimeCommitRequest: Sendable, Equatable {
-  let repoRoot: String
-  let message: String
-  let operationID: GitOperationID
-  let requestID: GitRequestID
-}
-
-struct GitFocusedRepoInlineFailure: Sendable, Equatable {
-  let actionID: ActionID
-  let diagnosticCode: String
-  let message: String
-  let recovery: String
-}
-
-enum GitFocusedRepoRowOperation: String, Sendable, Codable, Equatable {
-  case stage
-  case unstage
-}
-
-private struct GitFocusedRepoPendingRowOperation: Sendable, Equatable {
-  let operation: GitFocusedRepoRowOperation
-  let operationID: GitOperationID
-  let contextGeneration: Int
-}
-
-private struct GitFocusedRepoPendingCommitOperation: Sendable, Equatable {
-  let operationID: GitOperationID
-  let contextGeneration: Int
-}
-
-private struct GitFocusedRepoPendingBulkOperation: Sendable, Equatable {
-  let operation: GitFocusedRepoRowOperation
-  let operationID: GitOperationID
-  let contextGeneration: Int
-}
-
-extension GitFocusedRepoState {
-  var resolvedContext: GitFocusedRepoContext? {
-    switch self {
-    case .resolved(let context):
-      context
-    case .refreshFailed(let context, _):
-      context
-    case .unavailable, .resolving:
-      nil
-    }
-  }
-}
-
-extension GitChangedFile {
-  fileprivate var hasConflictState: Bool {
-    status == .conflicted
-      || stagedState == .conflicted
-      || unstagedState == .conflicted
-      || bucket == .conflicted
-      || conflict != nil
-  }
 }
 
 @MainActor
@@ -127,11 +47,7 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private let resolver: GitFocusedRepoRuntimeResolver
   @ObservationIgnored private let cacheLookup: GitFocusedRepoRuntimeCacheLookup
   @ObservationIgnored private let refresher: GitFocusedRepoRuntimeRefresher
-  @ObservationIgnored private let stageFile: GitFocusedRepoRuntimeFileMutation
-  @ObservationIgnored private let unstageFile: GitFocusedRepoRuntimeFileMutation
-  @ObservationIgnored private let stageAll: GitFocusedRepoRuntimeBulkMutation
-  @ObservationIgnored private let unstageAll: GitFocusedRepoRuntimeBulkMutation
-  @ObservationIgnored private let commit: GitFocusedRepoRuntimeCommitMutation
+  @ObservationIgnored let mutationCoordinator: GitFocusedRepoMutationCoordinator
   @ObservationIgnored private let traceRecorder: RuntimeTraceRecorder?
   @ObservationIgnored private let recordActivity: GitFocusedRepoRuntimeActivityRecorder?
   @ObservationIgnored private var target: GitFocusedRepoTarget?
@@ -145,17 +61,6 @@ final class GitFocusedRepoRuntimeModel {
   @ObservationIgnored private var scrollAnchorsByRepoRoot: [String: String] = [:]
   @ObservationIgnored private var invalidatedHistoryRepoRoots: Set<String> = []
   @ObservationIgnored private var activeRefreshSliceCounts: [GitRepositoryRefreshSlice: Int] = [:]
-  @ObservationIgnored private var pendingRows: [String: GitFocusedRepoPendingRowOperation] = [:]
-  @ObservationIgnored private var pendingCommit: GitFocusedRepoPendingCommitOperation?
-  @ObservationIgnored private var pendingBulk: GitFocusedRepoPendingBulkOperation?
-
-  var pendingRowOperations: [String: GitFocusedRepoRowOperation] {
-    pendingRows.mapValues(\.operation)
-  }
-
-  var isBulkOperationPending: Bool {
-    pendingBulk != nil
-  }
 
   init(
     workspaceID: WorkspaceID,
@@ -176,11 +81,13 @@ final class GitFocusedRepoRuntimeModel {
     self.resolver = resolver
     self.cacheLookup = cacheLookup
     self.refresher = refresher
-    self.stageFile = stageFile
-    self.unstageFile = unstageFile
-    self.stageAll = stageAll
-    self.unstageAll = unstageAll
-    self.commit = commit
+    self.mutationCoordinator = GitFocusedRepoMutationCoordinator(
+      stageFile: stageFile,
+      unstageFile: unstageFile,
+      stageAll: stageAll,
+      unstageAll: unstageAll,
+      commit: commit
+    )
     self.traceRecorder = traceRecorder
     self.recordActivity = recordActivity
   }
@@ -194,9 +101,7 @@ final class GitFocusedRepoRuntimeModel {
     self.workspaceTabID = workspaceTabID
     target = nil
     currentRequestID = nil
-    pendingRows = [:]
-    pendingCommit = nil
-    pendingBulk = nil
+    mutationCoordinator.reset()
     commitDraft = ""
     lastInlineFailure = nil
     isRetargeting = false
@@ -211,9 +116,7 @@ final class GitFocusedRepoRuntimeModel {
     isClosed = true
     target = nil
     currentRequestID = nil
-    pendingRows = [:]
-    pendingCommit = nil
-    pendingBulk = nil
+    mutationCoordinator.reset()
     commitDraft = ""
     commitDraftsByRepoRoot = [:]
     selectedTabsByRepoRoot = [:]
@@ -337,9 +240,7 @@ final class GitFocusedRepoRuntimeModel {
     let previousRepoRoot = state.resolvedContext?.repoRoot
     self.target = target
     contextGeneration += 1
-    pendingRows = [:]
-    pendingCommit = nil
-    pendingBulk = nil
+    mutationCoordinator.reset()
     lastInlineFailure = nil
     activeRefreshSlices = []
     activeRefreshSliceCounts = [:]
@@ -380,127 +281,6 @@ final class GitFocusedRepoRuntimeModel {
         : [.workingTree]
       await refreshSnapshot(kind: .manual, operationID: nil, slices: slices)
     }
-  }
-
-  func stageFileFromUserAction(path: String) -> GitActionResult {
-    guard let context = state.resolvedContext else {
-      return .unavailable(staleFileSelection())
-    }
-    switch preflightRow(path: path, operation: .stage) {
-    case .allowed(let row):
-      let operationID = GitOperationID(UUID().uuidString)
-      let requestID = GitRequestID(operationID.rawValue)
-      pendingRows[row.path] = GitFocusedRepoPendingRowOperation(
-        operation: .stage,
-        operationID: operationID,
-        contextGeneration: context.contextGeneration
-      )
-      lastInlineFailure = nil
-      traceAction("git.stage_file.requested", actionID: "git.stage_file", rowPath: row.path)
-      Task { @MainActor in
-        await performFileMutation(
-          actionID: "git.stage_file",
-          eventType: "git.stage_file.failed",
-          operationID: operationID,
-          requestID: requestID,
-          context: context,
-          row: row,
-          operation: .stage,
-          mutate: stageFile
-        )
-      }
-      return .succeeded
-    case .blocked(let unavailable):
-      return .unavailable(unavailable)
-    }
-  }
-
-  func unstageFileFromUserAction(path: String) -> GitActionResult {
-    guard let context = state.resolvedContext else {
-      return .unavailable(staleFileSelection())
-    }
-    switch preflightRow(path: path, operation: .unstage) {
-    case .allowed(let row):
-      let operationID = GitOperationID(UUID().uuidString)
-      let requestID = GitRequestID(operationID.rawValue)
-      pendingRows[row.path] = GitFocusedRepoPendingRowOperation(
-        operation: .unstage,
-        operationID: operationID,
-        contextGeneration: context.contextGeneration
-      )
-      lastInlineFailure = nil
-      traceAction("git.unstage_file.requested", actionID: "git.unstage_file", rowPath: row.path)
-      Task { @MainActor in
-        await performFileMutation(
-          actionID: "git.unstage_file",
-          eventType: "git.unstage_file.failed",
-          operationID: operationID,
-          requestID: requestID,
-          context: context,
-          row: row,
-          operation: .unstage,
-          mutate: unstageFile
-        )
-      }
-      return .succeeded
-    case .blocked(let unavailable):
-      return .unavailable(unavailable)
-    }
-  }
-
-  func stageAllFromUserAction() -> GitActionResult {
-    bulkMutationFromUserAction(
-      actionID: "git.stage_all",
-      operation: .stage,
-      mutate: stageAll
-    )
-  }
-
-  func unstageAllFromUserAction() -> GitActionResult {
-    bulkMutationFromUserAction(
-      actionID: "git.unstage_all",
-      operation: .unstage,
-      mutate: unstageAll
-    )
-  }
-
-  func commitFromUserAction(message: String?) -> GitActionResult {
-    guard let context = state.resolvedContext,
-      context.snapshot?.workingTree.hasStagedChanges == true
-    else {
-      return .unavailable(GitActionHandlers.missingStagedChanges())
-    }
-    let trimmedMessage = (message ?? commitDraft).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedMessage.isEmpty else {
-      return .unavailable(GitActionHandlers.emptyCommitMessage())
-    }
-    guard pendingRows.isEmpty else {
-      return .unavailable(rowMutationPendingForCommit())
-    }
-    guard pendingBulk == nil else {
-      return .unavailable(rowMutationPendingForCommit())
-    }
-    guard pendingCommit == nil else {
-      return .unavailable(commitAlreadyPending())
-    }
-    let operationID = GitOperationID(UUID().uuidString)
-    let requestID = GitRequestID(operationID.rawValue)
-    pendingCommit = GitFocusedRepoPendingCommitOperation(
-      operationID: operationID,
-      contextGeneration: context.contextGeneration
-    )
-    lastInlineFailure = nil
-    traceAction("git.commit.requested", actionID: "git.commit", rowPath: nil)
-    Task { @MainActor in
-      await performCommit(
-        contextGeneration: context.contextGeneration,
-        repoRoot: context.repoRoot,
-        message: trimmedMessage,
-        operationID: operationID,
-        requestID: requestID
-      )
-    }
-    return .succeeded
   }
 
   private enum RefreshKind {
@@ -741,376 +521,69 @@ final class GitFocusedRepoRuntimeModel {
     )
   }
 
-  private func performFileMutation(
-    actionID: ActionID,
-    eventType: String,
-    operationID: GitOperationID,
-    requestID: GitRequestID,
-    context: GitFocusedRepoContext,
-    row: GitChangedFile,
-    operation: GitFocusedRepoRowOperation,
-    mutate: GitFocusedRepoRuntimeFileMutation
-  ) async {
-    guard mutationContextIsCurrent(context) else {
-      traceAction(
-        "\(actionID.rawValue).stale_result_discarded",
-        actionID: actionID,
-        rowPath: row.path
-      )
-      return
-    }
-    do {
-      _ = try await mutate(
-        GitFocusedRepoRuntimeFileMutationRequest(
-          repoRoot: context.repoRoot,
-          file: row,
-          operationID: operationID,
-          requestID: requestID
-        )
-      )
-      guard mutationContextIsCurrent(context) else {
-        traceAction(
-          "\(actionID.rawValue).stale_result_discarded",
-          actionID: actionID,
-          rowPath: row.path
-        )
-        return
-      }
-      traceAction("\(actionID.rawValue).succeeded", actionID: actionID, rowPath: row.path)
-      await refreshSnapshot(kind: .mutation(operationID), operationID: operationID)
-      clearPendingRow(
-        path: row.path, operationID: operationID, contextGeneration: context.contextGeneration)
-    } catch {
-      guard mutationContextIsCurrent(context) else {
-        traceAction(
-          "\(actionID.rawValue).stale_result_discarded",
-          actionID: actionID,
-          rowPath: row.path
-        )
-        return
-      }
-      clearPendingRow(
-        path: row.path, operationID: operationID, contextGeneration: context.contextGeneration)
-      let contractError = gitContractError(
-        error, repoRoot: context.repoRoot, family: operation == .stage ? .stage : .unstage)
-      setFailure(
-        actionID: actionID,
-        eventType: eventType,
-        diagnosticCode: contractError.diagnosticCode,
-        message:
-          "\(operation == .stage ? "Stage" : "Unstage") failed. Retry after refreshing Git status.",
-        context: context,
-        rowPath: row.path
-      )
-      traceAction(
-        "\(actionID.rawValue).failed",
-        actionID: actionID,
-        rowPath: row.path,
-        diagnosticCode: contractError.diagnosticCode
-      )
-    }
-  }
-
-  private func bulkMutationFromUserAction(
-    actionID: ActionID,
-    operation: GitFocusedRepoRowOperation,
-    mutate: @escaping GitFocusedRepoRuntimeBulkMutation
-  ) -> GitActionResult {
-    guard let context = state.resolvedContext, let workingTree = context.snapshot?.workingTree
-    else {
-      return .unavailable(GitActionHandlers.missingResolvedRepo())
-    }
-    guard pendingRows.isEmpty, pendingCommit == nil, pendingBulk == nil else {
-      return .unavailable(rowMutationAlreadyPending())
-    }
-    switch operation {
-    case .stage:
-      guard !workingTree.hasConflicts else {
-        return .unavailable(conflictedBulkSelection())
-      }
-      guard workingTree.hasUnstagedChanges else {
-        return .unavailable(GitActionHandlers.missingUnstagedChanges())
-      }
-    case .unstage:
-      guard workingTree.hasStagedChanges else {
-        return .unavailable(GitActionHandlers.missingStagedChangesToUnstage())
-      }
-    }
-    let operationID = GitOperationID(UUID().uuidString)
-    let requestID = GitRequestID(operationID.rawValue)
-    pendingBulk = GitFocusedRepoPendingBulkOperation(
-      operation: operation,
-      operationID: operationID,
-      contextGeneration: context.contextGeneration
-    )
+  func publishMutationRequested(_ mutation: GitFocusedRepoMutation) {
     lastInlineFailure = nil
-    traceAction("\(actionID.rawValue).requested", actionID: actionID, rowPath: nil)
-    Task { @MainActor in
-      await performBulkMutation(
-        actionID: actionID,
-        operationID: operationID,
-        requestID: requestID,
-        context: context,
-        operation: operation,
-        mutate: mutate
-      )
-    }
-    return .succeeded
+    traceAction(
+      "\(mutation.actionID.rawValue).requested",
+      actionID: mutation.actionID,
+      rowPath: mutation.rowPath
+    )
   }
 
-  private func performBulkMutation(
-    actionID: ActionID,
-    operationID: GitOperationID,
-    requestID: GitRequestID,
-    context: GitFocusedRepoContext,
-    operation: GitFocusedRepoRowOperation,
-    mutate: GitFocusedRepoRuntimeBulkMutation
-  ) async {
-    do {
-      _ = try await mutate(
-        GitFocusedRepoRuntimeBulkMutationRequest(
-          repoRoot: context.repoRoot,
-          operationID: operationID,
-          requestID: requestID
-        )
-      )
-      guard mutationContextIsCurrent(context) else {
-        traceAction(
-          "\(actionID.rawValue).stale_result_discarded",
-          actionID: actionID,
-          rowPath: nil
-        )
-        return
-      }
-      traceAction("\(actionID.rawValue).succeeded", actionID: actionID, rowPath: nil)
-      await refreshSnapshot(kind: .mutation(operationID), operationID: operationID)
-      clearPendingBulk(operationID: operationID, contextGeneration: context.contextGeneration)
-    } catch {
-      guard mutationContextIsCurrent(context) else {
-        traceAction(
-          "\(actionID.rawValue).stale_result_discarded",
-          actionID: actionID,
-          rowPath: nil
-        )
-        return
-      }
-      clearPendingBulk(operationID: operationID, contextGeneration: context.contextGeneration)
-      let family: GitOperationFamily = operation == .stage ? .stage : .unstage
-      let contractError = gitContractError(error, repoRoot: context.repoRoot, family: family)
-      setFailure(
-        actionID: actionID,
-        eventType: "\(actionID.rawValue).failed",
-        diagnosticCode: contractError.diagnosticCode,
-        message:
-          "\(operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry.",
-        context: context,
-        rowPath: nil
-      )
-      traceAction(
-        "\(actionID.rawValue).failed",
-        actionID: actionID,
-        rowPath: nil,
-        diagnosticCode: contractError.diagnosticCode
-      )
-    }
+  func mutationIsCurrent(_ mutation: GitFocusedRepoMutation) -> Bool {
+    mutationCoordinator.contextIsCurrent(mutation, currentContext: state.resolvedContext)
   }
 
-  private func mutationContextIsCurrent(_ context: GitFocusedRepoContext) -> Bool {
-    guard let current = state.resolvedContext else {
-      return false
-    }
-    return current.contextGeneration == context.contextGeneration
-      && current.repoRoot == context.repoRoot
-      && current.workspaceID == context.workspaceID
-      && current.workspaceTabID == context.workspaceTabID
-      && current.sourcePaneContentID == context.sourcePaneContentID
-      && current.localCWD == context.localCWD
-      && current.cwdSource == context.cwdSource
-      && current.terminalProviderGeneration == context.terminalProviderGeneration
-  }
-
-  private func clearPendingRow(
-    path: String,
-    operationID: GitOperationID,
-    contextGeneration: Int
-  ) {
-    guard
-      let pending = pendingRows[path],
-      pending.operationID == operationID,
-      pending.contextGeneration == contextGeneration
-    else {
-      return
-    }
-    pendingRows[path] = nil
-  }
-
-  private func performCommit(
-    contextGeneration: Int,
-    repoRoot: String,
-    message: String,
-    operationID: GitOperationID,
-    requestID: GitRequestID
-  ) async {
-    do {
-      _ = try await commit(
-        GitFocusedRepoRuntimeCommitRequest(
-          repoRoot: repoRoot,
-          message: message,
-          operationID: operationID,
-          requestID: requestID
-        )
-      )
-      guard state.resolvedContext?.contextGeneration == contextGeneration else {
-        traceAction("git.commit.stale_result_discarded", actionID: "git.commit", rowPath: nil)
-        return
-      }
+  func publishSuccessfulMutation(_ mutation: GitFocusedRepoMutation) {
+    if mutation.clearsCommitDraft {
       commitDraft = ""
-      commitDraftsByRepoRoot[repoRoot] = ""
-      invalidatedHistoryRepoRoots.insert(repoRoot)
-      traceAction("git.commit.succeeded", actionID: "git.commit", rowPath: nil)
-      let refreshSlices: Set<GitRepositoryRefreshSlice> =
-        selectedPanelTab == .history ? [.workingTree, .history] : [.workingTree]
-      await refreshSnapshot(
-        kind: .mutation(operationID),
-        operationID: operationID,
-        slices: refreshSlices
-      )
-      clearPendingCommit(operationID: operationID, contextGeneration: contextGeneration)
-    } catch {
-      guard let context = state.resolvedContext, context.contextGeneration == contextGeneration
-      else {
-        traceAction("git.commit.stale_result_discarded", actionID: "git.commit", rowPath: nil)
-        return
-      }
-      clearPendingCommit(operationID: operationID, contextGeneration: contextGeneration)
-      let contractError = gitContractError(error, repoRoot: context.repoRoot, family: .commit)
-      setFailure(
-        actionID: "git.commit",
-        eventType: "git.commit.failed",
-        diagnosticCode: contractError.diagnosticCode,
-        message: "Commit failed. Fix the reported issue and retry.",
-        context: context,
-        rowPath: nil
-      )
-      traceAction(
-        "git.commit.failed", actionID: "git.commit", rowPath: nil,
-        diagnosticCode: contractError.diagnosticCode)
+      commitDraftsByRepoRoot[mutation.context.repoRoot] = ""
+      invalidatedHistoryRepoRoots.insert(mutation.context.repoRoot)
     }
+    traceAction(
+      "\(mutation.actionID.rawValue).succeeded",
+      actionID: mutation.actionID,
+      rowPath: mutation.rowPath
+    )
   }
 
-  private enum RowPreflightResult {
-    case allowed(GitChangedFile)
-    case blocked(ActionUnavailable)
+  func refreshAfterMutation(_ mutation: GitFocusedRepoMutation) async {
+    let slices: Set<GitRepositoryRefreshSlice> =
+      mutation.refreshesHistoryWhenSelected && selectedPanelTab == .history
+      ? [.workingTree, .history]
+      : [.workingTree]
+    await refreshSnapshot(
+      kind: .mutation(mutation.operationID),
+      operationID: mutation.operationID,
+      slices: slices
+    )
   }
 
-  private func preflightRow(
-    path: String,
-    operation: GitFocusedRepoRowOperation
-  ) -> RowPreflightResult {
-    guard let files = state.resolvedContext?.snapshot?.workingTree.changedFiles else {
-      return .blocked(staleFileSelection())
-    }
-    guard pendingBulk == nil else {
-      return .blocked(rowMutationAlreadyPending())
-    }
-    let matches = files.filter { $0.path == path }
-    guard matches.count == 1, let row = matches.first else {
-      return .blocked(staleFileSelection())
-    }
-    guard pendingRows[row.path] == nil else {
-      return .blocked(rowMutationAlreadyPending())
-    }
-    switch operation {
-    case .stage:
-      guard
-        row.unstagedState != .none
-          || row.status == .untracked
-          || row.status == .conflicted
-          || row.bucket == .unstaged
-          || row.bucket == .untracked
-          || row.bucket == .partiallyStaged
-          || row.bucket == .conflicted
-      else {
-        return .blocked(staleFileSelection())
-      }
-    case .unstage:
-      guard !row.hasConflictState else {
-        return .blocked(conflictedFileSelection())
-      }
-      guard row.stagedState != .none || row.bucket == .staged || row.bucket == .partiallyStaged
-      else {
-        return .blocked(staleFileSelection())
-      }
-    }
-    return .allowed(row)
-  }
-
-  private func clearPendingCommit(
-    operationID: GitOperationID,
-    contextGeneration: Int
+  func publishFailedMutation(
+    _ mutation: GitFocusedRepoMutation,
+    error: GitContractError
   ) {
-    guard
-      pendingCommit?.operationID == operationID,
-      pendingCommit?.contextGeneration == contextGeneration
-    else {
-      return
-    }
-    pendingCommit = nil
-  }
-
-  private func clearPendingBulk(
-    operationID: GitOperationID,
-    contextGeneration: Int
-  ) {
-    guard
-      pendingBulk?.operationID == operationID,
-      pendingBulk?.contextGeneration == contextGeneration
-    else {
-      return
-    }
-    pendingBulk = nil
-  }
-
-  private func staleFileSelection() -> ActionUnavailable {
-    ActionUnavailable(
-      reason:
-        "The selected Git file no longer matches the latest status snapshot. Refresh Git status and try again.",
-      diagnosticCode: "stale_git_file_selection"
+    setFailure(
+      actionID: mutation.actionID,
+      eventType: "\(mutation.actionID.rawValue).failed",
+      diagnosticCode: error.diagnosticCode,
+      message: mutation.failureMessage,
+      context: mutation.context,
+      rowPath: mutation.rowPath
+    )
+    traceAction(
+      "\(mutation.actionID.rawValue).failed",
+      actionID: mutation.actionID,
+      rowPath: mutation.rowPath,
+      diagnosticCode: error.diagnosticCode
     )
   }
 
-  private func conflictedFileSelection() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "Resolve the Git conflict before staging or unstaging this file.",
-      diagnosticCode: "conflicted_git_file_selection"
-    )
-  }
-
-  private func conflictedBulkSelection() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "Resolve Git conflicts before staging all changes.",
-      diagnosticCode: "conflicted_git_bulk_selection"
-    )
-  }
-
-  private func rowMutationAlreadyPending() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "A Git operation is already pending for this file.",
-      diagnosticCode: "git_file_operation_pending"
-    )
-  }
-
-  private func rowMutationPendingForCommit() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "A Git file operation is pending. Wait for it to finish before committing.",
-      diagnosticCode: "git_file_operation_pending"
-    )
-  }
-
-  private func commitAlreadyPending() -> ActionUnavailable {
-    ActionUnavailable(
-      reason: "A Git commit is already pending.",
-      diagnosticCode: "git_commit_pending"
+  func publishStaleMutation(_ mutation: GitFocusedRepoMutation) {
+    traceAction(
+      "\(mutation.actionID.rawValue).stale_result_discarded",
+      actionID: mutation.actionID,
+      rowPath: mutation.rowPath
     )
   }
 
@@ -1155,24 +628,6 @@ final class GitFocusedRepoRuntimeModel {
           "file_path": rowPath.map { .string(String($0.prefix(160))) } ?? .null,
         ]
       )
-    )
-  }
-
-  private func gitContractError(
-    _ error: Error,
-    repoRoot: String,
-    family: GitOperationFamily
-  ) -> GitContractError {
-    if let error = error as? GitContractError {
-      return error
-    }
-    return GitContractError(
-      code: .commandFailed,
-      repoRoot: repoRoot,
-      operationFamily: family,
-      diagnosticCode: "git_\(family.rawValue)_failed",
-      retrySuitability: .retryable,
-      message: "Git operation failed."
     )
   }
 

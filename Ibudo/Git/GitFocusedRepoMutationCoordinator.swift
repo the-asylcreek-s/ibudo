@@ -1,0 +1,630 @@
+import Foundation
+import IbudoCommands
+import IbudoCore
+import IbudoServices
+
+typealias GitFocusedRepoRuntimeActivityRecorder =
+  @MainActor @Sendable (ActivityEventDraft) -> Void
+
+struct GitFocusedRepoInlineFailure: Sendable, Equatable {
+  let actionID: ActionID
+  let diagnosticCode: String
+  let message: String
+  let recovery: String
+}
+
+extension GitFocusedRepoState {
+  var resolvedContext: GitFocusedRepoContext? {
+    switch self {
+    case .resolved(let context):
+      context
+    case .refreshFailed(let context, _):
+      context
+    case .unavailable, .resolving:
+      nil
+    }
+  }
+}
+
+typealias GitFocusedRepoRuntimeFileMutation =
+  @Sendable (GitFocusedRepoRuntimeFileMutationRequest) async throws -> GitOperationCompletion
+typealias GitFocusedRepoRuntimeBulkMutation =
+  @Sendable (GitFocusedRepoRuntimeBulkMutationRequest) async throws -> GitOperationCompletion
+typealias GitFocusedRepoRuntimeCommitMutation =
+  @Sendable (GitFocusedRepoRuntimeCommitRequest) async throws -> GitOperationCompletion
+
+struct GitFocusedRepoRuntimeFileMutationRequest: Sendable, Equatable {
+  let repoRoot: String
+  let file: GitChangedFile
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+struct GitFocusedRepoRuntimeBulkMutationRequest: Sendable, Equatable {
+  let repoRoot: String
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+struct GitFocusedRepoRuntimeCommitRequest: Sendable, Equatable {
+  let repoRoot: String
+  let message: String
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+enum GitFocusedRepoRowOperation: String, Sendable, Codable, Equatable {
+  case stage
+  case unstage
+}
+
+enum GitFocusedRepoMutationPreparation {
+  case started(GitFocusedRepoMutation)
+  case refused(ActionUnavailable)
+}
+
+enum GitFocusedRepoMutationExecution {
+  case succeeded
+  case failed(GitContractError)
+}
+
+enum GitFocusedRepoMutation {
+  case file(GitFocusedRepoFileMutation)
+  case bulk(GitFocusedRepoBulkMutation)
+  case commit(GitFocusedRepoCommitMutation)
+
+  var actionID: ActionID {
+    switch self {
+    case .file(let mutation):
+      mutation.operation == .stage ? "git.stage_file" : "git.unstage_file"
+    case .bulk(let mutation):
+      mutation.operation == .stage ? "git.stage_all" : "git.unstage_all"
+    case .commit:
+      "git.commit"
+    }
+  }
+
+  var operationID: GitOperationID {
+    switch self {
+    case .file(let mutation): mutation.operationID
+    case .bulk(let mutation): mutation.operationID
+    case .commit(let mutation): mutation.operationID
+    }
+  }
+
+  var context: GitFocusedRepoContext {
+    switch self {
+    case .file(let mutation): mutation.context
+    case .bulk(let mutation): mutation.context
+    case .commit(let mutation): mutation.context
+    }
+  }
+
+  var rowPath: String? {
+    guard case .file(let mutation) = self else {
+      return nil
+    }
+    return mutation.row.path
+  }
+
+  var failureMessage: String {
+    switch self {
+    case .file(let mutation):
+      "\(mutation.operation == .stage ? "Stage" : "Unstage") failed. Retry after refreshing Git status."
+    case .bulk(let mutation):
+      "\(mutation.operation == .stage ? "Stage all" : "Unstage all") failed. Refresh Git status and retry."
+    case .commit:
+      "Commit failed. Fix the reported issue and retry."
+    }
+  }
+
+  var refreshesHistoryWhenSelected: Bool {
+    isCommit
+  }
+
+  var clearsCommitDraft: Bool {
+    isCommit
+  }
+
+  var requiresFullContextIdentity: Bool {
+    switch self {
+    case .file, .bulk:
+      true
+    case .commit:
+      false
+    }
+  }
+
+  var requiresPreExecutionContextCheck: Bool {
+    guard case .file = self else {
+      return false
+    }
+    return true
+  }
+
+  private var isCommit: Bool {
+    guard case .commit = self else {
+      return false
+    }
+    return true
+  }
+}
+
+struct GitFocusedRepoFileMutation {
+  let context: GitFocusedRepoContext
+  let row: GitChangedFile
+  let operation: GitFocusedRepoRowOperation
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+struct GitFocusedRepoBulkMutation {
+  let context: GitFocusedRepoContext
+  let operation: GitFocusedRepoRowOperation
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+struct GitFocusedRepoCommitMutation {
+  let context: GitFocusedRepoContext
+  let message: String
+  let operationID: GitOperationID
+  let requestID: GitRequestID
+}
+
+private struct GitFocusedRepoPendingRowOperation {
+  let operation: GitFocusedRepoRowOperation
+  let operationID: GitOperationID
+  let contextGeneration: Int
+}
+
+private struct GitFocusedRepoPendingCommitOperation {
+  let operationID: GitOperationID
+  let contextGeneration: Int
+}
+
+private struct GitFocusedRepoPendingBulkOperation {
+  let operationID: GitOperationID
+  let contextGeneration: Int
+}
+
+@MainActor
+final class GitFocusedRepoMutationCoordinator {
+  private let stageFile: GitFocusedRepoRuntimeFileMutation
+  private let unstageFile: GitFocusedRepoRuntimeFileMutation
+  private let stageAll: GitFocusedRepoRuntimeBulkMutation
+  private let unstageAll: GitFocusedRepoRuntimeBulkMutation
+  private let commit: GitFocusedRepoRuntimeCommitMutation
+  private var pendingRows: [String: GitFocusedRepoPendingRowOperation] = [:]
+  private var pendingCommit: GitFocusedRepoPendingCommitOperation?
+  private var pendingBulk: GitFocusedRepoPendingBulkOperation?
+
+  init(
+    stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    stageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
+    unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
+    commit: @escaping GitFocusedRepoRuntimeCommitMutation
+  ) {
+    self.stageFile = stageFile
+    self.unstageFile = unstageFile
+    self.stageAll = stageAll
+    self.unstageAll = unstageAll
+    self.commit = commit
+  }
+
+  var pendingRowOperations: [String: GitFocusedRepoRowOperation] {
+    pendingRows.mapValues(\.operation)
+  }
+
+  var isBulkOperationPending: Bool {
+    pendingBulk != nil
+  }
+
+  func reset() {
+    pendingRows = [:]
+    pendingCommit = nil
+    pendingBulk = nil
+  }
+
+  func prepareFile(
+    context: GitFocusedRepoContext?,
+    path: String,
+    operation: GitFocusedRepoRowOperation
+  ) -> GitFocusedRepoMutationPreparation {
+    guard let context, let files = context.snapshot?.workingTree.changedFiles else {
+      return .refused(staleFileSelection())
+    }
+    guard pendingBulk == nil else {
+      return .refused(rowMutationAlreadyPending())
+    }
+    let matches = files.filter { $0.path == path }
+    guard matches.count == 1, let row = matches.first else {
+      return .refused(staleFileSelection())
+    }
+    guard pendingRows[row.path] == nil else {
+      return .refused(rowMutationAlreadyPending())
+    }
+    guard rowAllows(operation, row: row) else {
+      return .refused(fileSelectionFailure(row: row, operation: operation))
+    }
+    let operationID = GitOperationID(UUID().uuidString)
+    let mutation = GitFocusedRepoFileMutation(
+      context: context,
+      row: row,
+      operation: operation,
+      operationID: operationID,
+      requestID: GitRequestID(operationID.rawValue)
+    )
+    pendingRows[row.path] = GitFocusedRepoPendingRowOperation(
+      operation: operation,
+      operationID: operationID,
+      contextGeneration: context.contextGeneration
+    )
+    return .started(.file(mutation))
+  }
+
+  func prepareBulk(
+    context: GitFocusedRepoContext?,
+    operation: GitFocusedRepoRowOperation
+  ) -> GitFocusedRepoMutationPreparation {
+    guard let context, let workingTree = context.snapshot?.workingTree else {
+      return .refused(GitActionHandlers.missingResolvedRepo())
+    }
+    guard pendingRows.isEmpty, pendingCommit == nil, pendingBulk == nil else {
+      return .refused(rowMutationAlreadyPending())
+    }
+    switch operation {
+    case .stage:
+      guard !workingTree.hasConflicts else {
+        return .refused(conflictedBulkSelection())
+      }
+      guard workingTree.hasUnstagedChanges else {
+        return .refused(GitActionHandlers.missingUnstagedChanges())
+      }
+    case .unstage:
+      guard workingTree.hasStagedChanges else {
+        return .refused(GitActionHandlers.missingStagedChangesToUnstage())
+      }
+    }
+    let operationID = GitOperationID(UUID().uuidString)
+    let mutation = GitFocusedRepoBulkMutation(
+      context: context,
+      operation: operation,
+      operationID: operationID,
+      requestID: GitRequestID(operationID.rawValue)
+    )
+    pendingBulk = GitFocusedRepoPendingBulkOperation(
+      operationID: operationID,
+      contextGeneration: context.contextGeneration
+    )
+    return .started(.bulk(mutation))
+  }
+
+  func prepareCommit(
+    context: GitFocusedRepoContext?,
+    message: String
+  ) -> GitFocusedRepoMutationPreparation {
+    guard let context, context.snapshot?.workingTree.hasStagedChanges == true else {
+      return .refused(GitActionHandlers.missingStagedChanges())
+    }
+    let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedMessage.isEmpty else {
+      return .refused(GitActionHandlers.emptyCommitMessage())
+    }
+    guard pendingRows.isEmpty, pendingBulk == nil else {
+      return .refused(rowMutationPendingForCommit())
+    }
+    guard pendingCommit == nil else {
+      return .refused(commitAlreadyPending())
+    }
+    let operationID = GitOperationID(UUID().uuidString)
+    let mutation = GitFocusedRepoCommitMutation(
+      context: context,
+      message: trimmedMessage,
+      operationID: operationID,
+      requestID: GitRequestID(operationID.rawValue)
+    )
+    pendingCommit = GitFocusedRepoPendingCommitOperation(
+      operationID: operationID,
+      contextGeneration: context.contextGeneration
+    )
+    return .started(.commit(mutation))
+  }
+
+  func execute(_ mutation: GitFocusedRepoMutation) async -> GitFocusedRepoMutationExecution {
+    do {
+      switch mutation {
+      case .file(let mutation):
+        _ = try await fileAdapter(for: mutation.operation)(
+          GitFocusedRepoRuntimeFileMutationRequest(
+            repoRoot: mutation.context.repoRoot,
+            file: mutation.row,
+            operationID: mutation.operationID,
+            requestID: mutation.requestID
+          )
+        )
+      case .bulk(let mutation):
+        _ = try await bulkAdapter(for: mutation.operation)(
+          GitFocusedRepoRuntimeBulkMutationRequest(
+            repoRoot: mutation.context.repoRoot,
+            operationID: mutation.operationID,
+            requestID: mutation.requestID
+          )
+        )
+      case .commit(let mutation):
+        _ = try await commit(
+          GitFocusedRepoRuntimeCommitRequest(
+            repoRoot: mutation.context.repoRoot,
+            message: mutation.message,
+            operationID: mutation.operationID,
+            requestID: mutation.requestID
+          )
+        )
+      }
+      return .succeeded
+    } catch {
+      return .failed(contractError(error, for: mutation))
+    }
+  }
+
+  func finish(_ mutation: GitFocusedRepoMutation) {
+    switch mutation {
+    case .file(let mutation):
+      guard
+        let pending = pendingRows[mutation.row.path],
+        pending.operationID == mutation.operationID,
+        pending.contextGeneration == mutation.context.contextGeneration
+      else {
+        return
+      }
+      pendingRows[mutation.row.path] = nil
+    case .bulk(let mutation):
+      guard
+        pendingBulk?.operationID == mutation.operationID,
+        pendingBulk?.contextGeneration == mutation.context.contextGeneration
+      else {
+        return
+      }
+      pendingBulk = nil
+    case .commit(let mutation):
+      guard
+        pendingCommit?.operationID == mutation.operationID,
+        pendingCommit?.contextGeneration == mutation.context.contextGeneration
+      else {
+        return
+      }
+      pendingCommit = nil
+    }
+  }
+
+  func contextIsCurrent(
+    _ mutation: GitFocusedRepoMutation,
+    currentContext: GitFocusedRepoContext?
+  ) -> Bool {
+    guard let currentContext else {
+      return false
+    }
+    if !mutation.requiresFullContextIdentity {
+      return currentContext.contextGeneration == mutation.context.contextGeneration
+    }
+    let context = mutation.context
+    return currentContext.contextGeneration == context.contextGeneration
+      && currentContext.repoRoot == context.repoRoot
+      && currentContext.workspaceID == context.workspaceID
+      && currentContext.workspaceTabID == context.workspaceTabID
+      && currentContext.sourcePaneContentID == context.sourcePaneContentID
+      && currentContext.localCWD == context.localCWD
+      && currentContext.cwdSource == context.cwdSource
+      && currentContext.terminalProviderGeneration == context.terminalProviderGeneration
+  }
+
+  private func fileAdapter(
+    for operation: GitFocusedRepoRowOperation
+  ) -> GitFocusedRepoRuntimeFileMutation {
+    operation == .stage ? stageFile : unstageFile
+  }
+
+  private func bulkAdapter(
+    for operation: GitFocusedRepoRowOperation
+  ) -> GitFocusedRepoRuntimeBulkMutation {
+    operation == .stage ? stageAll : unstageAll
+  }
+
+  private func rowAllows(_ operation: GitFocusedRepoRowOperation, row: GitChangedFile) -> Bool {
+    switch operation {
+    case .stage:
+      row.unstagedState != .none
+        || row.status == .untracked
+        || row.status == .conflicted
+        || row.bucket == .unstaged
+        || row.bucket == .untracked
+        || row.bucket == .partiallyStaged
+        || row.bucket == .conflicted
+    case .unstage:
+      !row.hasConflictState
+        && (row.stagedState != .none || row.bucket == .staged || row.bucket == .partiallyStaged)
+    }
+  }
+
+  private func fileSelectionFailure(
+    row: GitChangedFile,
+    operation: GitFocusedRepoRowOperation
+  ) -> ActionUnavailable {
+    if operation == .unstage, row.hasConflictState {
+      return conflictedFileSelection()
+    }
+    return staleFileSelection()
+  }
+
+  private func contractError(
+    _ error: Error,
+    for mutation: GitFocusedRepoMutation
+  ) -> GitContractError {
+    if let error = error as? GitContractError {
+      return error
+    }
+    let family: GitOperationFamily =
+      switch mutation {
+      case .file(let mutation): mutation.operation == .stage ? .stage : .unstage
+      case .bulk(let mutation): mutation.operation == .stage ? .stage : .unstage
+      case .commit: .commit
+      }
+    return GitContractError(
+      code: .commandFailed,
+      repoRoot: mutation.context.repoRoot,
+      operationFamily: family,
+      diagnosticCode: "git_\(family.rawValue)_failed",
+      retrySuitability: .retryable,
+      message: "Git operation failed."
+    )
+  }
+
+  private func staleFileSelection() -> ActionUnavailable {
+    ActionUnavailable(
+      reason:
+        "The selected Git file no longer matches the latest status snapshot. Refresh Git status and try again.",
+      diagnosticCode: "stale_git_file_selection"
+    )
+  }
+
+  private func conflictedFileSelection() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Resolve the Git conflict before staging or unstaging this file.",
+      diagnosticCode: "conflicted_git_file_selection"
+    )
+  }
+
+  private func conflictedBulkSelection() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Resolve Git conflicts before staging all changes.",
+      diagnosticCode: "conflicted_git_bulk_selection"
+    )
+  }
+
+  private func rowMutationAlreadyPending() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "A Git operation is already pending for this file.",
+      diagnosticCode: "git_file_operation_pending"
+    )
+  }
+
+  private func rowMutationPendingForCommit() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "A Git file operation is pending. Wait for it to finish before committing.",
+      diagnosticCode: "git_file_operation_pending"
+    )
+  }
+
+  private func commitAlreadyPending() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "A Git commit is already pending.",
+      diagnosticCode: "git_commit_pending"
+    )
+  }
+}
+
+extension GitChangedFile {
+  fileprivate var hasConflictState: Bool {
+    status == .conflicted
+      || stagedState == .conflicted
+      || unstagedState == .conflicted
+      || bucket == .conflicted
+      || conflict != nil
+  }
+}
+
+extension GitFocusedRepoRuntimeModel {
+  var pendingRowOperations: [String: GitFocusedRepoRowOperation] {
+    mutationCoordinator.pendingRowOperations
+  }
+
+  var isBulkOperationPending: Bool {
+    mutationCoordinator.isBulkOperationPending
+  }
+
+  func stageFileFromUserAction(path: String) -> GitActionResult {
+    fileMutationFromUserAction(path: path, operation: .stage)
+  }
+
+  func unstageFileFromUserAction(path: String) -> GitActionResult {
+    fileMutationFromUserAction(path: path, operation: .unstage)
+  }
+
+  func stageAllFromUserAction() -> GitActionResult {
+    bulkMutationFromUserAction(operation: .stage)
+  }
+
+  func unstageAllFromUserAction() -> GitActionResult {
+    bulkMutationFromUserAction(operation: .unstage)
+  }
+
+  func commitFromUserAction(message: String?) -> GitActionResult {
+    startMutation(
+      mutationCoordinator.prepareCommit(
+        context: state.resolvedContext,
+        message: message ?? commitDraft
+      )
+    )
+  }
+
+  private func fileMutationFromUserAction(
+    path: String,
+    operation: GitFocusedRepoRowOperation
+  ) -> GitActionResult {
+    startMutation(
+      mutationCoordinator.prepareFile(
+        context: state.resolvedContext,
+        path: path,
+        operation: operation
+      )
+    )
+  }
+
+  private func bulkMutationFromUserAction(
+    operation: GitFocusedRepoRowOperation
+  ) -> GitActionResult {
+    startMutation(
+      mutationCoordinator.prepareBulk(
+        context: state.resolvedContext,
+        operation: operation
+      )
+    )
+  }
+
+  private func startMutation(
+    _ preparation: GitFocusedRepoMutationPreparation
+  ) -> GitActionResult {
+    switch preparation {
+    case .refused(let unavailable):
+      return .unavailable(unavailable)
+    case .started(let mutation):
+      publishMutationRequested(mutation)
+      Task { @MainActor in
+        await performMutation(mutation)
+      }
+      return .succeeded
+    }
+  }
+
+  private func performMutation(_ mutation: GitFocusedRepoMutation) async {
+    if mutation.requiresPreExecutionContextCheck, !mutationIsCurrent(mutation) {
+      publishStaleMutation(mutation)
+      return
+    }
+    let execution = await mutationCoordinator.execute(mutation)
+    guard mutationIsCurrent(mutation) else {
+      publishStaleMutation(mutation)
+      return
+    }
+    switch execution {
+    case .succeeded:
+      publishSuccessfulMutation(mutation)
+      await refreshAfterMutation(mutation)
+      mutationCoordinator.finish(mutation)
+    case .failed(let error):
+      mutationCoordinator.finish(mutation)
+      publishFailedMutation(mutation, error: error)
+    }
+  }
+}

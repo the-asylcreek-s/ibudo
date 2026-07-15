@@ -2,60 +2,6 @@ import Foundation
 import GRDB
 import IbudoCore
 
-public struct FileSearchStoredSnapshot: Equatable, Sendable {
-  public let root: FileSearchRootIdentity
-  public let status: FileSearchIndexStatus
-  public let records: [FileSearchRecord]
-
-  public init(
-    root: FileSearchRootIdentity,
-    status: FileSearchIndexStatus,
-    records: [FileSearchRecord]
-  ) {
-    self.root = root
-    self.status = status
-    self.records = records
-  }
-}
-
-public struct FileSearchStoredResult: Equatable, Sendable {
-  public let root: FileSearchRootIdentity
-  public let status: FileSearchIndexStatus
-  public let query: FileSearchQuery
-  public let results: [FileSearchResult]
-
-  public init(
-    root: FileSearchRootIdentity,
-    status: FileSearchIndexStatus,
-    query: FileSearchQuery,
-    results: [FileSearchResult]
-  ) {
-    self.root = root
-    self.status = status
-    self.query = query
-    self.results = results
-  }
-}
-
-public struct FileSearchStoredRecordReadMeasurement: Equatable, Sendable {
-  public let root: FileSearchRootIdentity
-  public let rowCount: Int
-  public let queryDurationMilliseconds: Double
-  public let materializationDurationMilliseconds: Double
-
-  public init(
-    root: FileSearchRootIdentity,
-    rowCount: Int,
-    queryDurationMilliseconds: Double,
-    materializationDurationMilliseconds: Double
-  ) {
-    self.root = root
-    self.rowCount = rowCount
-    self.queryDurationMilliseconds = queryDurationMilliseconds
-    self.materializationDurationMilliseconds = materializationDurationMilliseconds
-  }
-}
-
 public struct FileSearchIndexStore: Sendable {
   private let database: AppDatabase
   private let recordReadMeasurement: (@Sendable (FileSearchStoredRecordReadMeasurement) -> Void)?
@@ -96,8 +42,8 @@ public struct FileSearchIndexStore: Sendable {
     contentRevision: FileSearchContentRevision
   ) throws {
     try Self.validateRootIdentity(root, generation: generation, contentRevision: contentRevision)
-    let storedStatus = StoredStatus(status)
-    let timestamp = Self.timestampFormatter().string(from: Date())
+    let storedStatus = FileSearchIndexRowCodec.StoredStatus(status)
+    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -156,7 +102,7 @@ public struct FileSearchIndexStore: Sendable {
       contentRevision: root.contentRevision
     )
     try records.forEach { try Self.validateRecord($0, root: root, generation: generation) }
-    let timestamp = Self.timestampFormatter().string(from: Date())
+    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -258,17 +204,17 @@ public struct FileSearchIndexStore: Sendable {
         return nil
       }
       let row = rows[0]
-      let root = try Self.rootIdentity(from: row)
+      let root = try FileSearchIndexRowCodec.rootIdentity(from: row)
       return try FileSearchStoredSnapshot(
         root: root,
-        status: Self.status(from: row),
+        status: FileSearchIndexRowCodec.status(from: row),
         records: recordSnapshotForRoot(root, limit: limit, db: db).records
       )
     }
   }
 
   public func markStale(root: FileSearchRootIdentity, reason: String) throws {
-    let timestamp = Self.timestampFormatter().string(from: Date())
+    let timestamp = FileSearchIndexRowCodec.timestampFormatter().string(from: Date())
     try database.queue.write { db in
       guard try Self.hasRootIdentityColumns(db: db) else {
         return
@@ -282,8 +228,8 @@ public struct FileSearchIndexStore: Sendable {
       else {
         return
       }
-      let summary = try Self.summary(from: row)
-      let staleStatus = StoredStatus(.stale(summary))
+      let summary = try FileSearchIndexRowCodec.summary(from: row)
+      let staleStatus = FileSearchIndexRowCodec.StoredStatus(.stale(summary))
       try db.execute(
         sql: """
           UPDATE file_tree_index
@@ -301,7 +247,7 @@ public struct FileSearchIndexStore: Sendable {
           summary.limitedCount,
           summary.maxDepthVisited,
           summary.elapsedMilliseconds,
-          try Self.encodeLimitReasons(summary.limitReasons),
+          try FileSearchIndexRowCodec.encodeLimitReasons(summary.limitReasons),
           reason,
           timestamp,
         ] + Self.rootIdentityArguments(root)
@@ -363,12 +309,12 @@ public struct FileSearchIndexStore: Sendable {
         else {
           return FileSearchIndexSummary()
         }
-        return try Self.summary(from: row)
+        return try FileSearchIndexRowCodec.summary(from: row)
       }
 
       let rows = try Row.fetchAll(db, sql: "SELECT * FROM file_tree_index")
       return try rows.reduce(FileSearchIndexSummary()) { partial, row in
-        let next = try Self.summary(from: row)
+        let next = try FileSearchIndexRowCodec.summary(from: row)
         return FileSearchIndexSummary(
           indexedCount: partial.indexedCount + next.indexedCount,
           skippedCount: partial.skippedCount + next.skippedCount,
@@ -400,7 +346,7 @@ public struct FileSearchIndexStore: Sendable {
       return nil
     }
 
-    return try Self.status(from: row)
+    return try FileSearchIndexRowCodec.status(from: row)
   }
 
   private func recordSnapshotForRoot(
@@ -437,7 +383,7 @@ public struct FileSearchIndexStore: Sendable {
     limit: Int,
     db: Database
   ) throws -> [FileSearchRecord] {
-    let timestampFormatter = Self.timestampFormatter()
+    let timestampFormatter = FileSearchIndexRowCodec.timestampFormatter()
     let clock = ContinuousClock()
     let queryStartedAt = clock.now
     let rows = try Row.fetchAll(
@@ -455,7 +401,7 @@ public struct FileSearchIndexStore: Sendable {
     let queryDuration = queryStartedAt.duration(to: clock.now)
     let materializationStartedAt = clock.now
     let records = try rows.map {
-      try Self.record(
+      try FileSearchIndexRowCodec.record(
         from: $0,
         expectedRoot: root,
         timestampFormatter: timestampFormatter
@@ -496,18 +442,20 @@ public struct FileSearchIndexStore: Sendable {
     )
 
     for row in rows {
-      let candidateRoot = try Self.rootIdentity(from: row)
+      let candidateRoot = try FileSearchIndexRowCodec.rootIdentity(from: row)
       guard candidateRoot != root else {
         continue
       }
       let records = try recordsForExactRoot(candidateRoot, limit: limit, db: db)
       if !records.isEmpty {
-        return (try Self.summary(from: row), records)
+        return (try FileSearchIndexRowCodec.summary(from: row), records)
       }
     }
     return nil
   }
+}
 
+extension FileSearchIndexStore {
   private static func rootIdentityArguments(
     _ root: FileSearchRootIdentity,
     indexGeneration: FileSearchIndexGeneration? = nil,
@@ -569,7 +517,7 @@ public struct FileSearchIndexStore: Sendable {
 
   private func rootStatusArguments(
     root: FileSearchRootIdentity,
-    status: StoredStatus,
+    status: FileSearchIndexRowCodec.StoredStatus,
     generation: FileSearchIndexGeneration,
     contentRevision: FileSearchContentRevision,
     staleReason: String?,
@@ -592,7 +540,7 @@ public struct FileSearchIndexStore: Sendable {
       status.summary.limitedCount,
       status.summary.maxDepthVisited,
       status.summary.elapsedMilliseconds,
-      (try? Self.encodeLimitReasons(status.summary.limitReasons)) ?? "[]",
+      (try? FileSearchIndexRowCodec.encodeLimitReasons(status.summary.limitReasons)) ?? "[]",
       staleReason,
       timestamp,
     ]
@@ -667,7 +615,7 @@ public struct FileSearchIndexStore: Sendable {
         record.basename,
         record.kind.rawValue,
         record.byteSize,
-        record.modificationDate.map(Self.timestampFormatter().string(from:)),
+        record.modificationDate.map(FileSearchIndexRowCodec.timestampFormatter().string(from:)),
         record.isHidden ? 1 : 0,
         record.isStaticNoise ? 1 : 0,
         record.normalizedName,
@@ -677,218 +625,4 @@ public struct FileSearchIndexStore: Sendable {
     )
   }
 
-  private static func record(
-    from row: Row,
-    expectedRoot: FileSearchRootIdentity,
-    timestampFormatter: ISO8601DateFormatter
-  ) throws -> FileSearchRecord {
-    let id: String = row["id"]
-    let rootPath: String = row["root_path"]
-    let absolutePath: String = row["absolute_path"]
-    let relativePath: String = row["relative_path"]
-    let basename: String = row["basename"]
-    let byteSize: Int? = row["byte_size"]
-    let hidden: Int = row["is_hidden"]
-    let staticNoise: Int = row["is_static_noise"]
-    let normalizedName: String = row["normalized_name"]
-    let normalizedRelativePath: String = row["normalized_relative_path"]
-    let generation = FileSearchIndexGeneration(row["index_generation"])
-    guard
-      rootPath == expectedRoot.rootPath,
-      generation == expectedRoot.indexGeneration,
-      hidden == 0 || hidden == 1,
-      staticNoise == 0 || staticNoise == 1
-    else {
-      throw DatabaseError(
-        resultCode: .SQLITE_MISMATCH,
-        message: "Invalid persisted search_records metadata"
-      )
-    }
-    let modificationDate = try optionalDate(
-      row["modification_date"],
-      columnName: "modification_date",
-      timestampFormatter: timestampFormatter
-    )
-    let kindRaw: String = row["kind"]
-    guard let kind = FileTreeEntryKind(rawValue: kindRaw) else {
-      throw DatabaseError(resultCode: .SQLITE_MISMATCH, message: "Invalid search_records.kind")
-    }
-
-    guard
-      let record = FileSearchRecord(
-        storedID: FileSearchRecordID(id),
-        rootPath: rootPath,
-        absolutePath: absolutePath,
-        relativePath: relativePath,
-        basename: basename,
-        kind: kind,
-        byteSize: byteSize,
-        modificationDate: modificationDate,
-        isHidden: hidden == 1,
-        isStaticNoise: staticNoise == 1,
-        normalizedName: normalizedName,
-        normalizedRelativePath: normalizedRelativePath,
-        generation: generation
-      )
-    else {
-      throw DatabaseError(
-        resultCode: .SQLITE_MISMATCH,
-        message: "Invalid persisted search_records metadata"
-      )
-    }
-
-    return record
-  }
-
-  private static func rootIdentity(from row: Row) throws -> FileSearchRootIdentity {
-    try FileSearchRootIdentity(
-      workspaceID: WorkspaceID(row["workspace_id"]),
-      workspaceTabID: WorkspaceTabID(row["workspace_tab_id"]),
-      rootPath: row["root_path"],
-      sourcePaneContentID: PaneContentID(row["source_pane_content_id"]),
-      rootGeneration: FileTreeContextGeneration(row["root_generation"]),
-      indexGeneration: FileSearchIndexGeneration(row["index_generation"]),
-      contentRevision: FileSearchContentRevision(row["content_revision"])
-    )
-  }
-
-  private static func status(from row: Row) throws -> FileSearchIndexStatus {
-    let summary = try summary(from: row)
-    let kind: String = row["status"]
-
-    switch kind {
-    case "idle":
-      return .idle
-    case "queued":
-      return .queued
-    case "indexing":
-      return .indexing(summary)
-    case "ready":
-      return .ready(summary)
-    case "stale":
-      return .stale(summary)
-    case "limited":
-      return .limited(summary)
-    case "failed":
-      let rawReason: String? = row["failure_reason"]
-      let summaryPresent = (row["summary_present"] as Int? ?? 0) != 0
-      return .failed(
-        rawReason.flatMap(FileSearchFailureReason.init(rawValue:)) ?? .unknown,
-        summaryPresent ? summary : nil
-      )
-    case "unavailable":
-      let rawReason: String? = row["unavailable_reason"]
-      return .unavailable(
-        rawReason.flatMap(FileSearchUnavailableReason.init(rawValue:)) ?? .storageUnavailable)
-    default:
-      throw DatabaseError(resultCode: .SQLITE_MISMATCH, message: "Invalid file_tree_index.status")
-    }
-  }
-
-  private static func summary(from row: Row) throws -> FileSearchIndexSummary {
-    try FileSearchIndexSummary(
-      indexedCount: row["indexed_count"],
-      skippedCount: row["skipped_count"],
-      limitedCount: row["limited_count"],
-      maxDepthVisited: row["max_depth_visited"],
-      elapsedMilliseconds: row["elapsed_milliseconds"],
-      limitReasons: decodeLimitReasons(row["limit_reasons"])
-    )
-  }
-
-  private static func encodeLimitReasons(_ reasons: Set<FileSearchLimitReason>) throws -> String {
-    let rawReasons = reasons.map(\.rawValue).sorted()
-    let data = try JSONEncoder().encode(rawReasons)
-    return String(decoding: data, as: UTF8.self)
-  }
-
-  private static func decodeLimitReasons(_ value: String) throws -> Set<FileSearchLimitReason> {
-    let data = Data(value.utf8)
-    let rawReasons = try JSONDecoder().decode([String].self, from: data)
-    return Set(rawReasons.compactMap(FileSearchLimitReason.init(rawValue:)))
-  }
-
-  private static func optionalDate(
-    _ value: String?,
-    columnName: String,
-    timestampFormatter: ISO8601DateFormatter
-  ) throws -> Date? {
-    guard let value else {
-      return nil
-    }
-    guard let date = timestampFormatter.date(from: value) else {
-      throw DatabaseError(
-        resultCode: .SQLITE_MISMATCH,
-        message: "Invalid search_records.\(columnName) timestamp"
-      )
-    }
-    return date
-  }
-
-  private static func timestampFormatter() -> ISO8601DateFormatter {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-  }
-
-  private struct StoredStatus {
-    let kind: String
-    let failureReason: String?
-    let unavailableReason: String?
-    let summaryPresent: Bool
-    let summary: FileSearchIndexSummary
-
-    init(_ status: FileSearchIndexStatus) {
-      switch status {
-      case .idle:
-        kind = "idle"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = false
-        summary = FileSearchIndexSummary()
-      case .queued:
-        kind = "queued"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = false
-        summary = FileSearchIndexSummary()
-      case .indexing(let summary):
-        kind = "indexing"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = true
-        self.summary = summary
-      case .ready(let summary):
-        kind = "ready"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = true
-        self.summary = summary
-      case .stale(let summary):
-        kind = "stale"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = true
-        self.summary = summary
-      case .limited(let summary):
-        kind = "limited"
-        failureReason = nil
-        unavailableReason = nil
-        summaryPresent = true
-        self.summary = summary
-      case .failed(let reason, let summary):
-        kind = "failed"
-        failureReason = reason.rawValue
-        unavailableReason = nil
-        summaryPresent = summary != nil
-        self.summary = summary ?? FileSearchIndexSummary()
-      case .unavailable(let reason):
-        kind = "unavailable"
-        failureReason = nil
-        unavailableReason = reason.rawValue
-        summaryPresent = false
-        summary = FileSearchIndexSummary()
-      }
-    }
-  }
 }

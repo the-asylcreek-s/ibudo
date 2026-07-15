@@ -1,0 +1,179 @@
+import Foundation
+import IbudoCore
+
+public struct WorkspaceActionHandlers: Sendable {
+  public let createAvailability: ActionAvailabilityEvaluator
+  public let create: ActionHandler
+  public let selectAvailability: ActionAvailabilityEvaluator
+  public let select: ActionHandler
+  public let renameAvailability: ActionAvailabilityEvaluator
+  public let rename: ActionHandler
+  public let deleteAvailability: ActionAvailabilityEvaluator
+  public let delete: ActionHandler
+  public let nextAvailability: ActionAvailabilityEvaluator
+  public let next: ActionHandler
+  public let previousAvailability: ActionAvailabilityEvaluator
+  public let previous: ActionHandler
+
+  public init(
+    createAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    create: @escaping ActionHandler,
+    selectAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    select: @escaping ActionHandler,
+    renameAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    rename: @escaping ActionHandler,
+    deleteAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    delete: @escaping ActionHandler,
+    nextAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    next: @escaping ActionHandler,
+    previousAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
+    previous: @escaping ActionHandler
+  ) {
+    self.createAvailability = createAvailability
+    self.create = create
+    self.selectAvailability = selectAvailability
+    self.select = select
+    self.renameAvailability = renameAvailability
+    self.rename = rename
+    self.deleteAvailability = deleteAvailability
+    self.delete = delete
+    self.nextAvailability = nextAvailability
+    self.next = next
+    self.previousAvailability = previousAvailability
+    self.previous = previous
+  }
+
+  public static let unavailable = WorkspaceActionHandlers(
+    createAvailability: unavailableAvailability,
+    create: unavailableHandler,
+    selectAvailability: unavailableAvailability,
+    select: unavailableHandler,
+    renameAvailability: unavailableAvailability,
+    rename: unavailableHandler,
+    deleteAvailability: unavailableAvailability,
+    delete: unavailableHandler,
+    nextAvailability: unavailableAvailability,
+    next: unavailableHandler,
+    previousAvailability: unavailableAvailability,
+    previous: unavailableHandler
+  )
+
+  private static let unavailableAvailability: ActionAvailabilityEvaluator = { request, _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace runtime is not available for \(request.id.rawValue).",
+        diagnosticCode: "missing_workspace_runtime"
+      ))
+  }
+
+  private static let unavailableHandler: ActionHandler = { request, _, _ in
+    .unavailable(
+      ActionUnavailable(
+        reason: "Workspace runtime is not available for \(request.id.rawValue).",
+        diagnosticCode: "missing_workspace_runtime"
+      ))
+  }
+}
+
+public struct WorkspaceTabActionHandlers: Sendable {
+  public let create: ActionHandler
+  public let select: ActionHandler
+  public let rename: ActionHandler
+  public let close: ActionHandler
+  public let toggleSnippetsSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleSnippetsSidebar: ActionHandler
+  public let toggleFilesSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleFilesSidebar: ActionHandler
+  public let toggleGitSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleGitSidebar: ActionHandler
+
+  public init(
+    create: @escaping ActionHandler,
+    select: @escaping ActionHandler,
+    rename: @escaping ActionHandler,
+    close: @escaping ActionHandler
+  ) {
+    self.init(
+      create: create,
+      select: select,
+      rename: rename,
+      close: close,
+      toggleSnippetsSidebarAvailability: Self.unavailableAvailability,
+      toggleSnippetsSidebar: Self.unavailableHandler,
+      toggleFilesSidebarAvailability: Self.unavailableAvailability,
+      toggleFilesSidebar: Self.unavailableHandler,
+      toggleGitSidebarAvailability: Self.unavailableAvailability,
+      toggleGitSidebar: Self.unavailableHandler
+    )
+  }
+
+  public init(
+    create: @escaping ActionHandler,
+    select: @escaping ActionHandler,
+    rename: @escaping ActionHandler,
+    close: @escaping ActionHandler,
+    toggleSnippetsSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleSnippetsSidebar: @escaping ActionHandler,
+    toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleFilesSidebar: @escaping ActionHandler,
+    toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator,
+    toggleGitSidebar: @escaping ActionHandler
+  ) {
+    self.create = create
+    self.select = select
+    self.rename = rename
+    self.close = close
+    self.toggleSnippetsSidebarAvailability = toggleSnippetsSidebarAvailability
+    self.toggleSnippetsSidebar = toggleSnippetsSidebar
+    self.toggleFilesSidebarAvailability = toggleFilesSidebarAvailability
+    self.toggleFilesSidebar = toggleFilesSidebar
+    self.toggleGitSidebarAvailability = toggleGitSidebarAvailability
+    self.toggleGitSidebar = toggleGitSidebar
+  }
+
+  public static let unavailable = WorkspaceTabActionHandlers(
+    create: unavailableHandler,
+    select: unavailableHandler,
+    rename: unavailableHandler,
+    close: unavailableHandler,
+    toggleSnippetsSidebarAvailability: unavailableAvailability,
+    toggleSnippetsSidebar: unavailableHandler,
+    toggleFilesSidebarAvailability: unavailableAvailability,
+    toggleFilesSidebar: unavailableHandler,
+    toggleGitSidebarAvailability: unavailableAvailability,
+    toggleGitSidebar: unavailableHandler
+  )
+
+  private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in
+    .unavailable(unavailableRuntime())
+  }
+
+  private static let unavailableHandler: ActionHandler = { _, _, _ in
+    .unavailable(unavailableRuntime())
+  }
+
+  private static func unavailableRuntime() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Workspace tab runtime is not available yet.",
+      diagnosticCode: "missing_workspace_tab_runtime"
+    )
+  }
+}
+
+public struct SessionRestoreDiagnosticActionHandlers: Sendable {
+  public let resetSessionRestore: ActionHandler
+
+  public init(resetSessionRestore: @escaping ActionHandler) {
+    self.resetSessionRestore = resetSessionRestore
+  }
+
+  public static let unavailable = SessionRestoreDiagnosticActionHandlers(
+    resetSessionRestore: { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Session restore diagnostics are not available yet.",
+          diagnosticCode: "missing_session_restore_diagnostics"
+        ))
+    }
+  )
+}

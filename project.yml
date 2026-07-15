@@ -440,6 +440,7 @@ targets:
       - Ibudo/SessionSnapshotProjection.swift
       - Ibudo/SessionRestorePlan.swift
       - Ibudo/SessionRestorePlanner.swift
+      - Ibudo/SessionRestoreRowDecoder.swift
     settings:
       groups:
         - unit_test_settings

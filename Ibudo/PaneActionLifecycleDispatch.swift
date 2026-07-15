@@ -1,0 +1,570 @@
+import Bonsplit
+import Foundation
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoPaneRuntime
+import IbudoStorage
+import IbudoTerminalRuntime
+
+private enum PaneTerminalClosePreparation {
+  case proceed(shouldDestroyTerminalAfterClose: Bool)
+  case result(ActionDispatchResult)
+}
+
+@MainActor
+private struct PaneCloseLifecycleContext {
+  let tabID: WorkspaceTabID
+  let paneID: PaneContentID
+  let actionContext: ActionContextSnapshot
+  let store: WorkspaceTabStore
+  let terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  let runtimeTraceRecorder: RuntimeTraceRecorder?
+  let activityEventStore: ActivityEventStore?
+  let confirmation: ActionDispatchConfirmation
+  let closingPane: PaneContentRecord?
+  let onPaneClosed: PaneClosedHandler?
+  let claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?
+  let isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?
+}
+
+@MainActor
+extension PaneActionHandlers {
+  static func dispatchSplitRight(
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    let previousPaneIDs = paneContentIDs(in: tabID, store: store)
+    switch surface.performSplitRight(targetPaneContentID: paneID) {
+    case .succeeded:
+      if let claimPaneKeyboardFocus,
+        let focusPaneID = createdPaneContentID(
+          in: tabID,
+          previousPaneIDs: previousPaneIDs,
+          store: store
+        )
+      {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, focusPaneID, context, .paneFocusAction),
+          actionID: "pane.split_right"
+        )
+      }
+      return succeeded("pane.split_right")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Split pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  static func dispatchSplitDown(
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+
+    let previousPaneIDs = paneContentIDs(in: tabID, store: store)
+    switch surface.performSplitDown(targetPaneContentID: paneID) {
+    case .succeeded:
+      if let claimPaneKeyboardFocus,
+        let focusPaneID = createdPaneContentID(
+          in: tabID,
+          previousPaneIDs: previousPaneIDs,
+          store: store
+        )
+      {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, focusPaneID, context, .paneFocusAction),
+          actionID: "pane.split_down"
+        )
+      }
+      return succeeded("pane.split_down")
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Split pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+
+  static func dispatchClose(
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    activityEventStore: ActivityEventStore? = nil,
+    lastPaneExitPolicy: TerminalLastPaneExitPolicy = .default,
+    confirmation: ActionDispatchConfirmation,
+    onPaneClosed: PaneClosedHandler? = nil,
+    onTabClosed: WorkspaceTabClosedHandler? = nil,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    if let tab = tabRecord(tabID, store: store),
+      canCloseSolePaneByClosingWorkspaceTab(
+        paneID: paneID,
+        in: tab,
+        store: store,
+        lastPaneExitPolicy: lastPaneExitPolicy
+      )
+    {
+      return dispatchCloseSolePaneWorkspaceTab(
+        tabID: tabID,
+        paneID: paneID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry,
+        runtimeTraceRecorder: runtimeTraceRecorder,
+        activityEventStore: activityEventStore,
+        confirmation: confirmation,
+        onTabClosed: onTabClosed
+      )
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+    if let preflightFailure = closeSurfacePreflightFailure(
+      surface.preflightClose(paneContentID: paneID)
+    ) {
+      return preflightFailure
+    }
+    if let preflightFailure = closePreflightFailure(paneID: paneID, tabID: tabID, store: store) {
+      return preflightFailure
+    }
+
+    let closeContext = PaneCloseLifecycleContext(
+      tabID: tabID,
+      paneID: paneID,
+      actionContext: context,
+      store: store,
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      runtimeTraceRecorder: runtimeTraceRecorder,
+      activityEventStore: activityEventStore,
+      confirmation: confirmation,
+      closingPane: paneRecord(paneID, in: tabID, store: store),
+      onPaneClosed: onPaneClosed,
+      claimPaneKeyboardFocus: claimPaneKeyboardFocus,
+      isPaneKeyboardFocused: isPaneKeyboardFocused
+    )
+    let shouldDestroyTerminalAfterClose: Bool
+    switch prepareTerminalClose(closeContext) {
+    case .proceed(let shouldDestroy):
+      shouldDestroyTerminalAfterClose = shouldDestroy
+    case .result(let result):
+      return result
+    }
+
+    return completePaneClose(
+      surface.performClose(paneContentID: paneID),
+      context: closeContext,
+      shouldDestroyTerminalAfterClose: shouldDestroyTerminalAfterClose
+    )
+  }
+
+  private static func completePaneClose(
+    _ result: PaneSurfaceOperationResult,
+    context: PaneCloseLifecycleContext,
+    shouldDestroyTerminalAfterClose: Bool
+  ) -> ActionDispatchResult {
+    switch result {
+    case .succeeded:
+      if shouldDestroyTerminalAfterClose {
+        context.terminalRuntimeRegistry?.destroy(context.paneID)
+      }
+      context.onPaneClosed?(context.paneID)
+      if let claimPaneKeyboardFocus = context.claimPaneKeyboardFocus {
+        let claimResult = claimCurrentPaneKeyboardFocusIfNeeded(
+          tabID: context.tabID,
+          context: context.actionContext,
+          store: context.store,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+        claimCurrentPaneKeyboardFocusAfterCloseSettles(
+          tabID: context.tabID,
+          context: context.actionContext,
+          store: context.store,
+          isPaneKeyboardFocused: context.isPaneKeyboardFocused,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+        return remapSuccessfulPaneFocusClaim(claimResult, actionID: "pane.close")
+      } else {
+        focusCurrentRuntimeTerminalIfNeeded(
+          tabID: context.tabID,
+          store: context.store,
+          terminalRuntimeRegistry: context.terminalRuntimeRegistry
+        )
+        focusCurrentRuntimeTerminalAfterCloseSettles(
+          tabID: context.tabID,
+          store: context.store,
+          terminalRuntimeRegistry: context.terminalRuntimeRegistry
+        )
+      }
+      return succeeded("pane.close")
+    case .rejected(let code):
+      if shouldDestroyTerminalAfterClose {
+        context.terminalRuntimeRegistry?.cancelClose(context.paneID)
+      }
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Close pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      if shouldDestroyTerminalAfterClose {
+        context.terminalRuntimeRegistry?.cancelClose(context.paneID)
+      }
+      switch code {
+      case "last_pane_rejected":
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Cannot close the last pane.",
+            diagnosticCode: code
+          ))
+      default:
+        return paneUnavailable(reason: "Close pane is unavailable.", diagnosticCode: code)
+      }
+    }
+  }
+
+  private static func prepareTerminalClose(
+    _ context: PaneCloseLifecycleContext
+  ) -> PaneTerminalClosePreparation {
+    if let terminalRuntimeRegistry = context.terminalRuntimeRegistry,
+      context.closingPane?.kind.isTerminalLike == true
+    {
+      switch terminalRuntimeRegistry.close(
+        context.paneID,
+        reason: closeReason(for: context.confirmation)
+      ) {
+      case .closed, .notRunning:
+        return .proceed(shouldDestroyTerminalAfterClose: true)
+      case .requiresConfirmation(let prompt):
+        if let activityEventStore = context.activityEventStore {
+          TerminalActivityEventRecorder.recordCloseConfirmationRequired(
+            prompt,
+            workspaceTabID: context.tabID,
+            paneContentID: context.paneID,
+            paneKind: context.closingPane?.kind ?? .terminal,
+            requestedCWD: context.closingPane?.terminalContext?.effectiveCWD,
+            activityEventStore: activityEventStore,
+            runtimeTraceRecorder: context.runtimeTraceRecorder
+          )
+        }
+        return .result(.requiresConfirmation(prompt))
+      case .failed(let failure):
+        return .result(
+          .failed(
+            ActionDispatchFailure(
+              message: "Terminal close failed.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: "pane.close",
+                domain: .system,
+                severity: .error,
+                recovery: .retryable,
+                message: "Terminal close failed.",
+                diagnosticCode: failure.code.rawValue
+              )
+            )
+          ))
+      }
+    }
+    return .proceed(shouldDestroyTerminalAfterClose: false)
+  }
+
+  private static func dispatchCloseSolePaneWorkspaceTab(
+    tabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    runtimeTraceRecorder: RuntimeTraceRecorder?,
+    activityEventStore: ActivityEventStore?,
+    confirmation: ActionDispatchConfirmation,
+    onTabClosed: WorkspaceTabClosedHandler?
+  ) -> ActionDispatchResult {
+    guard let closingPane = paneRecord(paneID, in: tabID, store: store) else {
+      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+    }
+
+    let terminalCloseBegan: Bool
+    if let terminalRuntimeRegistry, closingPane.kind.isTerminalLike {
+      switch terminalRuntimeRegistry.close(paneID, reason: closeReason(for: confirmation)) {
+      case .closed, .notRunning:
+        terminalCloseBegan = true
+      case .requiresConfirmation(let prompt):
+        if let activityEventStore {
+          TerminalActivityEventRecorder.recordCloseConfirmationRequired(
+            prompt,
+            workspaceTabID: tabID,
+            paneContentID: paneID,
+            paneKind: closingPane.kind,
+            requestedCWD: closingPane.terminalContext?.effectiveCWD,
+            activityEventStore: activityEventStore,
+            runtimeTraceRecorder: runtimeTraceRecorder
+          )
+        }
+        return .requiresConfirmation(prompt)
+      case .failed(let failure):
+        return .failed(
+          ActionDispatchFailure(
+            message: "Terminal close failed.",
+            diagnostic: ActionDispatchDiagnostic(
+              actionID: "pane.close",
+              domain: .system,
+              severity: .error,
+              recovery: .retryable,
+              message: "Terminal close failed.",
+              diagnosticCode: failure.code.rawValue
+            )
+          )
+        )
+      }
+    } else {
+      terminalCloseBegan = false
+    }
+
+    let result = WorkspaceTabActionHandlers.closeWorkspaceTab(
+      tabID,
+      store: store,
+      terminalRuntimeRegistry: terminalRuntimeRegistry,
+      onTabClosed: onTabClosed
+    )
+    if terminalCloseBegan, case .unavailable = result {
+      terminalRuntimeRegistry?.cancelClose(paneID)
+    }
+    return result
+  }
+
+  private static func closeSurfacePreflightFailure(
+    _ result: PaneSurfaceOperationResult
+  ) -> ActionDispatchResult? {
+    switch result {
+    case .succeeded:
+      return nil
+    case .rejected(let code):
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Close pane was rejected.",
+          diagnosticCode: code
+        ))
+    case .unavailable(let code):
+      switch code {
+      case "last_pane_rejected":
+        return .unavailable(
+          ActionUnavailable(
+            reason: "Cannot close the last pane.",
+            diagnosticCode: code
+          ))
+      default:
+        return paneUnavailable(reason: "Close pane is unavailable.", diagnosticCode: code)
+      }
+    }
+  }
+
+  private static func closePreflightFailure(
+    paneID: PaneContentID,
+    tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> ActionDispatchResult? {
+    guard let tab = store.tabs.first(where: { $0.id == tabID }) else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "workspace_tab_not_found")
+    }
+    guard tab.paneContents.contains(where: { $0.id == paneID }) else {
+      return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
+    }
+    guard tab.paneContents.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last pane.",
+          diagnosticCode: "last_pane_rejected"
+        ))
+    }
+    return nil
+  }
+
+  private static func closeReason(
+    for confirmation: ActionDispatchConfirmation
+  ) -> TerminalCloseReason {
+    switch confirmation {
+    case .none:
+      .userRequested
+    case .confirmed(let confirmationID):
+      .userConfirmed(confirmationID)
+    }
+  }
+
+  private static func tabRecord(
+    _ tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> WorkspaceTabRecord? {
+    store.tabs.first { $0.id == tabID }
+  }
+
+  private static func paneContentIDs(
+    in tabID: WorkspaceTabID,
+    store: WorkspaceTabStore
+  ) -> Set<PaneContentID> {
+    Set(store.tabs.first { $0.id == tabID }?.paneContents.map(\.id) ?? [])
+  }
+
+  private static func createdPaneContentID(
+    in tabID: WorkspaceTabID,
+    previousPaneIDs: Set<PaneContentID>,
+    store: WorkspaceTabStore
+  ) -> PaneContentID? {
+    store.tabs
+      .first { $0.id == tabID }?
+      .paneContents
+      .map(\.id)
+      .first { !previousPaneIDs.contains($0) }
+  }
+
+  private static func claimCurrentPaneKeyboardFocusAfterCloseSettles(
+    tabID: WorkspaceTabID,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    isPaneKeyboardFocused: PaneKeyboardFocusStatusChecker?,
+    claimPaneKeyboardFocus: @escaping PaneKeyboardFocusClaimer
+  ) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard let paneID = currentSelectedPaneID(in: tabID, store: store) else {
+          return
+        }
+        if isPaneKeyboardFocused?(tabID, paneID, context) == true {
+          return
+        }
+        _ = claimCurrentPaneKeyboardFocusIfNeeded(
+          tabID: tabID,
+          context: context,
+          store: store,
+          claimPaneKeyboardFocus: claimPaneKeyboardFocus
+        )
+      }
+    }
+  }
+
+  private static func focusCurrentRuntimeTerminalAfterCloseSettles(
+    tabID: WorkspaceTabID,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?
+  ) {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        focusCurrentRuntimeTerminalIfNeeded(
+          tabID: tabID,
+          store: store,
+          terminalRuntimeRegistry: terminalRuntimeRegistry
+        )
+      }
+    }
+  }
+
+  static func dispatchSplitWithPane(
+    request: ActionRequest,
+    target: PaneActionTarget,
+    context: ActionContextSnapshot,
+    store: WorkspaceTabStore,
+    terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    claimPaneKeyboardFocus: PaneKeyboardFocusClaimer?,
+    surfaceForTab: @escaping @MainActor (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
+  ) -> ActionDispatchResult {
+    guard let tabID = target.tabID else {
+      return paneUnavailable(
+        reason: "No workspace tab is available.", diagnosticCode: "missing_workspace_tab")
+    }
+    guard let paneID = target.paneID else {
+      return paneUnavailable(
+        reason: "No focused pane is available.", diagnosticCode: "missing_focused_pane")
+    }
+    guard let surface = surfaceForTab(tabID) else {
+      return paneUnavailable(
+        reason: "Pane surface is not available.", diagnosticCode: "missing_pane_surface")
+    }
+    guard
+      let targetSlotID = payloadString("target_slot_id", in: request).map(
+        PaneSlotID.init(rawValue:))
+    else {
+      return paneUnavailable(
+        reason: "Missing pane target slot.", diagnosticCode: "missing_pane_target_slot")
+    }
+    guard let edge = payloadString("edge", in: request).flatMap(PaneSplitDropEdge.init(rawValue:))
+    else {
+      return paneUnavailable(
+        reason: "Missing pane split edge.", diagnosticCode: "invalid_pane_split_edge")
+    }
+
+    switch surface.performSplitWithPane(
+      paneContentID: paneID,
+      targetSlotID: targetSlotID,
+      edge: edge
+    ) {
+    case .succeeded:
+      if let claimPaneKeyboardFocus {
+        return remapSuccessfulPaneFocusClaim(
+          claimPaneKeyboardFocus(tabID, paneID, context, .paneFocusAction),
+          actionID: "pane.split_with_pane"
+        )
+      }
+      focusRuntimeTerminalIfNeeded(
+        paneID: paneID,
+        tabID: tabID,
+        store: store,
+        terminalRuntimeRegistry: terminalRuntimeRegistry
+      )
+      return succeeded("pane.split_with_pane")
+    case .rejected(let code):
+      return paneUnavailable(reason: "Split pane was rejected.", diagnosticCode: code)
+    case .unavailable(let code):
+      return paneUnavailable(reason: "Split pane is unavailable.", diagnosticCode: code)
+    }
+  }
+}

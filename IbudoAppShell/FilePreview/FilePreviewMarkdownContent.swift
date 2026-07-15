@@ -1,0 +1,340 @@
+import Foundation
+import IbudoCore
+import Markdown
+import SwiftUI
+
+public struct FilePreviewRenderedMarkdownListItem: Equatable {
+  public enum Checkbox: Equatable {
+    case checked
+    case unchecked
+  }
+
+  public let checkbox: Checkbox?
+  public let blocks: [FilePreviewRenderedMarkdownBlock]
+
+  public init(checkbox: Checkbox?, blocks: [FilePreviewRenderedMarkdownBlock]) {
+    self.checkbox = checkbox
+    self.blocks = blocks
+  }
+}
+
+public struct FilePreviewRenderedMarkdownTable: Equatable {
+  public let header: [AttributedString]
+  public let body: [[AttributedString]]
+
+  public init(header: [AttributedString], body: [[AttributedString]]) {
+    self.header = header
+    self.body = body
+  }
+
+  public var headerPlainText: [String] {
+    header.map(Self.plainText)
+  }
+
+  public var bodyPlainText: [[String]] {
+    body.map { row in row.map(Self.plainText) }
+  }
+
+  public var plainText: String {
+    ([headerPlainText] + bodyPlainText)
+      .map { $0.joined(separator: "\t") }
+      .joined(separator: "\n")
+  }
+
+  private static func plainText(_ value: AttributedString) -> String {
+    String(value.characters)
+  }
+}
+
+struct FilePreviewMarkdownTableLayout: Equatable {
+  enum RowSizing: Equatable {
+    case expandsToTallestWrappedCell
+  }
+
+  let columnCount: Int
+  let rows: [FilePreviewMarkdownTableLayoutRow]
+  let cellTextWidth: CGFloat
+  let cellHorizontalPadding: CGFloat
+  let cellVerticalPadding: CGFloat
+  let rowSizing: RowSizing
+
+  var cellWidth: CGFloat {
+    cellTextWidth + cellHorizontalPadding * 2
+  }
+
+  init(
+    table: FilePreviewRenderedMarkdownTable,
+    cellTextWidth: CGFloat = 220,
+    cellHorizontalPadding: CGFloat = 9,
+    cellVerticalPadding: CGFloat = 7
+  ) {
+    let columnCount = ([table.header.count] + table.body.map(\.count)).max() ?? 0
+    self.columnCount = columnCount
+    self.cellTextWidth = cellTextWidth
+    self.cellHorizontalPadding = cellHorizontalPadding
+    self.cellVerticalPadding = cellVerticalPadding
+    self.rowSizing = .expandsToTallestWrappedCell
+    self.rows =
+      [
+        FilePreviewMarkdownTableLayoutRow(
+          cells: Self.padded(table.header, to: columnCount), isHeader: true)
+      ]
+      + table.body.map { row in
+        FilePreviewMarkdownTableLayoutRow(cells: Self.padded(row, to: columnCount), isHeader: false)
+      }
+  }
+
+  private static func padded(_ cells: [AttributedString], to columnCount: Int) -> [AttributedString]
+  {
+    guard cells.count < columnCount else {
+      return cells
+    }
+    return cells + Array(repeating: AttributedString(), count: columnCount - cells.count)
+  }
+}
+
+struct FilePreviewMarkdownTableLayoutRow: Equatable {
+  let cells: [AttributedString]
+  let isHeader: Bool
+}
+
+public enum FilePreviewRenderedMarkdownBlock: Equatable {
+  case paragraph(AttributedString)
+  case heading(level: Int, text: AttributedString)
+  case unorderedList([FilePreviewRenderedMarkdownListItem])
+  case orderedList(startIndex: Int, items: [FilePreviewRenderedMarkdownListItem])
+  case blockQuote([FilePreviewRenderedMarkdownBlock])
+  case codeBlock(language: String?, code: String)
+  case thematicBreak
+  case table(FilePreviewRenderedMarkdownTable)
+  case html(String)
+
+  public var plainText: String {
+    switch self {
+    case .paragraph(let text), .heading(_, let text):
+      String(text.characters)
+    case .html(let text):
+      text
+    case .unorderedList(let items):
+      items.map(\.plainText).joined(separator: "\n")
+    case .orderedList(_, let items):
+      items.map(\.plainText).joined(separator: "\n")
+    case .blockQuote(let blocks):
+      blocks.map(\.plainText).joined(separator: "\n\n")
+    case .codeBlock(_, let code):
+      code
+    case .thematicBreak:
+      ""
+    case .table(let table):
+      table.plainText
+    }
+  }
+}
+
+extension FilePreviewRenderedMarkdownListItem {
+  fileprivate var plainText: String {
+    blocks.map(\.plainText).joined(separator: "\n\n")
+  }
+}
+
+public struct FilePreviewRenderedMarkdownContent {
+  public let blocks: [FilePreviewRenderedMarkdownBlock]
+
+  public init?(markdown: String, sourceLocation: LocalFileLocation? = nil) {
+    let document = Document(parsing: markdown)
+    let linkResolver = FilePreviewMarkdownLinkResolver(sourceLocation: sourceLocation)
+    let blocks = document.children.compactMap { child -> FilePreviewRenderedMarkdownBlock? in
+      guard let block = child as? BlockMarkup else {
+        return nil
+      }
+      return FilePreviewMarkdownBlockParser.block(from: block, linkResolver: linkResolver)
+    }
+    guard !blocks.isEmpty else {
+      return nil
+    }
+    self.blocks = blocks
+  }
+
+  public init?(markdown: String, sourceURL: URL?) {
+    self.init(
+      markdown: markdown, sourceLocation: FilePreviewMarkdownLinkResolver.location(from: sourceURL))
+  }
+
+  public var plainText: String {
+    blocks.map(\.plainText)
+      .filter { !$0.isEmpty }
+      .joined(separator: "\n\n")
+  }
+}
+
+final class FilePreviewRenderedMarkdownContentCache: ObservableObject {
+  private struct Key: Hashable {
+    let markdown: String
+    let sourceLocation: LocalFileLocation?
+  }
+
+  private struct Entry {
+    let content: FilePreviewRenderedMarkdownContent?
+  }
+
+  private let limit: Int
+  private let parse: (String, LocalFileLocation?) -> FilePreviewRenderedMarkdownContent?
+  private var entries: [Key: Entry] = [:]
+  private var recentKeys: [Key] = []
+
+  init(
+    limit: Int = 6,
+    parse: @escaping (String, LocalFileLocation?) -> FilePreviewRenderedMarkdownContent? = {
+      markdown, sourceLocation in
+      FilePreviewRenderedMarkdownContent(markdown: markdown, sourceLocation: sourceLocation)
+    }
+  ) {
+    self.limit = max(1, limit)
+    self.parse = parse
+  }
+
+  func content(
+    for markdown: String,
+    sourceLocation: LocalFileLocation? = nil
+  ) -> FilePreviewRenderedMarkdownContent? {
+    let key = Key(markdown: markdown, sourceLocation: sourceLocation)
+    if let entry = entries[key] {
+      markRecent(key)
+      return entry.content
+    }
+
+    let entry = Entry(content: parse(markdown, sourceLocation))
+    entries[key] = entry
+    recentKeys.append(key)
+    evictOverflow()
+    return entry.content
+  }
+
+  func content(for markdown: String, sourceURL: URL?) -> FilePreviewRenderedMarkdownContent? {
+    content(
+      for: markdown, sourceLocation: FilePreviewMarkdownLinkResolver.location(from: sourceURL))
+  }
+
+  private func markRecent(_ key: Key) {
+    recentKeys.removeAll { $0 == key }
+    recentKeys.append(key)
+  }
+
+  private func evictOverflow() {
+    while recentKeys.count > limit {
+      let evictedKey = recentKeys.removeFirst()
+      entries[evictedKey] = nil
+    }
+  }
+}
+
+private enum FilePreviewMarkdownBlockParser {
+  static func block(
+    from block: BlockMarkup,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> FilePreviewRenderedMarkdownBlock? {
+    if let paragraph = block as? Paragraph {
+      return .paragraph(
+        FilePreviewMarkdownInlineRenderer.attributedString(
+          from: Array(paragraph.inlineChildren),
+          linkResolver: linkResolver))
+    }
+
+    if let heading = block as? Heading {
+      return .heading(
+        level: heading.level,
+        text: FilePreviewMarkdownInlineRenderer.attributedString(
+          from: Array(heading.inlineChildren),
+          linkResolver: linkResolver)
+      )
+    }
+
+    if let codeBlock = block as? CodeBlock {
+      return .codeBlock(language: codeBlock.language, code: codeBlock.code)
+    }
+
+    if let blockQuote = block as? BlockQuote {
+      return .blockQuote(
+        blocks(from: Array(blockQuote.blockChildren), linkResolver: linkResolver))
+    }
+
+    if let unorderedList = block as? UnorderedList {
+      return .unorderedList(
+        Array(unorderedList.listItems).map { listItem(from: $0, linkResolver: linkResolver) })
+    }
+
+    if let orderedList = block as? OrderedList {
+      return .orderedList(
+        startIndex: Int(orderedList.startIndex),
+        items: Array(orderedList.listItems).map {
+          listItem(from: $0, linkResolver: linkResolver)
+        }
+      )
+    }
+
+    if block is ThematicBreak {
+      return .thematicBreak
+    }
+
+    if let table = block as? Markdown.Table {
+      return .table(markdownTable(from: table, linkResolver: linkResolver))
+    }
+
+    if let html = block as? HTMLBlock {
+      return .html(html.rawHTML)
+    }
+
+    return nil
+  }
+
+  private static func blocks(
+    from children: [BlockMarkup],
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> [FilePreviewRenderedMarkdownBlock] {
+    children.compactMap { block(from: $0, linkResolver: linkResolver) }
+  }
+
+  private static func listItem(
+    from item: ListItem,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> FilePreviewRenderedMarkdownListItem {
+    FilePreviewRenderedMarkdownListItem(
+      checkbox: checkbox(from: item.checkbox),
+      blocks: blocks(from: Array(item.blockChildren), linkResolver: linkResolver)
+    )
+  }
+
+  private static func checkbox(from checkbox: Checkbox?) -> FilePreviewRenderedMarkdownListItem
+    .Checkbox?
+  {
+    switch checkbox {
+    case .checked:
+      return .checked
+    case .unchecked:
+      return .unchecked
+    case nil:
+      return nil
+    }
+  }
+
+  private static func markdownTable(
+    from table: Markdown.Table,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> FilePreviewRenderedMarkdownTable {
+    FilePreviewRenderedMarkdownTable(
+      header: Array(table.head.cells).map { tableCell(from: $0, linkResolver: linkResolver) },
+      body: Array(table.body.rows).map { row in
+        Array(row.cells).map { tableCell(from: $0, linkResolver: linkResolver) }
+      }
+    )
+  }
+
+  private static func tableCell(
+    from cell: Markdown.Table.Cell,
+    linkResolver: FilePreviewMarkdownLinkResolver
+  ) -> AttributedString {
+    FilePreviewMarkdownInlineRenderer.attributedString(
+      from: Array(cell.inlineChildren),
+      linkResolver: linkResolver)
+  }
+}

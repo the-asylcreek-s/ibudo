@@ -1,0 +1,346 @@
+import Foundation
+import IbudoCore
+
+extension BuiltInActions {
+  private static let optionalPaneTargetPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let requiredPaneTargetPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+  ])
+
+  private static let paneRenamePayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+    "title": ActionPayloadField(.string),
+  ])
+
+  private static let paneReorderPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_index": ActionPayloadField(.number),
+  ])
+
+  private static let paneMoveToSlotPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_slot_id": ActionPayloadField(.string),
+    "target_index": ActionPayloadField(.number, required: false),
+  ])
+
+  private static let paneSplitWithPanePayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string),
+    "pane_id": ActionPayloadField(.string),
+    "target_slot_id": ActionPayloadField(.string),
+    "edge": ActionPayloadField(.string),
+  ])
+
+  private static let workspaceTabGotoPayloadSchema = ActionPayloadSchema(fields: [
+    "index": ActionPayloadField(.number)
+  ])
+
+  private static let paneFocusInSlotPayloadSchema = ActionPayloadSchema(fields: [
+    "workspace_tab_id": ActionPayloadField(.string, required: false),
+    "pane_id": ActionPayloadField(.string, required: false),
+    "index": ActionPayloadField(.number),
+  ])
+
+  static func paneActionDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    paneLifecycleDescriptors(actions: actions)
+      + paneFocusDescriptors(actions: actions)
+      + paneMovementDescriptors(actions: actions)
+      + paneArrangementDescriptors(actions: actions)
+      + paneTitleDescriptors(actions: actions)
+      + paneStateDescriptors(actions: actions)
+      + workspaceTabNavigationDescriptors(actions: actions)
+  }
+
+  private static let terminalClearAvailability: ActionAvailabilityEvaluator = { _, context in
+    guard context.commandDeliveryTargetPane?.kind.isTerminalLike == true else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "No focused terminal pane is available.",
+          diagnosticCode: "missing_terminal_pane"
+        ))
+    }
+    return .unavailable(
+      ActionUnavailable(
+        reason: "Terminal runtime is not available yet.",
+        diagnosticCode: "missing_terminal_runtime"
+      ))
+  }
+
+  private static func paneLifecycleDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.split_right",
+        title: "Split Right",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitRightAvailability,
+        handler: actions.splitRight
+      ),
+      descriptor(
+        id: "pane.split_down",
+        title: "Split Down",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitDownAvailability,
+        handler: actions.splitDown
+      ),
+      descriptor(
+        id: "terminal.clear",
+        title: "Clear Terminal",
+        category: .terminal,
+        context: .terminalPane,
+        availability: terminalClearAvailability
+      ),
+      descriptor(
+        id: "pane.close",
+        title: "Close Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.closeAvailability,
+        handler: actions.close
+      ),
+    ]
+  }
+
+  private static func paneFocusDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.focus",
+        title: "Focus Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: requiredPaneTargetPayloadSchema,
+        availability: actions.focusAvailability,
+        handler: actions.focus
+      ),
+      descriptor(
+        id: "pane.focus_left",
+        title: "Focus Left Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusLeftAvailability,
+        handler: actions.focusLeft
+      ),
+      descriptor(
+        id: "pane.focus_right",
+        title: "Focus Right Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusRightAvailability,
+        handler: actions.focusRight
+      ),
+      descriptor(
+        id: "pane.focus_up",
+        title: "Focus Up Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusUpAvailability,
+        handler: actions.focusUp
+      ),
+      descriptor(
+        id: "pane.focus_down",
+        title: "Focus Down Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        availability: actions.focusDownAvailability,
+        handler: actions.focusDown
+      ),
+    ]
+  }
+
+  private static func paneMovementDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.move_left",
+        title: "Move Pane to Left Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveLeftAvailability,
+        handler: actions.moveLeft
+      ),
+      descriptor(
+        id: "pane.move_right",
+        title: "Move Pane to Right Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveRightAvailability,
+        handler: actions.moveRight
+      ),
+      descriptor(
+        id: "pane.move_up",
+        title: "Move Pane to Up Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveUpAvailability,
+        handler: actions.moveUp
+      ),
+      descriptor(
+        id: "pane.move_down",
+        title: "Move Pane to Down Split",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveDownAvailability,
+        handler: actions.moveDown
+      ),
+    ]
+  }
+
+  private static func paneArrangementDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.reorder_in_slot",
+        title: "Reorder Pane In Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneReorderPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.reorderInSlotAvailability,
+        handler: actions.reorderInSlot
+      ),
+      descriptor(
+        id: "pane.move_to_slot",
+        title: "Move Pane To Slot",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneMoveToSlotPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.moveToSlotAvailability,
+        handler: actions.moveToSlot
+      ),
+      descriptor(
+        id: "pane.split_with_pane",
+        title: "Split with Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneSplitWithPanePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.splitWithPaneAvailability,
+        handler: actions.splitWithPane
+      ),
+      descriptor(
+        id: "pane.focus_in_slot",
+        title: "Focus Pane in Slot",
+        category: .pane,
+        context: .workspaceTab,
+        payloadSchema: paneFocusInSlotPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.focusInSlotAvailability,
+        handler: actions.focusInSlot
+      ),
+    ]
+  }
+
+  private static func paneTitleDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.rename",
+        title: "Rename Pane",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: paneRenamePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.renameAvailability,
+        handler: actions.rename
+      ),
+      descriptor(
+        id: "pane.clear_title",
+        title: "Clear Pane Title",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.clearTitleAvailability,
+        handler: actions.clearTitle
+      ),
+    ]
+  }
+
+  private static func paneStateDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "pane.toggle_maximize",
+        title: "Toggle Maximize",
+        category: .pane,
+        context: .terminalPane,
+        payloadSchema: optionalPaneTargetPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleMaximizeAvailability,
+        handler: actions.toggleMaximize
+      )
+    ]
+  }
+
+  private static func workspaceTabNavigationDescriptors(
+    actions: PaneActionHandlers
+  ) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "workspace_tab.next",
+        title: "Next Workspace Tab",
+        category: .workspaceTab,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabNextAvailability,
+        handler: actions.tabNext
+      ),
+      descriptor(
+        id: "workspace_tab.previous",
+        title: "Previous Workspace Tab",
+        category: .workspaceTab,
+        context: .workspace,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabPreviousAvailability,
+        handler: actions.tabPrevious
+      ),
+      descriptor(
+        id: "workspace_tab.goto",
+        title: "Go to Workspace Tab",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        payloadSchema: workspaceTabGotoPayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.tabGotoAvailability,
+        handler: actions.tabGoto
+      ),
+    ]
+  }
+}
