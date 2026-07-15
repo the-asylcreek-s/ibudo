@@ -352,14 +352,24 @@ private struct GitPanelTreeNodeView: View {
         .frame(minHeight: 28)
 
         if isExpanded {
-          ForEach(node.children) { child in
-            GitPanelTreeNodeView(
-              node: child,
-              model: model,
-              dispatch: dispatch,
-              updateInteraction: updateInteraction,
-              depth: depth + 1
-            )
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(node.children) { child in
+              GitPanelTreeNodeView(
+                node: child,
+                model: model,
+                dispatch: dispatch,
+                updateInteraction: updateInteraction,
+                depth: depth + 1
+              )
+            }
+          }
+          .overlay(alignment: .topLeading) {
+            Rectangle()
+              .fill(IbudoTheme.foreground.opacity(0.10))
+              .frame(width: 1)
+              .padding(.leading, 5)
+              .padding(.bottom, 5)
+              .allowsHitTesting(false)
           }
         }
       }
