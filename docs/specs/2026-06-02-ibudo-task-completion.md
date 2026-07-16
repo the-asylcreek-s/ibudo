@@ -68,13 +68,13 @@ Status values:
 | `ssh.01` | SSH Architecture Boundary | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-01-design.md`; `docs/specs/2026-06-30-ibudo-ssh-01-completion.md` |
 | `terminal-context.01` | Terminal Tool Context Architecture Boundary | Terminal Context | Complete | `docs/architecture-decisions/27-terminal-tool-context-and-capabilities.md`; `docs/architecture-decisions/28-tool-pane-navigation-and-local-integration-endpoint.md` |
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
-| `ssh.05` | SSH Profile, Authentication, And Trust Architecture Boundary | SSH | Complete | `docs/architecture-decisions/29-ssh-profile-storage-and-import.md`; `docs/architecture-decisions/30-ssh-credentials-and-assisted-authentication.md`; `docs/architecture-decisions/31-ssh-host-trust-and-administrator-assistance.md` |
+| `ssh.05` | SSH Profile And OpenSSH Ownership Architecture Boundary | SSH | Complete | `docs/architecture-decisions/29-ssh-profile-storage-and-import.md`; `docs/architecture-decisions/34-openssh-owns-interactive-ssh-protocol-behavior.md`; `docs/architecture-decisions/35-keychain-backed-ssh-profile-credentials.md`; `docs/architecture-decisions/36-user-initiated-ssh-profile-secret-insertion.md` |
 | `ssh.06` | SSH Profile Store And OpenSSH Config Import | SSH | Complete | `docs/specs/2026-07-11-ibudo-ssh-06-design.md`; `docs/plans/2026-07-11-ibudo-ssh-06.md`; `docs/specs/2026-07-11-ibudo-ssh-06-completion.md` |
 | `ssh.08` | SSH Keychain Credential Store | SSH | Not started |  |
-| `ssh.09` | SSH Host-Key Trust And Connection Lifecycle | SSH | Not started |  |
-| `ssh.10` | Password-Assisted SSH Connections | SSH | Not started |  |
+| `ssh.09` | OpenSSH-Owned Trust And Evidence-Backed Lifecycle | SSH | Not started |  |
+| `ssh.10` | SSH Profile Login And Key-Passphrase Insertion | SSH | Not started |  |
 | `ssh.07` | SSH Profiles Panel And Profile Editing | SSH | Not started |  |
-| `ssh.11` | Administrator Credential Assistance Spike | SSH | Not started |  |
+| `ssh.11` | SSH Profile Administrator-Password Insertion | SSH | Not started |  |
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Complete | Design: `docs/specs/2026-07-01-ibudo-file-preview-02-design.md`; Plan: `docs/plans/2026-07-01-ibudo-file-preview-02.md`; Completion: `docs/specs/2026-07-01-ibudo-file-preview-02-completion.md` |
 | `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |

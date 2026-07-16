@@ -919,7 +919,7 @@ Unblocks: ssh.03, ssh.04, ssh.05, ssh.09, ssh.12, file-preview.06
 
 Reference notes: Ibudo docs make SSH panes first-class, not embedded afterthoughts.
 
-### ssh.05: SSH Profile, Authentication, And Trust Architecture Boundary
+### ssh.05: SSH Profile And OpenSSH Ownership Architecture Boundary
 
 Track: SSH
 Size: L
@@ -927,8 +927,8 @@ Technical risk: high
 UX risk: high
 
 Purpose: Define app-owned SSH profiles, OpenSSH config import, Keychain credential
-ownership, isolated system-SSH launches, host trust, connection lifecycle, and
-administrator-prompt assistance boundaries.
+ownership, system-OpenSSH protocol ownership, evidence-backed process lifecycle, and
+explicit user-initiated secret insertion boundaries.
 
 Explicit prerequisites: Storage ownership contract, SSH architecture boundary, and
 SSH terminal pane.
@@ -940,17 +940,18 @@ Exit criteria / evidence:
 ```text
 SQLite profile ownership and Keychain secret ownership are explicit.
 OpenSSH config is an import source, not a second live profile store.
-Authentication modes and assisted-launch isolation are documented.
-Host trust remains separate from credential delivery.
-Administrator prompt recognition never triggers automatic secret submission.
-Profile, credential, trust, and prompt privacy boundaries are documented.
+OpenSSH owns host trust, authentication negotiation, challenges, and terminal failures.
+Ibudo projects only lifecycle facts proven by its process and pane boundaries.
+Credential purpose belongs to profile links rather than Keychain item identity.
+Login, key-passphrase, and administrator insertion remain separate explicit actions.
+Prompt detection, askpass brokerage, automatic submission, and secret-bearing diagnostics are excluded.
 ```
 
 Unblocks: ssh.06, ssh.08
 
-Reference notes: ADR 29 defines profile storage and import. ADR 30 defines
-credentials and assisted authentication. ADR 31 defines host trust and
-administrator assistance.
+Reference notes: ADR 29 defines profile storage and import. ADR 34 defines OpenSSH
+protocol ownership. ADR 35 defines Keychain-backed credentials. ADR 36 defines
+profile-scoped secret insertion.
 
 ### ssh.06: SSH Profile Store And OpenSSH Config Import
 
@@ -993,8 +994,9 @@ Size: L
 Technical risk: high
 UX risk: high
 
-Purpose: Add typed, local-device-only Keychain storage for reusable SSH login
-passwords, private-key passphrases, and administrator credentials.
+Purpose: Add local-device-only Keychain storage for reusable credentials and typed
+profile-purpose links for SSH login passwords, private-key passphrases, and remote
+administrator passwords.
 
 Explicit prerequisites: SSH credential architecture boundary, SQLite credential
 references, Keychain ownership contract, and runtime trace policy.
@@ -1004,30 +1006,33 @@ Depends on: ssh.05, storage-restore.01, activity-diagnostics.02
 Exit criteria / evidence:
 
 ```text
-Secrets use purpose-separated generic-password Keychain items keyed by credential UUID.
-SQLite contains credential metadata and references but never secret values.
-Keychain synchronization is disabled and accessibility policy is explicit.
+Secrets use generic-password Keychain items keyed by credential UUID in one versioned namespace.
+Profile links assign login-password, private-key-passphrase, or administrator-password purpose.
+One credential may serve multiple purposes without duplicating its Keychain item.
+SQLite contains credential metadata and purpose-bearing references but never secret values.
+Keychain synchronization is disabled and local-device-only accessibility is explicit.
+Available-while-unlocked and require-system-authentication policies are supported per credential.
+Keychain item attributes, not SQLite metadata or separate app verification, authorize retrieval.
 Create, update, rotation, sharing, deletion, denial, lock, cancellation, and orphan states are covered.
-Administrator retrieval requires user presence; ordinary connection retrieval follows profile policy.
 Real signed-host Keychain evidence supplements unit-test fakes.
 Backups, exports, diagnostics, and crash metadata exclude secrets.
 ```
 
 Unblocks: ssh.07, ssh.10, ssh.11
 
-Reference notes: The Keychain protects storage and retrieval authorization. Retrieved
-plaintext still crosses trusted app, broker, helper, and OpenSSH process boundaries.
+Reference notes: ADR 35 makes Keychain the storage and retrieval-enforcement boundary.
+Credential purpose remains profile-owned and does not form Keychain identity.
 
-### ssh.09: SSH Host-Key Trust And Connection Lifecycle
+### ssh.09: OpenSSH-Owned Trust And Evidence-Backed Lifecycle
 
 Track: SSH
-Size: XL
+Size: M
 Technical risk: high
-UX risk: high
+UX risk: medium
 
-Purpose: Add explicit host-key trust, structured-profile connection states, and
-failure taxonomy while retaining system OpenSSH `known_hosts` as canonical trust
-storage.
+Purpose: Keep host trust and authentication interaction inside system OpenSSH while
+projecting only lifecycle facts Ibudo can prove from its own pane and process
+boundaries.
 
 Explicit prerequisites: SSH profile store, SSH terminal pane, terminal input
 behavior, and runtime trace policy.
@@ -1037,51 +1042,57 @@ Depends on: ssh.06, ssh.02, terminal.04, activity-diagnostics.02
 Exit criteria / evidence:
 
 ```text
-Unknown keys show destination, algorithm, and SHA-256 fingerprint before credential release.
-Connect Once, Trust and Connect, and Cancel remain distinct decisions.
-Changed or revoked keys hard-stop without a one-click assisted bypass.
-System known_hosts persists trust and is never silently rewritten by Ibudo.
-Resolving, connecting, trust, authentication, interactive, connected, failed, cancelled, and disconnected states are distinct.
-Network, trust, Keychain, credential, helper, cancellation, and process failures remain distinguishable.
+Unknown, changed, and revoked host-key interaction remains visible in the OpenSSH terminal.
+System known_hosts remains canonical and is never edited or interpreted by Ibudo.
+Ibudo does not parse terminal output to infer trust, authentication, connection, or remote-shell state.
+Not-started, launching, running, exited, cancelled, and launch-failed states are proven locally.
+Running means only that the local OpenSSH process is alive; UI does not label it connected.
+Launch failure and user cancellation remain distinct from an unclassified OpenSSH exit.
+Manual panes preserve native OpenSSH config while profile panes preserve isolated typed config.
 ```
 
 Unblocks: ssh.07, ssh.10, ssh.12
 
-Reference notes: Host identity verification is a separate security decision from
-password or passphrase delivery.
+Reference notes: ADR 34 keeps OpenSSH authoritative for protocol interaction. Precise
+trust, authentication, and remote-session callbacks require a separately approved
+protocol ownership decision.
 
-### ssh.10: Password-Assisted SSH Connections
+### ssh.10: SSH Profile Login And Key-Passphrase Insertion
 
 Track: SSH
-Size: XL
+Size: L
 Technical risk: high
 UX risk: high
 
-Purpose: Supply one profile-selected SSH login password or private-key passphrase to
-system OpenSSH through a signed askpass helper and authenticated per-launch broker.
+Purpose: Add explicit profile-scoped actions that insert a linked SSH login password
+or private-key passphrase into the focused live SSH pane without interpreting or
+submitting the terminal prompt.
 
-Explicit prerequisites: Keychain credential store, host trust and connection
-lifecycle, SSH terminal runtime, and installed-system-SSH capability evidence.
+Explicit prerequisites: SSH profile store, Keychain credential store, evidence-backed
+OpenSSH process lifecycle, command palette, and direct terminal input.
 
-Depends on: ssh.08, ssh.09
+Depends on: ssh.06, ssh.08, ssh.09, terminal.04, command-system.03
 
 Exit criteria / evidence:
 
 ```text
-Password, identity-file, agent/default, and interactive authentication modes are explicit.
-Structured profile launches use -F /dev/null and complete typed options.
-Assisted launches disable connection multiplexing and allow one bounded secret response.
-The askpass helper has no Keychain access and authenticates its broker peer.
-Broker capabilities are process-bound, purpose-bound, one-use, expiring, and replay-resistant.
-Keyboard-interactive and MFA prompts never receive a stored secret automatically.
-Failed assistance falls back only through a fresh manual connection.
-Secrets are absent from SQLite, argv, environment values, pasteboard, diagnostics, files, and crash artifacts.
+ssh_profile.insert_login_password and ssh_profile.insert_key_passphrase are registered actions.
+Profile launch enters the existing SSH pane runtime with typed .profile(...) identity.
+Profile launch uses -F /dev/null and supported typed options without automatic credential delivery.
+Actions are available only for a focused live .profile(...) SSH pane with one matching purpose link.
+Availability does not retrieve the Keychain item or trigger its access policy.
+Execution retrieves one exact item and revalidates pane, profile, generation, focus, and purpose afterward.
+Secret delivery uses a dedicated terminal-runtime path rather than pasteboard, composer, snippets, or action payloads.
+Actions never inspect terminal output, select a purpose from prompt text, or send Enter.
+Manual SSH panes and plain ssh commands inside local terminals remain ineligible.
+Possible partial delivery is never retried automatically.
+Secrets are absent from SQLite, argv, environment values, pasteboard, app-authored diagnostics, persistent files, crash annotations, and crash metadata.
 ```
 
-Unblocks: ssh.07, ssh.11, ssh.12
+Unblocks: ssh.07, ssh.11
 
-Reference notes: OpenSSH askpass prompt text is not a trusted authentication-method
-protocol. Credential purpose comes from the constrained launch mode.
+Reference notes: ADR 36 makes timing and submission user-owned. An inserted outcome
+does not claim that OpenSSH consumed or accepted the secret.
 
 ### ssh.07: SSH Profiles Panel And Profile Editing
 
@@ -1094,9 +1105,9 @@ Purpose: Replace the SSH sidebar placeholder with app-global profile discovery,
 search, filtering, editing, import, credential-state projection, and connection
 actions.
 
-Explicit prerequisites: SSH profile store, Keychain credential store, host trust and
-connection lifecycle, password-assisted connection path, main-window sidebar host,
-and command palette foundation.
+Explicit prerequisites: SSH profile store, Keychain credential store, evidence-backed
+OpenSSH process lifecycle, profile-scoped credential insertion, main-window sidebar
+host, and command palette foundation.
 
 Depends on: ssh.06, ssh.08, ssh.09, ssh.10, app-shell.02, command-system.03
 
@@ -1105,11 +1116,13 @@ Exit criteria / evidence:
 ```text
 SSH sidebar lists SQLite-backed profiles and no longer shows the pending placeholder.
 Search covers display name, address, username, imported alias, and flat tags.
-Favorites, tags, credential state, connection state, and recency are visible.
+Favorites, tags, credential state, local process state, and recency are visible.
 Create, edit, duplicate, delete, import, connect, and manual-connect actions route through typed actions.
 Profile connect routes through the existing first-class SSH pane lifecycle with profile launch identity.
 Manual connect preserves the existing picker and native OpenSSH config behavior.
-Loading, empty, no-results, invalid, missing-credential, Keychain, and connection states are explicit.
+Profile links assign credential purpose and may intentionally reuse one credential across purposes.
+Process state never claims remote connection, trust, authentication, or shell milestones.
+Loading, empty, no-results, invalid, missing-credential, Keychain, and local process states are explicit.
 Profile deletion never silently deletes a shared credential.
 Final visual and interaction verification is user-owned.
 ```
@@ -1120,39 +1133,41 @@ Reference notes: ADR 16 keeps SSH app-global in the shared right-sidebar slot. A
 keeps both profile and manual-picker panes eligible for later remote capabilities.
 Nested groups and inherited settings remain deferred.
 
-### ssh.11: Administrator Credential Assistance Spike
+### ssh.11: SSH Profile Administrator-Password Insertion
 
 Track: SSH
-Size: L
+Size: M
 Technical risk: high
 UX risk: high
 
-Purpose: Prove a bounded SSH-pane output observation seam that recognizes likely
-remote administrator-password prompts and offers explicit, user-authorized credential
-delivery without claiming prompt authenticity.
+Purpose: Add an explicit profile-scoped action that inserts the linked remote
+administrator password into the focused live SSH pane without detecting a prompt or
+claiming which remote process will receive it.
 
-Explicit prerequisites: Keychain credential store, password-assisted SSH connection,
-terminal input behavior, and host connection lifecycle.
+Explicit prerequisites: Keychain credential store, login and key-passphrase insertion
+infrastructure, terminal input behavior, and evidence-backed OpenSSH process lifecycle.
 
 Depends on: ssh.08, ssh.10, terminal.04
 
 Exit criteria / evidence:
 
 ```text
-Likely administrator prompts produce a typed short-lived candidate without persisting terminal output.
-Prompt recognition may surface an offer but never submits a credential automatically.
-Supply Administrator Password requires explicit action and macOS user presence.
-Pane, connection, account, credential purpose, focus, timeout, and output-progress binding fail closed.
-Standard, custom, localized, fragmented, ANSI, false-positive, and malicious lookalike prompts are exercised.
-Direct delivery targets exactly one live SSH pane without pasteboard mutation.
-The spike recommends implementation, narrower research, or rejection based on runtime evidence.
-Final prompt wording, timing, affordance, and perceived safety verification is user-owned.
+ssh_profile.insert_administrator_password is a separately registered action.
+The administrator-purpose link may reuse the login credential or reference a different credential.
+The action never observes terminal output, detects sudo or su, or surfaces prompt-derived offers.
+Keychain enforces the credential's saved policy; administrator purpose does not force a second policy.
+Execution reuses the same focus, pane, profile, generation, purpose, and direct-delivery safeguards as ssh.10.
+Delivery never mutates the pasteboard or sends Enter.
+Manual SSH panes and plain ssh commands inside local terminals remain ineligible.
+Inserted status never claims password correctness, authentication, or elevated privilege.
+Final action naming, keybinding, discoverability, and perceived safety verification is user-owned.
 ```
 
 Unblocks: none
 
-Reference notes: Owning the terminal output path permits advisory recognition, not
-cryptographic proof that the remote reader is `sudo`.
+Reference notes: Administrator password describes the user's intended remote use, not
+an SSH authentication method. ADR 36 leaves prompt interpretation and submission to
+the user.
 
 ### file-preview.01: File Surface Boundary
 
@@ -2073,36 +2088,39 @@ Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Add typed manual/profile SSH pane launch identity and authenticated,
-generation-bound background channels for helper probe, bootstrap, upload, and stdio.
+Purpose: Extend typed manual/profile SSH pane launch identity into persisted immutable
+snapshots and generation-bound, non-interactive background channels for helper probe,
+bootstrap, upload, and stdio.
 
-Explicit prerequisites: SSH profile store, host trust and connection lifecycle,
-password-assisted broker, first-class SSH pane, and terminal/pane restore.
+Explicit prerequisites: SSH profile store, evidence-backed OpenSSH process lifecycle,
+first-class SSH pane, and terminal/pane restore.
 
-Depends on: ssh.06, ssh.09, ssh.10, ssh.02, storage-restore.03
+Depends on: ssh.06, ssh.09, ssh.02, storage-restore.03
 
 Exit criteria / evidence:
 
 ```text
-Manual picker and profile panes use distinct typed launch identities and both remain remote-capability eligible.
+Manual picker and profile panes use distinct typed launch identities and both enter explicit remote-capability availability evaluation.
 Profile panes retain UUID provenance and an immutable non-secret launch snapshot.
 Manual panes preserve native OpenSSH config; profile panes preserve -F /dev/null typed options.
-Probe, upload, helper, and file channels are separate processes with independent trust and authentication.
-Background channels never reuse interactive transport, ControlMaster state, or terminal broker capabilities.
-Stored-secret channels receive new process-bound, purpose-bound, expiring capabilities.
-Keyboard-interactive and MFA produce explicit unsupported capability state without hidden prompts.
-Reconnect and restore create fresh connection generations without live helper or broker reuse.
+Probe, upload, helper, and file channels use separate destination OpenSSH processes.
+Destination processes disable ControlMaster and ControlPath and never reuse the interactive destination transport.
+Manual ProxyJump or ProxyCommand configurations are explicitly unsupported for remote capabilities.
+Background channels receive no stored password or passphrase and never open hidden prompts.
+Failure before authenticated helper handshake produces unavailable state without a claimed trust, transport, or authentication cause.
+Reconnect and restore create fresh connection generations without live helper reuse.
 Helper failure degrades remote capabilities without affecting terminal usability.
 Existing saved SSH panes decode as manual launch identities by default.
 Remote tool bridge ingress is a distinct versioned capability multiplexed over helper stdio.
-Connection-generation rotation invalidates remote tool sockets, credentials, and registrations.
+Connection-generation rotation invalidates remote tool sockets and registrations.
 ```
 
 Unblocks: ssh.03, ssh.04, terminal-context.06
 
 Reference notes: ADR 32 defines launch identity and background channel isolation.
-ADR 33 defines the later remote tool bridge protocol. Plain `ssh` inside a local
-terminal remains outside remote capability ownership.
+ADR 33 defines the later remote tool bridge protocol. ADR 34 defines pre-helper
+failure and proxy-hop isolation limits. Plain `ssh` inside a local terminal remains
+outside remote capability ownership.
 
 ### ssh.03: Remote Cwd Tracking
 
@@ -2165,7 +2183,7 @@ Resolved remote precedence is nvim, then tmux, then trusted remote shell, then r
 Resolved/action context identity includes locality and remote provider generations, not cwd alone.
 Remote helper-originated edge delegation and Ibudo-to-remote target entry both work.
 Remote tmux/nvim identities never invoke local binaries or local RPC sockets.
-Reconnect, restore, trust change, helper replacement, and pane close invalidate every registration.
+Reconnect, restore, connection-generation replacement, helper replacement, and pane close invalidate every registration.
 Bridge failure preserves native SSH, tmux, nvim, and terminal behavior.
 Arbitrary actions, commands, credentials, clipboard, settings, diagnostics, and local paths are rejected.
 ```
@@ -2232,9 +2250,10 @@ Remote file preview handles latency and errors.
 Every request binds pane, connection generation, helper session, and remote root.
 Tool-originated roots and paths also bind tool instance and tool generation.
 Manual and profile channels preserve their owning pane launch semantics.
-Trust, credential, unsupported-auth, transport, helper, protocol, and read failures remain distinct.
-Password/passphrase channels use a new bounded broker capability and never reuse terminal authentication state.
-Stale results are discarded after focus, reconnect, profile, trust, helper, or root changes.
+OpenSSH failure before authenticated helper handshake remains unclassified.
+After helper handshake, helper, protocol, and read failures remain distinct.
+An interactive authentication requirement makes the capability unavailable without a claimed method or cause.
+Stale results are discarded after focus, connection-generation, launch-identity, helper, or root changes.
 Remote paths and profile, credential, destination, and helper metadata are absent from diagnostics.
 ```
 
@@ -2266,7 +2285,7 @@ Remote context precedence is nvim, then tmux, then trusted remote shell cwd.
 Remote previews show loading, error, unavailable, and oversized states.
 Sidebar state follows pane, helper, connection, cwd source, tool instance, and tool generation.
 Captured file panes retain immutable remote location provenance and never retarget.
-Focus, reconnect, profile edit/delete, credential rotation, trust, helper, or tool generation change discards stale results.
+Focus, connection-generation, launch-identity, helper, root, or tool-generation change discards stale results.
 Missing profiles or local-device-only credentials after restore show recoverable unavailable state.
 Restore begins without tool registrations and may fall back only to fresh trusted shell cwd.
 Local file actions are not offered for remote paths unless supported.
@@ -2331,7 +2350,7 @@ Exit criteria / evidence:
 ```text
 Remote preview selections create chips with typed remote provenance and selected range.
 Chip identity includes capability session, connection generation, cwd source, and tool generation when present.
-Reconnect, helper replacement, profile/trust change, or stale tool generation marks the chip unavailable.
+Connection-generation, launch-identity, helper, or tool-generation change marks the chip unavailable.
 Chip rendering never reads remote content through local filesystem services.
 Chips remain draft-scoped and clear on send/discard.
 ```

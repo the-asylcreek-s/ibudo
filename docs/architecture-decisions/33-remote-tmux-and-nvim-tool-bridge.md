@@ -1,6 +1,11 @@
 # Remote Tmux And Nvim Tool Bridge
 
-Status: agreed.
+> **Partially superseded:** ADR 34 supersedes trust mutation as an observable bridge
+> invalidation trigger. Connection generation, launch identity, helper session, pane,
+> registration, and tool generation remain the current invalidation boundaries. This
+> document is retained to show the original bridge lifecycle.
+
+Status: agreed, with trust-state observation superseded by ADR 34.
 
 ## Decision
 

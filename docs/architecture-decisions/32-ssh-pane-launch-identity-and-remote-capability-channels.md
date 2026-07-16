@@ -1,6 +1,15 @@
 # SSH Pane Launch Identity And Remote Capability Channels
 
-Status: agreed.
+> **Partially superseded:** ADR 34 supersedes this ADR's stored-secret broker, typed
+> pre-handshake failure classification, observable trust-change triggers, and
+> unconditional cross-hop ControlMaster isolation. Pane launch identity, destination
+> process isolation, helper sessions, and generation ownership remain current. The
+> current boundary leaves pre-helper OpenSSH failures unclassified and treats manual
+> proxy chains as unsupported. This document is retained to show the original
+> background-authentication design.
+
+Status: agreed, with background authentication and observation decisions superseded
+by ADR 34.
 
 ## Decision
 

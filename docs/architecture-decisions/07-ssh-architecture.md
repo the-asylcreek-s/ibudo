@@ -1,6 +1,14 @@
 # SSH Architecture
 
-Status: agreed.
+> **Partially superseded:** ADR 34 replaces this ADR's protocol-level connection
+> states and background OpenSSH failure classification. ADR 35 replaces credential
+> ownership details, and ADR 36 replaces assisted authentication with explicit
+> profile-scoped insertion actions. The dedicated SSH pane, system-OpenSSH transport,
+> helper layering, and graceful-degradation decisions remain current. This document
+> is retained to show the original complete SSH architecture.
+
+Status: agreed, with lifecycle and credential-assistance decisions superseded by
+ADRs 34, 35, and 36.
 
 - SSH is a dedicated pane content type.
 - SSH panes are not merely generic terminal panes running an arbitrary command.

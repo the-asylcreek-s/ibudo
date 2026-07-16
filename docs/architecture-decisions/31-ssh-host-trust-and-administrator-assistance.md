@@ -1,6 +1,11 @@
 # SSH Host Trust And Administrator Assistance
 
-Status: agreed.
+> **Superseded:** ADR 34 replaces the host-trust and lifecycle-observation boundary,
+> and ADR 36 replaces administrator-prompt recognition with an explicit
+> profile-scoped insertion action. This document is retained to show the original
+> trust and administrator-assistance design.
+
+Status: superseded by ADRs 34 and 36.
 
 ## Decision
 

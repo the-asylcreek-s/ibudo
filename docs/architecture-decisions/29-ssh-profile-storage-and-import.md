@@ -1,6 +1,14 @@
 # SSH Profile Storage And Import
 
-Status: agreed.
+> **Partially superseded:** ADR 34 supersedes this ADR's connection-state projection,
+> and ADR 35 supersedes its credential-link shape. Profile links now assign a purpose
+> to a credential UUID, and UI state cannot claim remote connection or authentication
+> milestones from process liveness. The remaining profile, import, and launch-snapshot
+> decisions stay current. This document is retained to show the original intended
+> architecture.
+
+Status: agreed, with connection-state and credential-link ownership superseded by
+ADRs 34 and 35.
 
 ## Decision
 

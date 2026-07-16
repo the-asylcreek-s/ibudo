@@ -1,6 +1,12 @@
 # SSH Credentials And Assisted Authentication
 
-Status: agreed.
+> **Superseded:** ADR 34 replaces the OpenSSH authentication-observation boundary,
+> ADR 35 replaces credential storage and retrieval policy, and ADR 36 replaces the
+> askpass broker with explicit profile-scoped insertion actions. This document is
+> retained to show the intended assisted-authentication architecture before its
+> assumptions were tested against system OpenSSH.
+
+Status: superseded by ADRs 34, 35, and 36.
 
 ## Decision
 
