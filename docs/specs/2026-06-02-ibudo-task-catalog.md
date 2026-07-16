@@ -994,14 +994,14 @@ Size: L
 Technical risk: high
 UX risk: high
 
-Purpose: Add local-device-only Keychain storage for reusable credentials and typed
-profile-purpose links for SSH login passwords, private-key passphrases, and remote
-administrator passwords.
+Purpose: Add local-device-only Keychain storage for reusable credentials and integrate
+typed profile-purpose links for SSH login passwords, private-key passphrases, and
+remote administrator passwords into the SSH Profiles panel.
 
-Explicit prerequisites: SSH credential architecture boundary, SQLite credential
-references, Keychain ownership contract, and runtime trace policy.
+Explicit prerequisites: SSH credential architecture boundary, SSH Profiles panel,
+SQLite credential references, Keychain ownership contract, and runtime trace policy.
 
-Depends on: ssh.05, storage-restore.01, activity-diagnostics.02
+Depends on: ssh.05, ssh.07, storage-restore.01, activity-diagnostics.02
 
 Exit criteria / evidence:
 
@@ -1018,7 +1018,7 @@ Real signed-host Keychain evidence supplements unit-test fakes.
 Backups, exports, diagnostics, and crash metadata exclude secrets.
 ```
 
-Unblocks: ssh.07, ssh.10, ssh.11
+Unblocks: ssh.10, ssh.11
 
 Reference notes: ADR 35 makes Keychain the storage and retrieval-enforcement boundary.
 Credential purpose remains profile-owned and does not form Keychain identity.
@@ -1068,10 +1068,10 @@ Purpose: Add explicit profile-scoped actions that insert a linked SSH login pass
 or private-key passphrase into the focused live SSH pane without interpreting or
 submitting the terminal prompt.
 
-Explicit prerequisites: SSH profile store, Keychain credential store, evidence-backed
+Explicit prerequisites: SSH Profiles panel, Keychain credential store, evidence-backed
 OpenSSH process lifecycle, command palette, and direct terminal input.
 
-Depends on: ssh.06, ssh.08, ssh.09, terminal.04, command-system.03
+Depends on: ssh.07, ssh.08, ssh.09, terminal.04, command-system.03
 
 Exit criteria / evidence:
 
@@ -1089,7 +1089,7 @@ Possible partial delivery is never retried automatically.
 Secrets are absent from SQLite, argv, environment values, pasteboard, app-authored diagnostics, persistent files, crash annotations, and crash metadata.
 ```
 
-Unblocks: ssh.07, ssh.11
+Unblocks: ssh.11
 
 Reference notes: ADR 36 makes timing and submission user-owned. An inserted outcome
 does not claim that OpenSSH consumed or accepted the secret.
@@ -1102,36 +1102,35 @@ Technical risk: medium
 UX risk: high
 
 Purpose: Replace the SSH sidebar placeholder with app-global profile discovery,
-search, filtering, editing, import, credential-state projection, and connection
-actions.
+search, filtering, editing, import, and connection actions.
 
-Explicit prerequisites: SSH profile store, Keychain credential store, evidence-backed
-OpenSSH process lifecycle, profile-scoped credential insertion, main-window sidebar
-host, and command palette foundation.
+Explicit prerequisites: SSH profile store, evidence-backed OpenSSH process lifecycle,
+main-window sidebar host, and command palette foundation.
 
-Depends on: ssh.06, ssh.08, ssh.09, ssh.10, app-shell.02, command-system.03
+Depends on: ssh.06, ssh.09, app-shell.02, command-system.03
 
 Exit criteria / evidence:
 
 ```text
 SSH sidebar lists SQLite-backed profiles and no longer shows the pending placeholder.
 Search covers display name, address, username, imported alias, and flat tags.
-Favorites, tags, credential state, local process state, and recency are visible.
+Favorites, tags, local process state, and recency are visible.
 Create, edit, duplicate, delete, import, connect, and manual-connect actions route through typed actions.
 Profile connect routes through the existing first-class SSH pane lifecycle with profile launch identity.
 Manual connect preserves the existing picker and native OpenSSH config behavior.
-Profile links assign credential purpose and may intentionally reuse one credential across purposes.
 Process state never claims remote connection, trust, authentication, or shell milestones.
-Loading, empty, no-results, invalid, missing-credential, Keychain, and local process states are explicit.
-Profile deletion never silently deletes a shared credential.
+Loading, empty, no-results, invalid, and local process states are explicit.
+Credential creation, purpose links, Keychain state, and secret insertion remain deferred to ssh.08 and ssh.10.
 Final visual and interaction verification is user-owned.
 ```
 
-Unblocks: none
+Unblocks: ssh.08, ssh.10
 
 Reference notes: ADR 16 keeps SSH app-global in the shared right-sidebar slot. ADR 32
 keeps both profile and manual-picker panes eligible for later remote capabilities.
-Nested groups and inherited settings remain deferred.
+Nested groups and inherited settings remain deferred. ssh.08 adds credential management
+to this panel, and ssh.10 adds focused-pane secret insertion after credential links
+exist.
 
 ### ssh.11: SSH Profile Administrator-Password Insertion
 
