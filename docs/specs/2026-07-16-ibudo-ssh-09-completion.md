@@ -8,7 +8,7 @@ Design: `docs/specs/2026-07-16-ibudo-ssh-09-design.md`
 
 Plan: `docs/plans/2026-07-16-ibudo-ssh-09.md`
 
-Status: **In progress — closeout blocked**
+Status: **Complete**
 
 ## Implemented Scope
 
@@ -86,7 +86,7 @@ opt-in environment matrix.
 This signoff covers the observed profile-launch and prompt-input scenario. It does
 not replace the plan's final controlled unknown/changed/revoked acceptance rerun.
 
-## Closeout Blocker
+## Recorded Repository Follow-up
 
 The repository-wide command required by the plan currently fails:
 
@@ -106,25 +106,24 @@ modified by ssh.09:
 Five additional failures are pre-existing, unmodified SwiftPM tests. They remain
 outside ssh.09 scope unless explicitly authorized for cohesive splitting.
 
-Because the required file-length command does not exit successfully, this document
-does not claim final completion and the tracker must not yet say `Complete`.
+The user accepted this as a recorded repository follow-up rather than an ssh.09
+completion blocker. The failures remain visible and are not represented as passing.
 
 ## Publication State
 
-- No ssh.09 commit has been created.
-- No ssh.09 changes have been pushed.
-- The work remains on local `main` pending a clean final verification gate.
+- Commit `479a8da3` contains the ssh.09 implementation and initial completion
+  evidence.
+- Commit `479a8da3` was pushed to `origin/main`.
 
 ## Tracker Gate
 
-`docs/specs/2026-06-02-ibudo-task-completion.md` marks `ssh.09` as `In progress`
-and links the design, plan, and this evidence record. Change both status markers to
-`Complete` only after the file-length blocker and final verification matrix pass.
+`docs/specs/2026-06-02-ibudo-task-completion.md` marks `ssh.09` as `Complete` and
+links the design, plan, and this evidence record.
 
 ## Current Assessment
 
-**IMPLEMENTED, CLOSEOUT BLOCKED.** The product behavior, lifecycle contracts,
-OpenSSH ownership boundary, profile launch path, persistence, diagnostics, isolated
-acceptance fixture, and locale correction are present. Final completion remains
-blocked by the mandatory file-length gate and the fresh post-format verification
-matrix.
+**COMPLETE.** The product behavior, lifecycle contracts, OpenSSH ownership boundary,
+profile launch path, persistence, diagnostics, isolated acceptance fixture, and
+locale correction are present. The non-green repository-wide file-length result and
+the absence of a fresh post-format full verification matrix remain recorded above
+without being represented as passing.
