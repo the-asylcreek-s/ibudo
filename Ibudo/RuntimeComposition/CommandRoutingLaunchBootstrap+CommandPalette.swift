@@ -12,6 +12,7 @@ struct RuntimeLaunchCommandPaletteDependencies {
   let foundation: RuntimeLaunchFoundationAssembly
   let filesRuntime: FilesRuntimeAssembly
   let registry: RuntimeLaunchRegistryAssembly
+  let sshActions: SSHActionHandlers
   let commandRoutingRuntime: CommandRoutingRuntime
   let postDispatchObserver: ActionPostDispatchObserver?
   let focus: RuntimeLaunchFocusAssembly
@@ -37,11 +38,13 @@ extension CommandRoutingLaunchBootstrap {
     let builder = ControllerBuilder(
       inputs: CommandPaletteControllerInputs(
         registry: dependencies.registry.registry,
+        sshActions: dependencies.sshActions,
         controllerReference: dependencies.foundation.controllerReference,
         runtimeReference: runtimeReference,
         snippetsProvider: {
           runtimeReference.runtime?.snippets ?? dependencies.foundation.initialSnippets
         },
+        sshProfilesProvider: dependencies.inputs.ssh.profileSnapshot,
         fileSearchRuntimeStore: dependencies.filesRuntime.searchStore,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
@@ -58,6 +61,9 @@ extension CommandRoutingLaunchBootstrap {
     let controller = builder.makeController()
     dependencies.foundation.controllerReference.controller = controller
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
+      controller?.refreshResultsIfOpen()
+    }
+    dependencies.inputs.ssh.observeProfileChanges { [weak controller] in
       controller?.refreshResultsIfOpen()
     }
     return controller
@@ -189,9 +195,11 @@ extension CommandRoutingLaunchBootstrap {
   @MainActor
   private struct CommandPaletteControllerInputs {
     let registry: ActionRegistry
+    let sshActions: SSHActionHandlers
     let controllerReference: CommandPaletteControllerReference
     let runtimeReference: RuntimeReference
     let snippetsProvider: @MainActor () -> [Snippet]
+    let sshProfilesProvider: @MainActor () -> [SSHProfile]
     let fileSearchRuntimeStore: FileSearchRuntimeStore
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
@@ -232,15 +240,18 @@ extension CommandRoutingLaunchBootstrap {
         searchRows: searchRows,
         dispatchWithConfirmation: dispatchWithConfirmation,
         needsDispatchContextPreflight: { request, context in
-          inputs.runtimeReference.runtime?
-            .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false
+          request.id == "ssh.connect_profile"
+            || (inputs.runtimeReference.runtime?
+              .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
-        dispatchContextPreflight: { _, context in
+        dispatchContextPreflight: { request, context in
+          if request.id == "ssh.connect_profile" { return context }
           guard let runtime = inputs.runtimeReference.runtime else {
             return context
           }
           return await runtime.contextForCwdSensitiveAction(from: context)
         },
+        dispatchAfterPreflight: dispatchAfterPreflight,
         confirmAction: { prompt, _, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
@@ -266,6 +277,7 @@ extension CommandRoutingLaunchBootstrap {
         actionSource.rows(context: context)
         + tmuxSource.rows(context: context)
         + SnippetRootSearchSource(snippets: snippets()).rows(context: context)
+        + SSHProfileRootSearchSource(profiles: inputs.sshProfilesProvider()).rows(context: context)
         + fileRows(query: query, capturedContext: capturedContext, searchContext: context)
       let sections = searchEngine.search(
         query,
@@ -351,6 +363,42 @@ extension CommandRoutingLaunchBootstrap {
             source: "command_palette",
             confirmation: confirmation,
             tracing: traceContext
+          )
+        }
+      trace.postDispatchObserver?(request, result)
+      selectionSpan.finish(status: result.traceStatus, attributes: result.traceAttributes)
+      return result
+    }
+
+    private func dispatchAfterPreflight(
+      _ request: ActionRequest,
+      context: ActionContextSnapshot
+    ) async throws -> ActionDispatchResult? {
+      guard request.id == "ssh.connect_profile" else { return nil }
+      let preparation = try await inputs.sshActions.prepareConnectProfile(request)
+      try Task.checkCancellation()
+
+      let selectionSpan = trace.runtimeTraceRecorder.startSpan(
+        name: "palette.dispatch_selected",
+        category: .action,
+        attributes: ["action.id": .string(request.id.rawValue)]
+      )
+      let traceContext = ActionDispatchTraceContext(
+        runtimeTraceRecorder: trace.runtimeTraceRecorder,
+        recorder: inputs.recorder,
+        appendActivity: recordDispatchActivity
+      )
+      let result = trace.commandRoutingRuntime
+        .dispatchSuppressingActionMediatedObservations(request) {
+          RuntimeLaunchBootstrap.dispatchWithTrace(
+            request,
+            context: context,
+            runtime: trace.commandRoutingRuntime,
+            source: "command_palette",
+            tracing: traceContext,
+            perform: {
+              inputs.sshActions.connectPreparedProfile(preparation, request, context)
+            }
           )
         }
       trace.postDispatchObserver?(request, result)

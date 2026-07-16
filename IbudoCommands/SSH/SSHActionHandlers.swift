@@ -7,6 +7,23 @@ public enum SSHPaneCreationResult: Equatable, Sendable {
   case failed(ActionDispatchFailure)
 }
 
+public final class SSHProfileConnectionPreparation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var outcome: SSHProfileResolutionOutcome?
+
+  fileprivate init(_ outcome: SSHProfileResolutionOutcome) {
+    self.outcome = outcome
+  }
+
+  fileprivate func take() -> SSHProfileResolutionOutcome? {
+    lock.lock()
+    defer { lock.unlock() }
+    let value = outcome
+    outcome = nil
+    return value
+  }
+}
+
 public struct SSHActionHandlers: Sendable {
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
   public let importOpenSSHConfig:
@@ -16,8 +33,21 @@ public struct SSHActionHandlers: Sendable {
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let newPaneAvailability: ActionAvailabilityEvaluator
   public let newPane: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let connectProfileAvailability: ActionAvailabilityEvaluator
+  public let prepareConnectProfile:
+    @Sendable (ActionRequest) async throws -> SSHProfileConnectionPreparation
+  public let connectPreparedProfile:
+    @Sendable (
+      SSHProfileConnectionPreparation,
+      ActionRequest,
+      ActionContextSnapshot
+    ) -> ActionDispatchResult
+  public let connectProfile:
+    @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
   public init(
+    resolveProfileIdentity:
+      @escaping @Sendable (UUID) throws -> SSHPaneLaunchIdentity? = { _ in nil },
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -31,18 +61,29 @@ public struct SSHActionHandlers: Sendable {
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       },
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
-    createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult
+    createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult,
+    createPaneIdentity:
+      @escaping @MainActor @Sendable (SSHPaneLaunchIdentity, ActionContextSnapshot) ->
+      SSHPaneCreationResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      }
   ) {
     self.init(
+      resolveProfileIdentity: resolveProfileIdentity,
       availability: availability,
       importOpenSSHConfigAvailability: importOpenSSHConfigAvailability,
       importOpenSSHConfig: importOpenSSHConfig,
       openPicker: openPicker,
-      createPane: { intent, _ in createPane(intent) }
+      createPane: { intent, _ in createPane(intent) },
+      createPaneIdentity: createPaneIdentity
     )
   }
 
   public init(
+    resolveProfileIdentity:
+      @escaping @Sendable (UUID) throws -> SSHPaneLaunchIdentity? = { _ in nil },
     availability: @escaping ActionAvailabilityEvaluator = { _, _ in .available },
     importOpenSSHConfigAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
       .unavailable(
@@ -58,8 +99,32 @@ public struct SSHActionHandlers: Sendable {
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane:
       @escaping @MainActor @Sendable (SSHHostIntent, ActionContextSnapshot) ->
-      SSHPaneCreationResult
+      SSHPaneCreationResult,
+    createPaneIdentity:
+      @escaping @MainActor @Sendable (SSHPaneLaunchIdentity, ActionContextSnapshot) ->
+      SSHPaneCreationResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
+      }
   ) {
+    self.prepareConnectProfile = { request in
+      try Task.checkCancellation()
+      guard let profileID = Self.profileID(from: request) else {
+        return SSHProfileConnectionPreparation(.invalidProfileID)
+      }
+      let outcome = await Task.detached(priority: .userInitiated) {
+        do {
+          return SSHProfileResolutionOutcome.resolved(
+            try resolveProfileIdentity(profileID)
+          )
+        } catch {
+          return SSHProfileResolutionOutcome.failed
+        }
+      }.value
+      try Task.checkCancellation()
+      return SSHProfileConnectionPreparation(outcome)
+    }
     self.importOpenSSHConfigAvailability = importOpenSSHConfigAvailability
     self.importOpenSSHConfig = { request, context in
       guard Thread.isMainThread else {
@@ -121,6 +186,69 @@ public struct SSHActionHandlers: Sendable {
         return .failed(Self.failure(request.id, "SSH pane creation failed.", "ssh_pane_failed"))
       }
     }
+
+    self.connectProfileAvailability = availability
+    self.connectPreparedProfile = { preparation, request, context in
+      guard Self.profileID(from: request) != nil else {
+        return .failed(
+          Self.failure(
+            request.id,
+            "SSH profile ID is invalid.",
+            "ssh_invalid_profile_id"
+          ))
+      }
+
+      guard let resolution = preparation.take() else {
+        return .unavailable(Self.unavailableProfile())
+      }
+      let identity: SSHPaneLaunchIdentity?
+      switch resolution {
+      case .resolved(let resolvedIdentity):
+        identity = resolvedIdentity
+      case .failed:
+        return .failed(
+          Self.failure(request.id, "SSH profile lookup failed.", "ssh_profile_lookup_failed")
+        )
+      case .invalidProfileID:
+        return .failed(
+          Self.failure(request.id, "SSH profile ID is invalid.", "ssh_invalid_profile_id")
+        )
+      }
+      guard let identity else {
+        return .unavailable(Self.unavailableProfile())
+      }
+      guard Thread.isMainThread else {
+        return .failed(
+          Self.failure(
+            request.id,
+            "SSH pane creation must run on the main thread.",
+            "ssh_off_main_thread"
+          ))
+      }
+      switch MainActor.assumeIsolated({ createPaneIdentity(identity, context) }) {
+      case .succeeded:
+        return Self.succeeded(request.id)
+      case .unavailable(let unavailable):
+        return .unavailable(unavailable)
+      case .failed(let failure):
+        return .failed(failure)
+      }
+    }
+    self.connectProfile = { request, _ in
+      guard Self.profileID(from: request) != nil else {
+        return .failed(
+          Self.failure(request.id, "SSH profile ID is invalid.", "ssh_invalid_profile_id")
+        )
+      }
+      return .unavailable(Self.unavailableProfile())
+    }
+  }
+
+  private static func profileID(from request: ActionRequest) -> UUID? {
+    guard case .string(let rawProfileID) = request.payload["profile_id"] else {
+      return nil
+    }
+    return UUID(uuidString: rawProfileID)
   }
 
   public static let unavailable = SSHActionHandlers(
@@ -183,6 +311,13 @@ public struct SSHActionHandlers: Sendable {
     )
   }
 
+  private static func unavailableProfile() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "SSH profile is unavailable.",
+      diagnosticCode: "ssh_profile_unavailable"
+    )
+  }
+
   private static func validationFailure(
     _ actionID: ActionID,
     _ error: SSHArgvBuilderError
@@ -226,6 +361,12 @@ public struct SSHActionHandlers: Sendable {
       )
     )
   }
+}
+
+private enum SSHProfileResolutionOutcome: Sendable {
+  case resolved(SSHPaneLaunchIdentity?)
+  case failed
+  case invalidProfileID
 }
 
 private enum SSHActionPayloadError: Error {

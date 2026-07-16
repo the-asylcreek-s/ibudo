@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import GhosttyTerminal
 import IbudoCore
 import Testing
@@ -7,6 +8,132 @@ import Testing
 
 @MainActor
 struct GhosttyTerminalRuntimeSPMTests {
+  @Test func realFactoryReportsExecSuccessAndWaitExitForMatchingGeneration() async throws {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-ssh-real-true")
+    let request = sshProcessEvidencePreparationRequest(
+      paneContentID: paneID,
+      executable: "/usr/bin/true"
+    )
+    var states: [SSHProcessState] = []
+    registry.bindSSHProcessTransitionHandler { _, snapshot in
+      states.append(snapshot.state)
+    }
+
+    _ = registry.prepareSSHTerminal(request)
+    adapter.terminalDidAttachSurface(paneID)
+
+    #expect(states.prefix(3) == [.notStarted, .launching, .running])
+    for _ in 0..<100 where registry.sshProcessSnapshot(for: paneID)?.state != .exited {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let snapshot = try #require(registry.sshProcessSnapshot(for: paneID))
+    #expect(snapshot.state == .exited)
+    #expect(snapshot.exitDisposition == .exitStatus(0))
+    #expect(states == [.notStarted, .launching, .running, .exited])
+  }
+
+  @Test func realFactoryReportsMissingExecutableAsLaunchFailedBeforeRunning() throws {
+    let adapter = GhosttyTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-ssh-real-missing")
+    let request = sshProcessEvidencePreparationRequest(
+      paneContentID: paneID,
+      executable: "/definitely/missing/ibudo-ssh-test"
+    )
+    var states: [SSHProcessState] = []
+    registry.bindSSHProcessTransitionHandler { _, snapshot in
+      states.append(snapshot.state)
+    }
+
+    _ = registry.prepareSSHTerminal(request)
+    adapter.terminalDidAttachSurface(paneID)
+
+    let snapshot = try #require(registry.sshProcessSnapshot(for: paneID))
+    #expect(snapshot.state == .launchFailed)
+    #expect(snapshot.launchFailureCode == .executableUnavailable)
+    #expect(states == [.notStarted, .launching, .launchFailed])
+  }
+
+  @Test func failedExecReapingWaitsOffMainAndCompletes() async throws {
+    let observations = AsyncStream<Bool>.makeStream()
+    let reaper = SSHChildProcessReaper(waitForChild: { pid in
+      let didWaitOnMain = Thread.isMainThread
+      let status = SSHChildProcessReaper.waitUsingWaitPID(pid)
+      observations.continuation.yield(didWaitOnMain)
+      return status
+    })
+    let factory = FoundationSSHTerminalSessionFactory(childProcessReaper: reaper)
+    let terminalSession = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+    let outputBridge = BoundedSSHTerminalOutputBridge(deliver: { _ in true })
+    let request = SSHTerminalLaunchRequest(
+      workspaceTabID: "tab-ssh-off-main-reap",
+      paneContentID: "pane-ssh-off-main-reap",
+      paneIndex: 0,
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      argv: SSHInvocation(executable: "/definitely/missing/ibudo-ssh-test", arguments: []),
+      generation: SSHProcessGeneration()
+    )
+
+    do {
+      _ = try factory.startSession(
+        for: request,
+        terminalSession: terminalSession,
+        outputBridge: outputBridge,
+        onExec: {},
+        onExit: { _ in }
+      )
+      Issue.record("Expected missing executable launch failure")
+    } catch let error as SSHSessionLaunchError {
+      #expect(error.code == .executableUnavailable)
+    }
+
+    var iterator = observations.stream.makeAsyncIterator()
+    #expect(await iterator.next() == false)
+    observations.continuation.finish()
+  }
+
+  @Test func execErrorPipeWriterRetriesEINTRAndPartialWrites() {
+    var requestedByteCounts: [Int] = []
+    var callCount = 0
+
+    let wroteAllBytes = SSHExecErrorPipeWriter.write(ENOENT, to: -1) { _, _, byteCount in
+      requestedByteCounts.append(byteCount)
+      callCount += 1
+      switch callCount {
+      case 1:
+        errno = EINTR
+        return -1
+      case 2:
+        return 1
+      default:
+        return byteCount
+      }
+    }
+
+    #expect(wroteAllBytes)
+    #expect(requestedByteCounts == [
+      MemoryLayout<Int32>.size,
+      MemoryLayout<Int32>.size,
+      MemoryLayout<Int32>.size - 1,
+    ])
+  }
+
+  @Test func surfaceDetachDoesNotChangeRunningSSHProcessEvidence() {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-ssh-process-detach")
+
+    _ = registry.prepareSSHTerminal(sshProcessEvidencePreparationRequest(paneContentID: paneID))
+    adapter.terminalDidAttachSurface(paneID)
+    adapter.terminalDidDetachSurface(paneID)
+
+    #expect(registry.sshProcessSnapshot(for: paneID)?.state == .running)
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+  }
+
   @Test func testGhosttySPMAdapterDelaysSSHStartUntilSurfaceAttach() throws {
     let factory = RecordingSSHTerminalSessionFactory()
     let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
@@ -15,10 +142,11 @@ struct GhosttyTerminalRuntimeSPMTests {
       workspaceTabID: "tab-ssh",
       paneContentID: paneID,
       paneIndex: 1,
-      hostIntent: SSHHostIntent(rawHost: "example.com"),
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
       argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
       environment: ["TERM": "xterm-256color"],
-      profileID: "ssh-default"
+      profileID: "ssh-default",
+      generation: SSHProcessGeneration()
     )
 
     let result = adapter.prepareSSHTerminal(request)
@@ -49,8 +177,9 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
 
@@ -67,8 +196,9 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -93,8 +223,9 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -123,8 +254,9 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -155,13 +287,19 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
 
     #expect(factory.startedSessions.isEmpty)
-    #expect(adapter.close(paneID, reason: .userRequested) == .closed(paneID))
+    #expect(
+      adapter.close(paneID, reason: .userRequested)
+        == .failed(
+          TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneID)
+        )
+    )
     adapter.destroy(paneID)
 
     #expect(factory.startedSessions.isEmpty)
@@ -182,25 +320,67 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
 
-    switch adapter.close(paneID, reason: .userRequested) {
+    switch adapter.preflightClose(paneID, reason: .userRequested) {
     case .requiresConfirmation(let prompt):
       #expect(prompt.id == "terminal-close-pane-ssh-close-attached")
     default:
       Issue.record("Expected close confirmation for attached live SSH terminal")
     }
     #expect(
-      adapter.close(paneID, reason: .userConfirmed("terminal-close-pane-ssh-close-attached"))
+      adapter.preflightClose(
+        paneID,
+        reason: .userConfirmed("terminal-close-pane-ssh-close-attached")
+      )
         == .closed(paneID)
     )
+    adapter.terminateChild(paneID)
     adapter.destroy(paneID)
 
     #expect(try #require(factory.startedSessions.first).closeCount == 1)
+  }
+
+  @Test func sshClosePreflightNeverSignalsUntilPostAcceptanceTermination() throws {
+    let factory = RecordingSSHTerminalSessionFactory()
+    let adapter = GhosttyTerminalRuntimeAdapter(
+      closeConfirmationPredicate: { _, _ in false },
+      sshSessionFactory: factory
+    )
+    let paneID = PaneContentID("pane-ssh-safe-close")
+
+    _ = adapter.prepareSSHTerminal(
+      SSHTerminalLaunchRequest(
+        workspaceTabID: "tab-ssh",
+        paneContentID: paneID,
+        paneIndex: 1,
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
+      )
+    )
+    adapter.terminalDidAttachSurface(paneID)
+
+    let requested = adapter.preflightClose(paneID, reason: .userRequested)
+    guard case .requiresConfirmation(let prompt) = requested else {
+      Issue.record("Expected a non-signalling confirmation preflight")
+      return
+    }
+    let confirmed = adapter.preflightClose(paneID, reason: .userConfirmed(prompt.id))
+
+    #expect(confirmed == .closed(paneID))
+    #expect(try #require(factory.startedSessions.first).closeCount == 0)
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .running)
+
+    adapter.terminateChild(paneID)
+
+    #expect(try #require(factory.startedSessions.first).closeCount == 1)
+    #expect(adapter.debugSnapshot(for: paneID)?.state == .closing)
   }
 
   @Test func testGhosttySPMAdapterKeepsAttachedSSHSessionRunningAcrossDetachAndReattach()
@@ -215,8 +395,9 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -250,14 +431,15 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
     adapter.terminalDidDetachSurface(paneID)
 
-    switch adapter.close(paneID, reason: .userRequested) {
+    switch adapter.preflightClose(paneID, reason: .userRequested) {
     case .requiresConfirmation(let prompt):
       #expect(prompt.id == "terminal-close-pane-ssh-detached-close-confirm")
       #expect(prompt.title == "Close Terminal?")
@@ -288,14 +470,15 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
-        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"])
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+        argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["example.com"]),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
     adapter.terminalDidDetachSurface(paneID)
 
-    switch adapter.close(paneID, reason: .userRequested) {
+    switch adapter.preflightClose(paneID, reason: .userRequested) {
     case .requiresConfirmation(let prompt):
       #expect(prompt.id == "terminal-close-pane-ssh-detached-live-close-confirm")
     default:
@@ -408,11 +591,12 @@ struct GhosttyTerminalRuntimeSPMTests {
         workspaceTabID: "tab-ssh",
         paneContentID: paneID,
         paneIndex: 1,
-        hostIntent: SSHHostIntent(rawHost: "example.com"),
+        launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
         argv: SSHInvocation(
           executable: "/definitely/missing/ibudo-ssh-test",
           arguments: ["example.com"]
-        )
+        ),
+        generation: SSHProcessGeneration()
       )
     )
     adapter.terminalDidAttachSurface(paneID)
@@ -1433,6 +1617,19 @@ struct GhosttyTerminalRuntimeSPMTests {
   }
 }
 
+private func sshProcessEvidencePreparationRequest(
+  paneContentID: PaneContentID,
+  executable: String = "/usr/bin/ssh"
+) -> SSHTerminalPreparationRequest {
+  SSHTerminalPreparationRequest(
+    workspaceTabID: "tab-ssh-process-evidence",
+    paneContentID: paneContentID,
+    paneIndex: 0,
+    launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+    argv: SSHInvocation(executable: executable, arguments: [])
+  )
+}
+
 @MainActor
 private final class RecordingSSHTerminalSessionFactory: SSHTerminalSessionFactory {
   var startRequests: [SSHTerminalLaunchRequest] = []
@@ -1442,9 +1639,11 @@ private final class RecordingSSHTerminalSessionFactory: SSHTerminalSessionFactor
     for request: SSHTerminalLaunchRequest,
     terminalSession: InMemoryTerminalSession,
     outputBridge: SSHTerminalOutputReceiving,
+    onExec: @escaping @MainActor () -> Void,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) throws -> HostManagedSSHTerminalSession {
     startRequests.append(request)
+    onExec()
     let session = RecordingHostManagedSSHTerminalSession(
       terminalSession: terminalSession,
       onExit: onExit

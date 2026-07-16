@@ -437,12 +437,21 @@ public final class WorkspaceTabStore {
     in tabID: WorkspaceTabID? = nil,
     now: Date = Date()
   ) -> WorkspaceTabSSHTerminalCreateResult {
+    createSSHTerminalPane(launchIdentity: .manual(hostIntent), in: tabID, now: now)
+  }
+
+  @discardableResult
+  public func createSSHTerminalPane(
+    launchIdentity: SSHPaneLaunchIdentity,
+    in tabID: WorkspaceTabID? = nil,
+    now: Date = Date()
+  ) -> WorkspaceTabSSHTerminalCreateResult {
     let targetTabID = tabID ?? selectedTabID
     guard let tab = tabs.first(where: { $0.id == targetTabID }) else {
       return .tabNotFound(targetTabID)
     }
 
-    let pane = makeSSHTerminalPaneContent(hostIntent: hostIntent, in: targetTabID)
+    let pane = makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
     var snapshot = tab.layoutState
     snapshot.appendContent(pane.id, now: now)
 
@@ -616,11 +625,18 @@ public final class WorkspaceTabStore {
     hostIntent: SSHHostIntent,
     in tabID: WorkspaceTabID? = nil
   ) -> PaneContentRecord? {
+    reserveSSHTerminalPaneContent(launchIdentity: .manual(hostIntent), in: tabID)
+  }
+
+  public func reserveSSHTerminalPaneContent(
+    launchIdentity: SSHPaneLaunchIdentity,
+    in tabID: WorkspaceTabID? = nil
+  ) -> PaneContentRecord? {
     let targetTabID = tabID ?? selectedTabID
     guard tabs.contains(where: { $0.id == targetTabID }) else {
       return nil
     }
-    return makeSSHTerminalPaneContent(hostIntent: hostIntent, in: targetTabID)
+    return makeSSHTerminalPaneContent(launchIdentity: launchIdentity, in: targetTabID)
   }
 
   public func reserveLocalFilePreviewPaneContent(
@@ -713,6 +729,16 @@ public final class WorkspaceTabStore {
         lastReportedTitle: title,
         lastAcceptedAt: acceptedAt
       )
+    }
+  }
+
+  @discardableResult
+  public func updateSSHTerminalProcessState(
+    _ state: SSHProcessState,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    updateSSHTerminalContext(for: paneContentID) { context in
+      context.processState = state
     }
   }
 
@@ -1621,10 +1647,10 @@ public final class WorkspaceTabStore {
 
 extension WorkspaceTabStore {
   private func makeSSHTerminalPaneContent(
-    hostIntent: SSHHostIntent,
+    launchIdentity: SSHPaneLaunchIdentity,
     in tabID: WorkspaceTabID
   ) -> PaneContentRecord {
-    let sshContext = SSHTerminalPaneContext(hostIntent: hostIntent)
+    let sshContext = SSHTerminalPaneContext(launchIdentity: launchIdentity)
     return PaneContentRecord(
       id: nextFreshPaneContentID(),
       displayIndex: nextPaneDisplayIndex(for: tabID),

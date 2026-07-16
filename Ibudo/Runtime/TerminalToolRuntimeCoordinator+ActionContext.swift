@@ -243,7 +243,7 @@ extension TerminalToolRuntimeCoordinator {
     return LocalPortRemoteContextState(
       requestedRemoteCWD: remoteCWD.trust == .requested ? remoteCWD : nil,
       reportedRemoteCWD: remoteCWD.trust == .reported ? remoteCWD : nil,
-      connectionState: sshContext?.connectionState ?? .idle,
+      processState: sshContext?.processState ?? .notStarted,
       capabilityState: sshContext?.remoteCapabilityState ?? .notStarted
     )
   }

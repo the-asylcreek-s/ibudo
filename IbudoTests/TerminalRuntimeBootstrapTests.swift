@@ -749,6 +749,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
   }
+
 }
 
 final class RuntimeTraceLineSink: @unchecked Sendable {
@@ -806,6 +807,8 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   private var hosts: [PaneContentID: NSView] = [:]
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
+  private(set) var sshPrepareCalledOnMainThread = false
+  var sshPrepareExpectation: XCTestExpectation?
   private var environmentKeys: [PaneContentID: [String]] = [:]
   private(set) var focusedPaneContentIDs: [PaneContentID] = []
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
@@ -822,7 +825,9 @@ final class RecordingBootstrapTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   }
 
   func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    sshPrepareCalledOnMainThread = Thread.isMainThread
     sshPrepareRequests.append(request)
+    sshPrepareExpectation?.fulfill()
     return prepareResult ?? .running(request.paneContentID)
   }
 

@@ -199,12 +199,12 @@ struct TerminalKeyDeliverySwiftPMTests {
 
   private func sshLaunchRequest(
     paneContentID: PaneContentID
-  ) -> SSHTerminalLaunchRequest {
-    SSHTerminalLaunchRequest(
+  ) -> SSHTerminalPreparationRequest {
+    SSHTerminalPreparationRequest(
       workspaceTabID: "workspace",
       paneContentID: paneContentID,
       paneIndex: 0,
-      hostIntent: SSHHostIntent(rawHost: "example.com"),
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
       argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["ssh", "example.com"])
     )
   }

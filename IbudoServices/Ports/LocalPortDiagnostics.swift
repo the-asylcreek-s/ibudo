@@ -92,8 +92,8 @@ public struct LocalPortDiagnostics: Sendable {
       attributes["pane.id"] = .string(paneContentID.rawValue)
     }
     if let remote = request.context.remoteContextState {
-      attributes["ports.remote_state"] = .string(
-        "\(remote.connectionState.rawValue)/\(remote.capabilityState.rawValue)"
+      attributes["ports.remote_process_capability_state"] = .string(
+        "\(remote.processState.rawValue)/\(remote.capabilityState.rawValue)"
       )
     }
 

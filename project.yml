@@ -474,16 +474,22 @@ targets:
           - SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
+          - SSH09RuntimeIntegrationTests.swift
+          - SSHOpenSSHAcceptanceTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
           - TerminalMetadataTestScheduler.swift
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
+          - TestSupport/SSHOpenSSHFixture.swift
+          - TestSupport/SSHOpenSSHAcceptanceSupport.swift
           - TerminalRuntime/TerminalMetadataAppHostTests.swift
           - TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
           - TerminalRuntimeBootstrapTests.swift
+          - TerminalRuntimeBootstrapTestSupport.swift
+          - TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
           - TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
           - WindowAppearancePlanTests.swift
           - WindowAppearancePlanComponentTests.swift
@@ -631,6 +637,7 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests.swift
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
+      - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
@@ -640,6 +647,8 @@ targets:
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeClosePolicyTests+ProcessExitAndWorkspacePersistence.swift
       - IbudoTests/TerminalRuntimeBootstrapTests.swift
+      - IbudoTests/TerminalRuntimeBootstrapTestSupport.swift
+      - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
     settings:
@@ -694,11 +703,15 @@ targets:
       - IbudoTests/TestSupport/EnvironmentSessionPersistenceScheduler.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
+      - IbudoTests/SSHOpenSSHAcceptanceTests.swift
+      - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
+      - IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift
     settings:
       groups:
         - unit_test_settings
         - grdb_consumer_settings
       base:
+        INFOPLIST_KEY_NSPrincipalClass: ""
         OTHER_SWIFT_FLAGS: "$(inherited) -D IBUDO_COMPONENT_TESTS -D IBUDO_ENVIRONMENT_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.environment-tests
         PRODUCT_NAME: IbudoEnvironmentTests
@@ -863,6 +876,7 @@ schemes:
     test:
       config: Debug
       environmentVariables:
+        IBUDO_SSH09_ACCEPTANCE: "$(IBUDO_SSH09_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
         IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:

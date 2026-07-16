@@ -115,6 +115,7 @@ extension CommandRoutingLaunchBootstrap {
     let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
     let openSSHPicker = inputs.presentation.openSSHPicker
     return SSHActionHandlers(
+      resolveProfileIdentity: inputs.ssh.resolveProfileIdentity,
       importOpenSSHConfigAvailability: { _, context in
         RuntimeLaunchBootstrap.isMainWindowSSHImportContext(context)
           ? .available
@@ -138,6 +139,17 @@ extension CommandRoutingLaunchBootstrap {
             workspaceTabStore: workspaceTabStore
           )
         }
+      },
+      createPaneIdentity: { identity, context in
+        MainActor.assumeIsolated {
+          createSSHPane(
+            identity: identity,
+            context: context,
+            foundation: foundation,
+            terminal: terminal,
+            workspaceTabStore: workspaceTabStore
+          )
+        }
       }
     )
   }
@@ -148,10 +160,21 @@ extension CommandRoutingLaunchBootstrap {
     terminal: TerminalRuntimeCompositionAssembly,
     workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SSHPaneCreationResult {
+    createSSHPane(
+      identity: .manual(intent), context: context, foundation: foundation,
+      terminal: terminal, workspaceTabStore: workspaceTabStore)
+  }
+  private static func createSSHPane(
+    identity: SSHPaneLaunchIdentity,
+    context: ActionContextSnapshot,
+    foundation: RuntimeLaunchFoundationAssembly,
+    terminal: TerminalRuntimeCompositionAssembly,
+    workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup
+  ) -> SSHPaneCreationResult {
     let store = workspaceTabStore(context) ?? foundation.workspaceStore().selectedTabStore
     let targetTabID = context.workspaceTab?.id ?? store.selectedTabID
     let creation = SSHPaneCreationContext(
-      intent: intent,
+      identity: identity,
       actionContext: context,
       store: store,
       targetTabID: targetTabID,
@@ -172,7 +195,7 @@ extension CommandRoutingLaunchBootstrap {
   ) -> SSHPaneCreationResult {
     guard
       let pane = creation.store.reserveSSHTerminalPaneContent(
-        hostIntent: creation.intent,
+        launchIdentity: creation.identity,
         in: creation.targetTabID
       )
     else {
@@ -204,7 +227,7 @@ extension CommandRoutingLaunchBootstrap {
     _ creation: SSHPaneCreationContext
   ) -> SSHPaneCreationResult {
     switch creation.store.createSSHTerminalPane(
-      hostIntent: creation.intent,
+      launchIdentity: creation.identity,
       in: creation.targetTabID
     ) {
     case .created(let paneContentID):
@@ -232,7 +255,7 @@ extension CommandRoutingLaunchBootstrap {
     }
   }
   private struct SSHPaneCreationContext {
-    let intent: SSHHostIntent
+    let identity: SSHPaneLaunchIdentity
     let actionContext: ActionContextSnapshot
     let store: WorkspaceTabStore
     let targetTabID: WorkspaceTabID

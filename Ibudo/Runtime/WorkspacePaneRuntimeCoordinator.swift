@@ -15,10 +15,9 @@ final class WorkspacePaneRuntimeCoordinator {
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let paneKeyboardFocusState: PaneKeyboardFocusState
   private let workspaceProjectionInvalidationObserver: (@MainActor () -> Void)?
-  private var workspaceDeletionConfirmedPrompts:
-    [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
   private var workspaceDeletionPendingPrompts:
     [WorkspaceID: [PaneContentID: ActionConfirmationID]] = [:]
+  private var workspaceDeletionPlans: [WorkspaceID: WorkspaceDeletionPlan] = [:]
 
   init(
     workspaceStore: WorkspaceStore,
@@ -112,22 +111,36 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
-    switch workspaceStore.deletionPlan(for: id) {
-    case .protectedDefault(let workspaceID):
-      clearDeletionPrompts(for: workspaceID)
-      return .protectedDefault(workspaceID)
-    case .notFound(let workspaceID):
-      clearDeletionPrompts(for: workspaceID)
-      return .notFound(workspaceID)
-    case .planned(let plan):
-      return deleteWorkspace(
-        using: plan,
-        confirmation: confirmation,
-        removeTerminalContextProviders: removeTerminalContextProviders,
-        didActivateSelectedWorkspace: didActivateSelectedWorkspace,
-        didDeleteWorkspace: didDeleteWorkspace
-      )
+    let plan: WorkspaceDeletionPlan
+    switch confirmation {
+    case .none:
+      resetDeletionState(for: id)
+      switch workspaceStore.deletionPlan(for: id) {
+      case .protectedDefault(let workspaceID):
+        return .protectedDefault(workspaceID)
+      case .notFound(let workspaceID):
+        return .notFound(workspaceID)
+      case .planned(let newPlan):
+        for paneID in terminalPaneIDs(in: newPlan) {
+          terminalRuntimeRegistry.resetUserClosePreflight(paneID)
+        }
+        workspaceDeletionPlans[id] = newPlan
+        plan = newPlan
+      }
+    case .confirmed:
+      guard let pendingPlan = workspaceDeletionPlans[id] else {
+        return .stalePlan(id)
+      }
+      plan = pendingPlan
     }
+
+    return deleteWorkspace(
+      using: plan,
+      confirmation: confirmation,
+      removeTerminalContextProviders: removeTerminalContextProviders,
+      didActivateSelectedWorkspace: didActivateSelectedWorkspace,
+      didDeleteWorkspace: didDeleteWorkspace
+    )
   }
 
   private func deleteWorkspace(
@@ -137,87 +150,75 @@ final class WorkspacePaneRuntimeCoordinator {
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
-    if case .none = confirmation {
-      clearDeletionPrompts(for: plan.workspaceID)
+    guard deletionPlanIsCurrent(plan) else {
+      resetDeletionState(for: plan.workspaceID)
+      return .stalePlan(plan.workspaceID)
     }
-    var confirmedPrompts = workspaceDeletionConfirmedPrompts[plan.workspaceID] ?? [:]
+
     var pendingPrompts = workspaceDeletionPendingPrompts[plan.workspaceID] ?? [:]
-    if case .confirmed(let confirmationID) = confirmation,
-      let confirmedPaneID = pendingPrompts.first(where: { $0.value == confirmationID })?.key
-    {
-      confirmedPrompts[confirmedPaneID] = confirmationID
-      pendingPrompts[confirmedPaneID] = nil
-    }
     let terminalPaneIDs = terminalPaneIDs(in: plan)
-    let closeRequests = terminalPaneIDs.map { paneID in
-      (
-        paneID,
-        terminalCloseReason(
-          for: confirmation,
-          paneID: paneID,
-          confirmedPrompts: confirmedPrompts,
-          pendingPrompts: pendingPrompts
-        )
+    var firstPrompt: ActionConfirmationPrompt?
+    var firstFailure: TerminalRuntimeFailure?
+
+    for paneID in terminalPaneIDs {
+      let closeReason = terminalCloseReason(
+        for: confirmation,
+        paneID: paneID,
+        pendingPrompts: pendingPrompts
       )
-    }
-    let orderedCloseRequests =
-      closeRequests.filter { !$0.1.isUserConfirmed }
-      + closeRequests.filter { $0.1.isUserConfirmed }
-    var closedPaneIDs: [PaneContentID] = []
-    for (paneID, closeReason) in orderedCloseRequests {
-      switch terminalRuntimeRegistry.close(paneID, reason: closeReason) {
-      case .closed:
-        closedPaneIDs.append(paneID)
-        if case .userConfirmed(let confirmationID) = closeReason {
-          confirmedPrompts[paneID] = confirmationID
-          pendingPrompts[paneID] = nil
-        }
-      case .notRunning:
-        confirmedPrompts[paneID] = nil
+      switch terminalRuntimeRegistry.preflightUserClose(paneID, reason: closeReason) {
+      case .closed, .notRunning:
         pendingPrompts[paneID] = nil
       case .requiresConfirmation(let prompt):
-        workspaceDeletionConfirmedPrompts[plan.workspaceID] = confirmedPrompts
         pendingPrompts[paneID] = prompt.id
-        workspaceDeletionPendingPrompts[plan.workspaceID] = pendingPrompts
-        cancelClosedTerminals(closedPaneIDs)
-        workspaceStore.recordDeleteBlocked(
-          for: plan.workspaceID,
-          diagnosticCode: "terminal_close_requires_confirmation"
-        )
-        return .requiresConfirmation(prompt)
+        firstPrompt = firstPrompt ?? prompt
       case .failed(let failure):
-        clearDeletionPrompts(for: plan.workspaceID)
-        cancelClosedTerminals(closedPaneIDs)
-        workspaceStore.recordDeleteBlocked(
-          for: plan.workspaceID,
-          diagnosticCode: "terminal_close_failed"
-        )
-        return .failed(failure)
+        firstFailure = firstFailure ?? failure
       }
+    }
+    workspaceDeletionPendingPrompts[plan.workspaceID] = pendingPrompts
+
+    if let failure = firstFailure {
+      resetDeletionState(for: plan.workspaceID)
+      workspaceStore.recordDeleteBlocked(
+        for: plan.workspaceID,
+        diagnosticCode: "terminal_close_failed"
+      )
+      return .failed(failure)
+    }
+    if let prompt = firstPrompt {
+      workspaceStore.recordDeleteBlocked(
+        for: plan.workspaceID,
+        diagnosticCode: "terminal_close_requires_confirmation"
+      )
+      return .requiresConfirmation(prompt)
+    }
+
+    let commitResult = workspaceStore.commitDeletionClosingTabs(plan)
+    guard case .deleted = commitResult else {
+      resetDeletionState(for: plan.workspaceID)
+      return deletionRuntimeResult(from: commitResult)
     }
 
     for paneID in terminalPaneIDs {
+      _ = terminalRuntimeRegistry.commitUserClose(paneID)
       terminalRuntimeRegistry.destroy(paneID)
       removeTerminalContextProviders(paneID)
     }
-    workspaceStore.workspaces
-      .first { $0.id == plan.workspaceID }?
-      .tabStore
-      .closeTabsForWorkspaceDeletion()
-    clearDeletionPrompts(for: plan.workspaceID)
-    return commitDeletion(
-      plan,
+    clearDeletionState(for: plan.workspaceID)
+    return finishDeletion(
+      commitResult,
       didActivateSelectedWorkspace: didActivateSelectedWorkspace,
       didDeleteWorkspace: didDeleteWorkspace
     )
   }
 
-  private func commitDeletion(
-    _ plan: WorkspaceDeletionPlan,
+  private func finishDeletion(
+    _ result: WorkspaceDeletionCommitResult,
     didActivateSelectedWorkspace: @MainActor () -> Void,
     didDeleteWorkspace: @MainActor () -> Void
   ) -> WorkspaceDeletionRuntimeResult {
-    switch workspaceStore.commitDeletion(plan) {
+    switch result {
     case .deleted(let workspaceID, let selectedWorkspaceID):
       activateSelectedWorkspace()
       didActivateSelectedWorkspace()
@@ -274,21 +275,20 @@ final class WorkspacePaneRuntimeCoordinator {
       .map(\.id)
   }
 
-  private func cancelClosedTerminals(_ paneIDs: [PaneContentID]) {
-    for paneID in paneIDs {
-      terminalRuntimeRegistry.cancelClose(paneID)
+  private func deletionPlanIsCurrent(_ plan: WorkspaceDeletionPlan) -> Bool {
+    guard let workspace = workspaceStore.workspaces.first(where: { $0.id == plan.workspaceID })
+    else {
+      return false
     }
+    return workspace.tabStore.tabs.map(\.id) == plan.workspaceTabIDs
+      && workspace.tabStore.tabs.flatMap(\.paneContents).map(\.id) == plan.paneContentIDs
   }
 
   private func terminalCloseReason(
     for confirmation: ActionDispatchConfirmation,
     paneID: PaneContentID,
-    confirmedPrompts: [PaneContentID: ActionConfirmationID],
     pendingPrompts: [PaneContentID: ActionConfirmationID]
   ) -> TerminalCloseReason {
-    if let confirmedPrompt = confirmedPrompts[paneID] {
-      return .userConfirmed(confirmedPrompt)
-    }
     switch confirmation {
     case .none:
       return .userRequested
@@ -299,18 +299,33 @@ final class WorkspacePaneRuntimeCoordinator {
     }
   }
 
-  private func clearDeletionPrompts(for workspaceID: WorkspaceID) {
-    workspaceDeletionConfirmedPrompts[workspaceID] = nil
-    workspaceDeletionPendingPrompts[workspaceID] = nil
-  }
-}
-
-extension TerminalCloseReason {
-  fileprivate var isUserConfirmed: Bool {
-    if case .userConfirmed = self {
-      return true
+  private func resetDeletionState(for workspaceID: WorkspaceID) {
+    if let plan = workspaceDeletionPlans[workspaceID] {
+      for paneID in terminalPaneIDs(in: plan) {
+        terminalRuntimeRegistry.resetUserClosePreflight(paneID)
+      }
     }
-    return false
+    clearDeletionState(for: workspaceID)
+  }
+
+  private func clearDeletionState(for workspaceID: WorkspaceID) {
+    workspaceDeletionPendingPrompts[workspaceID] = nil
+    workspaceDeletionPlans[workspaceID] = nil
+  }
+
+  private func deletionRuntimeResult(
+    from result: WorkspaceDeletionCommitResult
+  ) -> WorkspaceDeletionRuntimeResult {
+    switch result {
+    case .deleted(let workspaceID, let selectedWorkspaceID):
+      return .deleted(workspaceID, selectedWorkspaceID: selectedWorkspaceID)
+    case .protectedDefault(let workspaceID):
+      return .protectedDefault(workspaceID)
+    case .notFound(let workspaceID):
+      return .notFound(workspaceID)
+    case .stalePlan(let workspaceID), .cleanupIncomplete(let workspaceID):
+      return .stalePlan(workspaceID)
+    }
   }
 }
 

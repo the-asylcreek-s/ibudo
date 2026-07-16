@@ -38,6 +38,56 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     return SSHInvocation(executable: executablePath, arguments: arguments)
   }
 
+  public func buildInvocation(for identity: SSHPaneLaunchIdentity) throws -> SSHInvocation {
+    switch identity {
+    case .manual(let intent):
+      return try buildInvocation(for: intent)
+    case .profile(_, _, let snapshot):
+      return try buildProfileInvocation(snapshot)
+    }
+  }
+
+  private func buildProfileInvocation(_ snapshot: SSHProfileLaunchSnapshot) throws -> SSHInvocation
+  {
+    try validateHost(snapshot.address)
+
+    var arguments = ["-F", "/dev/null"]
+    if let username = snapshot.username {
+      arguments.append(contentsOf: ["-l", username])
+    }
+    arguments.append(contentsOf: ["-p", String(snapshot.port)])
+    for identityFile in snapshot.identityFileReferences {
+      arguments.append(contentsOf: ["-i", identityFile.path])
+    }
+    let hasExplicitLocale = snapshot.supportedOptions.setEnv.contains {
+      ["LC_ALL", "LC_CTYPE", "LANG"].contains($0.name)
+    }
+    if !hasExplicitLocale {
+      arguments.append(contentsOf: ["-o", "SendEnv=LC_CTYPE"])
+    }
+    appendSupportedOptions(snapshot.supportedOptions, to: &arguments)
+    arguments.append(snapshot.address)
+    return SSHInvocation(executable: executablePath, arguments: arguments)
+  }
+
+  private func appendSupportedOptions(_ options: SSHProfileOptions, to arguments: inout [String]) {
+    if let identitiesOnly = options.identitiesOnly {
+      arguments.append(contentsOf: ["-o", "IdentitiesOnly=\(identitiesOnly.rawValue)"])
+    }
+    if let addKeysToAgent = options.addKeysToAgent {
+      arguments.append(contentsOf: ["-o", "AddKeysToAgent=\(addKeysToAgent.rawValue)"])
+    }
+    for assignment in options.setEnv {
+      arguments.append(contentsOf: ["-o", "SetEnv=\(assignment.name)=\(assignment.value)"])
+    }
+    if let permitLocalCommand = options.permitLocalCommand {
+      arguments.append(contentsOf: ["-o", "PermitLocalCommand=\(permitLocalCommand.rawValue)"])
+    }
+    if let localCommand = options.localCommand {
+      arguments.append(contentsOf: ["-o", "LocalCommand=\(localCommand)"])
+    }
+  }
+
   private func validateHost(_ host: String) throws {
     let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
 

@@ -367,11 +367,13 @@ func runtimeTemporaryDirectory() throws -> URL {
 
 @MainActor
 final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter, TerminalProcessExitReportingAdapter
+  SSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter, TerminalProcessExitReportingAdapter,
+  SSHProcessEvidenceReportingAdapter
 {
   var lifecycleHandler:
     (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
+  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var hostManagedSSHStartRequests: [SSHTerminalLaunchRequest] = []
   private(set) var lifecycleCounters: [PaneContentID: Int] = [:]
@@ -398,6 +400,7 @@ final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAda
       return
     }
     hostManagedSSHStartRequests.append(request)
+    sshProcessEvidenceHandler?(paneContentID, request.generation, .execSucceeded)
     states[paneContentID] = .running
     lifecycleCounters[paneContentID, default: 0] += 1
     lifecycleHandler?(paneContentID, .running, nil)

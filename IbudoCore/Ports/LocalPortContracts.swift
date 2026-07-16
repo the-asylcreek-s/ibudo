@@ -447,18 +447,18 @@ public struct LocalPortSnapshot: Sendable, Codable, Equatable {
 public struct LocalPortRemoteContextState: Sendable, Codable, Equatable {
   public let requestedRemoteCWD: RemoteLocation?
   public let reportedRemoteCWD: RemoteLocation?
-  public let connectionState: SSHConnectionState
+  public let processState: SSHProcessState
   public let capabilityState: SSHRemoteCapabilityState
 
   public init(
     requestedRemoteCWD: RemoteLocation? = nil,
     reportedRemoteCWD: RemoteLocation? = nil,
-    connectionState: SSHConnectionState = .idle,
+    processState: SSHProcessState = .notStarted,
     capabilityState: SSHRemoteCapabilityState = .notStarted
   ) {
     self.requestedRemoteCWD = requestedRemoteCWD
     self.reportedRemoteCWD = reportedRemoteCWD
-    self.connectionState = connectionState
+    self.processState = processState
     self.capabilityState = capabilityState
   }
 
@@ -469,7 +469,7 @@ public struct LocalPortRemoteContextState: Sendable, Codable, Equatable {
   private enum CodingKeys: String, CodingKey {
     case requestedRemoteCWD
     case reportedRemoteCWD
-    case connectionState
+    case processState
     case capabilityState
   }
 
@@ -480,10 +480,10 @@ public struct LocalPortRemoteContextState: Sendable, Codable, Equatable {
         RemoteLocation.self, forKey: .requestedRemoteCWD),
       reportedRemoteCWD: try container.decodeIfPresent(
         RemoteLocation.self, forKey: .reportedRemoteCWD),
-      connectionState: try container.decodeLossyEnum(
-        SSHConnectionState.self,
-        forKey: .connectionState,
-        default: .idle
+      processState: try container.decodeLossyEnum(
+        SSHProcessState.self,
+        forKey: .processState,
+        default: .notStarted
       ),
       capabilityState: try container.decodeLossyEnum(
         SSHRemoteCapabilityState.self,

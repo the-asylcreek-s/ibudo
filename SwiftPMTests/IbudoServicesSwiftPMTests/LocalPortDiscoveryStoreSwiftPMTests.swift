@@ -59,7 +59,10 @@ struct LocalPortDiscoveryStoreSwiftPMTests {
       workspaceTabID: WorkspaceTabID("tab-2"),
       paneContentID: PaneContentID("pane-2"),
       localCWD: "/Users/example/project",
-      remoteContextState: LocalPortRemoteContextState(connectionState: .connected, capabilityState: .unavailable)
+      remoteContextState: LocalPortRemoteContextState(
+        processState: .running,
+        capabilityState: .unavailable
+      )
     )
     let second = Task {
       await store.refresh(reason: .contextChanged, context: context)

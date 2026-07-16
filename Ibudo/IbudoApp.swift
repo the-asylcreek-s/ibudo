@@ -17,6 +17,7 @@ struct IbudoApp: App {
   @MainActor private let sshPickerIntentState: SSHPickerIntentState
   @MainActor private let sshImportPreviewState: SSHImportPreviewState
   @MainActor private let sshImportCoordinator: SSHImportCoordinator?
+  @MainActor private let sshProfileSearchRuntime: SSHProfileSearchRuntimeStore?
   @MainActor let runtime: IbudoRuntime?
   @MainActor let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -49,6 +50,8 @@ struct IbudoApp: App {
     do {
       let activityStore = ActivityEventStore(database: storage.database)
       let sshProfileStore = SSHProfileStore(database: storage.database)
+      let sshProfileSearchRuntime = SSHProfileSearchRuntimeStore(
+        loadProfiles: sshProfileStore.listProfiles)
       let sshImportCoordinator = SSHImportCoordinator(
         state: sshImportPreviewState,
         chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
@@ -58,7 +61,8 @@ struct IbudoApp: App {
           RuntimeLaunchBootstrap.recordSSHImportDiagnostic(
             diagnostic, runtimeTraceRecorder: runtimeTraceRecorder,
             activityEventStore: activityStore)
-        }
+        },
+        refreshProfiles: sshProfileSearchRuntime.refresh
       )
       ActivityLaunchRecorder.recordStartup(
         configuration: configuration,
@@ -119,6 +123,7 @@ struct IbudoApp: App {
           }
           return sshImportCoordinator.beginImport()
         },
+        sshProfileSearchRuntime: sshProfileSearchRuntime,
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         restorePlan: restorePlan,
@@ -240,6 +245,7 @@ struct IbudoApp: App {
       )
       runtime = initializedRuntime
       self.sshImportCoordinator = sshImportCoordinator
+      self.sshProfileSearchRuntime = sshProfileSearchRuntime
       appDelegate.onApplicationWillTerminate = {
         initializedRuntime.applicationWillTerminate()
       }
@@ -258,6 +264,7 @@ struct IbudoApp: App {
         ))
       runtime = nil
       sshImportCoordinator = nil
+      sshProfileSearchRuntime = nil
       _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }

@@ -206,7 +206,7 @@ struct LocalPortContractSwiftPMTests {
     )
     let remoteContext = try JSONDecoder().decode(
       LocalPortRemoteContextState.self,
-      from: #"{"connectionState":"future_connection","capabilityState":"future_capability"}"#
+      from: #"{"processState":"future_process","capabilityState":"future_capability"}"#
         .data(using: .utf8)!
     )
 
@@ -216,7 +216,7 @@ struct LocalPortContractSwiftPMTests {
     #expect(listener.transport == .tcp)
     #expect(snapshot.status == .idle)
     #expect(request.reason == .manual)
-    #expect(remoteContext.connectionState == .idle)
+    #expect(remoteContext.processState == .notStarted)
     #expect(remoteContext.capabilityState == .notStarted)
   }
 
@@ -239,7 +239,7 @@ struct LocalPortContractSwiftPMTests {
           path: "/srv/app/current",
           trust: .reported
         ),
-        connectionState: .connected,
+        processState: .running,
         capabilityState: .unavailable
       )
     )

@@ -19,7 +19,7 @@ struct LocalPortDiagnosticsSwiftPMTests {
         workspaceTabID: WorkspaceTabID("tab-1"),
         paneContentID: PaneContentID("pane-1"),
         localCWD: "/Users/example/project",
-        remoteContextState: LocalPortRemoteContextState(connectionState: .connected, capabilityState: .unavailable)
+        remoteContextState: LocalPortRemoteContextState(processState: .running, capabilityState: .unavailable)
       )
     )
 
@@ -37,7 +37,9 @@ struct LocalPortDiagnosticsSwiftPMTests {
     #expect(attributes["workspace.tab_id"] as? String == "tab-1")
     #expect(attributes["pane.id"] as? String == "pane-1")
     #expect(attributes["ports.local_cwd_source"] as? String == "local")
-    #expect(attributes["ports.remote_state"] as? String == "connected/unavailable")
+    #expect(
+      attributes["ports.remote_process_capability_state"] as? String == "running/unavailable"
+    )
     #expect(attributes["ports.listener_count"] as? Double == 1)
     #expect(String(describing: attributes).contains("/Users/example/project") == false)
   }

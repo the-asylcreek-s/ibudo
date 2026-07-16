@@ -264,6 +264,343 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(selectedStore.tabs.map(\.id), ["tab-3"])
   }
 
+  func testWorkspaceTabClosePreflightsEveryTerminalBeforeMutationThenTerminates() throws {
+    let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let projection = WorkspaceTabActionContextProjection(
+      workspaceTabStore: runtime.workspaceTabStore,
+      bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+    )
+    let surface = try XCTUnwrap(projection.selectedBonsplitSurface())
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    let secondPane = try XCTUnwrap(
+      runtime.workspaceTabStore.tabs.first(where: { $0.id == "tab-1" })?.paneContents
+        .first(where: { $0.id == "pane-2" })
+    )
+    runtime.terminalRuntimeBootstrap.prepare(secondPane, in: "tab-1")
+    _ = runtime.workspaceTabStore.createTab()
+    adapter.onPreflight = {
+      XCTAssertTrue(runtime.workspaceTabStore.tabs.contains(where: { $0.id == "tab-1" }))
+    }
+    adapter.onTerminate = {
+      XCTAssertFalse(runtime.workspaceTabStore.tabs.contains(where: { $0.id == "tab-1" }))
+    }
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(
+        id: "workspace_tab.close",
+        payload: ["workspace_tab_id": .string("tab-1")]
+      ),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertEqual(adapter.preflightedPaneContentIDs, ["pane-1", "pane-2"])
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, ["pane-1", "pane-2"])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, ["pane-1", "pane-2"])
+  }
+
+  func testWorkspaceTabCloseCollectsEveryConfirmationBeforeMutation() throws {
+    let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let firstContext = runtime.currentActionContext(focusedWindowID: "window-1")
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("first")]),
+        context: firstContext
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("second")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPaneIDs = tab.paneContents.filter { $0.kind == .sshTerminal }.map(\.id)
+    XCTAssertEqual(sshPaneIDs.count, 2)
+    let firstPrompt = workspaceTabClosePrompt(for: sshPaneIDs[0])
+    let secondPrompt = workspaceTabClosePrompt(for: sshPaneIDs[1])
+    adapter.closePrompts = [sshPaneIDs[0]: firstPrompt, sshPaneIDs[1]: secondPrompt]
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(
+      id: "workspace_tab.close",
+      payload: ["workspace_tab_id": .string(tabID.rawValue)]
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let tabIDsBefore = runtime.workspaceTabStore.tabs.map(\.id)
+    let processStatesBefore = sshPaneIDs.map {
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state
+    }
+
+    let firstResult = runtime.actionDispatcher.dispatch(request, context: context)
+
+    XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
+    XCTAssertEqual(
+      adapter.preflightedPaneContentIDs,
+      tab.paneContents.filter { $0.kind.isTerminalLike }.map(\.id)
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), tabIDsBefore)
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    let secondResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: context,
+      confirmation: .confirmed(firstPrompt.id)
+    )
+
+    XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
+    XCTAssertEqual(Array(adapter.preflightedPaneContentIDs.suffix(2)), sshPaneIDs)
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), tabIDsBefore)
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    let invalidResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: context,
+      confirmation: .confirmed("invalid-workspace-tab-close")
+    )
+
+    XCTAssertEqual(invalidResult, .requiresConfirmation(secondPrompt))
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), tabIDsBefore)
+    XCTAssertEqual(
+      sshPaneIDs.map { runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state },
+      processStatesBefore
+    )
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    adapter.onTerminatePane = { paneID in
+      XCTAssertFalse(runtime.workspaceTabStore.tabs.contains(where: { $0.id == tabID }))
+      if sshPaneIDs.contains(paneID) {
+        XCTAssertEqual(
+          runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: paneID)?.state,
+          .cancelled
+        )
+      }
+    }
+    let finalResult = runtime.actionDispatcher.dispatch(
+      request,
+      context: context,
+      confirmation: .confirmed(secondPrompt.id)
+    )
+
+    XCTAssertEqual(finalResult, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close")))
+    XCTAssertEqual(Set(adapter.terminatedPaneContentIDs), Set(tab.paneContents.map(\.id)))
+    XCTAssertEqual(Set(adapter.destroyedPaneContentIDs), Set(tab.paneContents.map(\.id)))
+    XCTAssertEqual(
+      sshPaneIDs.map { runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state },
+      [.cancelled, .cancelled]
+    )
+  }
+
+  func testWorkspaceTabCloseRepreflightsPaneWhenSSHStateChangesDuringConfirmation() throws {
+    let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
+    adapter.automaticallyReportsSSHExecSuccess = false
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("first")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
+    )
+    adapter.automaticallyReportsSSHExecSuccess = true
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "ssh.new_pane", payload: ["host": .string("second")]),
+        context: runtime.currentActionContext(focusedWindowID: "window-1")
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "ssh.new_pane"))
+    )
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let sshPaneIDs = tab.paneContents.filter { $0.kind == .sshTerminal }.map(\.id)
+    XCTAssertEqual(sshPaneIDs.count, 2)
+    let firstPaneID = sshPaneIDs[0]
+    let secondPaneID = sshPaneIDs[1]
+    let firstPrompt = workspaceTabClosePrompt(for: firstPaneID)
+    let secondPrompt = workspaceTabClosePrompt(for: secondPaneID)
+    adapter.notRunningPaneIDs = [firstPaneID]
+    adapter.closePrompts = [secondPaneID: secondPrompt]
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(
+      id: "workspace_tab.close",
+      payload: ["workspace_tab_id": .string(tabID.rawValue)]
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let tabIDsBefore = runtime.workspaceTabStore.tabs.map(\.id)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(request, context: context),
+      .requiresConfirmation(secondPrompt)
+    )
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: firstPaneID)?.state,
+      .launching
+    )
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    adapter.notRunningPaneIDs.remove(firstPaneID)
+    adapter.closePrompts[firstPaneID] = firstPrompt
+    adapter.reportSSHExecSucceeded(firstPaneID)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        request,
+        context: context,
+        confirmation: .confirmed(secondPrompt.id)
+      ),
+      .requiresConfirmation(firstPrompt)
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), tabIDsBefore)
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        request,
+        context: context,
+        confirmation: .confirmed(firstPrompt.id)
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+    XCTAssertEqual(Set(adapter.terminatedPaneContentIDs), Set(tab.paneContents.map(\.id)))
+    XCTAssertEqual(Set(adapter.destroyedPaneContentIDs), Set(tab.paneContents.map(\.id)))
+  }
+
+  func testWorkspaceTabCloseRepreflightsSafeLocalPaneWhenClosePolicyChanges() throws {
+    let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let surface = try XCTUnwrap(
+      WorkspaceTabActionContextProjection(
+        workspaceTabStore: runtime.workspaceTabStore,
+        bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+      ).selectedBonsplitSurface()
+    )
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let paneIDs = tab.paneContents.filter { $0.kind.isTerminalLike }.map(\.id)
+    XCTAssertEqual(paneIDs, ["pane-1", "pane-2"])
+    runtime.terminalRuntimeBootstrap.prepare(tab.paneContents[1], in: tabID)
+    let firstPrompt = workspaceTabClosePrompt(for: paneIDs[0])
+    let secondPrompt = workspaceTabClosePrompt(for: paneIDs[1])
+    adapter.closePrompts = [paneIDs[1]: secondPrompt]
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(
+      id: "workspace_tab.close",
+      payload: ["workspace_tab_id": .string(tabID.rawValue)]
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+    let tabIDsBefore = runtime.workspaceTabStore.tabs.map(\.id)
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(request, context: context),
+      .requiresConfirmation(secondPrompt)
+    )
+    adapter.closePrompts[paneIDs[0]] = firstPrompt
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        request,
+        context: context,
+        confirmation: .confirmed(secondPrompt.id)
+      ),
+      .requiresConfirmation(firstPrompt)
+    )
+    XCTAssertEqual(runtime.workspaceTabStore.tabs.map(\.id), tabIDsBefore)
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
+    XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        request,
+        context: context,
+        confirmation: .confirmed(firstPrompt.id)
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+  }
+
+  func testWorkspaceTabCloseRepreflightsUnchangedSafeLocalPaneOnRetry() throws {
+    let adapter = WorkspaceTabCloseOrderingTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter }
+    )
+    let surface = try XCTUnwrap(
+      WorkspaceTabActionContextProjection(
+        workspaceTabStore: runtime.workspaceTabStore,
+        bonsplitSurfaceRegistry: runtime.bonsplitWorkspaceTabSurfaceRegistry
+      ).selectedBonsplitSurface()
+    )
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let tab = try XCTUnwrap(runtime.workspaceTabStore.selectedTab)
+    let paneIDs = tab.paneContents.filter { $0.kind.isTerminalLike }.map(\.id)
+    runtime.terminalRuntimeBootstrap.prepare(tab.paneContents[1], in: tabID)
+    let prompt = workspaceTabClosePrompt(for: paneIDs[1])
+    adapter.closePrompts = [paneIDs[1]: prompt]
+    _ = runtime.workspaceTabStore.createTab()
+    let request = ActionRequest(
+      id: "workspace_tab.close",
+      payload: ["workspace_tab_id": .string(tabID.rawValue)]
+    )
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(request, context: context),
+      .requiresConfirmation(prompt)
+    )
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        request,
+        context: context,
+        confirmation: .confirmed(prompt.id)
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.close"))
+    )
+    XCTAssertEqual(adapter.preflightedPaneContentIDs.filter { $0 == paneIDs[0] }.count, 2)
+  }
+
   func testRuntimeSessionPersistenceWritesSelectedNonBaseWorkspaceSnapshot() throws {
     let lines = InMemoryTraceLineSink()
     let database = try Self.migratedDatabase()
@@ -416,4 +753,102 @@ extension RuntimeLaunchBootstrapTests {
     )
   }
 
+}
+
+@MainActor
+private final class WorkspaceTabCloseOrderingTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter,
+  SSHTerminalRuntimeAdapter, SSHProcessEvidenceReportingAdapter
+{
+  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
+  private var handles = Set<PaneContentID>()
+  private var hosts: [PaneContentID: NSView] = [:]
+  private var sshGenerations: [PaneContentID: SSHProcessGeneration] = [:]
+  private(set) var preflightedPaneContentIDs: [PaneContentID] = []
+  private(set) var terminatedPaneContentIDs: [PaneContentID] = []
+  private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+  var onPreflight: (() -> Void)?
+  var onTerminate: (() -> Void)?
+  var onTerminatePane: ((PaneContentID) -> Void)?
+  var closePrompts: [PaneContentID: ActionConfirmationPrompt] = [:]
+  var notRunningPaneIDs = Set<PaneContentID>()
+  var automaticallyReportsSSHExecSuccess = true
+
+  func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    handles.insert(request.paneContentID)
+    return .running(request.paneContentID)
+  }
+
+  func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
+    handles.insert(request.paneContentID)
+    sshGenerations[request.paneContentID] = request.generation
+    if automaticallyReportsSSHExecSuccess {
+      sshProcessEvidenceHandler?(request.paneContentID, request.generation, .execSucceeded)
+    }
+    return .running(request.paneContentID)
+  }
+
+  func reportSSHExecSucceeded(_ paneContentID: PaneContentID) {
+    guard let generation = sshGenerations[paneContentID] else { return }
+    sshProcessEvidenceHandler?(paneContentID, generation, .execSucceeded)
+  }
+
+  func hostView(for paneContentID: PaneContentID) -> NSView {
+    if let host = hosts[paneContentID] { return host }
+    let host = NSView()
+    hosts[paneContentID] = host
+    return host
+  }
+
+  func focus(_ paneContentID: PaneContentID) {}
+  func blur(_ paneContentID: PaneContentID) {}
+  func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
+  func close(_ paneContentID: PaneContentID, reason: TerminalCloseReason)
+    -> TerminalClosePolicyResult
+  {
+    .closed(paneContentID)
+  }
+  func preflightClose(_ paneContentID: PaneContentID, reason: TerminalCloseReason)
+    -> TerminalClosePolicyResult
+  {
+    onPreflight?()
+    preflightedPaneContentIDs.append(paneContentID)
+    if notRunningPaneIDs.contains(paneContentID) {
+      return .notRunning(paneContentID)
+    }
+    guard let prompt = closePrompts[paneContentID] else {
+      return .closed(paneContentID)
+    }
+    switch reason {
+    case .userConfirmed(let confirmationID) where confirmationID == prompt.id:
+      return .closed(paneContentID)
+    case .userRequested, .userConfirmed:
+      return .requiresConfirmation(prompt)
+    case .paneDestroyed, .runtimeFailed:
+      return .closed(paneContentID)
+    }
+  }
+  func terminateChild(_ paneContentID: PaneContentID) {
+    onTerminate?()
+    onTerminatePane?(paneContentID)
+    terminatedPaneContentIDs.append(paneContentID)
+  }
+  func destroy(_ paneContentID: PaneContentID) {
+    handles.remove(paneContentID)
+    destroyedPaneContentIDs.append(paneContentID)
+  }
+  func debugSnapshot(for paneContentID: PaneContentID) -> TerminalRuntimeDebugSnapshot? {
+    handles.contains(paneContentID)
+      ? TerminalRuntimeDebugSnapshot(paneContentID: paneContentID, state: .running)
+      : nil
+  }
+}
+
+private func workspaceTabClosePrompt(for paneID: PaneContentID) -> ActionConfirmationPrompt {
+  ActionConfirmationPrompt(
+    id: "workspace-tab-close-\(paneID.rawValue)",
+    title: "Close terminal?",
+    message: "A terminal is still running.",
+    destructive: true
+  )
 }

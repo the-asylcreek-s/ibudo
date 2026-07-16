@@ -410,7 +410,7 @@ enum SessionRestoreFixture {
     reportedRemoteCWD: RemoteLocation? = nil,
     remoteCapabilitySessionID: String? = nil,
     remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
-    connectionState: SSHConnectionState = .idle,
+    processState: SSHProcessState = .notStarted,
     programTitle: String? = nil
   ) -> SSHTerminalPaneContext {
     SSHTerminalPaneContext(
@@ -419,7 +419,7 @@ enum SessionRestoreFixture {
       reportedRemoteCWD: reportedRemoteCWD,
       remoteCapabilitySessionID: remoteCapabilitySessionID,
       remoteCapabilityState: remoteCapabilityState,
-      connectionState: connectionState,
+      processState: processState,
       titleMetadata: TerminalTitleMetadata(programTitle: programTitle)
     )
   }

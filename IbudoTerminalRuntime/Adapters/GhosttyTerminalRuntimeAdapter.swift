@@ -123,8 +123,11 @@ enum GhosttyLaunchEnvironment {
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalFocusRealizingAdapter,
   SSHTerminalRuntimeAdapter,
+  SSHProcessEvidenceReportingAdapter,
   TerminalProcessExitReportingAdapter,
   TerminalLifecycleReportingAdapter,
+  TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter,
   TerminalCloseCancellationAdapter,
   TerminalObservedFocusReportingAdapter,
   TerminalWorkingDirectoryReportingAdapter,
@@ -133,6 +136,7 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter
 {
+  public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   public var lifecycleHandler:
     (
@@ -648,6 +652,25 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult {
+    if handles[paneContentID]?.sshProcessGeneration != nil {
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: paneContentID
+        )
+      )
+    }
+    let result = preflightClose(paneContentID, reason: reason)
+    if case .closed = result {
+      terminateChild(paneContentID)
+    }
+    return result
+  }
+
+  public func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
     guard let handle = handles[paneContentID] else {
       return .notRunning(paneContentID)
     }
@@ -674,11 +697,18 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       break
     }
 
+    return .closed(paneContentID)
+  }
+
+  public func terminateChild(_ paneContentID: PaneContentID) {
+    guard let handle = handles[paneContentID], handle.isLive else {
+      return
+    }
+
     handle.stateBeforeClose = handle.state
     handle.state = .closing
     handle.closeSSHSessionIfNeeded()
     handle.view.setSurfaceVisible(false)
-    return .closed(paneContentID)
   }
 
   public func cancelClose(_ paneContentID: PaneContentID) {
@@ -706,9 +736,18 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   private func sshSessionExited(
     _ paneContentID: PaneContentID,
+    generation: SSHProcessGeneration,
     report: TerminalProcessExitReport
   ) {
-    guard let handle = handles[paneContentID], handle.acceptsTerminalCloseCallback else {
+    sshProcessEvidenceHandler?(
+      paneContentID,
+      generation,
+      .exited(status: report.status, runtimeDurationNanos: report.runtimeDurationNanos)
+    )
+    guard let handle = handles[paneContentID],
+      handle.sshProcessGeneration == generation,
+      handle.acceptsTerminalCloseCallback
+    else {
       return
     }
 
@@ -765,6 +804,9 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     handle.state = .failed
     handle.failureCode = code
     failedHosts[paneContentID] = Self.makeFailedHostView(for: paneContentID, code: code)
+    if let generation = handle.sshProcessGeneration {
+      sshProcessEvidenceHandler?(paneContentID, generation, .launchFailed(.surfacePreparationFailed))
+    }
     lifecycleHandler?(paneContentID, .failed, code)
   }
 
@@ -924,13 +966,18 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return true
     }
 
+    let generation = pendingSSHLaunch.request.generation
+
     do {
       let sshSession = try sshSessionFactory.startSession(
         for: pendingSSHLaunch.request,
         terminalSession: pendingSSHLaunch.terminalSession,
         outputBridge: pendingSSHLaunch.outputBridge,
+        onExec: { [weak self] in
+          self?.sshProcessEvidenceHandler?(handle.paneContentID, generation, .execSucceeded)
+        },
         onExit: { [weak self] report in
-          self?.sshSessionExited(handle.paneContentID, report: report)
+          self?.sshSessionExited(handle.paneContentID, generation: generation, report: report)
         }
       )
       pendingSSHLaunch.sessionBox.setSession(sshSession)
@@ -940,15 +987,26 @@ public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return true
     } catch {
       handle.pendingSSHLaunch = nil
-      handle.state = .failed
-      handle.failureCode = .terminalRuntimeUnavailable
-      failedHosts[handle.paneContentID] = Self.makeFailedHostView(
-        for: handle.paneContentID,
-        code: .terminalRuntimeUnavailable
-      )
-      lifecycleHandler?(handle.paneContentID, .failed, .terminalRuntimeUnavailable)
+      let code = (error as? SSHSessionLaunchError)?.code ?? .factorySetupFailed
+      failSSHLaunch(handle, code: code)
       return false
     }
+  }
+
+  private func failSSHLaunch(
+    _ handle: GhosttyTerminalHandle,
+    code: SSHProcessLaunchFailureCode
+  ) {
+    handle.state = .failed
+    handle.failureCode = .terminalRuntimeUnavailable
+    failedHosts[handle.paneContentID] = Self.makeFailedHostView(
+      for: handle.paneContentID,
+      code: .terminalRuntimeUnavailable
+    )
+    if let generation = handle.sshProcessGeneration {
+      sshProcessEvidenceHandler?(handle.paneContentID, generation, .launchFailed(code))
+    }
+    lifecycleHandler?(handle.paneContentID, .failed, .terminalRuntimeUnavailable)
   }
 
   func terminalDidDetachSurface(_ paneContentID: PaneContentID) {
@@ -1131,6 +1189,7 @@ private final class GhosttyTerminalHandle {
   var sshSession: HostManagedSSHTerminalSession?
   var sshSessionBox: HostManagedSSHTerminalSessionBox?
   var sshOutputBridge: SSHTerminalOutputReceiving?
+  let sshProcessGeneration: SSHProcessGeneration?
 
   init(
     paneContentID: PaneContentID,
@@ -1154,6 +1213,7 @@ private final class GhosttyTerminalHandle {
     self.surfaceReadiness = surfaceReadiness
     self.sshSession = sshSession
     self.pendingSSHLaunch = pendingSSHLaunch
+    sshProcessGeneration = pendingSSHLaunch?.request.generation
     sshSessionBox = pendingSSHLaunch?.sessionBox
     sshOutputBridge = pendingSSHLaunch?.outputBridge
   }

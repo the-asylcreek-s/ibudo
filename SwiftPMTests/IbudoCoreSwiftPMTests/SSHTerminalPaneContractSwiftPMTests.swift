@@ -17,7 +17,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
       titleMetadata: TerminalTitleMetadata(programTitle: "ssh")
     )
 
-    #expect(context.hostIntent.rawHost == "prod-web")
+    #expect(context.launchIdentity == .manual(intent))
     #expect(context.resolvedDisplayLabel == "prod-web")
     #expect(context.requestedRemoteCWD?.path == "/srv/app")
     #expect(context.reportedRemoteCWD == nil)
@@ -25,7 +25,7 @@ struct SSHTerminalPaneContractSwiftPMTests {
     #expect(context.effectiveRemoteCWD?.trust == .requested)
     #expect(context.remoteCapabilitySessionID == nil)
     #expect(context.remoteCapabilityState == .notStarted)
-    #expect(context.connectionState == .idle)
+    #expect(context.processState == .notStarted)
     #expect(context.startupIntent == .sshSession)
     #expect(context.titleMetadata.programTitle == "ssh")
   }
@@ -75,15 +75,19 @@ struct SSHTerminalPaneContractSwiftPMTests {
 
     let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
 
-    #expect(context.hostIntent.rawHost == "prod-web")
-    #expect(context.hostIntent.requestedOptions.isEmpty)
-    #expect(context.hostIntent.hostKeyPolicy == .openSSHDefault)
-    #expect(context.hostIntent.agentPolicy == .openSSHDefault)
+    guard case .manual(let intent) = context.launchIdentity else {
+      Issue.record("Expected legacy host intent to decode as a manual launch")
+      return
+    }
+    #expect(intent.rawHost == "prod-web")
+    #expect(intent.requestedOptions.isEmpty)
+    #expect(intent.hostKeyPolicy == .openSSHDefault)
+    #expect(intent.agentPolicy == .openSSHDefault)
     #expect(context.requestedRemoteCWD == nil)
     #expect(context.reportedRemoteCWD == nil)
     #expect(context.remoteCapabilitySessionID == nil)
     #expect(context.remoteCapabilityState == .notStarted)
-    #expect(context.connectionState == .idle)
+    #expect(context.processState == .notStarted)
     #expect(context.titleMetadata == TerminalTitleMetadata())
     #expect(context.startupIntent == .sshSession)
   }

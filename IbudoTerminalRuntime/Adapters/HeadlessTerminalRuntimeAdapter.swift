@@ -5,11 +5,15 @@ import IbudoCore
 @MainActor
 public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter,
+  SSHProcessEvidenceReportingAdapter,
+  TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter,
   TerminalMetadataReportingAdapter,
   TerminalClipboardPasteDeliveringAdapter,
   TerminalKeyInputDeliveringAdapter
 {
+  public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   public var metadataHandler: TerminalMetadataHandler?
   public var metadataSignalsDuringPrepare: [TerminalMetadataSignal] = []
   public private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
@@ -40,6 +44,14 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     sshPrepareRequests.append(request)
     handles[request.paneContentID] = .pendingSurface
     return .prepared(request.paneContentID, state: .pendingSurface)
+  }
+
+  public func reportSSHProcessEvidence(
+    _ paneContentID: PaneContentID,
+    generation: SSHProcessGeneration,
+    evidence: SSHProcessEvidence
+  ) {
+    sshProcessEvidenceHandler?(paneContentID, generation, evidence)
   }
 
   public func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
@@ -122,6 +134,20 @@ public final class HeadlessTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
     handles[paneContentID] = .closing
     return .closed(paneContentID)
+  }
+
+  public func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    handles[paneContentID] == nil ? .notRunning(paneContentID) : .closed(paneContentID)
+  }
+
+  public func terminateChild(_ paneContentID: PaneContentID) {
+    guard handles[paneContentID] != nil else {
+      return
+    }
+    handles[paneContentID] = .closing
   }
 
   public func destroy(_ paneContentID: PaneContentID) {

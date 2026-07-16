@@ -103,15 +103,37 @@ public enum SSHAgentPolicy: String, Sendable, Codable, Equatable {
 }
 
 public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
-  public var hostIntent: SSHHostIntent
+  public var launchIdentity: SSHPaneLaunchIdentity
   public var resolvedDisplayLabel: String
   public var requestedRemoteCWD: RemoteLocation?
   public var reportedRemoteCWD: RemoteLocation?
   public var remoteCapabilitySessionID: String?
   public var remoteCapabilityState: SSHRemoteCapabilityState
-  public var connectionState: SSHConnectionState
+  public var processState: SSHProcessState
   public var titleMetadata: TerminalTitleMetadata
   public var startupIntent: SSHStartupIntent
+
+  public init(
+    launchIdentity: SSHPaneLaunchIdentity,
+    resolvedDisplayLabel: String? = nil,
+    requestedRemoteCWD: RemoteLocation? = nil,
+    reportedRemoteCWD: RemoteLocation? = nil,
+    remoteCapabilitySessionID: String? = nil,
+    remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
+    processState: SSHProcessState = .notStarted,
+    titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
+    startupIntent: SSHStartupIntent = .sshSession
+  ) {
+    self.launchIdentity = launchIdentity
+    self.resolvedDisplayLabel = resolvedDisplayLabel ?? launchIdentity.displayLabel
+    self.requestedRemoteCWD = requestedRemoteCWD
+    self.reportedRemoteCWD = reportedRemoteCWD
+    self.remoteCapabilitySessionID = remoteCapabilitySessionID
+    self.remoteCapabilityState = remoteCapabilityState
+    self.processState = processState
+    self.titleMetadata = titleMetadata
+    self.startupIntent = startupIntent
+  }
 
   public init(
     hostIntent: SSHHostIntent,
@@ -120,41 +142,52 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     reportedRemoteCWD: RemoteLocation? = nil,
     remoteCapabilitySessionID: String? = nil,
     remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
-    connectionState: SSHConnectionState = .idle,
+    processState: SSHProcessState = .notStarted,
     titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
     startupIntent: SSHStartupIntent = .sshSession
   ) {
-    self.hostIntent = hostIntent
-    self.resolvedDisplayLabel = resolvedDisplayLabel ?? hostIntent.displayLabel
-    self.requestedRemoteCWD = requestedRemoteCWD
-    self.reportedRemoteCWD = reportedRemoteCWD
-    self.remoteCapabilitySessionID = remoteCapabilitySessionID
-    self.remoteCapabilityState = remoteCapabilityState
-    self.connectionState = connectionState
-    self.titleMetadata = titleMetadata
-    self.startupIntent = startupIntent
+    self.init(
+      launchIdentity: .manual(hostIntent),
+      resolvedDisplayLabel: resolvedDisplayLabel,
+      requestedRemoteCWD: requestedRemoteCWD,
+      reportedRemoteCWD: reportedRemoteCWD,
+      remoteCapabilitySessionID: remoteCapabilitySessionID,
+      remoteCapabilityState: remoteCapabilityState,
+      processState: processState,
+      titleMetadata: titleMetadata,
+      startupIntent: startupIntent
+    )
   }
 
   private enum CodingKeys: String, CodingKey {
+    case launchIdentity
     case hostIntent
     case resolvedDisplayLabel
     case requestedRemoteCWD
     case reportedRemoteCWD
     case remoteCapabilitySessionID
     case remoteCapabilityState
-    case connectionState
+    case processState
     case titleMetadata
     case startupIntent
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
-    let hostIntent = try container.decode(SSHHostIntent.self, forKey: .hostIntent)
+    let launchIdentity: SSHPaneLaunchIdentity
+    if let decodedIdentity = try container.decodeIfPresent(
+      SSHPaneLaunchIdentity.self,
+      forKey: .launchIdentity
+    ) {
+      launchIdentity = decodedIdentity
+    } else {
+      launchIdentity = .manual(try container.decode(SSHHostIntent.self, forKey: .hostIntent))
+    }
 
-    self.hostIntent = hostIntent
+    self.launchIdentity = launchIdentity
     self.resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
-      ?? hostIntent.displayLabel
+      ?? launchIdentity.displayLabel
     self.requestedRemoteCWD =
       try container.decodeIfPresent(RemoteLocation.self, forKey: .requestedRemoteCWD)
     self.reportedRemoteCWD =
@@ -166,8 +199,8 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
         SSHRemoteCapabilityState.self,
         forKey: .remoteCapabilityState
       ) ?? .notStarted
-    self.connectionState =
-      try container.decodeIfPresent(SSHConnectionState.self, forKey: .connectionState) ?? .idle
+    self.processState =
+      (try? container.decodeIfPresent(SSHProcessState.self, forKey: .processState)) ?? .notStarted
     self.titleMetadata =
       try container.decodeIfPresent(TerminalTitleMetadata.self, forKey: .titleMetadata)
       ?? TerminalTitleMetadata()
@@ -175,17 +208,22 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
       try container.decodeIfPresent(SSHStartupIntent.self, forKey: .startupIntent) ?? .sshSession
   }
 
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(launchIdentity, forKey: .launchIdentity)
+    try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
+    try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)
+    try container.encodeIfPresent(reportedRemoteCWD, forKey: .reportedRemoteCWD)
+    try container.encodeIfPresent(remoteCapabilitySessionID, forKey: .remoteCapabilitySessionID)
+    try container.encode(remoteCapabilityState, forKey: .remoteCapabilityState)
+    try container.encode(processState, forKey: .processState)
+    try container.encode(titleMetadata, forKey: .titleMetadata)
+    try container.encode(startupIntent, forKey: .startupIntent)
+  }
+
   public var effectiveRemoteCWD: RemoteLocation? {
     reportedRemoteCWD ?? requestedRemoteCWD
   }
-}
-
-public enum SSHConnectionState: String, Sendable, Codable, Equatable {
-  case idle
-  case connecting
-  case connected
-  case disconnected
-  case failed
 }
 
 public struct RemoteLocation: Sendable, Codable, Equatable {

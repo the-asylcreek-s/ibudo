@@ -91,6 +91,40 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.paneContents.map(\.id), ["pane-2"])
   }
 
+  func testAcceptedSSHCloseMutatesLayoutThenCancelsBeforeTermination() throws {
+    let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
+    let runtime = try Self.runtime(adapter: adapter)
+    let surface = try Self.selectedSurface(runtime)
+    XCTAssertEqual(surface.performSplitRight(targetPaneContentID: "pane-1"), .succeeded)
+    runtime.terminalRuntimeRegistry.destroy("pane-1")
+    try Self.replacePaneWithSSHTerminal("pane-1", in: runtime)
+    var acceptedOrder: [String] = []
+    runtime.terminalRuntimeRegistry.bindSSHProcessTransitionHandler { _, snapshot in
+      if snapshot.state == .cancelled {
+        acceptedOrder.append("cancelled")
+      }
+    }
+    adapter.onTerminate = { paneID in
+      XCTAssertFalse(
+        runtime.workspaceTabStore.selectedTab?.paneContents.contains(where: { $0.id == paneID })
+          ?? true
+      )
+      acceptedOrder.append("terminated")
+    }
+
+    let result = runtime.actionDispatcher.dispatch(
+      Self.closePaneOneRequest(),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.close")))
+    XCTAssertEqual(acceptedOrder, ["cancelled", "terminated"])
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: "pane-1")?.state,
+      .cancelled
+    )
+  }
+
   func testTerminalCloseRequiringConfirmationRecordsTerminalActivityEvent() throws {
     let adapter = RecordingClosePolicyTerminalRuntimeAdapter()
     adapter.closeResults["pane-1"] = .requiresConfirmation(Self.prompt(id: "close-pane-1"))
@@ -620,12 +654,14 @@ final class TerminalRuntimeClosePolicyTests: XCTestCase {
 @MainActor
 final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   TerminalProcessExitReportingAdapter, TerminalMetadataReportingAdapter,
-  SSHTerminalRuntimeAdapter
+  SSHTerminalRuntimeAdapter, TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter, SSHProcessEvidenceReportingAdapter
 {
   private var hosts: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var processExitHandler: (@MainActor (PaneContentID, TerminalProcessExitReport) -> Void)?
   var metadataHandler: TerminalMetadataHandler?
+  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] = []
@@ -633,6 +669,7 @@ final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   private(set) var blurredPaneContentIDs: [PaneContentID] = []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
   var onDestroy: ((PaneContentID) -> Void)?
+  var onTerminate: ((PaneContentID) -> Void)?
 
   func emitProcessExit(_ paneContentID: PaneContentID, status: TerminalProcessExitStatus) {
     processExitHandler?(paneContentID, .statusOnly(status))
@@ -644,6 +681,16 @@ final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
 
   func emitMetadata(_ paneContentID: PaneContentID, _ signal: TerminalMetadataSignal) {
     metadataHandler?(paneContentID, signal)
+  }
+
+  func emitSSHExecSucceeded(_ paneContentID: PaneContentID) {
+    guard
+      let generation = sshPrepareRequests.first(where: { $0.paneContentID == paneContentID })?
+        .generation
+    else {
+      return
+    }
+    sshProcessEvidenceHandler?(paneContentID, generation, .execSucceeded)
   }
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
@@ -684,6 +731,21 @@ final class RecordingClosePolicyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       return .closed(paneContentID)
     }
     return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeRequests.append((paneContentID, reason))
+    if case .userConfirmed = reason {
+      return .closed(paneContentID)
+    }
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func terminateChild(_ paneContentID: PaneContentID) {
+    onTerminate?(paneContentID)
   }
 
   func destroy(_ paneContentID: PaneContentID) {

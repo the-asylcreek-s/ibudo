@@ -225,7 +225,7 @@ extension WorkspaceTabActionHandlers {
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
     onTabClosed: WorkspaceTabClosedHandler?
   ) -> ActionHandler {
-    { request, context, _ in
+    { request, context, confirmation in
       guard Thread.isMainThread else {
         return offMainThreadFailure(actionID: "workspace_tab.close")
       }
@@ -247,6 +247,7 @@ extension WorkspaceTabActionHandlers {
           WorkspaceTabID(id),
           store: store,
           terminalRuntimeRegistry: terminalRuntimeRegistry,
+          confirmation: confirmation,
           onTabClosed: onTabClosed
         )
       }
@@ -340,23 +341,91 @@ extension WorkspaceTabActionHandlers {
     _ tabID: WorkspaceTabID,
     store: WorkspaceTabStore,
     terminalRuntimeRegistry: TerminalRuntimeRegistry?,
+    confirmation: ActionDispatchConfirmation = .none,
     onTabClosed: WorkspaceTabClosedHandler? = nil
   ) -> ActionDispatchResult {
+    guard store.tabs.contains(where: { $0.id == tabID }) else {
+      return workspaceTabNotFound()
+    }
+    guard store.tabs.count > 1 else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Cannot close the last workspace tab.",
+          diagnosticCode: "last_workspace_tab"
+        )
+      )
+    }
     let terminalPaneIDs = terminalPaneIDs(in: tabID, store: store)
+    if let terminalRuntimeRegistry {
+      var firstPrompt: ActionConfirmationPrompt?
+      var firstFailure: TerminalRuntimeFailure?
+      if case .none = confirmation {
+        for paneID in terminalPaneIDs {
+          terminalRuntimeRegistry.resetUserClosePreflight(paneID)
+        }
+      }
+      for paneID in terminalPaneIDs {
+        let reason: TerminalCloseReason
+        switch confirmation {
+        case .confirmed(let confirmationID)
+        where terminalRuntimeRegistry.pendingUserCloseConfirmationID(for: paneID)
+          == confirmationID:
+          reason = .userConfirmed(confirmationID)
+        case .none, .confirmed:
+          reason = .userRequested
+        }
+        switch terminalRuntimeRegistry.preflightUserClose(paneID, reason: reason) {
+        case .closed, .notRunning:
+          break
+        case .requiresConfirmation(let prompt):
+          firstPrompt = firstPrompt ?? prompt
+        case .failed(let failure):
+          firstFailure = firstFailure ?? failure
+        }
+      }
+      if let firstFailure {
+        for paneID in terminalPaneIDs {
+          terminalRuntimeRegistry.resetUserClosePreflight(paneID)
+        }
+        return .failed(
+          ActionDispatchFailure(
+            message: "Terminal close failed.",
+            diagnostic: ActionDispatchDiagnostic(
+              actionID: "workspace_tab.close",
+              domain: .system,
+              severity: .error,
+              recovery: .retryable,
+              message: "Terminal close failed.",
+              diagnosticCode: firstFailure.code.rawValue
+            )
+          )
+        )
+      }
+      if let firstPrompt {
+        return .requiresConfirmation(firstPrompt)
+      }
+    }
     switch store.closeTab(tabID) {
     case .closed:
       for paneID in terminalPaneIDs {
+        _ = terminalRuntimeRegistry?.commitUserClose(paneID)
         terminalRuntimeRegistry?.destroy(paneID)
       }
       onTabClosed?(tabID, terminalPaneIDs)
       return succeeded("workspace_tab.close")
     case .lastTabRejected:
+      for paneID in terminalPaneIDs {
+        terminalRuntimeRegistry?.resetUserClosePreflight(paneID)
+      }
       return .unavailable(
         ActionUnavailable(
           reason: "Cannot close the last workspace tab.",
           diagnosticCode: "last_workspace_tab"
         ))
     case .notFound:
+      for paneID in terminalPaneIDs {
+        terminalRuntimeRegistry?.resetUserClosePreflight(paneID)
+      }
       return workspaceTabNotFound()
     }
   }

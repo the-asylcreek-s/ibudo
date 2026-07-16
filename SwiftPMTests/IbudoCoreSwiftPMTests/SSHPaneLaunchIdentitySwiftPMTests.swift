@@ -1,0 +1,328 @@
+import Foundation
+import IbudoCore
+import Testing
+
+@Suite("SSHPaneLaunchIdentitySwiftPMTests")
+struct SSHPaneLaunchIdentitySwiftPMTests {
+  @Test
+  func legacyPaneContextDecodesAsManualLaunchWithFreshProcessState() throws {
+    let data = """
+      {
+        "hostIntent": {
+          "rawHost": "prod-web",
+          "configAlias": "prod-web",
+          "requestedOptions": [
+            { "key": "BatchMode", "value": "yes" }
+          ]
+        },
+        "resolvedDisplayLabel": "Production"
+      }
+      """.data(using: .utf8)!
+
+    let context = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+
+    #expect(
+      context.launchIdentity
+        == .manual(
+          SSHHostIntent(
+            rawHost: "prod-web",
+            configAlias: "prod-web",
+            requestedOptions: [SSHOption(key: "BatchMode", value: "yes")]
+          )
+        )
+    )
+    #expect(context.processState == .notStarted)
+    #expect(context.resolvedDisplayLabel == "Production")
+  }
+
+  @Test
+  func profileSnapshotMaterializesDefaultsWithoutCopyingNonLaunchFields() throws {
+    let profileID = try #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103"))
+    let credentialID = try #require(UUID(uuidString: "5BF10DAB-C605-4D69-85A9-F11B034008EB"))
+    let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+    let lastSuccessfulConnectionAt = Date(timeIntervalSince1970: 1_700_000_100)
+    let profile = try SSHProfile(
+      id: profileID,
+      profileRevision: 7,
+      displayName: "Production",
+      address: "prod.example.com",
+      username: nil,
+      port: nil,
+      authenticationMode: .interactive,
+      identityFileReferences: [try SSHIdentityFileReference(path: "~/.ssh/prod")],
+      supportedOptions: try SSHProfileOptions(identitiesOnly: .yes),
+      credentialLinks: [
+        SSHProfileCredentialLink(credentialID: SSHCredentialID(credentialID))
+      ],
+      tags: ["critical"],
+      isFavorite: true,
+      createdAt: createdAt,
+      updatedAt: createdAt,
+      lastSuccessfulConnectionAt: lastSuccessfulConnectionAt
+    )
+
+    let expectedOptions = try SSHProfileOptions(identitiesOnly: .yes)
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+    guard case .profile(let capturedID, let revision, let snapshot) = identity else {
+      Issue.record("Expected profile launch identity")
+      return
+    }
+
+    #expect(capturedID == profileID)
+    #expect(revision.rawValue == 7)
+    #expect(snapshot.address == "prod.example.com")
+    #expect(snapshot.username == nil)
+    #expect(snapshot.port == 22)
+    #expect(snapshot.authenticationMode == .interactive)
+    #expect(snapshot.identityFileReferences.map(\.path) == ["~/.ssh/prod"])
+    #expect(snapshot.supportedOptions == expectedOptions)
+    #expect(profile.displayName == "Production")
+    #expect(profile.credentialLinks.count == 1)
+    #expect(profile.tags == ["critical"])
+    #expect(profile.isFavorite)
+    #expect(profile.lastSuccessfulConnectionAt == lastSuccessfulConnectionAt)
+
+    let encoded = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
+    #expect(!encoded.contains("displayName"))
+    #expect(!encoded.contains("credentialLinks"))
+    #expect(!encoded.contains("tags"))
+    #expect(!encoded.contains("isFavorite"))
+    #expect(!encoded.contains("sourceProvenance"))
+    #expect(!encoded.contains("createdAt"))
+    #expect(!encoded.contains("updatedAt"))
+    #expect(!encoded.contains("lastSuccessfulConnectionAt"))
+  }
+
+  @Test
+  func manualInvocationPreservesNativeConfigIntentAndArgumentBoundaries() throws {
+    let identity = SSHPaneLaunchIdentity.manual(
+      SSHHostIntent(
+        rawHost: "prod-alias",
+        configAlias: "prod-alias",
+        requestedUser: "deploy user",
+        requestedOptions: [SSHOption(key: "ProxyCommand", value: "printf '%s' safe")]
+      )
+    )
+
+    let invocation = try SSHArgvBuilder().buildInvocation(for: identity)
+
+    #expect(invocation.arguments == [
+      "-l", "deploy user",
+      "-o", "ProxyCommand=printf '%s' safe",
+      "prod-alias",
+    ])
+    #expect(!invocation.arguments.contains("-F"))
+  }
+
+  @Test
+  func profileInvocationUsesIsolatedConfigAndOrderedTypedArguments() throws {
+    let profile = try SSHProfile(
+      profileRevision: 3,
+      displayName: "Production",
+      address: "prod.example.com",
+      username: "deploy",
+      port: 2222,
+      authenticationMode: .identityFile,
+      identityFileReferences: [
+        try SSHIdentityFileReference(path: "~/.ssh/first key"),
+        try SSHIdentityFileReference(path: "~/.ssh/second"),
+      ],
+      supportedOptions: try SSHProfileOptions(
+        identitiesOnly: .yes,
+        addKeysToAgent: .confirm,
+        setEnv: [
+          try SSHEnvironmentAssignment(name: "REGION", value: "west coast"),
+          try SSHEnvironmentAssignment(name: "ROLE", value: "api"),
+        ],
+        permitLocalCommand: .yes,
+        localCommand: "printf '%s' ready"
+      ),
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+
+    let invocation = try SSHArgvBuilder().buildInvocation(for: identity)
+
+    #expect(invocation.arguments == [
+      "-F", "/dev/null",
+      "-l", "deploy",
+      "-p", "2222",
+      "-i", "~/.ssh/first key",
+      "-i", "~/.ssh/second",
+      "-o", "SendEnv=LC_CTYPE",
+      "-o", "IdentitiesOnly=yes",
+      "-o", "AddKeysToAgent=confirm",
+      "-o", "SetEnv=REGION=west coast",
+      "-o", "SetEnv=ROLE=api",
+      "-o", "PermitLocalCommand=yes",
+      "-o", "LocalCommand=printf '%s' ready",
+      "prod.example.com",
+    ])
+  }
+
+  @Test
+  func profileInvocationMaterializesDefaultPortWithoutInventingUsername() throws {
+    let profile = try SSHProfile(
+      displayName: "Production",
+      address: "prod.example.com",
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+
+    let invocation = try SSHArgvBuilder().buildInvocation(
+      for: SSHPaneLaunchIdentity(profile: profile)
+    )
+
+    #expect(invocation.arguments == [
+      "-F", "/dev/null",
+      "-p", "22",
+      "-o", "SendEnv=LC_CTYPE",
+      "prod.example.com",
+    ])
+    #expect(!invocation.arguments.contains("-l"))
+  }
+
+  @Test
+  func profileInvocationPreservesExplicitLocaleWithoutRuntimeForwarding() throws {
+    for localeName in ["LANG", "LC_CTYPE", "LC_ALL"] {
+      let profile = try SSHProfile(
+        displayName: "Production",
+        address: "prod.example.com",
+        supportedOptions: try SSHProfileOptions(
+          setEnv: [
+            try SSHEnvironmentAssignment(name: localeName, value: "en_US.UTF-8")
+          ]
+        ),
+        createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+      )
+
+      let invocation = try SSHArgvBuilder().buildInvocation(
+        for: SSHPaneLaunchIdentity(profile: profile)
+      )
+
+      #expect(!invocation.arguments.contains("SendEnv=LC_CTYPE"))
+      #expect(invocation.arguments.contains("SetEnv=\(localeName)=en_US.UTF-8"))
+    }
+  }
+
+  @Test
+  func profileIdentityDecodeRejectsZeroPort() throws {
+    try Self.expectProfileIdentityDecodeFailure(
+      data: Self.profileIdentityData(port: 0)
+    )
+  }
+
+  @Test
+  func profileIdentityDecodeRejectsInvalidUsername() throws {
+    try Self.expectProfileIdentityDecodeFailure(
+      data: Self.profileIdentityData(username: " deploy")
+    )
+  }
+
+  @Test
+  func profileIdentityDecodeRejectsOverlongAddress() throws {
+    try Self.expectProfileIdentityDecodeFailure(
+      data: Self.profileIdentityData(
+        address: String(repeating: "a", count: SSHProfileLimits.maxAddressLength + 1)
+      )
+    )
+  }
+
+  @Test
+  func profileIdentityDecodeRejectsInvalidRevision() throws {
+    try Self.expectProfileIdentityDecodeFailure(
+      data: Self.profileIdentityData(profileRevision: 0)
+    )
+  }
+
+  @Test
+  func profileIdentityCodableRoundTripsValidatedSnapshot() throws {
+    let profile = try SSHProfile(
+      profileRevision: 9,
+      displayName: "Production",
+      address: "prod.example.com",
+      username: "deploy",
+      port: 2222,
+      authenticationMode: .identityFile,
+      identityFileReferences: [try SSHIdentityFileReference(path: "~/.ssh/prod")],
+      supportedOptions: try SSHProfileOptions(identitiesOnly: .yes),
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+    let identity = try SSHPaneLaunchIdentity(profile: profile)
+
+    let decoded = try JSONDecoder().decode(
+      SSHPaneLaunchIdentity.self,
+      from: JSONEncoder().encode(identity)
+    )
+
+    #expect(decoded == identity)
+  }
+
+  @Test
+  func profileRevisionConstructionRejectsValuesOutsideProfileBounds() {
+    #expect(throws: SSHProfileValidationError.invalidRevision) {
+      try SSHProfileRevision(0)
+    }
+    #expect(throws: SSHProfileValidationError.invalidRevision) {
+      try SSHProfileRevision(UInt64(Int64.max) + 1)
+    }
+  }
+
+  @Test
+  func explicitlyConstructedProfileIdentityPreservesCodableSymmetry() throws {
+    let profile = try SSHProfile(
+      id: #require(UUID(uuidString: "A6C24E85-1D43-4B74-915E-2C8993F9A103")),
+      profileRevision: 5,
+      displayName: "Production",
+      address: "prod.example.com",
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+    )
+    let identity = SSHPaneLaunchIdentity.profile(
+      profileID: profile.id,
+      profileRevision: try SSHProfileRevision(profile.profileRevision),
+      snapshot: try SSHProfileLaunchSnapshot(profile: profile)
+    )
+
+    let encoded = try JSONEncoder().encode(identity)
+    let decoded = try JSONDecoder().decode(SSHPaneLaunchIdentity.self, from: encoded)
+
+    #expect(decoded == identity)
+  }
+
+  private static func profileIdentityData(
+    profileRevision: UInt64 = 1,
+    address: String = "prod.example.com",
+    username: String? = nil,
+    port: UInt16 = 22
+  ) throws -> Data {
+    var snapshot: [String: Any] = [
+      "address": address,
+      "port": port,
+      "authenticationMode": "agent_or_default",
+      "identityFileReferences": [],
+      "supportedOptions": [:],
+    ]
+    snapshot["username"] = username
+    return try JSONSerialization.data(
+      withJSONObject: [
+        "kind": "profile",
+        "profileID": "A6C24E85-1D43-4B74-915E-2C8993F9A103",
+        "profileRevision": profileRevision,
+        "snapshot": snapshot,
+      ]
+    )
+  }
+
+  private static func expectProfileIdentityDecodeFailure(data: Data) throws {
+    do {
+      _ = try JSONDecoder().decode(SSHPaneLaunchIdentity.self, from: data)
+      Issue.record("Expected invalid profile launch identity decoding to fail")
+    } catch {
+      return
+    }
+  }
+}

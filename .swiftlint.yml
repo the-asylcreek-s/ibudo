@@ -1,10 +1,17 @@
 included:
+  - Package.swift
   - Ibudo
   - IbudoAppShell
+  - IbudoBrowserRuntime
   - IbudoCommands
   - IbudoCore
+  - IbudoDiagnostics
+  - IbudoPaneRuntime
+  - IbudoServices
   - IbudoStorage
+  - IbudoTerminalRuntime
   - IbudoTests
+  - SwiftPMTests
 
 disabled_rules:
   - closure_parameter_position

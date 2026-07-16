@@ -11,6 +11,7 @@ public final class TerminalRuntimeRegistry {
   private let adapter: TerminalRuntimeAdapter
   private let pasteboard: TerminalPasteboard
   private let traceRecorder: TerminalRuntimeTraceRecorder?
+  private let sshProcessLifecycleStore = SSHProcessLifecycleStore()
   private var entries: [PaneContentID: Entry] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
   private var focusedPaneContentID: PaneContentID?
@@ -19,6 +20,7 @@ public final class TerminalRuntimeRegistry {
   private var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   private var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   private var metadataHandler: TerminalMetadataHandler?
+  private var sshProcessTransitionHandler: SSHProcessTransitionHandler?
   private var isApplyingProgrammaticFocus = false
 
   public init(
@@ -28,6 +30,7 @@ public final class TerminalRuntimeRegistry {
     self.adapter = adapter
     pasteboard = AppKitTerminalPasteboard()
     self.traceRecorder = traceRecorder
+    bindSSHProcessLifecycleStore()
     bindProcessExitHandler { [weak self] paneContentID, report in
       self?.processExited(paneContentID, report: report)
     }
@@ -38,6 +41,7 @@ public final class TerminalRuntimeRegistry {
         failureCode: failureCode
       )
     }
+    bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
   }
@@ -64,6 +68,7 @@ public final class TerminalRuntimeRegistry {
     self.adapter = adapter
     self.pasteboard = pasteboard
     self.traceRecorder = traceRecorder
+    bindSSHProcessLifecycleStore()
     bindProcessExitHandler { [weak self] paneContentID, report in
       self?.processExited(paneContentID, report: report)
     }
@@ -74,6 +79,7 @@ public final class TerminalRuntimeRegistry {
         failureCode: failureCode
       )
     }
+    bindSSHProcessEvidenceHandler()
     bindAdapterObservedFocusHandler()
     bindAdapterMetadataHandler()
   }
@@ -96,6 +102,54 @@ public final class TerminalRuntimeRegistry {
       return
     }
     lifecycleAdapter.lifecycleHandler = handler
+  }
+
+  public func bindSSHProcessTransitionHandler(_ handler: SSHProcessTransitionHandler?) {
+    sshProcessTransitionHandler = handler
+  }
+
+  public func sshProcessSnapshot(
+    for paneContentID: PaneContentID
+  ) -> SSHProcessLifecycleSnapshot? {
+    sshProcessLifecycleStore.snapshot(for: paneContentID)
+  }
+
+  @discardableResult
+  public func recordSSHProcessExit(
+    _ paneContentID: PaneContentID,
+    report: TerminalProcessExitReport
+  ) -> Bool {
+    guard let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) else {
+      return false
+    }
+    return sshProcessLifecycleStore.apply(
+      .exited(
+        status: report.status,
+        runtimeDurationNanos: report.runtimeDurationNanos
+      ),
+      paneContentID: paneContentID,
+      generation: snapshot.generation
+    ) != nil
+  }
+
+  private func bindSSHProcessEvidenceHandler() {
+    guard let evidenceAdapter = adapter as? SSHProcessEvidenceReportingAdapter else {
+      return
+    }
+    evidenceAdapter.sshProcessEvidenceHandler = { [weak self] paneContentID, generation, evidence in
+      self?.sshProcessLifecycleStore.apply(
+        evidence,
+        paneContentID: paneContentID,
+        generation: generation
+      )
+    }
+  }
+
+  private func bindSSHProcessLifecycleStore() {
+    sshProcessLifecycleStore.transitionHandler = { [weak self] paneContentID, snapshot in
+      self?.recordSSHProcessTransition(paneContentID, snapshot: snapshot)
+      self?.sshProcessTransitionHandler?(paneContentID, snapshot)
+    }
   }
 
   public func bindObservedFocusHandler(
@@ -254,8 +308,10 @@ public final class TerminalRuntimeRegistry {
     }
   }
 
-  public func prepareSSHTerminal(_ request: SSHTerminalLaunchRequest) -> TerminalPrepareResult {
-    if let entry = entries[request.paneContentID] {
+  public func prepareSSHTerminal(
+    _ request: SSHTerminalPreparationRequest
+  ) -> TerminalPrepareResult {
+    if let entry = entries[request.paneContentID], entry.state != .destroyed {
       return entry.prepareResult
     }
 
@@ -265,10 +321,14 @@ public final class TerminalRuntimeRegistry {
       workspaceTabID: request.workspaceTabID,
       isSSH: true
     )
-    recordSSH("ssh.lifecycle.prepare", paneContentID: request.paneContentID)
+    let processSnapshot = sshProcessLifecycleStore.beginGeneration(for: request.paneContentID)
+    let generationRequest = SSHTerminalLaunchRequest(
+      preparation: request,
+      generation: processSnapshot.generation
+    )
 
     let adapterResult =
-      (adapter as? SSHTerminalRuntimeAdapter)?.prepareSSHTerminal(request)
+      (adapter as? SSHTerminalRuntimeAdapter)?.prepareSSHTerminal(generationRequest)
       ?? .failed(
         TerminalRuntimeFailure(
           code: .terminalRuntimeUnavailable,
@@ -302,25 +362,21 @@ public final class TerminalRuntimeRegistry {
       )
     }
 
-    entries[request.paneContentID] = Entry(
-      paneContentID: request.paneContentID,
-      state: prepareResult.state,
-      workspaceTabID: request.workspaceTabID,
-      failureCode: prepareResult.failureCode,
-      prepareResult: prepareResult,
-      isSSH: true
-    )
-
-    switch prepareResult.state {
-    case .running:
-      recordSSH("ssh.lifecycle.started", paneContentID: request.paneContentID)
-    case .failed:
-      recordSSH("ssh.lifecycle.failed", paneContentID: request.paneContentID)
-    case .pendingSurface, .waitingForWindow, .waitingForSize:
-      recordSurfaceLifecycle(for: request.paneContentID)
-    case .recorded, .closing, .destroyed:
-      break
+    if var entry = entries[request.paneContentID] {
+      entry.state = prepareResult.state
+      entry.failureCode = prepareResult.failureCode
+      entry.prepareResult = prepareResult
+      entries[request.paneContentID] = entry
     }
+
+    if prepareResult.state == .failed {
+      sshProcessLifecycleStore.apply(
+        .launchFailed(.runtimeUnavailable),
+        paneContentID: request.paneContentID,
+        generation: processSnapshot.generation
+      )
+    }
+    recordSurfaceLifecycle(for: request.paneContentID)
 
     return prepareResult
   }
@@ -634,6 +690,14 @@ public final class TerminalRuntimeRegistry {
     guard var entry = entries[paneContentID], entry.canClose else {
       return entries[paneContentID]?.closeResult ?? .notRunning(paneContentID)
     }
+    guard !entry.isSSH else {
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: paneContentID
+        )
+      )
+    }
 
     let effectiveReason: TerminalCloseReason
     switch reason {
@@ -689,6 +753,154 @@ public final class TerminalRuntimeRegistry {
     return result
   }
 
+  public func preflightUserClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    guard var entry = entries[paneContentID] else {
+      return .notRunning(paneContentID)
+    }
+    guard entry.canClose else {
+      entry.resetUserClosePreflight()
+      entries[paneContentID] = entry
+      return entry.closeResult ?? .notRunning(paneContentID)
+    }
+    guard let adapter = adapter as? TerminalClosePreflightingAdapter else {
+      entry.resetUserClosePreflight()
+      entries[paneContentID] = entry
+      return .failed(
+        TerminalRuntimeFailure(
+          code: .terminalRuntimeUnavailable,
+          paneContentID: paneContentID
+        )
+      )
+    }
+
+    let currentIdentity = userClosePreflightIdentity(for: paneContentID, entry: entry)
+    if entry.userClosePreflightAccepted {
+      if entry.userClosePreflightWasConfirmed,
+        entry.userClosePreflightIdentity == currentIdentity
+      {
+        return .closed(paneContentID)
+      }
+      entry.resetUserClosePreflight()
+    }
+    if case .userConfirmed(let confirmationID) = reason {
+      guard let pendingPrompt = entry.pendingConfirmationPrompt else {
+        entry.resetUserClosePreflight()
+        entries[paneContentID] = entry
+        return .failed(
+          TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneContentID)
+        )
+      }
+      guard pendingPrompt.id == confirmationID else {
+        return .requiresConfirmation(pendingPrompt)
+      }
+      guard entry.userClosePreflightIdentity == currentIdentity else {
+        entry.resetUserClosePreflight()
+        entries[paneContentID] = entry
+        return .failed(
+          TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneContentID)
+        )
+      }
+    }
+
+    let preflightIdentity = userClosePreflightIdentity(for: paneContentID, entry: entry)
+    let result = normalize(adapter.preflightClose(paneContentID, reason: reason), for: paneContentID)
+    let latestEntry = entries[paneContentID] ?? entry
+    guard preflightIdentity == userClosePreflightIdentity(for: paneContentID, entry: latestEntry)
+    else {
+      entry = latestEntry
+      entry.resetUserClosePreflight()
+      entries[paneContentID] = entry
+      return .failed(
+        TerminalRuntimeFailure(code: .terminalRuntimeUnavailable, paneContentID: paneContentID)
+      )
+    }
+    entry = latestEntry
+    switch result {
+    case .closed, .notRunning:
+      entry.userClosePreflightAccepted = true
+      if case .userConfirmed = reason {
+        entry.userClosePreflightWasConfirmed = true
+      } else {
+        entry.userClosePreflightWasConfirmed = false
+      }
+      entry.pendingConfirmationPrompt = nil
+      entry.userClosePreflightIdentity = preflightIdentity
+    case .requiresConfirmation(let prompt):
+      entry.pendingConfirmationPrompt = prompt
+      entry.userClosePreflightAccepted = false
+      entry.userClosePreflightWasConfirmed = false
+      entry.userClosePreflightIdentity = preflightIdentity
+    case .failed:
+      entry.resetUserClosePreflight()
+    }
+    entries[paneContentID] = entry
+    return result
+  }
+
+  @discardableResult
+  public func commitUserClose(_ paneContentID: PaneContentID) -> Bool {
+    guard var entry = entries[paneContentID], entry.userClosePreflightAccepted,
+      entry.userClosePreflightIdentity == userClosePreflightIdentity(for: paneContentID, entry: entry)
+    else {
+      resetUserClosePreflight(paneContentID)
+      return false
+    }
+
+    if let snapshot = sshProcessLifecycleStore.snapshot(for: paneContentID) {
+      _ = sshProcessLifecycleStore.cancel(
+        paneContentID: paneContentID,
+        generation: snapshot.generation
+      )
+    }
+    (adapter as? TerminalChildTerminatingAdapter)?.terminateChild(paneContentID)
+    cancelPendingFocus(for: paneContentID)
+    blur(paneContentID)
+    entry.stateBeforeClose = entry.state
+    entry.state = .closing
+    entry.closeResult = .closed(paneContentID)
+    entry.pendingConfirmationPrompt = nil
+    entry.userClosePreflightAccepted = false
+    entry.userClosePreflightWasConfirmed = false
+    entry.userClosePreflightIdentity = nil
+    entry.prepareResult = TerminalPrepareResult(
+      handleID: paneContentID,
+      paneContentID: paneContentID,
+      state: .closing,
+      failureCode: entry.failureCode
+    )
+    entries[paneContentID] = entry
+    return true
+  }
+
+  public func resetUserClosePreflight(_ paneContentID: PaneContentID) {
+    guard var entry = entries[paneContentID] else {
+      return
+    }
+    entry.resetUserClosePreflight()
+    entries[paneContentID] = entry
+  }
+
+  private func userClosePreflightIdentity(
+    for paneContentID: PaneContentID,
+    entry: Entry
+  ) -> UserClosePreflightIdentity {
+    let processSnapshot = entry.isSSH ? sshProcessLifecycleStore.snapshot(for: paneContentID) : nil
+    return UserClosePreflightIdentity(
+      runtimeState: entry.state,
+      sshGeneration: processSnapshot?.generation,
+      sshProcessState: processSnapshot?.state
+    )
+  }
+
+  public func pendingUserCloseConfirmationID(
+    for paneContentID: PaneContentID
+  ) -> ActionConfirmationID? {
+    entries[paneContentID]?.pendingConfirmationPrompt?.id
+  }
+
   public func cancelClose(_ paneContentID: PaneContentID) {
     guard var entry = entries[paneContentID],
       entry.state == .closing,
@@ -727,6 +939,9 @@ public final class TerminalRuntimeRegistry {
     entry.closeResult = nil
     entry.pendingConfirmationPrompt = nil
     entry.pendingConfirmationPromptBeforeClose = nil
+    entry.userClosePreflightIdentity = nil
+    entry.userClosePreflightAccepted = false
+    entry.userClosePreflightWasConfirmed = false
     entry.stateBeforeClose = nil
     entry.prepareResult = TerminalPrepareResult(
       handleID: paneContentID,
@@ -1042,14 +1257,6 @@ public final class TerminalRuntimeRegistry {
     record(name, entry: entry)
   }
 
-  private func recordSSH(_ name: String, paneContentID: PaneContentID) {
-    guard let entry = entries[paneContentID] else {
-      return
-    }
-
-    record(name, entry: entry, metadataAttributes: ["pane_kind": "sshTerminal"])
-  }
-
   private func record(
     _ name: String,
     paneContentID: PaneContentID,
@@ -1092,6 +1299,45 @@ public final class TerminalRuntimeRegistry {
     )
   }
 
+  private func recordSSHProcessTransition(
+    _ paneContentID: PaneContentID,
+    snapshot: SSHProcessLifecycleSnapshot
+  ) {
+    var attributes = [
+      "pane_kind": PaneKind.sshTerminal.rawValue,
+      "ssh_process_state": snapshot.state.rawValue,
+    ]
+    if let launchFailureCode = snapshot.launchFailureCode {
+      attributes["diagnostic.code"] = launchFailureCode.rawValue
+    }
+    if let exitDisposition = snapshot.exitDisposition {
+      switch exitDisposition {
+      case .exitStatus(let code):
+        attributes["ssh_exit_disposition"] = "exited"
+        attributes["exit_code"] = String(code)
+      case .signal(let signal):
+        attributes["ssh_exit_disposition"] = "signaled"
+        attributes["signal"] = String(signal)
+      case .unknown:
+        attributes["ssh_exit_disposition"] = "unknown"
+      }
+    }
+    if let runtimeDurationNanos = snapshot.runtimeDurationNanos {
+      attributes["runtime_duration_ns"] = String(runtimeDurationNanos)
+    }
+
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.ssh.process_state",
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        state: entry?.state ?? .recorded,
+        metadataAttributes: attributes
+      )
+    )
+  }
+
   private func recordReload(
     _ configuration: EffectiveTerminalConfiguration,
     paneContentID: PaneContentID,
@@ -1124,14 +1370,6 @@ public final class TerminalRuntimeRegistry {
     guard let entry = entries[paneContentID],
       let name = surfaceLifecycleTraceName(for: entry.state)
     else {
-      return
-    }
-    if entry.isSSH, entry.state == .running {
-      recordSSH("ssh.lifecycle.started", paneContentID: paneContentID)
-      return
-    }
-    if entry.isSSH, entry.state == .failed {
-      recordSSH("ssh.lifecycle.failed", paneContentID: paneContentID)
       return
     }
     record(name, entry: entry)
@@ -1221,6 +1459,9 @@ private struct Entry {
   var lastProcessExitStatus: TerminalProcessExitStatus?
   var lastProcessExitRuntimeDurationNanos: UInt64?
   var isSSH: Bool
+  var userClosePreflightAccepted: Bool
+  var userClosePreflightWasConfirmed: Bool
+  var userClosePreflightIdentity: UserClosePreflightIdentity?
 
   init(
     paneContentID: PaneContentID,
@@ -1240,7 +1481,10 @@ private struct Entry {
     lastProcessExitSource: TerminalProcessExitReportSource? = nil,
     lastProcessExitStatus: TerminalProcessExitStatus? = nil,
     lastProcessExitRuntimeDurationNanos: UInt64? = nil,
-    isSSH: Bool = false
+    isSSH: Bool = false,
+    userClosePreflightAccepted: Bool = false,
+    userClosePreflightWasConfirmed: Bool = false,
+    userClosePreflightIdentity: UserClosePreflightIdentity? = nil
   ) {
     self.paneContentID = paneContentID
     self.state = state
@@ -1262,6 +1506,9 @@ private struct Entry {
     self.lastProcessExitStatus = lastProcessExitStatus
     self.lastProcessExitRuntimeDurationNanos = lastProcessExitRuntimeDurationNanos
     self.isSSH = isSSH
+    self.userClosePreflightAccepted = userClosePreflightAccepted
+    self.userClosePreflightWasConfirmed = userClosePreflightWasConfirmed
+    self.userClosePreflightIdentity = userClosePreflightIdentity
     self.prepareResult =
       prepareResult
       ?? TerminalPrepareResult(
@@ -1289,6 +1536,19 @@ private struct Entry {
       false
     }
   }
+
+  mutating func resetUserClosePreflight() {
+    pendingConfirmationPrompt = nil
+    userClosePreflightAccepted = false
+    userClosePreflightWasConfirmed = false
+    userClosePreflightIdentity = nil
+  }
+}
+
+private struct UserClosePreflightIdentity: Equatable {
+  let runtimeState: TerminalRuntimeState
+  let sshGeneration: SSHProcessGeneration?
+  let sshProcessState: SSHProcessState?
 }
 
 @MainActor

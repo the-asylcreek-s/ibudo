@@ -123,6 +123,57 @@ extension RuntimeLaunchBootstrapTests {
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, beforeSelection)
   }
 
+  func testWorkspaceDeletionRejectsStalePlanBeforeTerminalEffects() throws {
+    let adapter = WorkspaceDeletionTerminalAdapter()
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      workspaceIDGenerator: .deterministic(prefix: "workspace")
+    )
+    _ = runtime.createWorkspace(name: "Feature")
+    let workspaceID = runtime.workspaceStore.selectedWorkspaceID
+    let paneID = try prepareSelectedWorkspaceSSHTerminal(in: runtime, host: "prod")
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneID.rawValue)")
+    adapter.closeResults[paneID] = .requiresConfirmation(prompt)
+
+    XCTAssertEqual(runtime.deleteWorkspace(workspaceID), .requiresConfirmation(prompt))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [paneID])
+
+    _ = runtime.selectedWorkspaceTabStore.createTab()
+    let tabsAfterMutation = runtime.selectedWorkspaceTabStore.tabs
+    let selectedTabAfterMutation = runtime.selectedWorkspaceTabStore.selectedTabID
+    let processStateAfterMutation = runtime.terminalRuntimeRegistry
+      .sshProcessSnapshot(for: paneID)?.state
+    let ownerAfterMutation = try XCTUnwrap(runtime.paneOwner(for: paneID))
+
+    let result = runtime.deleteWorkspace(
+      workspaceID,
+      confirmation: .confirmed(prompt.id)
+    )
+
+    XCTAssertEqual(result, .stalePlan(workspaceID))
+    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [paneID])
+    XCTAssertTrue(adapter.cancelledPaneContentIDs.isEmpty)
+    XCTAssertTrue(adapter.terminatedPaneContentIDs.isEmpty)
+    XCTAssertTrue(adapter.destroyedPaneContentIDs.isEmpty)
+    XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base", workspaceID])
+    XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, workspaceID)
+    XCTAssertEqual(runtime.selectedWorkspaceTabStore.tabs, tabsAfterMutation)
+    XCTAssertEqual(runtime.selectedWorkspaceTabStore.selectedTabID, selectedTabAfterMutation)
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: paneID)?.state,
+      processStateAfterMutation
+    )
+    let ownerAfterRetry = try XCTUnwrap(runtime.paneOwner(for: paneID))
+    XCTAssertEqual(ownerAfterRetry.workspaceID, ownerAfterMutation.workspaceID)
+    XCTAssertEqual(ownerAfterRetry.workspaceTabID, ownerAfterMutation.workspaceTabID)
+    XCTAssertEqual(ownerAfterRetry.paneContentID, ownerAfterMutation.paneContentID)
+  }
+
   func testWorkspaceDeletionBlockedByTerminalCloseFailureEmitsTrace() throws {
     let adapter = WorkspaceDeletionTerminalAdapter()
     let lines = InMemoryTraceLineSink()
@@ -412,7 +463,6 @@ extension RuntimeLaunchBootstrapTests {
       id: "workspace.delete",
       payload: ["workspace_id": .string("workspace-1")]
     )
-
     let firstResult = runtime.actionDispatcher.dispatch(
       request,
       context: runtime.currentActionContext()
@@ -456,6 +506,12 @@ extension RuntimeLaunchBootstrapTests {
       id: "workspace.delete",
       payload: ["workspace_id": .string("workspace-1")]
     )
+    adapter.onPreflight = {
+      XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base", "workspace-1"])
+    }
+    adapter.onTerminate = {
+      XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
+    }
 
     let firstResult = runtime.actionDispatcher.dispatch(
       request,
@@ -488,6 +544,7 @@ extension RuntimeLaunchBootstrapTests {
         secondPaneID,
         firstPaneID,
         secondPaneID,
+        secondPaneID,
       ]
     )
     XCTAssertEqual(
@@ -496,10 +553,12 @@ extension RuntimeLaunchBootstrapTests {
         .userRequested,
         .userRequested,
         .userConfirmed(firstPrompt.id),
+        .userRequested,
         .userConfirmed(secondPrompt.id),
       ]
     )
     XCTAssertEqual(adapter.cancelledPaneContentIDs, [])
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [firstPaneID, secondPaneID])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, [firstPaneID, secondPaneID])
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base"])
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "base")
@@ -525,6 +584,9 @@ extension RuntimeLaunchBootstrapTests {
     let secondPrompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(secondPaneID.rawValue)")
     adapter.closeResults[firstPaneID] = .requiresConfirmation(firstPrompt)
     adapter.closeResults[secondPaneID] = .requiresConfirmation(secondPrompt)
+    let processStatesBefore = [firstPaneID, secondPaneID].map {
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state
+    }
 
     let firstResult = runtime.deleteWorkspace(workspaceID)
     adapter.closeResults[firstPaneID] = .closed(firstPaneID)
@@ -533,12 +595,22 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertEqual(firstResult, .requiresConfirmation(firstPrompt))
     XCTAssertEqual(secondResult, .requiresConfirmation(secondPrompt))
-    XCTAssertEqual(adapter.closeRequests.map(\.paneContentID), [firstPaneID, secondPaneID])
+    XCTAssertEqual(
+      adapter.closeRequests.map(\.paneContentID),
+      [firstPaneID, secondPaneID, firstPaneID, secondPaneID]
+    )
     XCTAssertEqual(
       adapter.closeRequests.map(\.reason),
-      [.userRequested, .userRequested]
+      [.userRequested, .userRequested, .userConfirmed(firstPrompt.id), .userRequested]
     )
+    XCTAssertEqual(adapter.terminatedPaneContentIDs, [])
     XCTAssertEqual(adapter.destroyedPaneContentIDs, [])
+    XCTAssertEqual(
+      [firstPaneID, secondPaneID].map {
+        runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: $0)?.state
+      },
+      processStatesBefore
+    )
     XCTAssertEqual(runtime.workspaceStore.workspaces.map(\.id), ["base", "workspace-1"])
     XCTAssertEqual(runtime.workspaceStore.selectedWorkspaceID, "workspace-1")
   }
@@ -630,7 +702,8 @@ private func workspaceDeletionClosePrompt(id: ActionConfirmationID) -> ActionCon
 
 @MainActor
 private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
-  SSHTerminalRuntimeAdapter
+  SSHTerminalRuntimeAdapter, TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter, TerminalCloseCancellationAdapter
 {
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   var onClose: (() -> Void)?
@@ -639,6 +712,8 @@ private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
     []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+  private(set) var terminatedPaneContentIDs: [PaneContentID] = []
+  private(set) var cancelledPaneContentIDs: [PaneContentID] = []
   private var hostViews: [PaneContentID: NSView] = [:]
   private var handles: Set<PaneContentID> = []
 
@@ -678,6 +753,23 @@ private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
     return closeResults[paneContentID] ?? .closed(paneContentID)
   }
 
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    onClose?()
+    closeRequests.append((paneContentID, reason))
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func terminateChild(_ paneContentID: PaneContentID) {
+    terminatedPaneContentIDs.append(paneContentID)
+  }
+
+  func cancelClose(_ paneContentID: PaneContentID) {
+    cancelledPaneContentIDs.append(paneContentID)
+  }
+
   func destroy(_ paneContentID: PaneContentID) {
     destroyedPaneContentIDs.append(paneContentID)
     handles.remove(paneContentID)
@@ -693,12 +785,16 @@ private final class WorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
 
 @MainActor
 private final class ConfirmingWorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
-  TerminalCloseCancellationAdapter
+  TerminalCloseCancellationAdapter, TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter
 {
+  var onPreflight: (() -> Void)?
+  var onTerminate: (() -> Void)?
   private(set) var prepareRequests: [LocalTerminalLaunchRequest] = []
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
     []
   private(set) var cancelledPaneContentIDs: [PaneContentID] = []
+  private(set) var terminatedPaneContentIDs: [PaneContentID] = []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
   private var hostViews: [PaneContentID: NSView] = [:]
   private var handles: Set<PaneContentID> = []
@@ -747,6 +843,35 @@ private final class ConfirmingWorkspaceDeletionTerminalAdapter: TerminalRuntimeA
       closingHandles.insert(paneContentID)
       return .closed(paneContentID)
     }
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    onPreflight?()
+    closeRequests.append((paneContentID, reason))
+    guard handles.contains(paneContentID) else {
+      return .notRunning(paneContentID)
+    }
+
+    let prompt = workspaceDeletionClosePrompt(id: "workspace-delete-\(paneContentID.rawValue)")
+    switch reason {
+    case .userRequested:
+      return .requiresConfirmation(prompt)
+    case .userConfirmed(let confirmationID) where confirmationID == prompt.id:
+      return .closed(paneContentID)
+    case .userConfirmed:
+      return .requiresConfirmation(prompt)
+    case .paneDestroyed, .runtimeFailed:
+      return .closed(paneContentID)
+    }
+  }
+
+  func terminateChild(_ paneContentID: PaneContentID) {
+    onTerminate?()
+    terminatedPaneContentIDs.append(paneContentID)
+    closingHandles.insert(paneContentID)
   }
 
   func cancelClose(_ paneContentID: PaneContentID) {

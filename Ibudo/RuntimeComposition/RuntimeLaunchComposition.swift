@@ -62,7 +62,8 @@ enum RuntimeLaunchComposition {
       let controller = CommandRoutingLaunchBootstrap.makeController(
         RuntimeLaunchCommandPaletteDependencies(
           inputs: inputs, foundation: foundation, filesRuntime: filesRuntime,
-          registry: actions.registryAssembly, commandRoutingRuntime: commandRouting.runtime,
+          registry: actions.registryAssembly, sshActions: actions.earlyHandlers.sshActions,
+          commandRoutingRuntime: commandRouting.runtime,
           postDispatchObserver: persistence.postDispatchObserver, focus: focus))
 
       runtimeSpan.finish(status: .succeeded)
@@ -138,7 +139,8 @@ enum RuntimeLaunchComposition {
       tmuxIdentityRegistry: terminal.tmuxIdentityRegistry,
       tmuxContextProvider: terminal.tmuxContextProvider,
       tmuxNow: inputs.tools.tmuxNow,
-      tmuxNavigationWait: inputs.tools.tmuxNavigationWait
+      tmuxNavigationWait: inputs.tools.tmuxNavigationWait,
+      refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles
     )
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
@@ -151,6 +153,7 @@ enum RuntimeLaunchComposition {
     coordinator: SessionPersistenceCoordinator
   ) {
     runtime.scheduleInitialSnippetsLoad()
+    runtime.refreshSSHProfiles()
     runtime.scheduleFilePreviewRuntimeReconcile()
     if persistence.workspaceLaunchState.didApplyRestoredState {
       runtime.restoreSelectedSessionFocus()

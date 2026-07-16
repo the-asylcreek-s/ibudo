@@ -339,14 +339,21 @@ extension RuntimeLaunchBootstrapSessionRestoreTests {
   }
 
   func testRestoredPlanPreparesFreshSSHTerminalHandlesSeparatelyFromLocalTerminals() throws {
+    let priorRuntimeGeneration = SSHProcessGeneration()
     let savedRows = try Self.multiWorkspaceRowsWithSSHTerminal()
     let harness = try Self.harness(restoreOnStartup: .lastSession, savedRows: savedRows)
 
     XCTAssertEqual(harness.adapter.prepareRequests.map(\.paneContentID), ["pane-a", "pane-b"])
     XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.paneContentID), ["pane-ssh"])
     XCTAssertEqual(harness.adapter.sshPrepareRequests.map(\.workspaceTabID), ["tab-b"])
-    XCTAssertEqual(harness.adapter.sshPrepareRequests.first?.hostIntent.rawHost, "prod")
     XCTAssertEqual(harness.adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
+    let restoredRequest = try XCTUnwrap(harness.adapter.sshPrepareRequests.first)
+    let restoredProcess = try XCTUnwrap(
+      harness.runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: "pane-ssh")
+    )
+    XCTAssertNotEqual(restoredRequest.generation, priorRuntimeGeneration)
+    XCTAssertEqual(restoredRequest.generation, restoredProcess.generation)
+    XCTAssertEqual(restoredProcess.state, .launching)
     XCTAssertEqual(
       harness.runtime.terminalRuntimeRegistry.debugSnapshot(for: "pane-ssh")?.state,
       .running)

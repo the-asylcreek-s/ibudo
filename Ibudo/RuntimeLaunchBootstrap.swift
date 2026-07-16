@@ -172,6 +172,8 @@ enum RuntimeLaunchBootstrap {
             reason: "SSH import runtime is not available.",
             diagnosticCode: "missing_ssh_import_runtime"))
       },
+    sshProfileSearchRuntime: SSHProfileSearchRuntimeStore? = nil,
+    sshCurrentProfileRead: (@Sendable (UUID) throws -> SSHProfileReadResult?)? = nil,
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -236,6 +238,11 @@ enum RuntimeLaunchBootstrap {
     localControlEndpointFactory: @escaping LocalControlEndpointFactory =
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
+    let sshProfileStore = SSHProfileStore(database: database)
+    let profileSearchRuntime =
+      sshProfileSearchRuntime
+      ?? SSHProfileSearchRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
+    let currentProfileRead = sshCurrentProfileRead ?? sshProfileStore.profile(id:)
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
         configuration: configuration,
@@ -305,6 +312,17 @@ enum RuntimeLaunchBootstrap {
         tmuxNow: tmuxNow,
         tmuxNavigationWait: tmuxNavigationWait,
         localControlEndpointFactory: localControlEndpointFactory
+      ),
+      ssh: RuntimeLaunchInputs.SSH(
+        profileSnapshot: { profileSearchRuntime.profiles },
+        resolveProfileIdentity: { profileID in
+          guard case .valid(let profile) = try currentProfileRead(profileID) else {
+            return nil
+          }
+          return try? SSHPaneLaunchIdentity(profile: profile)
+        },
+        refreshProfiles: profileSearchRuntime.refresh,
+        observeProfileChanges: { profileSearchRuntime.onProfilesChanged = $0 }
       )
     )
     return try RuntimeLaunchComposition.runtime(inputs: inputs)
@@ -509,14 +527,17 @@ extension RuntimeLaunchBootstrap {
     runtime: CommandRoutingRuntime,
     source: String,
     confirmation: ActionDispatchConfirmation = .none,
-    tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
+    tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
+    perform: (() -> ActionDispatchResult)? = nil
   ) -> ActionDispatchResult {
     let span = tracing.runtimeTraceRecorder?.startSpan(
       name: "action.dispatch",
       category: .action,
       attributes: dispatchSpanAttributes(request: request, source: source, context: context)
     )
-    let result = runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
+    let result =
+      perform?()
+      ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
     let appendFailure = tracing.appendActivity(result, request, context, span?.context)
     if let appendFailure {
       span?.addEvent(

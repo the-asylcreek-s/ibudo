@@ -21,6 +21,32 @@ private struct PersistenceMutationInputs {
 
 @MainActor
 extension RuntimePersistenceComposition {
+  static func bindSSHProcessProjection(_ inputs: PersistenceBindingInputs) {
+    let dependencies = inputs.dependencies
+    let registry = dependencies.terminal.registryAssembly.registry
+    let runtimeReference = dependencies.foundation.runtimeReference
+    let projectionInvalidationObserver =
+      dependencies.inputs.presentation.workspaceProjectionInvalidationObserver
+    registry.bindSSHProcessTransitionHandler { paneContentID, snapshot in
+      guard
+        let owner = inputs.activeWorkspaceStore.workspace(
+          containingPaneContentID: paneContentID
+        ),
+        owner.tabStore.updateSSHTerminalProcessState(
+          snapshot.state,
+          for: paneContentID
+        )
+      else {
+        return
+      }
+      if let runtime = runtimeReference.runtime {
+        runtime.refreshActionContextProjection()
+      } else {
+        projectionInvalidationObserver?()
+      }
+    }
+  }
+
   static func makeMetadataBinding(
     _ inputs: PersistenceBindingInputs
   ) -> TerminalMetadataCoordinator {

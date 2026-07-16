@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GhosttyTerminal
+import IbudoCore
 
 @MainActor
 protocol SSHTerminalSessionFactory: AnyObject {
@@ -8,8 +9,91 @@ protocol SSHTerminalSessionFactory: AnyObject {
     for request: SSHTerminalLaunchRequest,
     terminalSession: InMemoryTerminalSession,
     outputBridge: SSHTerminalOutputReceiving,
+    onExec: @escaping @MainActor () -> Void,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) throws -> HostManagedSSHTerminalSession
+}
+
+struct SSHSessionLaunchError: Error, Equatable {
+  let code: SSHProcessLaunchFailureCode
+}
+
+enum SSHExecErrorPipeWriter {
+  typealias WriteOperation = (Int32, UnsafeRawPointer?, Int) -> Int
+
+  static func write(
+    _ execError: Int32,
+    to fileDescriptor: Int32,
+    using writeOperation: WriteOperation = Darwin.write
+  ) -> Bool {
+    var execError = execError
+    return withUnsafePointer(to: &execError) { pointer in
+      let bytes = UnsafeRawPointer(pointer)
+      let byteCount = MemoryLayout<Int32>.size
+      var writtenByteCount = 0
+
+      while writtenByteCount < byteCount {
+        let result = writeOperation(
+          fileDescriptor,
+          bytes.advanced(by: writtenByteCount),
+          byteCount - writtenByteCount
+        )
+        if result > 0 {
+          writtenByteCount += result
+          continue
+        }
+        if result == -1 && errno == EINTR {
+          continue
+        }
+        return false
+      }
+      return true
+    }
+  }
+}
+
+final class SSHChildProcessReaper: @unchecked Sendable {
+  private let queue: DispatchQueue
+  private let waitForChild: @Sendable (pid_t) -> TerminalProcessExitStatus
+
+  init(
+    queue: DispatchQueue = DispatchQueue.global(qos: .utility),
+    waitForChild: @escaping @Sendable (pid_t) -> TerminalProcessExitStatus =
+      SSHChildProcessReaper.waitUsingWaitPID
+  ) {
+    self.queue = queue
+    self.waitForChild = waitForChild
+  }
+
+  func reap(
+    _ pid: pid_t,
+    completion: @escaping @Sendable (TerminalProcessExitStatus) -> Void = { _ in }
+  ) {
+    queue.async {
+      completion(self.waitForChild(pid))
+    }
+  }
+
+  static func waitUsingWaitPID(_ pid: pid_t) -> TerminalProcessExitStatus {
+    var status: Int32 = 0
+    var waitResult: pid_t
+    repeat {
+      waitResult = waitpid(pid, &status, 0)
+    } while waitResult == -1 && errno == EINTR
+
+    guard waitResult == pid else {
+      return .unknown
+    }
+
+    let waitStatus = status & 0x7f
+    if waitStatus == 0 {
+      return .exited(code: (status >> 8) & 0xff)
+    }
+    if waitStatus != 0x7f {
+      return .signaled(signal: waitStatus)
+    }
+    return .unknown
+  }
 }
 
 protocol SSHTerminalOutputReceiving: AnyObject, Sendable {
@@ -84,18 +168,28 @@ final class BoundedSSHTerminalOutputBridge: SSHTerminalOutputReceiving, @uncheck
 
 @MainActor
 final class FoundationSSHTerminalSessionFactory: SSHTerminalSessionFactory {
+  private let childProcessReaper: SSHChildProcessReaper
+
+  init(childProcessReaper: SSHChildProcessReaper = SSHChildProcessReaper()) {
+    self.childProcessReaper = childProcessReaper
+  }
+
   func startSession(
     for request: SSHTerminalLaunchRequest,
     terminalSession: InMemoryTerminalSession,
     outputBridge: SSHTerminalOutputReceiving,
+    onExec: @escaping @MainActor () -> Void,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) throws -> HostManagedSSHTerminalSession {
-    try FoundationHostManagedSSHTerminalSession(
+    let session = try FoundationHostManagedSSHTerminalSession(
       request: request,
       terminalSession: terminalSession,
       outputBridge: outputBridge,
+      childProcessReaper: childProcessReaper,
       onExit: onExit
     )
+    onExec()
+    return session
   }
 }
 
@@ -116,8 +210,12 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     request: SSHTerminalLaunchRequest,
     terminalSession: InMemoryTerminalSession,
     outputBridge: SSHTerminalOutputReceiving,
+    childProcessReaper: SSHChildProcessReaper,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) throws {
+    guard !request.argv.executable.isEmpty else {
+      throw SSHSessionLaunchError(code: .invalidInvocation)
+    }
     var masterFD: Int32 = -1
     let argv = [request.argv.executable] + request.argv.arguments
     let environment = Self.launchEnvironment(overrides: request.environment)
@@ -125,10 +223,11 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       executable: request.argv.executable,
       argv: argv,
       environment: environment,
-      masterFD: &masterFD
+      masterFD: &masterFD,
+      childProcessReaper: childProcessReaper
     )
     guard masterFD >= 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      throw SSHSessionLaunchError(code: .spawnFailed)
     }
 
     let masterHandle = FileHandle(fileDescriptor: masterFD, closeOnDealloc: true)
@@ -144,8 +243,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       self?.outputBridge.receive(data)
     }
 
-    DispatchQueue.global(qos: .utility).async {
-      self.waitForChild()
+    childProcessReaper.reap(childPID) { [self] status in
+      reportExit(status)
     }
   }
 
@@ -193,18 +292,18 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     executable: String,
     argv: [String],
     environment: [String: String],
-    masterFD: inout Int32
+    masterFD: inout Int32,
+    childProcessReaper: SSHChildProcessReaper
   ) throws -> pid_t {
     var execErrorPipe: [Int32] = [-1, -1]
     guard pipe(&execErrorPipe) == 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      throw SSHSessionLaunchError(code: .factorySetupFailed)
     }
 
     guard fcntl(execErrorPipe[1], F_SETFD, FD_CLOEXEC) == 0 else {
-      let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
       Darwin.close(execErrorPipe[0])
       Darwin.close(execErrorPipe[1])
-      throw error
+      throw SSHSessionLaunchError(code: .factorySetupFailed)
     }
 
     let environmentPairs = environment
@@ -216,10 +315,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
           forkpty(&masterFD, nil, nil, nil).withChildExec {
             Darwin.close(execErrorPipe[0])
             execve(executablePointer, argvPointers, environmentPointers)
-            var execError = errno
-            withUnsafeBytes(of: &execError) { buffer in
-              _ = Darwin.write(execErrorPipe[1], buffer.baseAddress, buffer.count)
-            }
+            let execError = errno
+            _ = SSHExecErrorPipeWriter.write(execError, to: execErrorPipe[1])
             _exit(127)
           }
         }
@@ -227,16 +324,16 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     }
     Darwin.close(execErrorPipe[1])
     guard pid >= 0 else {
-      let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
       Darwin.close(execErrorPipe[0])
-      throw error
+      throw SSHSessionLaunchError(code: .spawnFailed)
     }
 
     do {
       try throwIfChildReportedExecFailure(
         pid: pid,
         masterFD: &masterFD,
-        execErrorReadFD: execErrorPipe[0]
+        execErrorReadFD: execErrorPipe[0],
+        childProcessReaper: childProcessReaper
       )
     } catch {
       throw error
@@ -248,10 +345,10 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   private static func throwIfChildReportedExecFailure(
     pid: pid_t,
     masterFD: inout Int32,
-    execErrorReadFD: Int32
+    execErrorReadFD: Int32,
+    childProcessReaper: SSHChildProcessReaper
   ) throws {
     var execError: Int32 = 0
-    var readErrno: Int32 = 0
     let bytesRead = withUnsafeMutableBytes(of: &execError) { buffer in
       var total = 0
       while total < buffer.count {
@@ -267,9 +364,6 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
         if result == -1 && errno == EINTR {
           continue
         }
-        if result == -1 {
-          readErrno = errno
-        }
         return result == 0 ? total : -1
       }
       return total
@@ -281,7 +375,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
         Darwin.close(masterFD)
         masterFD = -1
       }
-      throw POSIXError(POSIXErrorCode(rawValue: readErrno) ?? .EIO)
+      childProcessReaper.reap(pid)
+      throw SSHSessionLaunchError(code: .factorySetupFailed)
     }
 
     guard bytesRead > 0 else {
@@ -292,9 +387,10 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       Darwin.close(masterFD)
       masterFD = -1
     }
-    var status: Int32 = 0
-    while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
-    throw POSIXError(POSIXErrorCode(rawValue: execError) ?? .EIO)
+    childProcessReaper.reap(pid)
+    throw SSHSessionLaunchError(
+      code: execError == ENOENT ? .executableUnavailable : .execFailed
+    )
   }
 
   static func launchEnvironment(
@@ -302,36 +398,16 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     overrides: [String: String]
   ) -> [String: String] {
     var environment = processEnvironment.merging(overrides) { _, override in override }
+    let hasLocale = ["LC_ALL", "LC_CTYPE", "LANG"].contains {
+      environment[$0]?.isEmpty == false
+    }
+    if !hasLocale {
+      environment["LC_CTYPE"] = "C.UTF-8"
+    }
     environment["TERM"] = environment["TERM"] ?? "xterm-256color"
     environment["COLORTERM"] = environment["COLORTERM"] ?? "truecolor"
     environment["TERM_PROGRAM"] = environment["TERM_PROGRAM"] ?? "ghostty"
     return environment
-  }
-
-  private func waitForChild() {
-    var status: Int32 = 0
-    var waitResult: pid_t
-    repeat {
-      waitResult = waitpid(childPID, &status, 0)
-    } while waitResult == -1 && errno == EINTR
-
-    guard waitResult == childPID else {
-      reportExit(.unknown)
-      return
-    }
-
-    reportExit(Self.exitStatus(from: status))
-  }
-
-  private static func exitStatus(from status: Int32) -> TerminalProcessExitStatus {
-    let waitStatus = status & 0x7f
-    if waitStatus == 0 {
-      return .exited(code: (status >> 8) & 0xff)
-    }
-    if waitStatus != 0x7f {
-      return .signaled(signal: waitStatus)
-    }
-    return .unknown
   }
 
   private func reportExit(_ status: TerminalProcessExitStatus) {

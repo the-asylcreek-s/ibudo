@@ -578,7 +578,17 @@ extension RuntimeLaunchBootstrapTests {
       runtime.terminalRuntimeRegistry.debugSnapshot(for: sshPane.id)?.state,
       .running
     )
-    XCTAssertTrue(lines.lines.contains { $0.contains(#""name":"ssh.lifecycle.started""#) })
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents
+        .first { $0.id == sshPane.id }?.sshTerminalContext?.processState,
+      .running
+    )
+    XCTAssertTrue(
+      lines.lines.contains {
+        $0.contains(#""name":"terminal.ssh.process_state""#)
+          && $0.contains(#""ssh_process_state":"running""#)
+      }
+    )
     XCTAssertEqual(adapter.lifecycleCounters[sshPane.id], 1)
 
     adapter.simulateSSHExit(

@@ -121,6 +121,7 @@ enum RuntimePersistenceComposition {
         workspaceTabStore: workspaceTabStore,
         workspaceRuntimeAccess: workspaceRuntimeAccess
       )
+      bindSSHProcessProjection(bindingInputs)
       let terminalMetadataCoordinator = makeMetadataBinding(bindingInputs)
       let observers = makePersistenceObservers(bindingInputs)
       let terminalExitRouter = makeTerminalExitRouter(

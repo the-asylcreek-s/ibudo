@@ -294,6 +294,29 @@ public final class WorkspaceStore {
     return .deleted(plan.workspaceID, selectedWorkspaceID: selectedWorkspaceID)
   }
 
+  @_spi(WorkspaceLifecycle) @discardableResult public func commitDeletionClosingTabs(
+    _ plan: WorkspaceDeletionPlan
+  ) -> WorkspaceDeletionCommitResult {
+    guard let workspace = workspaces.first(where: { $0.id == plan.workspaceID }) else {
+      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "not_found")
+      return .notFound(plan.workspaceID)
+    }
+    guard !workspace.isDefault else {
+      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "protected_default")
+      return .protectedDefault(plan.workspaceID)
+    }
+    guard pendingDeletionPlans[workspace.id] == plan,
+      workspace.tabStore.tabs.map(\.id) == plan.workspaceTabIDs,
+      workspace.tabStore.tabs.flatMap(\.paneContents).map(\.id) == plan.paneContentIDs
+    else {
+      recordWorkspaceDeleteBlocked(plan.workspaceID, diagnosticCode: "stale_plan")
+      return .stalePlan(plan.workspaceID)
+    }
+
+    workspace.tabStore.closeTabsForWorkspaceDeletion()
+    return commitDeletion(plan)
+  }
+
   public func workspace(containingTabID tabID: WorkspaceTabID) -> WorkspaceRuntimeOwner? {
     for workspace in workspaces {
       if workspace.tabStore.tabs.contains(where: { $0.id == tabID }) {

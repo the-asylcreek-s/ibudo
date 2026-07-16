@@ -577,11 +577,11 @@ private final class TerminalMetadataCoordinatorHarness {
       )
     } else if pane.kind == .sshTerminal {
       _ = registry.prepareSSHTerminal(
-        SSHTerminalLaunchRequest(
+        SSHTerminalPreparationRequest(
           workspaceTabID: tab.id,
           paneContentID: pane.id,
           paneIndex: pane.displayIndex,
-          hostIntent: pane.sshTerminalContext?.hostIntent ?? SSHHostIntent(rawHost: "prod"),
+          launchIdentity: .manual(SSHHostIntent(rawHost: "prod")),
           argv: SSHInvocation(executable: "/usr/bin/ssh", arguments: ["prod"])
         )
       )

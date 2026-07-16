@@ -35,7 +35,7 @@ extension SessionRestorePlannerTests {
             ),
             remoteCapabilitySessionID: "old-session",
             remoteCapabilityState: .unavailable,
-            connectionState: .failed,
+            processState: .launchFailed,
             programTitle: "ssh prod"
           )
         )
@@ -54,12 +54,16 @@ extension SessionRestorePlannerTests {
     let pane = try XCTUnwrap(restoredWorkspace(plan).tabs[0].paneContents.first)
     XCTAssertEqual(pane.kind, .sshTerminal)
     XCTAssertNil(pane.terminalContext)
-    XCTAssertEqual(pane.sshTerminalContext?.hostIntent.rawHost, "prod")
+    guard case .manual(let hostIntent) = pane.sshTerminalContext?.launchIdentity else {
+      XCTFail("Expected restored manual SSH launch identity")
+      return
+    }
+    XCTAssertEqual(hostIntent.rawHost, "prod")
     XCTAssertEqual(pane.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
     XCTAssertNil(pane.sshTerminalContext?.reportedRemoteCWD)
     XCTAssertNil(pane.sshTerminalContext?.remoteCapabilitySessionID)
     XCTAssertEqual(pane.sshTerminalContext?.remoteCapabilityState, .notStarted)
-    XCTAssertEqual(pane.sshTerminalContext?.connectionState, .idle)
+    XCTAssertEqual(pane.sshTerminalContext?.processState, .notStarted)
     XCTAssertTrue(plan.restoredTerminalPaneIDs.isEmpty)
     XCTAssertEqual(plan.restoredSSHTerminalPaneIDs.map(\.rawValue), [paneID.rawValue])
     XCTAssertFalse(plan.warnings.contains { $0.code == "unsupported_pane_kind" })

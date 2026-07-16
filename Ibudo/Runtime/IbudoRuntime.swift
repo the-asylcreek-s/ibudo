@@ -55,6 +55,7 @@ final class IbudoRuntime {
   private(set) var snippets: [Snippet]
   private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var snippetLoadGeneration = 0
+  private let refreshSSHProfileSnapshot: @MainActor () -> Void
   init(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
@@ -102,7 +103,8 @@ final class IbudoRuntime {
     tmuxNavigationWait: @escaping @Sendable (DispatchSemaphore, TimeInterval) -> Bool = {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
-    }
+    },
+    refreshSSHProfileSnapshot: @escaping @MainActor () -> Void
   ) {
     let terminalReference = TerminalToolRuntimeReference()
     self.configuration = configuration
@@ -127,6 +129,7 @@ final class IbudoRuntime {
     self.snippetLoader = snippetLoader
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
+    self.refreshSSHProfileSnapshot = refreshSSHProfileSnapshot
     self.actionDispatcher = actionDispatcher
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.localPortDiscoveryStore = localPortDiscoveryStore
@@ -192,6 +195,9 @@ final class IbudoRuntime {
 }
 
 extension IbudoRuntime {
+  func refreshSSHProfiles() {
+    refreshSSHProfileSnapshot()
+  }
   @discardableResult
   func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
     workspacePaneRuntimeCoordinator.createWorkspace(name: name) {

@@ -28,6 +28,10 @@ public final class FocusTransitionCoordinator {
   private var nextRestorationID = 0
   private var activeRestorations: [Int: FocusRestorationState] = [:]
 
+  var activeRestorationCountForTesting: Int {
+    activeRestorations.count
+  }
+
   public init(
     dispatchPaneFocus: @escaping PaneFocusDispatcher = { _, _ in
       .unavailable(

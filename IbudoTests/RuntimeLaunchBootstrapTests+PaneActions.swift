@@ -832,12 +832,15 @@ extension RuntimeLaunchBootstrapTests {
 }
 
 @MainActor
-private final class PaneCloseWorkspaceTabTerminalAdapter: TerminalRuntimeAdapter {
+private final class PaneCloseWorkspaceTabTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalClosePreflightingAdapter, TerminalChildTerminatingAdapter
+{
   private var hostViews: [PaneContentID: NSView] = [:]
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
     []
   private(set) var destroyedPaneContentIDs: [PaneContentID] = []
+  private(set) var terminatedPaneContentIDs: [PaneContentID] = []
 
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     .running(request.paneContentID)
@@ -867,6 +870,21 @@ private final class PaneCloseWorkspaceTabTerminalAdapter: TerminalRuntimeAdapter
       return .closed(paneContentID)
     }
     return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeRequests.append((paneContentID, reason))
+    if case .userConfirmed = reason {
+      return .closed(paneContentID)
+    }
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func terminateChild(_ paneContentID: PaneContentID) {
+    terminatedPaneContentIDs.append(paneContentID)
   }
 
   func destroy(_ paneContentID: PaneContentID) {

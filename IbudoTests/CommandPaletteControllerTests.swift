@@ -8,6 +8,34 @@ import XCTest
 
 @MainActor
 final class CommandPaletteControllerTests: XCTestCase {
+  func testPreflightErrorCancelsPreservedFocusClaimWithoutRestoring() async {
+    var restoredContexts: [ActionContextSnapshot] = []
+    let coordinator = FocusTransitionCoordinator()
+    let row = Self.row(actionID: "ssh.connect_profile")
+    let controller = CommandPaletteController(
+      searchRows: { _ in [RootSearchSection(title: "Results", rows: [row])] },
+      dispatch: { _, _ in
+        XCTFail("A throwing async dispatch must not fall through to synchronous dispatch.")
+        return .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile"))
+      },
+      needsDispatchContextPreflight: { _, _ in true },
+      dispatchAfterPreflight: { _, _ in throw CommandPalettePreflightTestError.failed },
+      restoreFocus: { restoredContexts.append($0) },
+      focusCoordinator: coordinator,
+      recordUsage: { _ in XCTFail("A throwing async dispatch must not record usage.") }
+    )
+
+    controller.open(context: ActionContextSnapshot(focusedWindowID: "window-1"))
+    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 1)
+
+    controller.runSelected()
+    await controller.waitForPendingDispatchForTesting()
+
+    XCTAssertEqual(coordinator.activeRestorationCountForTesting, 0)
+    XCTAssertTrue(restoredContexts.isEmpty)
+    XCTAssertFalse(controller.isOpen)
+  }
+
   func testCommandKDoesNotDispatchSelectedRow() {
     var dispatchCount = 0
     let controller = CommandPaletteController(
@@ -755,4 +783,8 @@ final class CommandPaletteControllerTests: XCTestCase {
     )
   }
 
+}
+
+private enum CommandPalettePreflightTestError: Error {
+  case failed
 }

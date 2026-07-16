@@ -433,14 +433,20 @@ extension TerminalRuntimeClosePolicyTests {
       sshTerminalContext: SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod")),
       fallbackTitle: "ssh prod"
     )
+    runtime.terminalRuntimeRegistry.destroy(paneID)
     XCTAssertEqual(
       runtime.workspaceTabStore.replacePaneContent(paneID, with: sshPane, in: tab.id),
       .replaced(oldPaneContentID: paneID, newPaneContentID: paneID)
     )
     runtime.terminalRuntimeBootstrap.prepare(sshPane, in: tab.id)
+    adapter.emitSSHExecSucceeded(paneID)
 
     runtime.terminalProcessDidExit(paneID, status: .exited(code: 0))
 
+    XCTAssertEqual(
+      runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: paneID)?.state,
+      .exited
+    )
     let event = try Self.activityEvent(
       "terminal.process_exit.replaced_pane",
       category: .ssh,

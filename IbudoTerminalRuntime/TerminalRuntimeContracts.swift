@@ -31,21 +31,21 @@ public struct LocalTerminalLaunchRequest: Equatable, Sendable {
   }
 }
 
-public struct SSHTerminalLaunchRequest: Equatable, Sendable {
-  public var workspaceTabID: WorkspaceTabID
-  public var paneContentID: PaneContentID
-  public var paneIndex: Int
-  public var hostIntent: SSHHostIntent
-  public var argv: SSHInvocation
-  public var environment: [String: String]
-  public var profileID: String?
-  public var effectiveConfiguration: EffectiveTerminalConfiguration?
+public struct SSHTerminalPreparationRequest: Equatable, Sendable {
+  public let workspaceTabID: WorkspaceTabID
+  public let paneContentID: PaneContentID
+  public let paneIndex: Int
+  public let launchIdentity: SSHPaneLaunchIdentity
+  public let argv: SSHInvocation
+  public let environment: [String: String]
+  public let profileID: String?
+  public let effectiveConfiguration: EffectiveTerminalConfiguration?
 
   public init(
     workspaceTabID: WorkspaceTabID,
     paneContentID: PaneContentID,
     paneIndex: Int,
-    hostIntent: SSHHostIntent,
+    launchIdentity: SSHPaneLaunchIdentity,
     argv: SSHInvocation,
     environment: [String: String] = [:],
     profileID: String? = nil,
@@ -54,11 +54,62 @@ public struct SSHTerminalLaunchRequest: Equatable, Sendable {
     self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.paneIndex = paneIndex
-    self.hostIntent = hostIntent
+    self.launchIdentity = launchIdentity
     self.argv = argv
     self.environment = environment
     self.profileID = profileID
     self.effectiveConfiguration = effectiveConfiguration
+  }
+}
+
+public struct SSHTerminalLaunchRequest: Equatable, Sendable {
+  public let workspaceTabID: WorkspaceTabID
+  public let paneContentID: PaneContentID
+  public let paneIndex: Int
+  public let launchIdentity: SSHPaneLaunchIdentity
+  public let argv: SSHInvocation
+  public let environment: [String: String]
+  public let profileID: String?
+  public let effectiveConfiguration: EffectiveTerminalConfiguration?
+  public let generation: SSHProcessGeneration
+
+  init(
+    workspaceTabID: WorkspaceTabID,
+    paneContentID: PaneContentID,
+    paneIndex: Int,
+    launchIdentity: SSHPaneLaunchIdentity,
+    argv: SSHInvocation,
+    environment: [String: String] = [:],
+    profileID: String? = nil,
+    effectiveConfiguration: EffectiveTerminalConfiguration? = nil,
+    generation: SSHProcessGeneration
+  ) {
+    self.workspaceTabID = workspaceTabID
+    self.paneContentID = paneContentID
+    self.paneIndex = paneIndex
+    self.launchIdentity = launchIdentity
+    self.argv = argv
+    self.environment = environment
+    self.profileID = profileID
+    self.effectiveConfiguration = effectiveConfiguration
+    self.generation = generation
+  }
+
+  init(
+    preparation: SSHTerminalPreparationRequest,
+    generation: SSHProcessGeneration
+  ) {
+    self.init(
+      workspaceTabID: preparation.workspaceTabID,
+      paneContentID: preparation.paneContentID,
+      paneIndex: preparation.paneIndex,
+      launchIdentity: preparation.launchIdentity,
+      argv: preparation.argv,
+      environment: preparation.environment,
+      profileID: preparation.profileID,
+      effectiveConfiguration: preparation.effectiveConfiguration,
+      generation: generation
+    )
   }
 }
 
@@ -419,6 +470,17 @@ public struct TerminalProcessExitReport: Equatable, Sendable {
   }
 }
 
+public enum SSHProcessEvidence: Equatable, Sendable {
+  case execSucceeded
+  case launchFailed(SSHProcessLaunchFailureCode)
+  case exited(status: TerminalProcessExitStatus, runtimeDurationNanos: UInt64?)
+}
+
+public typealias SSHProcessEvidenceHandler =
+  @MainActor (PaneContentID, SSHProcessGeneration, SSHProcessEvidence) -> Void
+public typealias SSHProcessTransitionHandler =
+  @MainActor (PaneContentID, SSHProcessLifecycleSnapshot) -> Void
+
 public struct TerminalCommandFinishedReport: Equatable, Sendable {
   public var exitCode: Int?
   public var durationNanos: UInt64
@@ -624,6 +686,24 @@ public protocol TerminalLifecycleReportingAdapter: AnyObject {
   {
     get set
   }
+}
+
+@MainActor
+public protocol SSHProcessEvidenceReportingAdapter: AnyObject {
+  var sshProcessEvidenceHandler: SSHProcessEvidenceHandler? { get set }
+}
+
+@MainActor
+public protocol TerminalClosePreflightingAdapter: AnyObject {
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult
+}
+
+@MainActor
+public protocol TerminalChildTerminatingAdapter: AnyObject {
+  func terminateChild(_ paneContentID: PaneContentID)
 }
 
 @MainActor

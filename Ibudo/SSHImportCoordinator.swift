@@ -35,6 +35,7 @@ final class SSHImportCoordinator {
   private let loadPreview: SSHImportPreviewLoader
   private let confirmProfiles: SSHImportProfileConfirmation
   private let recordDiagnostic: @MainActor @Sendable (SSHImportDiagnostic) -> Void
+  private let refreshProfiles: @MainActor @Sendable () -> Void
   private var importTask: Task<Void, Never>?
   private var importStartedAt: ContinuousClock.Instant?
 
@@ -43,13 +44,15 @@ final class SSHImportCoordinator {
     chooseConfig: @escaping SSHImportConfigChooser,
     loadPreview: @escaping SSHImportPreviewLoader,
     confirmProfiles: @escaping SSHImportProfileConfirmation,
-    recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in }
+    recordDiagnostic: @escaping @MainActor @Sendable (SSHImportDiagnostic) -> Void = { _ in },
+    refreshProfiles: @escaping @MainActor @Sendable () -> Void = {}
   ) {
     self.state = state
     self.chooseConfig = chooseConfig
     self.loadPreview = loadPreview
     self.confirmProfiles = confirmProfiles
     self.recordDiagnostic = recordDiagnostic
+    self.refreshProfiles = refreshProfiles
   }
 
   func beginImport() -> ActionDispatchResult {
@@ -87,7 +90,9 @@ final class SSHImportCoordinator {
     let resultCode: String
     let errorCode: SSHImportBoundedErrorCode?
     switch result {
-    case .succeeded: (resultCode, errorCode) = ("succeeded", nil)
+    case .succeeded:
+      (resultCode, errorCode) = ("succeeded", nil)
+      refreshProfiles()
     case .cancelled: (resultCode, errorCode) = ("cancelled", nil)
     case .failure: (resultCode, errorCode) = ("failed", .confirmationFailed)
     }

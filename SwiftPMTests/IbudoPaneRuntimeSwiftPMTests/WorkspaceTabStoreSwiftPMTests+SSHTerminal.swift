@@ -33,12 +33,34 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
     #expect(tab.id == selectedTabID)
     #expect(pane.kind == .sshTerminal)
     #expect(pane.terminalContext == nil)
-    #expect(pane.sshTerminalContext?.hostIntent.rawHost == "build-box")
-    #expect(pane.sshTerminalContext?.hostIntent.requestedUser == "deploy")
-    #expect(pane.sshTerminalContext?.hostIntent.requestedPort == 2222)
+    guard case .manual(let capturedIntent) = pane.sshTerminalContext?.launchIdentity else {
+      Issue.record("Expected a manual SSH launch")
+      return
+    }
+    #expect(capturedIntent.rawHost == "build-box")
+    #expect(capturedIntent.requestedUser == "deploy")
+    #expect(capturedIntent.requestedPort == 2222)
     #expect(pane.fallbackTitle == "ssh build-box")
     #expect(tab.layoutState.slotRecords.flatMap(\.contentIDs).contains(paneID))
     #expect(tab.focusState.selectedPaneContentID == paneID)
     #expect(tab.focusState.lastFocusedTerminalLikePaneContentID == paneID)
+  }
+
+  @Test func projectsSSHProcessStateOnlyToTheOwnedSSHPane() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    guard case .created(let paneID) = store.createSSHTerminalPane(
+      hostIntent: SSHHostIntent(rawHost: "build-box")
+    ) else {
+      Issue.record("Expected SSH pane creation")
+      return
+    }
+
+    #expect(store.updateSSHTerminalProcessState(.running, for: paneID))
+    #expect(store.selectedTab?.paneContents.first { $0.id == paneID }?
+      .sshTerminalContext?.processState == .running)
+    #expect(!store.updateSSHTerminalProcessState(.exited, for: "missing-pane"))
   }
 }

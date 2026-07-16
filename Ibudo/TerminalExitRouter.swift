@@ -65,6 +65,7 @@ final class TerminalExitRouter {
   }
 
   func handleExit(paneContentID: PaneContentID, report: TerminalProcessExitReport) {
+    registry.recordSSHProcessExit(paneContentID, report: report)
     guard let exitContext = context(for: paneContentID) else {
       registry.processExited(paneContentID, report: report)
       return

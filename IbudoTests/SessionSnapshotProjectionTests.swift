@@ -303,61 +303,6 @@ final class SessionSnapshotProjectionTests: XCTestCase {
       workspace.tabs[0].paneContents[0].terminalContext?.shellIntegrationStatus, .requested)
   }
 
-  func testProjectionPersistsSSHTerminalContextSeparatelyFromLocalTerminalContext() throws {
-    let store = WorkspaceTabStore.restoredFixture(
-      paneContents: [
-        PaneContentRecord(
-          id: "pane-ssh",
-          displayIndex: 1,
-          kind: .sshTerminal,
-          sshTerminalContext: SessionRestoreFixture.sshTerminalContext(
-            rawHost: "prod",
-            reportedRemoteCWD: RemoteLocation(
-              authority: "prod",
-              path: "/reported",
-              trust: .reported
-            ),
-            remoteCapabilitySessionID: "old-session",
-            remoteCapabilityState: .unavailable,
-            connectionState: .failed,
-            programTitle: "ssh prod"
-          ),
-          fallbackTitle: "ssh prod"
-        )
-      ],
-      layoutState: WorkspaceTabLayoutState(
-        root: .leaf(slotID: "slot-ssh"),
-        selectedSlotID: "slot-ssh",
-        slotRecords: [WorkspaceTabStore.slot(id: "slot-ssh", contentIDs: ["pane-ssh"])]
-      ),
-      focusState: WorkspaceTabFocusState(
-        selectedPaneContentID: "pane-ssh",
-        lastFocusedTerminalLikePaneContentID: "pane-ssh",
-        focusHistory: ["pane-ssh"]
-      )
-    )
-
-    let snapshot = try SessionSnapshotProjection().snapshot(
-      from: store,
-      selectedWindowID: "main-window",
-      now: Date(timeIntervalSince1970: 1)
-    )
-
-    let payload = try projectionDecoder().decode(
-      SessionPanePayloadV1.self,
-      from: Data(try XCTUnwrap(snapshot.paneTabs.first?.payload).utf8)
-    )
-    XCTAssertEqual(snapshot.paneTabs.first?.kind, PaneKind.sshTerminal.rawValue)
-    XCTAssertEqual(payload.kind, PaneKind.sshTerminal.rawValue)
-    XCTAssertNil(payload.terminalContext)
-    XCTAssertEqual(payload.sshTerminalContext?.hostIntent.rawHost, "prod")
-    XCTAssertEqual(payload.sshTerminalContext?.requestedRemoteCWD?.path, "/srv/app")
-    XCTAssertNil(payload.sshTerminalContext?.reportedRemoteCWD)
-    XCTAssertNil(payload.sshTerminalContext?.remoteCapabilitySessionID)
-    XCTAssertEqual(payload.sshTerminalContext?.remoteCapabilityState, .notStarted)
-    XCTAssertEqual(payload.sshTerminalContext?.connectionState, .idle)
-  }
-
   func testProjectionPersistsFilePreviewContextWithoutLoadedFileText() throws {
     let loadedFileText = "fixture text that must never be stored in session payload"
     let context = FilePreviewPaneContext(

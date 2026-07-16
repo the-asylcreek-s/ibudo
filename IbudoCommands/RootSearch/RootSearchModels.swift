@@ -43,6 +43,7 @@ public enum RootSearchResultKind: Equatable, Sendable {
   case action
   case snippet
   case file
+  case ssh
   case pane
   case gitBranch
   case recentLocation
@@ -56,6 +57,8 @@ public enum RootSearchResultKind: Equatable, Sendable {
       "Snippet"
     case .file:
       "File"
+    case .ssh:
+      "SSH"
     case .pane:
       "Pane"
     case .gitBranch:

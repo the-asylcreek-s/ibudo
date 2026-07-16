@@ -360,6 +360,89 @@ struct SessionWorkspaceTabPayloadV2: Codable, Equatable {
   }
 }
 
+enum SessionSSHTerminalContextSanitizer {
+  static func sanitized(_ context: SSHTerminalPaneContext) -> SSHTerminalPaneContext {
+    SSHTerminalPaneContext(
+      launchIdentity: context.launchIdentity,
+      resolvedDisplayLabel: context.resolvedDisplayLabel,
+      requestedRemoteCWD: context.requestedRemoteCWD,
+      titleMetadata: context.titleMetadata,
+      startupIntent: context.startupIntent
+    )
+  }
+}
+
+private struct SessionSSHTerminalContextPayloadV1: Codable, Equatable {
+  let launchIdentity: SSHPaneLaunchIdentity
+  let resolvedDisplayLabel: String
+  let requestedRemoteCWD: RemoteLocation?
+  let titleMetadata: TerminalTitleMetadata
+  let startupIntent: SSHStartupIntent
+
+  init(_ context: SSHTerminalPaneContext) {
+    let sanitized = SessionSSHTerminalContextSanitizer.sanitized(context)
+    launchIdentity = sanitized.launchIdentity
+    resolvedDisplayLabel = sanitized.resolvedDisplayLabel
+    requestedRemoteCWD = sanitized.requestedRemoteCWD
+    titleMetadata = sanitized.titleMetadata
+    startupIntent = sanitized.startupIntent
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case launchIdentity
+    case hostIntent
+    case resolvedDisplayLabel
+    case requestedRemoteCWD
+    case titleMetadata
+    case startupIntent
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    if container.contains(.launchIdentity) {
+      launchIdentity = try container.decode(SSHPaneLaunchIdentity.self, forKey: .launchIdentity)
+    } else {
+      launchIdentity = .manual(
+        try container.decode(SSHHostIntent.self, forKey: .hostIntent)
+      )
+    }
+    resolvedDisplayLabel =
+      try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
+      ?? launchIdentity.displayLabel
+    requestedRemoteCWD = try container.decodeIfPresent(
+      RemoteLocation.self,
+      forKey: .requestedRemoteCWD
+    )
+    titleMetadata =
+      try container.decodeIfPresent(TerminalTitleMetadata.self, forKey: .titleMetadata)
+      ?? TerminalTitleMetadata()
+    startupIntent =
+      try container.decodeIfPresent(SSHStartupIntent.self, forKey: .startupIntent)
+      ?? .sshSession
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(launchIdentity, forKey: .launchIdentity)
+    try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
+    try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)
+    try container.encode(titleMetadata, forKey: .titleMetadata)
+    try container.encode(startupIntent, forKey: .startupIntent)
+  }
+
+  func runtimeContext() -> SSHTerminalPaneContext {
+    SessionSSHTerminalContextSanitizer.sanitized(
+      SSHTerminalPaneContext(
+        launchIdentity: launchIdentity,
+        resolvedDisplayLabel: resolvedDisplayLabel,
+        requestedRemoteCWD: requestedRemoteCWD,
+        titleMetadata: titleMetadata,
+        startupIntent: startupIntent
+      )
+    )
+  }
+}
+
 struct SessionPanePayloadV1: Codable, Equatable {
   var version: Int
   var workspaceTabID: String
@@ -369,6 +452,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
   var lastProgramTitle: String?
   var terminalContext: TerminalPaneContext?
   var sshTerminalContext: SSHTerminalPaneContext?
+  var sshTerminalContextDecodeFailed: Bool
   var sanitizedEnvironmentOverrides: [String: String]
   var browserContext: SessionBrowserPaneContextPayloadV1?
   var browserContextDecodeFailed: Bool
@@ -403,6 +487,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     self.lastProgramTitle = lastProgramTitle
     self.terminalContext = terminalContext
     self.sshTerminalContext = sshTerminalContext
+    sshTerminalContextDecodeFailed = false
     self.sanitizedEnvironmentOverrides = sanitizedEnvironmentOverrides
     self.browserContext = browserContext
     browserContextDecodeFailed = false
@@ -417,7 +502,7 @@ struct SessionPanePayloadV1: Codable, Equatable {
     var terminalContext = pane.kind == .terminal ? pane.terminalContext : nil
     let sshTerminalContext =
       pane.kind == .sshTerminal
-      ? pane.sshTerminalContext.map(Self.freshSSHTerminalContext)
+      ? pane.sshTerminalContext.map(SessionSSHTerminalContextSanitizer.sanitized)
       : nil
     let sanitizedEnvironmentOverrides =
       terminalContext
@@ -444,18 +529,6 @@ struct SessionPanePayloadV1: Codable, Equatable {
       capturedPanelContext: nil,
       createdAt: Date(timeIntervalSince1970: 0),
       updatedAt: Date(timeIntervalSince1970: 0)
-    )
-  }
-
-  private static func freshSSHTerminalContext(
-    _ context: SSHTerminalPaneContext
-  ) -> SSHTerminalPaneContext {
-    SSHTerminalPaneContext(
-      hostIntent: context.hostIntent,
-      resolvedDisplayLabel: context.resolvedDisplayLabel,
-      requestedRemoteCWD: context.requestedRemoteCWD,
-      titleMetadata: context.titleMetadata,
-      startupIntent: context.startupIntent
     )
   }
 
@@ -489,10 +562,23 @@ struct SessionPanePayloadV1: Codable, Equatable {
       TerminalPaneContext.self,
       forKey: .terminalContext
     )
-    sshTerminalContext = try container.decodeIfPresent(
-      SSHTerminalPaneContext.self,
-      forKey: .sshTerminalContext
-    )
+    if container.contains(.sshTerminalContext),
+      !(try container.decodeNil(forKey: .sshTerminalContext))
+    {
+      do {
+        sshTerminalContext = try container.decode(
+          SessionSSHTerminalContextPayloadV1.self,
+          forKey: .sshTerminalContext
+        ).runtimeContext()
+        sshTerminalContextDecodeFailed = false
+      } catch {
+        sshTerminalContext = nil
+        sshTerminalContextDecodeFailed = true
+      }
+    } else {
+      sshTerminalContext = nil
+      sshTerminalContextDecodeFailed = false
+    }
     sanitizedEnvironmentOverrides =
       try container.decodeIfPresent([String: String].self, forKey: .sanitizedEnvironmentOverrides)
       ?? [:]
@@ -535,7 +621,10 @@ struct SessionPanePayloadV1: Codable, Equatable {
     try container.encode(generatedTitle, forKey: .generatedTitle)
     try container.encodeIfPresent(lastProgramTitle, forKey: .lastProgramTitle)
     try container.encodeIfPresent(terminalContext, forKey: .terminalContext)
-    try container.encodeIfPresent(sshTerminalContext, forKey: .sshTerminalContext)
+    try container.encodeIfPresent(
+      sshTerminalContext.map(SessionSSHTerminalContextPayloadV1.init),
+      forKey: .sshTerminalContext
+    )
     try container.encode(sanitizedEnvironmentOverrides, forKey: .sanitizedEnvironmentOverrides)
     try container.encodeIfPresent(browserContext, forKey: .browserContext)
     try container.encodeIfPresent(filePreviewContext, forKey: .filePreviewContext)

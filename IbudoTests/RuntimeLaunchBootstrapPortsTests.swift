@@ -79,7 +79,7 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
         hostIntent: SSHHostIntent(rawHost: "prod"),
         reportedRemoteCWD: remote,
         remoteCapabilityState: .unavailable,
-        connectionState: .connected
+        processState: .running
       ),
       fallbackTitle: "ssh prod"
     )
@@ -93,7 +93,7 @@ final class RuntimeLaunchBootstrapPortsTests: XCTestCase {
     XCTAssertNil(outcome.request.context.localCWD)
     XCTAssertNil(outcome.request.context.localScanRoot)
     XCTAssertEqual(outcome.request.context.remoteContextState?.reportedRemoteCWD, remote)
-    XCTAssertEqual(outcome.request.context.remoteContextState?.connectionState, .connected)
+    XCTAssertEqual(outcome.request.context.remoteContextState?.processState, .running)
     XCTAssertEqual(outcome.request.context.remoteContextState?.capabilityState, .unavailable)
     let callCount = await scanner.callCount()
     XCTAssertEqual(callCount, 1)

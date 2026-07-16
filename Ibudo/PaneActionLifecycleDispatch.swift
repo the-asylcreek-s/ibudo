@@ -217,6 +217,7 @@ extension PaneActionHandlers {
     switch result {
     case .succeeded:
       if shouldDestroyTerminalAfterClose {
+        _ = context.terminalRuntimeRegistry?.commitUserClose(context.paneID)
         context.terminalRuntimeRegistry?.destroy(context.paneID)
       }
       context.onPaneClosed?(context.paneID)
@@ -250,7 +251,7 @@ extension PaneActionHandlers {
       return succeeded("pane.close")
     case .rejected(let code):
       if shouldDestroyTerminalAfterClose {
-        context.terminalRuntimeRegistry?.cancelClose(context.paneID)
+        context.terminalRuntimeRegistry?.resetUserClosePreflight(context.paneID)
       }
       return .unavailable(
         ActionUnavailable(
@@ -259,7 +260,7 @@ extension PaneActionHandlers {
         ))
     case .unavailable(let code):
       if shouldDestroyTerminalAfterClose {
-        context.terminalRuntimeRegistry?.cancelClose(context.paneID)
+        context.terminalRuntimeRegistry?.resetUserClosePreflight(context.paneID)
       }
       switch code {
       case "last_pane_rejected":
@@ -280,7 +281,10 @@ extension PaneActionHandlers {
     if let terminalRuntimeRegistry = context.terminalRuntimeRegistry,
       context.closingPane?.kind.isTerminalLike == true
     {
-      switch terminalRuntimeRegistry.close(
+      if case .none = context.confirmation {
+        terminalRuntimeRegistry.resetUserClosePreflight(context.paneID)
+      }
+      switch terminalRuntimeRegistry.preflightUserClose(
         context.paneID,
         reason: closeReason(for: context.confirmation)
       ) {
@@ -333,51 +337,23 @@ extension PaneActionHandlers {
       return paneUnavailable(reason: "Pane was not found.", diagnosticCode: "pane_not_found")
     }
 
-    let terminalCloseBegan: Bool
-    if let terminalRuntimeRegistry, closingPane.kind.isTerminalLike {
-      switch terminalRuntimeRegistry.close(paneID, reason: closeReason(for: confirmation)) {
-      case .closed, .notRunning:
-        terminalCloseBegan = true
-      case .requiresConfirmation(let prompt):
-        if let activityEventStore {
-          TerminalActivityEventRecorder.recordCloseConfirmationRequired(
-            prompt,
-            workspaceTabID: tabID,
-            paneContentID: paneID,
-            paneKind: closingPane.kind,
-            requestedCWD: closingPane.terminalContext?.effectiveCWD,
-            activityEventStore: activityEventStore,
-            runtimeTraceRecorder: runtimeTraceRecorder
-          )
-        }
-        return .requiresConfirmation(prompt)
-      case .failed(let failure):
-        return .failed(
-          ActionDispatchFailure(
-            message: "Terminal close failed.",
-            diagnostic: ActionDispatchDiagnostic(
-              actionID: "pane.close",
-              domain: .system,
-              severity: .error,
-              recovery: .retryable,
-              message: "Terminal close failed.",
-              diagnosticCode: failure.code.rawValue
-            )
-          )
-        )
-      }
-    } else {
-      terminalCloseBegan = false
-    }
-
     let result = WorkspaceTabActionHandlers.closeWorkspaceTab(
       tabID,
       store: store,
       terminalRuntimeRegistry: terminalRuntimeRegistry,
+      confirmation: confirmation,
       onTabClosed: onTabClosed
     )
-    if terminalCloseBegan, case .unavailable = result {
-      terminalRuntimeRegistry?.cancelClose(paneID)
+    if case .requiresConfirmation(let prompt) = result, let activityEventStore {
+      TerminalActivityEventRecorder.recordCloseConfirmationRequired(
+        prompt,
+        workspaceTabID: tabID,
+        paneContentID: paneID,
+        paneKind: closingPane.kind,
+        requestedCWD: closingPane.terminalContext?.effectiveCWD,
+        activityEventStore: activityEventStore,
+        runtimeTraceRecorder: runtimeTraceRecorder
+      )
     }
     return result
   }

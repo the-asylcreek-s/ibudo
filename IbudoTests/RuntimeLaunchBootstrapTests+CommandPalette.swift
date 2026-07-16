@@ -11,6 +11,43 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
+  func testSSHProfileQueriesUseStartupSnapshotWithoutAdditionalReads() async throws {
+    let profile = try SSHProfile(
+      displayName: "Production",
+      address: "prod.example.com",
+      username: "deploy",
+      createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: Date(timeIntervalSince1970: 2)
+    )
+    let loader = CommandPaletteSSHProfileLoaderRecorder(results: [.valid(profile)])
+    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: Self.migratedDatabase(),
+      runtimeTraceRecorder: Self.testTraceRecorder(),
+      copyToPasteboard: { _ in },
+      sshProfileSearchRuntime: profileRuntime,
+      sshCurrentProfileRead: { id in id == profile.id ? .valid(profile) : nil }
+    )
+    runtime.commandPaletteController.open(
+      context: runtime.currentActionContext(focusedWindowID: "window-1"))
+
+    await profileRuntime.waitForPendingLoadForTesting()
+    runtime.commandPaletteController.updateQuery("prod")
+    runtime.commandPaletteController.updateQuery("deploy")
+    runtime.commandPaletteController.updateQuery("22")
+
+    XCTAssertEqual(loader.callCount, 1)
+    XCTAssertTrue(
+      runtime.commandPaletteController.results.sections.flatMap(\.rows)
+        .contains { $0.id == "ssh-profile:\(profile.id.uuidString)" })
+
+    runtime.commandPaletteController.runSelected()
+    await runtime.commandPaletteController.waitForPendingDispatchForTesting()
+    await runtime.waitForPendingCommandUsageWrites()
+
+    XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "ssh.connect_profile"))
+  }
   func testComposerCloseFallsBackToPaneWhenOriginalRestorationWasSuperseded() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
@@ -760,6 +797,23 @@ extension RuntimeLaunchBootstrapTests {
       keymapState: .defaulted,
       diagnostics: []
     )
+  }
+}
+
+private final class CommandPaletteSSHProfileLoaderRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private let results: [SSHProfileReadResult]
+  private var calls = 0
+
+  init(results: [SSHProfileReadResult]) {
+    self.results = results
+  }
+
+  var callCount: Int { lock.withLock { calls } }
+
+  func load() throws -> [SSHProfileReadResult] {
+    lock.withLock { calls += 1 }
+    return results
   }
 }
 

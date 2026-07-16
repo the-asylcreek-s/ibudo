@@ -19,6 +19,7 @@ struct RuntimeLaunchInputs {
   let git: Git
   let browser: Browser
   let tools: Tools
+  let ssh: SSH
 
   struct Core {
     let configuration: ConfigurationBootstrapResult?
@@ -94,5 +95,12 @@ struct RuntimeLaunchInputs {
     let tmuxNow: @MainActor @Sendable () -> Date
     let tmuxNavigationWait: @Sendable (DispatchSemaphore, TimeInterval) -> Bool
     let localControlEndpointFactory: LocalControlEndpointFactory
+  }
+
+  struct SSH {
+    let profileSnapshot: @MainActor () -> [SSHProfile]
+    let resolveProfileIdentity: @Sendable (UUID) throws -> SSHPaneLaunchIdentity?
+    let refreshProfiles: @MainActor () -> Void
+    let observeProfileChanges: @MainActor (@escaping @MainActor () -> Void) -> Void
   }
 }

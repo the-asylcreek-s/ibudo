@@ -281,10 +281,10 @@ extension SessionRestoreRowDecoder {
       let context = restoredSSHTerminalContext(payload.sshTerminalContext)
       if context == nil {
         let code =
-          payload.sshTerminalContext == nil
+          payload.sshTerminalContext == nil && !payload.sshTerminalContextDecodeFailed
           ? "missing_ssh_terminal_context" : "invalid_ssh_terminal_context"
         let message =
-          payload.sshTerminalContext == nil
+          payload.sshTerminalContext == nil && !payload.sshTerminalContextDecodeFailed
           ? "SSH terminal pane payload is missing SSH context"
           : "SSH terminal pane payload has invalid SSH context"
         warn(code, message, recordID, &warnings)
@@ -336,17 +336,11 @@ extension SessionRestoreRowDecoder {
     _ context: SSHTerminalPaneContext?
   ) -> SSHTerminalPaneContext? {
     guard let context,
-      (try? SSHArgvBuilder().buildInvocation(for: context.hostIntent)) != nil
+      (try? SSHArgvBuilder().buildInvocation(for: context.launchIdentity)) != nil
     else {
       return nil
     }
-    return SSHTerminalPaneContext(
-      hostIntent: context.hostIntent,
-      resolvedDisplayLabel: context.resolvedDisplayLabel,
-      requestedRemoteCWD: context.requestedRemoteCWD,
-      titleMetadata: context.titleMetadata,
-      startupIntent: context.startupIntent
-    )
+    return SessionSSHTerminalContextSanitizer.sanitized(context)
   }
 
   private func restoredBrowserContext(

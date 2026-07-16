@@ -430,16 +430,17 @@ public final class TerminalRuntimeBootstrap {
     guard let sshContext = paneContent.sshTerminalContext else {
       return
     }
-    guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.hostIntent) else {
+    guard let invocation = try? SSHArgvBuilder().buildInvocation(for: sshContext.launchIdentity)
+    else {
       return
     }
     let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
     let result = registry.prepareSSHTerminal(
-      SSHTerminalLaunchRequest(
+      SSHTerminalPreparationRequest(
         workspaceTabID: workspaceTabID,
         paneContentID: paneContent.id,
         paneIndex: paneContent.displayIndex,
-        hostIntent: sshContext.hostIntent,
+        launchIdentity: sshContext.launchIdentity,
         argv: invocation,
         environment: environment,
         effectiveConfiguration: configResolver?(paneContent, environment, configuration)

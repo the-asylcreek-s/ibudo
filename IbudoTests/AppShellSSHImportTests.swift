@@ -93,6 +93,77 @@ final class AppShellSSHImportTests: XCTestCase {
     XCTAssertEqual(try store.listProfiles(), [.valid(sentinel)])
   }
 
+  func testProfileSearchRuntimePublishesOnlyValidRowsAndRefreshReadsOnce() async throws {
+    let valid = try profile(name: "valid")
+    let invalid = try SSHProfileInvalidResult(
+      profileID: UUID(), reasonCodes: [.emptyAddress])
+    let loader = SSHProfileLoaderRecorder(results: [.valid(valid), .invalid(invalid)])
+    let runtime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+
+    runtime.refresh()
+    await runtime.waitForPendingLoadForTesting()
+
+    XCTAssertEqual(runtime.profiles, [valid])
+    XCTAssertEqual(loader.callCount, 1)
+    XCTAssertFalse(loader.calledOnMainThread)
+
+    runtime.refresh()
+    await runtime.waitForPendingLoadForTesting()
+    XCTAssertEqual(loader.callCount, 2)
+  }
+
+  func testProfileSearchRuntimeDiscardsOlderGenerationReleasedAfterNewerGeneration() async throws {
+    let older = try profile(name: "older")
+    let newer = try profile(name: "newer")
+    let olderStarted = expectation(description: "older profile load started")
+    let newerStarted = expectation(description: "newer profile load started")
+    let loader = ControlledSSHProfileLoader(
+      results: [[.valid(older)], [.valid(newer)]],
+      started: [olderStarted, newerStarted]
+    )
+    let runtime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    var publications: [[SSHProfile]] = []
+    runtime.onProfilesChanged = { publications.append(runtime.profiles) }
+
+    runtime.refresh()
+    await fulfillment(of: [olderStarted], timeout: 10)
+    runtime.refresh()
+    await fulfillment(of: [newerStarted], timeout: 10)
+
+    loader.releaseLoad(at: 1)
+    await runtime.waitForPendingLoadForTesting()
+
+    XCTAssertEqual(runtime.profiles, [newer])
+    XCTAssertEqual(publications, [[newer]])
+
+    loader.releaseLoad(at: 0)
+    await runtime.waitForAllPendingLoadsForTesting()
+
+    XCTAssertEqual(runtime.profiles, [newer])
+    XCTAssertEqual(publications, [[newer]])
+  }
+
+  func testImportConfirmationRefreshesProfilesOnlyAfterSuccess() async throws {
+    var refreshCount = 0
+    for result in [
+      SSHImportConfirmationResult.succeeded(importedCount: 0),
+      .cancelled,
+      .failure(.confirmationFailed),
+    ] {
+      let coordinator = SSHImportCoordinator(
+        state: SSHImportPreviewState(),
+        chooseConfig: { nil },
+        loadPreview: { _ in try! SSHImportPreview() },
+        confirmProfiles: { _ in result },
+        refreshProfiles: { refreshCount += 1 }
+      )
+
+      _ = await coordinator.confirm([])
+    }
+
+    XCTAssertEqual(refreshCount, 1)
+  }
+
   func testProductionDiagnosticEmissionPersistsOnlyAllowedAggregateMetadata() async throws {
     let databaseURL = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString).appendingPathExtension("sqlite")
@@ -658,6 +729,64 @@ private final class TraceLines: @unchecked Sendable {
   private var storage: [String] = []
   var values: [String] { lock.withLock { storage } }
   func append(_ line: String) { lock.withLock { storage.append(line) } }
+}
+
+private final class SSHProfileLoaderRecorder: @unchecked Sendable {
+  private let lock = NSLock()
+  private let results: [SSHProfileReadResult]
+  private var calls = 0
+  private var didCallOnMainThread = false
+
+  init(results: [SSHProfileReadResult]) {
+    self.results = results
+  }
+
+  var callCount: Int { lock.withLock { calls } }
+  var calledOnMainThread: Bool { lock.withLock { didCallOnMainThread } }
+
+  func load() throws -> [SSHProfileReadResult] {
+    lock.withLock {
+      calls += 1
+      didCallOnMainThread = didCallOnMainThread || Thread.isMainThread
+    }
+    return results
+  }
+}
+
+private final class ControlledSSHProfileLoader: @unchecked Sendable {
+  private let condition = NSCondition()
+  private let results: [[SSHProfileReadResult]]
+  private let started: [XCTestExpectation]
+  private var releasedLoads: Set<Int> = []
+  private var calls = 0
+
+  init(results: [[SSHProfileReadResult]], started: [XCTestExpectation]) {
+    self.results = results
+    self.started = started
+  }
+
+  func load() throws -> [SSHProfileReadResult] {
+    condition.lock()
+    let index = calls
+    calls += 1
+    condition.unlock()
+
+    started[index].fulfill()
+
+    condition.lock()
+    while !releasedLoads.contains(index) {
+      condition.wait()
+    }
+    condition.unlock()
+    return results[index]
+  }
+
+  func releaseLoad(at index: Int) {
+    condition.lock()
+    releasedLoads.insert(index)
+    condition.broadcast()
+    condition.unlock()
+  }
 }
 
 private actor ImportGate {

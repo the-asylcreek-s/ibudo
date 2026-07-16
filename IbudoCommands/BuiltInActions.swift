@@ -149,6 +149,10 @@ public enum BuiltInActions {
     "port": ActionPayloadField(.number, required: false),
   ])
 
+  private static let sshConnectProfilePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string)
+  ])
+
   private static let browserOpenURLPayloadSchema = ActionPayloadSchema(fields: [
     "url": ActionPayloadField(.string, required: false),
     "workspace_tab_id": ActionPayloadField(.string, required: false),
@@ -344,6 +348,16 @@ public enum BuiltInActions {
         context: .workspaceTab,
         availability: actions.openNewPaneModalAvailability,
         handler: { request, context, _ in actions.openNewPaneModal(request, context) }
+      ),
+      descriptor(
+        id: "ssh.connect_profile",
+        title: "Connect SSH Profile",
+        category: .ssh,
+        context: .workspaceTab,
+        payloadSchema: sshConnectProfilePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.connectProfileAvailability,
+        handler: { request, context, _ in actions.connectProfile(request, context) }
       ),
       descriptor(
         id: "ssh.new_pane",

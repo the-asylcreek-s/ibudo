@@ -5,8 +5,12 @@ import IbudoCore
 @MainActor
 public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter,
+  SSHProcessEvidenceReportingAdapter,
+  TerminalClosePreflightingAdapter,
+  TerminalChildTerminatingAdapter,
   TerminalRuntimeConfigurationReloadingAdapter
 {
+  public var sshProcessEvidenceHandler: SSHProcessEvidenceHandler?
   private var hosts: [PaneContentID: NSTextField] = [:]
   private var failures: [PaneContentID: TerminalRuntimeFailure] = [:]
 
@@ -27,6 +31,11 @@ public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
       paneContentID: request.paneContentID
     )
     failures[request.paneContentID] = failure
+    sshProcessEvidenceHandler?(
+      request.paneContentID,
+      request.generation,
+      .launchFailed(.runtimeUnavailable)
+    )
     return .failed(failure)
   }
 
@@ -66,6 +75,15 @@ public final class UnavailableTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   ) -> TerminalClosePolicyResult {
     .notRunning(paneContentID)
   }
+
+  public func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    .notRunning(paneContentID)
+  }
+
+  public func terminateChild(_ paneContentID: PaneContentID) {}
 
   public func destroy(_ paneContentID: PaneContentID) {
     hosts[paneContentID] = nil
