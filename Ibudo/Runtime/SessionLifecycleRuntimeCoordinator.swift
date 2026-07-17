@@ -68,6 +68,7 @@ extension IbudoRuntime {
   func recordObservedSessionLayoutMutation(reason: String) {
     sessionLifecycleRuntimeCoordinator.recordObservedLayoutMutation(reason: reason) {
       refreshActionContextProjection()
+      refreshSSHProfilePaneProjection()
     }
   }
 

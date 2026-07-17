@@ -41,6 +41,13 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     let credentialID = try #require(UUID(uuidString: "5BF10DAB-C605-4D69-85A9-F11B034008EB"))
     let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
     let lastSuccessfulConnectionAt = Date(timeIntervalSince1970: 1_700_000_100)
+    let lastLaunchAttemptAt = Date(timeIntervalSince1970: 1_700_000_200)
+    let provenance = try SSHProfileSourceProvenance(
+      sourceID: "user-config",
+      hostSelector: "prod-alias",
+      declaration: SSHSourceSpan(sourceID: "user-config", startLine: 1, endLine: 2),
+      importerVersion: 1
+    )
     let profile = try SSHProfile(
       id: profileID,
       profileRevision: 7,
@@ -56,9 +63,11 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
       ],
       tags: ["critical"],
       isFavorite: true,
+      sourceProvenance: provenance,
       createdAt: createdAt,
       updatedAt: createdAt,
-      lastSuccessfulConnectionAt: lastSuccessfulConnectionAt
+      lastSuccessfulConnectionAt: lastSuccessfulConnectionAt,
+      lastLaunchAttemptAt: lastLaunchAttemptAt
     )
 
     let expectedOptions = try SSHProfileOptions(identitiesOnly: .yes)
@@ -80,7 +89,9 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(profile.credentialLinks.count == 1)
     #expect(profile.tags == ["critical"])
     #expect(profile.isFavorite)
+    #expect(profile.sourceProvenance == provenance)
     #expect(profile.lastSuccessfulConnectionAt == lastSuccessfulConnectionAt)
+    #expect(profile.lastLaunchAttemptAt == lastLaunchAttemptAt)
 
     let encoded = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
     #expect(!encoded.contains("displayName"))
@@ -91,6 +102,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(!encoded.contains("createdAt"))
     #expect(!encoded.contains("updatedAt"))
     #expect(!encoded.contains("lastSuccessfulConnectionAt"))
+    #expect(!encoded.contains("lastLaunchAttemptAt"))
   }
 
   @Test

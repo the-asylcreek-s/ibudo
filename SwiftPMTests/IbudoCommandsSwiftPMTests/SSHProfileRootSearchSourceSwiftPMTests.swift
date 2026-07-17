@@ -58,6 +58,112 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
     }
   }
 
+  @Test
+  func wildcardImportedAliasDoesNotBecomeSearchableWhilePortStillDoes() throws {
+    let profile = try Self.profile(port: 2200, importedAlias: "prod-*")
+    let rows = SSHProfileRootSearchSource(profiles: [profile]).rows(context: .empty)
+    let engine = RootSearchEngine()
+
+    #expect(
+      Self.ids(
+        engine.search(RootSearchQuery("prod-*"), rows: rows, usage: [:], context: .empty, limit: 10)
+      ).isEmpty
+    )
+    #expect(
+      Self.ids(
+        engine.search(RootSearchQuery("2200"), rows: rows, usage: [:], context: .empty, limit: 10)
+      ) == ["ssh-profile:\(profile.id.uuidString)"]
+    )
+  }
+
+  @Test
+  func actualSSHQueryRejectsFuzzyTitleAndSubsequenceMatchesOutsideSharedPolicy() throws {
+    let profile = try Self.profile()
+    let rows = SSHProfileRootSearchSource(profiles: [profile]).rows(context: .empty)
+    let engine = RootSearchEngine()
+
+    for query in ["connect", "ctp", "prdctn", "ssh profile"] {
+      #expect(
+        Self.ids(
+          engine.search(
+            RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10
+          )
+        ).isEmpty
+      )
+    }
+  }
+
+  @Test
+  func genericNonSSHRowsRetainFuzzySubsequenceMatching() {
+    let row = RootSearchRow(
+      id: "generic-row",
+      kind: .action,
+      title: "Create Production Tab",
+      subtitle: nil,
+      category: "Test",
+      typeLabel: "Command",
+      actionID: "workspace_tab.create",
+      shortcutLabel: nil,
+      primaryAction: RootSearchAction(
+        title: "Run", actionID: "workspace_tab.create", enabled: true
+      ),
+      secondaryActions: []
+    )
+
+    #expect(
+      Self.ids(
+        RootSearchEngine().search(
+          RootSearchQuery("cpt"), rows: [row], usage: [:], context: .empty, limit: 10
+        )
+      ) == ["generic-row"]
+    )
+  }
+
+  @Test
+  func rowPolicyRetainsOnlySanitizedSearchProjection() throws {
+    let firstProfile = try Self.profile(importedAlias: "prod-alias", sensitiveVariant: 1)
+    let secondProfile = try Self.profile(importedAlias: "prod-alias", sensitiveVariant: 2)
+    let firstRow = try #require(
+      SSHProfileRootSearchSource(profiles: [firstProfile]).rows(context: .empty).first
+    )
+    let secondRow = try #require(
+      SSHProfileRootSearchSource(profiles: [secondProfile]).rows(context: .empty).first
+    )
+    let reflected = String(reflecting: firstRow)
+    let sensitiveValues = [
+      "/private/sensitive-identity-1",
+      "SECRET_ENV_1",
+      "sensitive-env-value-1",
+      "sensitive-local-command-1",
+      "sensitive-source-1",
+      "10000000-0000-0000-0000-000000000001",
+      "1700000101",
+    ]
+
+    #expect(firstRow == secondRow)
+    #expect(sensitiveValues.allSatisfy { !reflected.contains($0) })
+    let rows = [firstRow]
+    let engine = RootSearchEngine()
+    for query in sensitiveValues {
+      #expect(
+        Self.ids(
+          engine.search(
+            RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10
+          )
+        ).isEmpty
+      )
+    }
+    for query in ["Production", "prod.example.com", "deploy", "prod-alias", "22"] {
+      #expect(
+        Self.ids(
+          engine.search(
+            RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10
+          )
+        ) == [firstRow.id]
+      )
+    }
+  }
+
   private static func ids(_ result: RootSearchResult) -> [String] {
     result.sections.flatMap(\.rows).map(\.id)
   }
@@ -68,26 +174,63 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
     username: String? = "deploy",
     port: UInt16? = nil,
     importedAlias: String? = nil,
-    tags: [String] = []
+    tags: [String] = [],
+    sensitiveVariant: Int? = nil
   ) throws -> SSHProfile {
+    let sourceID = sensitiveVariant.map { "sensitive-source-\($0)" } ?? "openssh-config"
     let provenance = try importedAlias.map {
       try SSHProfileSourceProvenance(
-        sourceID: "openssh-config",
+        sourceID: sourceID,
         hostSelector: $0,
-        declaration: try SSHSourceSpan(sourceID: "openssh-config", startLine: 1, endLine: 1),
+        declaration: try SSHSourceSpan(sourceID: sourceID, startLine: 1, endLine: 1),
         importerVersion: 1
       )
     }
+    let identityFileReferences = try sensitiveVariant.map {
+      [try SSHIdentityFileReference(path: "/private/sensitive-identity-\($0)")]
+    } ?? []
+    let options = try sensitiveVariant.map {
+      try SSHProfileOptions(
+        setEnv: [
+          try SSHEnvironmentAssignment(
+            name: "SECRET_ENV_\($0)",
+            value: "sensitive-env-value-\($0)"
+          )
+        ],
+        permitLocalCommand: .yes,
+        localCommand: "sensitive-local-command-\($0)"
+      )
+    } ?? .empty
+    let credentialLinks = sensitiveVariant.map {
+      [
+        SSHProfileCredentialLink(
+          credentialID: SSHCredentialID(
+            UUID(uuidString: "10000000-0000-0000-0000-00000000000\($0)")!
+          )
+        )
+      ]
+    } ?? []
+    let createdAt = Date(timeIntervalSince1970: TimeInterval(1_700_000_100 + (sensitiveVariant ?? 0)))
     return try SSHProfile(
       id: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
       displayName: displayName,
       address: address,
       username: username,
       port: port,
+      authenticationMode: identityFileReferences.isEmpty ? .agentOrDefault : .identityFile,
+      identityFileReferences: identityFileReferences,
+      supportedOptions: options,
+      credentialLinks: credentialLinks,
       tags: tags,
       sourceProvenance: provenance,
-      createdAt: Date(timeIntervalSince1970: 1),
-      updatedAt: Date(timeIntervalSince1970: 2)
+      createdAt: createdAt,
+      updatedAt: createdAt.addingTimeInterval(1),
+      lastSuccessfulConnectionAt: sensitiveVariant.map {
+        Date(timeIntervalSince1970: TimeInterval(1_700_000_200 + $0))
+      },
+      lastLaunchAttemptAt: sensitiveVariant.map {
+        Date(timeIntervalSince1970: TimeInterval(1_700_000_300 + $0))
+      }
     )
   }
 }

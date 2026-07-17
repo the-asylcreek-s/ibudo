@@ -7,7 +7,7 @@ import Testing
 struct FileSearchIndexMigrationSwiftPMTests {
   @Test
   func defaultMigrationsAppendMembershipInvalidationAfterVersionFive() {
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7])
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7, 8])
     #expect(
       DatabaseMigration.defaultMigrations.map(\.identifier)[5]
         == "006_file_search_index_membership_invalidation")

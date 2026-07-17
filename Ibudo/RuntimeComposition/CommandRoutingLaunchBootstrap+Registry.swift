@@ -132,6 +132,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         onTabClosed: { _, terminalPaneIDs in
           runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
+          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
           runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
@@ -160,6 +161,7 @@ extension CommandRoutingLaunchBootstrap {
         lastPaneExitPolicy: lastPaneExitPolicy,
         onPaneClosed: { paneID in
           runtimeReference.runtime?.removeTerminalContextProviders(for: paneID)
+          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
           runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
@@ -168,6 +170,7 @@ extension CommandRoutingLaunchBootstrap {
         },
         onTabClosed: { _, terminalPaneIDs in
           runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
+          runtimeReference.runtime?.refreshSSHProfilePaneProjection()
           runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()

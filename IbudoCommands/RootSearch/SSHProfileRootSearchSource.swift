@@ -10,6 +10,7 @@ public struct SSHProfileRootSearchSource: Sendable {
 
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
     profiles.map { profile in
+      let searchProjection = SSHProfileSearchProjection(profile: profile)
       let port = profile.port ?? 22
       let endpoint = "\(profile.address):\(port)"
       let subtitle = profile.username.map { "\($0)@\(endpoint)" } ?? endpoint
@@ -30,17 +31,18 @@ public struct SSHProfileRootSearchSource: Sendable {
           enabled: true
         ),
         secondaryActions: [],
-        searchableText: [
-          profile.displayName,
-          profile.username,
-          profile.address,
-          String(port),
-          profile.sourceProvenance?.hostSelector,
-          profile.tags.joined(separator: " "),
-        ]
-        .compactMap { $0 }
-        .joined(separator: " ")
+        searchableText: searchableValues(for: searchProjection) + " \(port)",
+        queryPolicy: .sshProfile(searchProjection, effectivePort: UInt16(port))
       )
     }
+  }
+
+  private func searchableValues(for profile: SSHProfileSearchProjection) -> String {
+    ([
+      profile.displayName,
+      profile.username,
+      profile.address,
+      profile.literalImportedAlias,
+    ].compactMap { $0 } + profile.tags).joined(separator: " ")
   }
 }

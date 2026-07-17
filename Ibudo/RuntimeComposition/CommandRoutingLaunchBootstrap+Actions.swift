@@ -114,6 +114,20 @@ extension CommandRoutingLaunchBootstrap {
   ) -> SSHActionHandlers {
     let importOpenSSHConfig = inputs.presentation.importOpenSSHConfig
     let openSSHPicker = inputs.presentation.openSSHPicker
+    let profileActions = SSHProfileActionHandlers(
+      readProfile: inputs.ssh.readProfile,
+      readRecoveryIntent: inputs.ssh.readRecoveryIntent,
+      readInvalidDeletionToken: inputs.ssh.readInvalidDeletionToken,
+      createProfile: inputs.ssh.createProfile,
+      updateProfile: inputs.ssh.updateProfile,
+      recoverProfile: inputs.ssh.recoverProfile,
+      duplicateProfile: inputs.ssh.duplicateProfile,
+      deleteProfile: inputs.ssh.deleteProfile,
+      deleteInvalidProfile: inputs.ssh.deleteInvalidProfile,
+      setFavorite: inputs.ssh.setFavorite,
+      refresh: inputs.ssh.refreshProfileAction,
+      present: inputs.ssh.presentProfileAction
+    )
     return SSHActionHandlers(
       resolveProfileIdentity: inputs.ssh.resolveProfileIdentity,
       importOpenSSHConfigAvailability: { _, context in
@@ -126,6 +140,7 @@ extension CommandRoutingLaunchBootstrap {
             ))
       },
       importOpenSSHConfig: importOpenSSHConfig,
+      profileActions: profileActions,
       openPicker: {
         runOnMainActor(openSSHPicker)
       },
@@ -142,16 +157,72 @@ extension CommandRoutingLaunchBootstrap {
       },
       createPaneIdentity: { identity, context in
         MainActor.assumeIsolated {
-          createSSHPane(
+          let result = createSSHPane(
             identity: identity,
             context: context,
             foundation: foundation,
             terminal: terminal,
             workspaceTabStore: workspaceTabStore
           )
+          if case .succeeded = result,
+            case .profile(let profileID, _, _) = identity
+          {
+            recordProfileLaunchAttempt(
+              profileID: profileID,
+              inputs: inputs.ssh
+            )
+          }
+          return result
         }
       }
     )
+  }
+
+  private static func recordProfileLaunchAttempt(
+    profileID: UUID,
+    inputs: RuntimeLaunchInputs.SSH
+  ) {
+    let attemptedAt = inputs.launchAttemptClock()
+    inputs.launchAttemptScheduler {
+      let outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
+      do {
+        outcome = try inputs.recordLaunchAttempt(profileID, attemptedAt)
+      } catch {
+        inputs.recordLaunchAttemptDiagnostic(
+          SSHProfileLaunchAttemptDiagnostic(
+            operation: "record_launch_attempt",
+            result: "failed",
+            failureCode: .persistenceUnavailable
+          ))
+        return
+      }
+      switch outcome {
+      case .succeeded:
+        runOnMainActor(inputs.refreshProfiles)
+      case .missing:
+        recordLaunchAttemptFailure(.missing, inputs: inputs)
+      case .stale:
+        recordLaunchAttemptFailure(.stale, inputs: inputs)
+      case .unavailable:
+        recordLaunchAttemptFailure(.unavailable, inputs: inputs)
+      case .failed(.persistenceUnavailable):
+        recordLaunchAttemptFailure(.persistenceUnavailable, inputs: inputs)
+      case .failed(.transactionFailed):
+        recordLaunchAttemptFailure(.transactionFailed, inputs: inputs)
+      }
+    }
+  }
+
+  private nonisolated static func recordLaunchAttemptFailure(
+    _ failureCode: SSHProfileLaunchAttemptFailureCode,
+    inputs: RuntimeLaunchInputs.SSH
+  ) {
+    inputs.recordLaunchAttemptDiagnostic(
+      SSHProfileLaunchAttemptDiagnostic(
+        operation: "record_launch_attempt",
+        result: "failed",
+        failureCode: failureCode
+      ))
   }
   private static func createSSHPane(
     intent: SSHHostIntent,

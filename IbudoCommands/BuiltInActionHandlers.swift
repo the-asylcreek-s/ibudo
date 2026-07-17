@@ -86,6 +86,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
   public let toggleFilesSidebar: ActionHandler
   public let toggleGitSidebarAvailability: ActionAvailabilityEvaluator
   public let toggleGitSidebar: ActionHandler
+  public let toggleSSHSidebarAvailability: ActionAvailabilityEvaluator
+  public let toggleSSHSidebar: ActionHandler
 
   public init(
     create: @escaping ActionHandler,
@@ -117,7 +119,23 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleFilesSidebarAvailability: @escaping ActionAvailabilityEvaluator,
     toggleFilesSidebar: @escaping ActionHandler,
     toggleGitSidebarAvailability: @escaping ActionAvailabilityEvaluator,
-    toggleGitSidebar: @escaping ActionHandler
+    toggleGitSidebar: @escaping ActionHandler,
+    toggleSSHSidebarAvailability: @escaping ActionAvailabilityEvaluator = { _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"
+        )
+      )
+    },
+    toggleSSHSidebar: @escaping ActionHandler = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Workspace tab runtime is not available yet.",
+          diagnosticCode: "missing_workspace_tab_runtime"
+        )
+      )
+    }
   ) {
     self.create = create
     self.select = select
@@ -129,6 +147,8 @@ public struct WorkspaceTabActionHandlers: Sendable {
     self.toggleFilesSidebar = toggleFilesSidebar
     self.toggleGitSidebarAvailability = toggleGitSidebarAvailability
     self.toggleGitSidebar = toggleGitSidebar
+    self.toggleSSHSidebarAvailability = toggleSSHSidebarAvailability
+    self.toggleSSHSidebar = toggleSSHSidebar
   }
 
   public static let unavailable = WorkspaceTabActionHandlers(
@@ -141,7 +161,9 @@ public struct WorkspaceTabActionHandlers: Sendable {
     toggleFilesSidebarAvailability: unavailableAvailability,
     toggleFilesSidebar: unavailableHandler,
     toggleGitSidebarAvailability: unavailableAvailability,
-    toggleGitSidebar: unavailableHandler
+    toggleGitSidebar: unavailableHandler,
+    toggleSSHSidebarAvailability: unavailableAvailability,
+    toggleSSHSidebar: unavailableHandler
   )
 
   private static let unavailableAvailability: ActionAvailabilityEvaluator = { _, _ in

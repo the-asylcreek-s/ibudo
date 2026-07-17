@@ -63,9 +63,10 @@ extension CommandRoutingLaunchBootstrap {
     dependencies.foundation.usageScoreCache.onScoresChanged = { [weak controller] in
       controller?.refreshResultsIfOpen()
     }
-    dependencies.inputs.ssh.observeProfileChanges { [weak controller] in
-      controller?.refreshResultsIfOpen()
-    }
+    dependencies.foundation.controllerReference.sshProfileObservation =
+      dependencies.inputs.ssh.observeProfileChanges([.databaseSnapshot]) { [weak controller] in
+        controller?.refreshResultsIfOpen()
+      }
     return controller
   }
 

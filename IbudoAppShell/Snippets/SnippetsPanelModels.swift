@@ -49,6 +49,10 @@ public struct RightSidebarPresentationState: Equatable, Sendable {
     isVisible && activeMode == .git && renderedMode == .git
   }
 
+  public func rendersSSHPanel(activeMode renderedMode: PanelModeID) -> Bool {
+    isVisible && activeMode == .ssh && renderedMode == .ssh
+  }
+
   public func isInspectorPresented(
     localInspectorPresented: Bool,
     localMode: PanelModeID

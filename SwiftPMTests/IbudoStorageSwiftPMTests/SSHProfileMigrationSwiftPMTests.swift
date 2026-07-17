@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import Testing
 
@@ -6,16 +7,112 @@ import Testing
 @Suite("SSHProfileMigration")
 struct SSHProfileMigrationSwiftPMTests {
   @Test
-  func defaultMigrationsCreateNormalizedSSHProfileSchemaAtVersionSeven() throws {
+  func defaultMigrationsAppendLaunchAttemptRecencyAtVersionEight() throws {
     let database = try StorageTestFixture.migratedDatabase()
 
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7])
-    #expect(DatabaseMigration.defaultMigrations.map(\.identifier).last == "007_ssh_profiles")
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7, 8])
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 8)
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 8)
+    #expect(DatabaseMigration.defaultMigrations.map(\.identifier).last == "008_ssh_profile_launch_attempt")
+    #expect(
+      DatabaseMigration.sshProfileLaunchAttemptSchema.statements
+        == ["ALTER TABLE ssh_profiles ADD COLUMN last_launch_attempt_at REAL"])
     for table in [
       "ssh_profiles", "ssh_profile_identity_files", "ssh_profile_tags",
       "ssh_profile_credential_links", "ssh_profile_set_env", "ssh_profile_provenance_spans",
     ] {
       #expect(try database.tableExists(table))
+    }
+    try database.queue.read { db in
+      let columns = try Row.fetchAll(db, sql: "PRAGMA table_info(ssh_profiles)")
+      let launchAttempt = try #require(
+        columns.first { ($0["name"] as String) == "last_launch_attempt_at" })
+      #expect(launchAttempt["type"] as String == "REAL")
+      #expect(launchAttempt["notnull"] as Int == 0)
+    }
+  }
+
+  @Test
+  func versionEightUpgradePreservesVersionSevenProfilesAndDoesNotBackfillRecency() throws {
+    let database = try AppDatabase.open(at: StorageTestFixture.temporaryDatabaseURL())
+    _ = try MigrationRunner(migrations: Array(DatabaseMigration.defaultMigrations.prefix(7)))
+      .migrate(database)
+    let profileID = UUID().uuidString
+    let credentialID = UUID().uuidString
+    try database.queue.write { db in
+      let columns = try Row.fetchAll(db, sql: "PRAGMA table_info(ssh_profiles)")
+      #expect(!columns.contains { ($0["name"] as String) == "last_launch_attempt_at" })
+      try db.execute(
+        sql: """
+          INSERT INTO ssh_profiles
+          (id, profile_revision, display_name, address, authentication_mode, is_favorite,
+           source_id, source_host_selector, source_declaration_start_line,
+           source_declaration_end_line, source_kind, source_importer_version,
+           created_at, updated_at, last_successful_connection_at)
+          VALUES (?, 4, 'Preserved', 'preserved.example', 'agent_or_default', 1,
+                  '/preserved/source', 'preserved-alias', 3, 8, 'openssh_config', 2,
+                  10, 20, 30)
+          """,
+        arguments: [profileID])
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_identity_files VALUES (?, 0, '/preserved/key')",
+        arguments: [profileID])
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_tags VALUES (?, 0, 'preserved-tag')",
+        arguments: [profileID])
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_set_env VALUES (?, 0, 'PRESERVED', 'value')",
+        arguments: [profileID])
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_credential_links VALUES (?, 0, ?)",
+        arguments: [profileID, credentialID])
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_provenance_spans VALUES (?, 0, '/preserved/source', 1, 2)",
+        arguments: [profileID])
+    }
+
+    let result = try MigrationRunner(migrations: [.sshProfileLaunchAttemptSchema]).migrate(database)
+
+    #expect(result.schemaVersion == 8)
+    try database.queue.read { db in
+      let row = try #require(
+        try Row.fetchOne(db, sql: "SELECT * FROM ssh_profiles WHERE id = ?", arguments: [profileID]))
+      #expect(row["profile_revision"] as Int == 4)
+      #expect(row["last_successful_connection_at"] as Double? == 30)
+      #expect(row["last_launch_attempt_at"] as Double? == nil)
+      #expect(row["source_id"] as String? == "/preserved/source")
+      #expect(row["source_host_selector"] as String? == "preserved-alias")
+      #expect(row["source_declaration_start_line"] as Int? == 3)
+      #expect(row["source_declaration_end_line"] as Int? == 8)
+      #expect(row["source_kind"] as String? == "openssh_config")
+      #expect(row["source_importer_version"] as Int? == 2)
+      #expect(
+        try String.fetchAll(
+          db,
+          sql: "SELECT path FROM ssh_profile_identity_files WHERE profile_id = ? ORDER BY position",
+          arguments: [profileID]) == ["/preserved/key"])
+      #expect(
+        try String.fetchAll(
+          db,
+          sql: "SELECT tag FROM ssh_profile_tags WHERE profile_id = ? ORDER BY position",
+          arguments: [profileID]) == ["preserved-tag"])
+      #expect(
+        try String.fetchAll(
+          db,
+          sql: "SELECT value FROM ssh_profile_set_env WHERE profile_id = ? ORDER BY position",
+          arguments: [profileID]) == ["value"])
+      #expect(
+        try String.fetchAll(
+          db,
+          sql: "SELECT credential_id FROM ssh_profile_credential_links WHERE profile_id = ? ORDER BY position",
+          arguments: [profileID]) == [credentialID])
+      #expect(
+        try Row.fetchAll(
+          db,
+          sql: "SELECT source_id, start_line, end_line FROM ssh_profile_provenance_spans WHERE profile_id = ? ORDER BY position",
+          arguments: [profileID]).map { row in
+            [row["source_id"] as String, String(row["start_line"] as Int), String(row["end_line"] as Int)]
+          } == [["/preserved/source", "1", "2"]])
     }
   }
 

@@ -19,6 +19,7 @@ public struct DatabaseMigration: Equatable, Sendable {
     .fileSearchIndexSchema,
     .fileSearchIndexMembershipInvalidation,
     .sshProfileSchema,
+    .sshProfileLaunchAttemptSchema,
   ]
 }
 

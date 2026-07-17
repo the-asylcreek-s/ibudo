@@ -98,8 +98,8 @@ struct RightSidebarModeDescriptor: Equatable, Identifiable {
       label: "SSH",
       symbolName: "lock.rectangle.stack",
       contextStrategy: .appGlobal,
-      unavailableTitle: "SSH profile loading pending",
-      unavailableDetail: "SSH host discovery is implemented in a later task.",
+      unavailableTitle: "SSH profiles unavailable",
+      unavailableDetail: "Profile data could not be loaded.",
       minimumWidth: 240,
       defaultWidth: 300,
       maximumWidth: 380

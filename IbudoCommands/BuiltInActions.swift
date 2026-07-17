@@ -153,6 +153,43 @@ public enum BuiltInActions {
     "profile_id": ActionPayloadField(.string)
   ])
 
+  private static let sshProfileDraftPayloadSchema = ActionPayloadSchema(fields: [
+    "draft": ActionPayloadField(.string)
+  ])
+
+  private static let sshProfileIDPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string)
+  ])
+
+  private static let sshProfileUpdatePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "draft": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileRecoveryPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "recovery_token": ActionPayloadField(.string),
+    "draft": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileRevisionPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileDeletePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string, required: false),
+    "invalid_row_token": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let sshProfileFavoritePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "is_favorite": ActionPayloadField(.bool),
+  ])
+
   private static let browserOpenURLPayloadSchema = ActionPayloadSchema(fields: [
     "url": ActionPayloadField(.string, required: false),
     "workspace_tab_id": ActionPayloadField(.string, required: false),
@@ -307,6 +344,15 @@ public enum BuiltInActions {
         availability: actions.toggleGitSidebarAvailability,
         handler: actions.toggleGitSidebar
       ),
+      descriptor(
+        id: "workspace_tab.toggle_ssh_sidebar",
+        title: "Toggle SSH Sidebar",
+        category: .workspaceTab,
+        context: .workspaceTab,
+        sideEffects: [.mutatesSession],
+        availability: actions.toggleSSHSidebarAvailability,
+        handler: actions.toggleSSHSidebar
+      ),
     ]
   }
 
@@ -333,6 +379,91 @@ public enum BuiltInActions {
 
   private static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
     [
+      descriptor(
+        id: "ssh.open_create_profile_modal",
+        title: "Create SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.openCreateProfile
+      ),
+      descriptor(
+        id: "ssh.create_profile",
+        title: "Save SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileDraftPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.createProfile
+      ),
+      descriptor(
+        id: "ssh.edit_profile",
+        title: "Edit SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileIDPayloadSchema,
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.editProfile
+      ),
+      descriptor(
+        id: "ssh.update_profile",
+        title: "Update SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileUpdatePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.updateProfile
+      ),
+      descriptor(
+        id: "ssh.recover_profile",
+        title: "Recover SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileRecoveryPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.recoverProfile
+      ),
+      descriptor(
+        id: "ssh.duplicate_profile",
+        title: "Duplicate SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileRevisionPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.duplicateProfile
+      ),
+      descriptor(
+        id: "ssh.delete_profile",
+        title: "Delete SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileDeletePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.deleteProfile
+      ),
+      descriptor(
+        id: "ssh.set_profile_favorite",
+        title: "Set SSH Profile Favorite",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileFavoritePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.setProfileFavorite
+      ),
       descriptor(
         id: "ssh.import_openssh_config",
         title: "Import OpenSSH Config",

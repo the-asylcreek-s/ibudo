@@ -56,6 +56,7 @@ final class IbudoRuntime {
   private(set) var snippetsLoadState: SnippetsPanelLoadState
   private var snippetLoadGeneration = 0
   private let refreshSSHProfileSnapshot: @MainActor () -> Void
+  private let refreshSSHProfilePaneSnapshot: @MainActor () -> Void
   init(
     configuration: ConfigurationBootstrapResult?,
     database: AppDatabase,
@@ -104,7 +105,8 @@ final class IbudoRuntime {
       semaphore, timeout in
       semaphore.wait(timeout: .now() + timeout) == .success
     },
-    refreshSSHProfileSnapshot: @escaping @MainActor () -> Void
+    refreshSSHProfileSnapshot: @escaping @MainActor () -> Void,
+    refreshSSHProfilePaneSnapshot: @escaping @MainActor () -> Void
   ) {
     let terminalReference = TerminalToolRuntimeReference()
     self.configuration = configuration
@@ -130,6 +132,7 @@ final class IbudoRuntime {
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
     self.refreshSSHProfileSnapshot = refreshSSHProfileSnapshot
+    self.refreshSSHProfilePaneSnapshot = refreshSSHProfilePaneSnapshot
     self.actionDispatcher = actionDispatcher
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.localPortDiscoveryStore = localPortDiscoveryStore
@@ -198,10 +201,15 @@ extension IbudoRuntime {
   func refreshSSHProfiles() {
     refreshSSHProfileSnapshot()
   }
+
+  func refreshSSHProfilePaneProjection() {
+    refreshSSHProfilePaneSnapshot()
+  }
   @discardableResult
   func createWorkspace(name: String? = nil) -> WorkspaceStoreCreateResult {
     workspacePaneRuntimeCoordinator.createWorkspace(name: name) {
       scheduleSelectedWorkspaceActivationReconciles()
+      refreshSSHProfilePaneProjection()
     }
   }
 
@@ -209,6 +217,7 @@ extension IbudoRuntime {
   func selectWorkspace(_ id: WorkspaceID) -> WorkspaceStoreSelectResult {
     workspacePaneRuntimeCoordinator.selectWorkspace(id) {
       scheduleSelectedWorkspaceActivationReconciles()
+      refreshSSHProfilePaneProjection()
     }
   }
 

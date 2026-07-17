@@ -100,7 +100,66 @@ struct RuntimeLaunchInputs {
   struct SSH {
     let profileSnapshot: @MainActor () -> [SSHProfile]
     let resolveProfileIdentity: @Sendable (UUID) throws -> SSHPaneLaunchIdentity?
+    let readProfile: @Sendable (UUID) throws -> SSHProfileReadResult?
+    let readRecoveryIntent: @Sendable (UUID) throws -> SSHProfileRecoveryReadOutcome
+    let readInvalidDeletionToken:
+      @Sendable (UUID) throws -> SSHProfileMutationOutcome<SSHInvalidProfileDeletionIntent>
+    let createProfile:
+      @Sendable (SSHProfileEditableDraft) throws -> SSHProfileMutationOutcome<SSHProfile>
+    let updateProfile:
+      @Sendable (UUID, SSHProfileRevision, SSHProfileEditableDraft) throws ->
+        SSHProfileMutationOutcome<SSHProfile>
+    let recoverProfile:
+      @Sendable (UUID, SSHProfileRecoveryToken, SSHProfileEditableDraft) throws ->
+        SSHProfileMutationOutcome<SSHProfile>
+    let duplicateProfile:
+      @Sendable (UUID, SSHProfileRevision) throws -> SSHProfileMutationOutcome<SSHProfile>
+    let deleteProfile:
+      @Sendable (UUID, SSHProfileRevision) throws ->
+        SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
+    let deleteInvalidProfile:
+      @Sendable (UUID, SSHInvalidProfileDeletionToken) throws ->
+        SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
+    let setFavorite:
+      @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<SSHProfile>
+    let presentProfileAction:
+      @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
+    let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult
     let refreshProfiles: @MainActor () -> Void
-    let observeProfileChanges: @MainActor (@escaping @MainActor () -> Void) -> Void
+    let observeProfileChanges:
+      @MainActor (
+        Set<SSHProfileRuntimePublicationKind>,
+        @escaping @MainActor () -> Void
+      ) -> SSHProfileRuntimeObservation
+    let publishPaneProjection: @MainActor ([SSHProfilePaneProjectionInput]) -> Void
+    let launchAttemptClock: @MainActor @Sendable () -> Date
+    let launchAttemptScheduler: @Sendable (@escaping @Sendable () -> Void) -> Void
+    let recordLaunchAttempt:
+      @Sendable (UUID, Date) throws ->
+        SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
+    let recordLaunchAttemptDiagnostic: @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void
+  }
+}
+
+@MainActor
+extension RuntimeLaunchInputs.SSH {
+  func publishPaneProjection(in workspaceStore: WorkspaceStore) {
+    publishPaneProjection(
+      workspaceStore.workspaces.flatMap { workspace in
+        workspace.tabStore.tabs.flatMap { tab in
+          tab.paneContents.compactMap { pane in
+            guard let context = pane.sshTerminalContext else { return nil }
+            switch context.launchIdentity {
+            case .manual:
+              return SSHProfilePaneProjectionInput.manual(
+                processState: context.processState)
+            case .profile(let profileID, _, _):
+              return SSHProfilePaneProjectionInput.profile(
+                profileID: profileID,
+                processState: context.processState)
+            }
+          }
+        }
+      })
   }
 }

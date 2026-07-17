@@ -23,17 +23,24 @@ struct AppShellView: View {
   private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
+  private let sshProfilesSnapshot: () -> SSHProfilesRuntimeSnapshot
+  private let sshProfilesProjection: () -> SSHProfilesPanelProjection?
+  private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
+  private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
-  private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  private let dispatchSSHAction:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
+  private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   private let sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
+  private let refreshSSHProfiles: () -> Void
   private let onSidebarPresentationChanged: () -> Void
   private let workspaceTabLeadingInset: CGFloat
   private let showsWorkspaceTabStrip: Bool
@@ -77,6 +84,10 @@ struct AppShellView: View {
     self.updateFileTreeSearchQuery = { _, _ in }
     self.snippets = { [] }
     self.snippetsLoadState = { .idle }
+    self.sshProfilesSnapshot = { .initialLoading }
+    self.sshProfilesProjection = { nil }
+    self.sshProfilesInvalidationState = SSHProfilesRuntimeInvalidationState()
+    self.sshProfilesPanelState = SSHProfilesPanelState()
     self.dispatchWorkspaceTabAction = { _ in
       .unavailable(
         ActionUnavailable(
@@ -93,7 +104,7 @@ struct AppShellView: View {
         )
       )
     }
-    self.dispatchSSHAction = { _, _ in
+    self.dispatchSSHAction = { _, _, _ in
       .unavailable(
         ActionUnavailable(
           reason: "Action dispatch unavailable",
@@ -104,10 +115,12 @@ struct AppShellView: View {
     self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
+    self.sshProfileActionPresentationState = nil
     self.sshImportPreviewState = SSHImportPreviewState()
     self.cancelSSHImport = {}
     self.confirmSSHImport = { _ in .failure(.confirmationFailed) }
     self.refreshSnippets = {}
+    self.refreshSSHProfiles = {}
     self.onSidebarPresentationChanged = {}
     self.workspaceTabLeadingInset = AppChromeStyle.windowControlsReservedWidth
     self.showsWorkspaceTabStrip = true
@@ -147,6 +160,11 @@ struct AppShellView: View {
     },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
+    sshProfilesSnapshot: @escaping () -> SSHProfilesRuntimeSnapshot = { .initialLoading },
+    sshProfilesProjection: @escaping () -> SSHProfilesPanelProjection? = { nil },
+    sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState =
+      SSHProfilesRuntimeInvalidationState(),
+    sshProfilesPanelState: SSHProfilesPanelState = SSHProfilesPanelState(),
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -168,22 +186,28 @@ struct AppShellView: View {
           )
         )
       },
-    dispatchSSHAction: @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
-      _, _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Action dispatch unavailable",
-          diagnosticCode: "dispatch_unavailable"
+    dispatchSSHAction:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
         )
-      )
-    },
+      },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
+    sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
+    refreshSSHProfiles: @escaping () -> Void = {},
     onSidebarPresentationChanged: @escaping () -> Void = {},
     fileTreePanelViewState: FileTreePanelViewState = FileTreePanelViewState(),
     snippetsPanelState: SnippetsPanelState = SnippetsPanelState(),
@@ -210,16 +234,22 @@ struct AppShellView: View {
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
+    self.sshProfilesSnapshot = sshProfilesSnapshot
+    self.sshProfilesProjection = sshProfilesProjection
+    self.sshProfilesInvalidationState = sshProfilesInvalidationState
+    self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
+    self.sshProfileActionPresentationState = sshProfileActionPresentationState
     self.sshImportPreviewState = sshImportPreviewState
     self.cancelSSHImport = cancelSSHImport
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
+    self.refreshSSHProfiles = refreshSSHProfiles
     self.onSidebarPresentationChanged = onSidebarPresentationChanged
     _fileTreePanelViewState = State(initialValue: fileTreePanelViewState)
     _snippetsPanelState = State(initialValue: snippetsPanelState)
@@ -256,6 +286,9 @@ struct AppShellView: View {
       )
       .interactiveDismissDisabled(sshImportPreviewState.isConfirming)
     }
+    .sheet(isPresented: sshProfileEditorPresented) {
+      sshProfileEditorSheet
+    }
     .confirmationDialog(
       snippetsDeleteConfirmationPrompt?.title ?? "",
       isPresented: snippetsDeleteConfirmationPresented,
@@ -274,15 +307,37 @@ struct AppShellView: View {
     } message: { prompt in
       Text(prompt.message)
     }
+    .sshProfileConfirmationDialog(
+      state: sshProfilesPanelState,
+      presentsForEditor: false,
+      context: currentActionContext,
+      dispatch: dispatchSSHAction
+    )
+    .alert("Invalid SSH profile", isPresented: sshInvalidProfileReviewPresented) {
+      Button("Delete", role: .destructive, action: deleteInvalidSSHProfile)
+      Button("Re-import") {
+        sshProfilesPanelState.invalidProfileReview = nil
+        sshProfilesPanelState.dispatch(
+          ActionRequest(id: "ssh.import_openssh_config"),
+          context: currentActionContext(),
+          using: dispatchSSHAction
+        )
+      }
+      Button("Cancel", role: .cancel) {
+        sshProfilesPanelState.invalidProfileReview = nil
+      }
+    } message: {
+      Text("This row cannot be edited safely. Delete it or re-import your OpenSSH config.")
+    }
   }
 
   private var shell: some View {
     Group {
       if isRightSidebarPresented {
         AppShellRightSidebarSplitView(
-          minimumSidebarWidth: activeModeMinimumWidth,
-          idealSidebarWidth: activeModeSidebarIdealWidth,
-          maximumSidebarWidth: activeModeMaximumWidth
+          minimumSidebarWidth: rightSidebarSizing.minimumWidth,
+          idealSidebarWidth: rightSidebarSizing.idealWidth,
+          maximumSidebarWidth: rightSidebarSizing.maximumWidth
         ) {
           leadingShellContent
         } sidebar: {
@@ -321,6 +376,11 @@ struct AppShellView: View {
       sshPickerState = SSHPickerState()
       sshPickerIntentState?.clear()
       isSSHPickerPresented = true
+    }
+    .onChange(of: sshProfileActionPresentationState?.request) { _, request in
+      guard let request else { return }
+      sshProfilesPanelState.present(request, matching: matchingSSHProfile(for: request))
+      sshProfileActionPresentationState?.clear()
     }
   }
 
@@ -364,19 +424,33 @@ struct AppShellView: View {
       updateFileTreeSearchQuery: updateFileTreeSearchQuery,
       gitModel: GitPanelModel(state: gitPanelState(), transient: gitPanelTransientState()),
       snippetsModel: SnippetsPanelModel(snippets: snippets(), loadState: snippetsLoadState()),
+      sshModel: sshProfilesModel,
+      sshState: sshProfilesPanelState,
+      currentActionContext: currentActionContext,
       snippetsState: $snippetsPanelState,
       dispatchFileTreeAction: dispatchWorkspaceTabAction,
       dispatchGitAction: dispatchWorkspaceTabAction,
       updateGitCommitDraft: updateGitCommitDraft,
       updateGitPanelInteraction: updateGitPanelInteraction,
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
-      refreshSnippets: refreshSnippets
+      refreshSnippets: refreshSnippets,
+      dispatchSSHAction: dispatchSSHAction,
+      refreshSSHProfiles: refreshSSHProfiles
     )
     .frame(maxHeight: .infinity)
     .background(AppChromeStyle.regionSunkenFill)
     .overlay(alignment: .leading) {
       SeparatorLine(axis: .vertical)
     }
+  }
+
+  var sshProfilesModel: SSHProfilesPanelModel {
+    _ = sshProfilesInvalidationState.revision
+    return SSHProfilesPanelModel(
+      snapshot: sshProfilesSnapshot(),
+      projection: sshProfilesProjection(),
+      state: sshProfilesPanelState
+    )
   }
 
   private var snippetsEditorPresented: Binding<Bool> {
@@ -403,13 +477,79 @@ struct AppShellView: View {
     snippetsPanelState.pendingDeleteConfirmation?.prompt
   }
 
+  private var sshProfileEditorPresented: Binding<Bool> {
+    Binding {
+      sshProfilesPanelState.editor != nil
+    } set: { isPresented in
+      if !isPresented { sshProfilesPanelState.cancelEditor() }
+    }
+  }
+
+  private var sshInvalidProfileReviewPresented: Binding<Bool> {
+    Binding {
+      sshProfilesPanelState.invalidProfileReview != nil
+    } set: { isPresented in
+      if !isPresented { sshProfilesPanelState.invalidProfileReview = nil }
+    }
+  }
+
+  @ViewBuilder
+  private var sshProfileEditorSheet: some View {
+    if let editor = sshProfilesPanelState.editor {
+      SSHProfileEditorView(
+        editor: editor,
+        save: { request in
+          sshProfilesPanelState.dispatch(
+            request,
+            context: currentActionContext(),
+            using: dispatchSSHAction
+          )
+        },
+        cancel: { sshProfilesPanelState.cancelEditor() }
+      )
+      .id(ObjectIdentifier(editor))
+      .sshProfileConfirmationDialog(
+        state: sshProfilesPanelState,
+        presentsForEditor: true,
+        context: currentActionContext,
+        dispatch: dispatchSSHAction
+      )
+    }
+  }
+
+  private func deleteInvalidSSHProfile() {
+    guard let review = sshProfilesPanelState.invalidProfileReview else { return }
+    sshProfilesPanelState.invalidProfileReview = nil
+    sshProfilesPanelState.dispatch(
+      SSHProfilesPanelActionRequests.deleteInvalid(
+        profileID: review.profileID,
+        token: review.deletionToken
+      ),
+      context: currentActionContext(),
+      using: dispatchSSHAction
+    )
+  }
+
+  private func matchingSSHProfile(
+    for request: SSHProfileActionPresentationRequest
+  ) -> SSHProfile? {
+    let profileID: UUID?
+    switch request {
+    case .create, .recovery:
+      profileID = nil
+    case .edit(let id, _, _), .deleteOrReimport(let id, _):
+      profileID = id
+    }
+    return sshProfilesProjection()?.validRows.first { $0.profile.id == profileID }?.profile
+  }
+
   private var composerModel: AppShellComposerModel? {
     composerProjection().map(AppShellComposerModel.init(projection:))
   }
 
   private func submitSSHPicker() {
     sshPickerState.submit(
-      dispatch: { request in dispatchSSHAction(request, currentActionContext()) },
+      dispatch: { request in dispatchSSHAction(request, currentActionContext(), .none) },
       close: closeSSHPicker
     )
   }
@@ -485,10 +625,6 @@ struct AppShellView: View {
     )
   }
 
-  private var activeModeSidebarIdealWidth: CGFloat {
-    max(activeModeMinimumWidth, min(activeModeDefaultWidth, activeModeMaximumWidth))
-  }
-
   private func selectSidebarMode(_ mode: RightSidebarModeDescriptor) {
     if mode.id == .files {
       FilesSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
@@ -514,14 +650,18 @@ struct AppShellView: View {
       return
     }
 
-    if mode.id == .git {
+    if mode.id == .git || mode.id == .ssh {
       let transition = rightSidebarState().runtimeModeSelectionTransition(
-        for: .git,
+        for: mode.id,
         localMode: activeSidebarMode.id,
         localInspectorPresented: inspectorPresented
       )
       if transition.dispatchesRuntimeToggle {
-        GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+        if mode.id == .git {
+          GitSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+        } else {
+          SSHSidebarEntrypoint().toggle(dispatch: dispatchWorkspaceTabAction)
+        }
       }
       activeSidebarMode = sidebarModes.first(where: { $0.id == transition.localMode }) ?? mode
       inspectorPresented = transition.localInspectorPresented
@@ -584,18 +724,8 @@ struct AppShellView: View {
     )
   }
 
-  private var activeModeMinimumWidth: CGFloat {
-    AppChromeStyle.rightSidebarMinimumWidth
-  }
-
-  private var activeModeDefaultWidth: CGFloat {
-    AppChromeStyle.rightSidebarIdealWidth
-  }
-
-  private var activeModeMaximumWidth: CGFloat {
-    AppChromeStyle.rightSidebarMaximumWidth(
-      maximumBudget: rightSidebarMaximumWidthBudget
-    )
+  private var rightSidebarSizing: AppShellRightSidebarSizing {
+    AppShellRightSidebarSizing(maximumBudget: rightSidebarMaximumWidthBudget)
   }
 }
 

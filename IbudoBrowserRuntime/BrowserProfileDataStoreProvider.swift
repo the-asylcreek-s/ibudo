@@ -14,11 +14,6 @@ public enum BrowserProfileDataStoreResult: Sendable {
 public struct BrowserProfileDataStore: @unchecked Sendable {
   public let profileID: BrowserProfileID
   let websiteDataStore: WKWebsiteDataStore
-
-  init(profileID: BrowserProfileID, websiteDataStore: WKWebsiteDataStore) {
-    self.profileID = profileID
-    self.websiteDataStore = websiteDataStore
-  }
 }
 @MainActor
 public struct BrowserProfileDataStoreProvider {

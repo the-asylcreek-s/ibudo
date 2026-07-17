@@ -14,7 +14,7 @@ extension TerminalRuntimeBootstrapTests {
     let stale = try Self.sshProfile(id: profileID, revision: 1, address: "stale.example.com")
     let edited = try Self.sshProfile(id: profileID, revision: 2, address: "edited.example.com")
     let later = try Self.sshProfile(id: profileID, revision: 3, address: "later.example.com")
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: { [.valid(stale)] })
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(stale)] })
     let reader = MutableSSHProfileReader(result: nil)
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try RuntimeLaunchBootstrap.runtime(
@@ -74,7 +74,7 @@ extension TerminalRuntimeBootstrapTests {
     let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
     let revisionA = try Self.sshProfile(id: profileID, revision: 1, address: "a.example.com")
     let revisionB = try Self.sshProfile(id: profileID, revision: 2, address: "b.example.com")
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: { [.valid(revisionA)] })
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(revisionA)] })
     let reader = ControlledSSHProfileReader(results: [.valid(revisionA), .valid(revisionB)])
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let panePrepared = expectation(description: "surviving SSH pane prepared")

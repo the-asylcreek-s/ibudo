@@ -124,16 +124,6 @@ public struct WorkspaceDeletionPlan: Equatable, Sendable {
   public let workspaceID: WorkspaceID
   public let workspaceTabIDs: [WorkspaceTabID]
   public let paneContentIDs: [PaneContentID]
-
-  init(
-    workspaceID: WorkspaceID,
-    workspaceTabIDs: [WorkspaceTabID],
-    paneContentIDs: [PaneContentID]
-  ) {
-    self.workspaceID = workspaceID
-    self.workspaceTabIDs = workspaceTabIDs
-    self.paneContentIDs = paneContentIDs
-  }
 }
 
 public enum WorkspaceDeletionCleanupResult: Equatable, Sendable {

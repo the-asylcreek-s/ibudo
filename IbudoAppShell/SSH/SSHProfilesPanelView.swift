@@ -1,0 +1,520 @@
+import IbudoCommands
+import IbudoCore
+import SwiftUI
+
+public struct SSHProfilesPanelView: View {
+  private let model: SSHProfilesPanelModel
+  @Bindable private var state: SSHProfilesPanelState
+  private let context: () -> ActionContextSnapshot
+  private let dispatch:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let refresh: () -> Void
+
+  public init(
+    model: SSHProfilesPanelModel,
+    state: SSHProfilesPanelState,
+    context: @escaping () -> ActionContextSnapshot,
+    dispatch:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult,
+    refresh: @escaping () -> Void
+  ) {
+    self.model = model
+    self.state = state
+    self.context = context
+    self.dispatch = dispatch
+    self.refresh = refresh
+  }
+
+  public var body: some View {
+    VStack(spacing: 0) {
+      toolbar
+      filters
+      if let failure = SSHProfilesPanelActionFailurePresentation(state: state) {
+        SSHProfilesPanelActionFailure(
+          presentation: failure,
+          retry: failure.offersRetry
+            ? { state.retryFailure(context: context(), using: dispatch) }
+            : nil,
+          dismiss: state.dismissFailure
+        )
+      }
+      content
+    }
+    .background(AppChromeStyle.regionSunkenFill)
+  }
+
+  private var toolbar: some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 8) {
+        Image(systemName: "lock.rectangle.stack")
+          .foregroundStyle(AppChromeStyle.secondaryText)
+        Text("SSH Profiles")
+          .font(AppChromeStyle.titleFont(size: 13))
+        Spacer(minLength: 0)
+        toolbarButton("terminal", label: "Manual Connect") {
+          perform(ActionRequest(id: "ssh.open_new_pane_modal"))
+        }
+        toolbarButton("square.and.arrow.down", label: "Import") {
+          perform(ActionRequest(id: "ssh.import_openssh_config"))
+        }
+        toolbarButton("plus", label: "Create") {
+          perform(ActionRequest(id: "ssh.open_create_profile_modal"))
+        }
+      }
+
+      TextField("Search profiles", text: $state.query)
+        .textFieldStyle(.plain)
+        .font(AppChromeStyle.bodyFont(size: 12))
+        .padding(.horizontal, 8)
+        .frame(height: AppChromeStyle.controlHeight)
+        .background(AppChromeStyle.disabledControlFill)
+        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+    }
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .padding(.vertical, 8)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+  }
+
+  private var filters: some View {
+    HStack(spacing: 8) {
+      Button {
+        state.favoritesOnly.toggle()
+      } label: {
+        Label("Favorites", systemImage: state.favoritesOnly ? "star.fill" : "star")
+      }
+      .buttonStyle(.borderless)
+      .foregroundStyle(state.favoritesOnly ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+
+      if !model.availableTags.isEmpty {
+        Menu {
+          ForEach(model.availableTags, id: \.self) { tag in
+            Button {
+              if state.selectedTags.contains(tag) {
+                state.selectedTags.remove(tag)
+              } else {
+                state.selectedTags.insert(tag)
+              }
+            } label: {
+              if state.selectedTags.contains(tag) {
+                Label(tag, systemImage: "checkmark")
+              } else {
+                Text(tag)
+              }
+            }
+          }
+        } label: {
+          Label(
+            state.selectedTags.isEmpty ? "Tags" : "Tags \(state.selectedTags.count)",
+            systemImage: "tag"
+          )
+        }
+        .menuStyle(.borderlessButton)
+      }
+
+      Spacer(minLength: 0)
+      if !state.query.isEmpty || state.favoritesOnly || !state.selectedTags.isEmpty {
+        Button("Clear") { state.clearFilters() }
+          .buttonStyle(.borderless)
+      }
+    }
+    .font(AppChromeStyle.bodyFont(size: 11))
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .padding(.vertical, 6)
+  }
+
+  @ViewBuilder
+  private var content: some View {
+    switch model.content {
+    case .loading:
+      SSHProfilesPanelMessage(title: "Loading profiles", showsProgress: true)
+    case .refreshFailed(let hasLastSafeRows):
+      VStack(spacing: 0) {
+        SSHProfilesPanelFailure(refresh: refresh)
+        if hasLastSafeRows { rows }
+      }
+    case .empty:
+      SSHProfilesPanelEmpty(
+        create: { perform(ActionRequest(id: "ssh.open_create_profile_modal")) },
+        importProfiles: { perform(ActionRequest(id: "ssh.import_openssh_config")) }
+      )
+    case .noResults:
+      SSHProfilesPanelNoResults(clear: state.clearFilters)
+    case .rows:
+      rows
+    }
+  }
+
+  private var rows: some View {
+    ScrollView {
+      LazyVStack(spacing: 0) {
+        ForEach(model.filteredProjection?.validRows ?? [], id: \.profile.id) { row in
+          SSHProfilePanelRow(
+            row: row,
+            selected: state.selectedProfileID == row.profile.id,
+            select: { state.selectedProfileID = row.profile.id },
+            perform: perform
+          )
+        }
+
+        if let invalidRows = model.filteredProjection?.invalidRows, !invalidRows.isEmpty {
+          SSHInvalidProfilesSection(rows: invalidRows, perform: perform)
+        }
+      }
+    }
+  }
+
+  private func toolbarButton(
+    _ symbol: String,
+    label: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .imageScale(.medium)
+        .padding(3)
+    }
+    .buttonStyle(.plain)
+    .help(label)
+    .accessibilityLabel(label)
+    .pointingHandCursor()
+  }
+
+  private func perform(_ request: ActionRequest) {
+    state.dispatch(request, context: context(), using: dispatch)
+  }
+}
+
+private struct SSHProfilePanelRow: View {
+  let row: SSHProfilesPanelValidRow
+  let selected: Bool
+  let select: () -> Void
+  let perform: (ActionRequest) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 7) {
+        Button {
+          perform(
+            SSHProfilesPanelActionRequests.favorite(
+              row.profile,
+              isFavorite: !row.profile.isFavorite
+            ))
+        } label: {
+          Image(systemName: row.profile.isFavorite ? "star.fill" : "star")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(row.profile.isFavorite ? "Remove favorite" : "Add favorite")
+
+        Button(action: select) {
+          Text(row.profile.displayName)
+            .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+
+        Button("Connect") {
+          perform(SSHProfilesPanelActionRequests.connect(row.profile.id))
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+
+        Menu {
+          Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
+          Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
+          Divider()
+          Button("Delete", role: .destructive) {
+            perform(SSHProfilesPanelActionRequests.delete(row.profile))
+          }
+        } label: {
+          Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+      }
+
+      Text(endpoint)
+        .font(AppChromeStyle.bodyFont(size: 11))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .lineLimit(1)
+
+      if !row.profile.tags.isEmpty { tags }
+      if let lastLaunchAttemptAt = row.profile.lastLaunchAttemptAt {
+        Label(
+          "Last launch attempt: \(Self.relativeDate.localizedString(for: lastLaunchAttemptAt, relativeTo: Date()))",
+          systemImage: "clock"
+        )
+      }
+      processFacts
+    }
+    .font(AppChromeStyle.bodyFont(size: 10))
+    .foregroundStyle(AppChromeStyle.tertiaryText)
+    .padding(.horizontal, AppChromeStyle.innerPadding)
+    .padding(.vertical, 9)
+    .background(selected ? AppChromeStyle.selectedFill : Color.clear)
+    .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+    .contentShape(Rectangle())
+    .onTapGesture(perform: select)
+  }
+
+  private var endpoint: String {
+    let host = row.profile.username.map { "\($0)@\(row.profile.address)" } ?? row.profile.address
+    return "\(host):\(row.profile.port ?? 22)"
+  }
+
+  private var tags: some View {
+    let presentation = SSHProfileTagsPresentation(tags: row.profile.tags)
+    return HStack(spacing: 5) {
+      ForEach(presentation.visibleChips) { chip in
+        Text(chip.name)
+          .padding(.horizontal, 5)
+          .padding(.vertical, 2)
+          .background(AppChromeStyle.disabledControlFill)
+          .clipShape(Capsule())
+          .help(chip.name)
+      }
+      if presentation.overflowCount > 0 {
+        Text("+\(presentation.overflowCount)")
+          .accessibilityLabel("\(presentation.overflowCount) additional tags")
+          .accessibilityValue(presentation.accessibilityText)
+          .help(presentation.accessibilityText)
+      }
+    }
+  }
+
+  private var processFacts: some View {
+    HStack(spacing: 8) {
+      ForEach(Array(row.processCounts.presentationFacts.enumerated()), id: \.offset) { _, fact in
+        Text(fact.count == 0 ? fact.label : "\(fact.label) \(fact.count)")
+          .help(fact.label)
+      }
+    }
+  }
+
+  private static let relativeDate: RelativeDateTimeFormatter = {
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .abbreviated
+    return formatter
+  }()
+}
+
+private struct SSHInvalidProfilesSection: View {
+  let rows: [SSHProfilesPanelInvalidRow]
+  let perform: (ActionRequest) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Needs attention")
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .padding(AppChromeStyle.innerPadding)
+
+      ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "exclamationmark.triangle")
+            .foregroundStyle(IbudoTheme.accent)
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Invalid profile")
+              .font(AppChromeStyle.labelFont(size: 12, weight: .semibold))
+            Text(row.input.reasonCodes.map(\.rawValue).joined(separator: ", "))
+              .font(AppChromeStyle.bodyFont(size: 10))
+              .foregroundStyle(AppChromeStyle.tertiaryText)
+              .lineLimit(2)
+            processFacts(row.processCounts)
+          }
+          Spacer(minLength: 0)
+          if let profileID = row.input.profileID {
+            Button("Review") {
+              perform(SSHProfilesPanelActionRequests.edit(profileID))
+            }
+            .controlSize(.small)
+          } else {
+            Button("Re-import") {
+              perform(ActionRequest(id: "ssh.import_openssh_config"))
+            }
+            .controlSize(.small)
+          }
+        }
+        .padding(.horizontal, AppChromeStyle.innerPadding)
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) { SeparatorLine(axis: .horizontal) }
+      }
+    }
+  }
+
+  private func processFacts(_ counts: SSHProfileProcessCounts) -> some View {
+    Text(
+      counts.presentationFacts.map {
+        $0.count == 0 ? $0.label : "\($0.label) \($0.count)"
+      }.joined(separator: " · ")
+    )
+    .font(AppChromeStyle.bodyFont(size: 10))
+    .foregroundStyle(AppChromeStyle.tertiaryText)
+  }
+}
+
+private struct SSHProfilesPanelFailure: View {
+  let refresh: () -> Void
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Text("Profiles could not be refreshed.")
+      Spacer(minLength: 0)
+      Button("Retry", action: refresh)
+    }
+    .font(AppChromeStyle.bodyFont(size: 11))
+    .padding(AppChromeStyle.innerPadding)
+    .background(AppChromeStyle.disabledControlFill)
+  }
+}
+
+struct SSHProfilesPanelActionFailurePresentation: Equatable {
+  let message: String
+  let offersRetry: Bool
+  let retryRequiresConfirmation: Bool
+
+  @MainActor
+  init?(state: SSHProfilesPanelState) {
+    guard state.editor == nil, let message = state.failureMessage else { return nil }
+    self.message = message
+    offersRetry = state.failedRequest != nil
+    retryRequiresConfirmation = state.failedRequestNeedsConfirmation
+  }
+
+  var guidance: String {
+    if retryRequiresConfirmation {
+      return "Review and confirm the action again, or dismiss this message."
+    }
+    return offersRetry
+      ? "Try the action again, or dismiss this message."
+      : "Dismiss this message after reviewing the issue."
+  }
+}
+
+private struct SSHProfilesPanelActionFailure: View {
+  let presentation: SSHProfilesPanelActionFailurePresentation
+  let retry: (() -> Void)?
+  let dismiss: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(presentation.message)
+      Text(presentation.guidance)
+        .foregroundStyle(AppChromeStyle.tertiaryText)
+      HStack(spacing: 8) {
+        if let retry {
+          Button("Retry", action: retry)
+        }
+        Button("Dismiss", action: dismiss)
+      }
+    }
+    .font(AppChromeStyle.bodyFont(size: 11))
+    .padding(AppChromeStyle.innerPadding)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(AppChromeStyle.disabledControlFill)
+  }
+}
+
+private struct SSHProfilesPanelEmpty: View {
+  let create: () -> Void
+  let importProfiles: () -> Void
+
+  var body: some View {
+    VStack(spacing: 10) {
+      Text("No SSH profiles")
+      HStack {
+        Button("Create", action: create)
+        Button("Import", action: importProfiles)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct SSHProfilesPanelNoResults: View {
+  let clear: () -> Void
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Text("No matching profiles")
+      Button("Clear filters", action: clear)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+private struct SSHProfilesPanelMessage: View {
+  let title: String
+  let showsProgress: Bool
+
+  var body: some View {
+    VStack(spacing: 8) {
+      if showsProgress { ProgressView() }
+      Text(title)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+extension View {
+  func sshProfileConfirmationDialog(
+    state: SSHProfilesPanelState,
+    presentsForEditor: Bool,
+    context: @escaping () -> ActionContextSnapshot,
+    dispatch:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult
+  ) -> some View {
+    modifier(
+      SSHProfileConfirmationDialogModifier(
+        state: state,
+        presentsForEditor: presentsForEditor,
+        context: context,
+        dispatch: dispatch
+      ))
+  }
+}
+
+private struct SSHProfileConfirmationDialogModifier: ViewModifier {
+  @Bindable var state: SSHProfilesPanelState
+  let presentsForEditor: Bool
+  let context: () -> ActionContextSnapshot
+  let dispatch:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+
+  func body(content: Content) -> some View {
+    content.confirmationDialog(
+      state.pendingConfirmation?.prompt.title ?? "",
+      isPresented: isPresented,
+      titleVisibility: .visible,
+      presenting: state.pendingConfirmation?.prompt
+    ) { prompt in
+      Button(
+        state.confirmationActionTitle,
+        role: prompt.destructive ? .destructive : nil
+      ) {
+        state.confirmPending(context: context(), using: dispatch)
+      }
+      Button("Cancel", role: .cancel) {
+        state.cancelConfirmation()
+      }
+    } message: { prompt in
+      Text(prompt.message)
+    }
+  }
+
+  private var isPresented: Binding<Bool> {
+    Binding {
+      state.pendingConfirmation != nil && (state.editor != nil) == presentsForEditor
+    } set: { value in
+      if !value { state.cancelConfirmation() }
+    }
+  }
+}

@@ -430,9 +430,7 @@ extension IbudoRuntime {
   }
 
   func refreshActionContextProjection(refreshingCommandPaletteContext: Bool = false) {
-    workspaceProjectionInvalidationObserver?()
-    scheduleFileTreeRuntimeReconcile()
-    scheduleGitFocusedRepoRuntimeReconcile()
+    refreshActionContextProjectionWithoutCommandPaletteRefresh()
     if refreshingCommandPaletteContext {
       RuntimeLaunchBootstrap.refreshCommandPaletteResultsIfOpen(
         controller: commandPaletteController
@@ -442,6 +440,12 @@ extension IbudoRuntime {
     } else {
       commandPaletteController.refreshResultsIfOpen()
     }
+  }
+
+  func refreshActionContextProjectionWithoutCommandPaletteRefresh() {
+    workspaceProjectionInvalidationObserver?()
+    scheduleFileTreeRuntimeReconcile()
+    scheduleGitFocusedRepoRuntimeReconcile()
   }
 
   @discardableResult
@@ -459,6 +463,7 @@ extension IbudoRuntime {
         scheduleFilePreviewRuntimeReconcile()
         scheduleFileTreeRuntimeReconcile()
         scheduleGitFocusedRepoRuntimeReconcile()
+        refreshSSHProfilePaneProjection()
       },
       didDeleteWorkspace: {
         scheduleFilePreviewRuntimeReconcile()

@@ -45,26 +45,39 @@ public enum SSHProfileFieldReasonCode: String, Sendable, Codable, Equatable, Has
 }
 
 public enum SSHProfileLimits {
+  public static let maxProfileIDUTF8ByteCount = 36
   public static let maxDisplayNameLength = 256
+  public static let maxDisplayNameUTF8ByteCount = 4 * maxDisplayNameLength
   public static let maxAddressLength = 1_024
+  public static let maxAddressUTF8ByteCount = 4 * maxAddressLength
   public static let maxUsernameLength = 256
+  public static let maxUsernameUTF8ByteCount = 4 * maxUsernameLength
   public static let maxIdentityPathLength = 4_096
+  public static let maxIdentityPathUTF8ByteCount = 4 * maxIdentityPathLength
   public static let maxEnvironmentNameLength = 256
+  public static let maxEnvironmentNameUTF8ByteCount = 4 * maxEnvironmentNameLength
   public static let maxEnvironmentValueLength = 4_096
+  public static let maxEnvironmentValueUTF8ByteCount = 4 * maxEnvironmentValueLength
   public static let maxSetEnvEntries = 256
   public static let maxLocalCommandLength = 8_192
+  public static let maxLocalCommandUTF8ByteCount = 4 * maxLocalCommandLength
   public static let maxIdentityReferences = 256
   public static let maxCredentialLinks = 256
+  public static let maxCredentialIDUTF8ByteCount = 36
   public static let maxTags = 256
   public static let maxTagLength = 256
+  public static let maxTagUTF8ByteCount = 4 * maxTagLength
+  public static let maxAuthenticationModeRawUTF8ByteCount = 64
+  public static let maxYesNoOptionRawUTF8ByteCount = 64
+  public static let maxAddKeysToAgentRawUTF8ByteCount = 64
   public static let maxFieldReasonCodes = 16
 }
 
 public struct SSHProfileInvalidResult: Sendable, Codable, Equatable {
-  public let profileID: UUID
+  public let profileID: UUID?
   public let reasonCodes: [SSHProfileFieldReasonCode]
 
-  public init(profileID: UUID, reasonCodes: [SSHProfileFieldReasonCode]) throws {
+  public init(profileID: UUID?, reasonCodes: [SSHProfileFieldReasonCode]) throws {
     guard reasonCodes.count <= SSHProfileLimits.maxFieldReasonCodes else {
       throw SSHProfileValidationError.tooManyFieldReasonCodes
     }
@@ -78,7 +91,7 @@ public struct SSHProfileInvalidResult: Sendable, Codable, Equatable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
-      profileID: container.decode(UUID.self, forKey: .profileID),
+      profileID: container.decodeIfPresent(UUID.self, forKey: .profileID),
       reasonCodes: container.decode([SSHProfileFieldReasonCode].self, forKey: .reasonCodes)
     )
   }
@@ -128,7 +141,8 @@ public struct SSHIdentityFileReference: Sendable, Codable, Equatable {
 
   public init(path: String) throws {
     guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      !path.contains("\0"), path.count <= SSHProfileLimits.maxIdentityPathLength
+      !path.contains("\0"), path.count <= SSHProfileLimits.maxIdentityPathLength,
+      path.utf8.count <= SSHProfileLimits.maxIdentityPathUTF8ByteCount
     else {
       throw SSHProfileValidationError.invalidIdentityFilePath
     }
@@ -155,7 +169,9 @@ public struct SSHEnvironmentAssignment: Sendable, Codable, Equatable {
     let validRemainder = name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     guard validStart, validRemainder,
       name.count <= SSHProfileLimits.maxEnvironmentNameLength,
+      name.utf8.count <= SSHProfileLimits.maxEnvironmentNameUTF8ByteCount,
       value.count <= SSHProfileLimits.maxEnvironmentValueLength,
+      value.utf8.count <= SSHProfileLimits.maxEnvironmentValueUTF8ByteCount,
       !value.contains("\0")
     else {
       throw SSHProfileValidationError.invalidEnvironmentAssignment
@@ -200,7 +216,8 @@ public struct SSHProfileOptions: Sendable, Codable, Equatable {
     guard localCommand == nil || permitLocalCommand == .yes,
       localCommand?.contains("\0") != true,
       localCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true,
-      localCommand?.count ?? 0 <= SSHProfileLimits.maxLocalCommandLength
+      localCommand?.count ?? 0 <= SSHProfileLimits.maxLocalCommandLength,
+      localCommand?.utf8.count ?? 0 <= SSHProfileLimits.maxLocalCommandUTF8ByteCount
     else {
       throw SSHProfileValidationError.invalidLocalCommandPolicy
     }
@@ -258,13 +275,17 @@ public struct SSHSourceSpan: Sendable, Codable, Equatable {
 
 public enum SSHSourceProvenanceLimits {
   public static let maxSourceIDLength = 1_024
+  public static let maxSourceIDUTF8ByteCount = 4 * maxSourceIDLength
   public static let maxHostSelectorLength = 1_024
+  public static let maxHostSelectorUTF8ByteCount = 4 * maxHostSelectorLength
+  public static let maxSourceKindRawUTF8ByteCount = 64
   public static let maxContributingSpans = 256
   public static let maxLineNumber: UInt = 1_000_000_000
   public static let maxImporterVersion: UInt = 1_000_000
 
   fileprivate static func isValidSourceID(_ sourceID: String) -> Bool {
     !sourceID.isEmpty && sourceID.count <= maxSourceIDLength
+      && sourceID.utf8.count <= maxSourceIDUTF8ByteCount
       && sourceID == sourceID.trimmingCharacters(in: .whitespacesAndNewlines)
       && !sourceID.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
   }
@@ -294,6 +315,7 @@ public struct SSHProfileSourceProvenance: Sendable, Codable, Equatable {
       declaration.sourceID == sourceID,
       !hostSelector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       hostSelector.count <= SSHSourceProvenanceLimits.maxHostSelectorLength,
+      hostSelector.utf8.count <= SSHSourceProvenanceLimits.maxHostSelectorUTF8ByteCount,
       !hostSelector.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
       importerVersion > 0, importerVersion <= SSHSourceProvenanceLimits.maxImporterVersion
     else {
@@ -342,6 +364,7 @@ public struct SSHProfile: Sendable, Codable, Equatable {
   public let createdAt: Date
   public let updatedAt: Date
   public let lastSuccessfulConnectionAt: Date?
+  public let lastLaunchAttemptAt: Date?
 
   public init(
     id: UUID = UUID(),
@@ -359,24 +382,28 @@ public struct SSHProfile: Sendable, Codable, Equatable {
     sourceProvenance: SSHProfileSourceProvenance? = nil,
     createdAt: Date,
     updatedAt: Date,
-    lastSuccessfulConnectionAt: Date? = nil
+    lastSuccessfulConnectionAt: Date? = nil,
+    lastLaunchAttemptAt: Date? = nil
   ) throws {
     guard profileRevision > 0, profileRevision <= UInt64(Int64.max) else {
       throw SSHProfileValidationError.invalidRevision
     }
     guard !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      !displayName.contains("\0"), displayName.count <= SSHProfileLimits.maxDisplayNameLength
+      !displayName.contains("\0"), displayName.count <= SSHProfileLimits.maxDisplayNameLength,
+      displayName.utf8.count <= SSHProfileLimits.maxDisplayNameUTF8ByteCount
     else {
       throw SSHProfileValidationError.emptyDisplayName
     }
     guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      !address.contains("\0"), address.count <= SSHProfileLimits.maxAddressLength
+      !address.contains("\0"), address.count <= SSHProfileLimits.maxAddressLength,
+      address.utf8.count <= SSHProfileLimits.maxAddressUTF8ByteCount
     else {
       throw SSHProfileValidationError.emptyAddress
     }
     if let username {
       guard !username.isEmpty,
         username.count <= SSHProfileLimits.maxUsernameLength,
+        username.utf8.count <= SSHProfileLimits.maxUsernameUTF8ByteCount,
         username == username.trimmingCharacters(in: .whitespacesAndNewlines),
         !username.unicodeScalars.contains(where: {
           CharacterSet.whitespacesAndNewlines.contains($0)
@@ -396,6 +423,7 @@ public struct SSHProfile: Sendable, Codable, Equatable {
     guard
       tags.allSatisfy({
         !$0.isEmpty && $0.count <= SSHProfileLimits.maxTagLength
+          && $0.utf8.count <= SSHProfileLimits.maxTagUTF8ByteCount
           && $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines)
           && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
       })
@@ -405,6 +433,7 @@ public struct SSHProfile: Sendable, Codable, Equatable {
     guard createdAt.timeIntervalSince1970.isFinite,
       updatedAt.timeIntervalSince1970.isFinite,
       lastSuccessfulConnectionAt?.timeIntervalSince1970.isFinite != false,
+      lastLaunchAttemptAt?.timeIntervalSince1970.isFinite != false,
       updatedAt >= createdAt
     else { throw SSHProfileValidationError.invalidTimestampOrder }
     self.id = id
@@ -423,6 +452,7 @@ public struct SSHProfile: Sendable, Codable, Equatable {
     self.createdAt = createdAt
     self.updatedAt = updatedAt
     self.lastSuccessfulConnectionAt = lastSuccessfulConnectionAt
+    self.lastLaunchAttemptAt = lastLaunchAttemptAt
   }
 
   public init(from decoder: Decoder) throws {
@@ -448,7 +478,8 @@ public struct SSHProfile: Sendable, Codable, Equatable {
       createdAt: container.decode(Date.self, forKey: .createdAt),
       updatedAt: container.decode(Date.self, forKey: .updatedAt),
       lastSuccessfulConnectionAt: container.decodeIfPresent(
-        Date.self, forKey: .lastSuccessfulConnectionAt)
+        Date.self, forKey: .lastSuccessfulConnectionAt),
+      lastLaunchAttemptAt: container.decodeIfPresent(Date.self, forKey: .lastLaunchAttemptAt)
     )
   }
 }

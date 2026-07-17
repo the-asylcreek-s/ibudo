@@ -219,8 +219,7 @@ private struct Evaluator {
       case "match":
         if var existing = block {
           existing.endLine = max(existing.declaration.span.startLine, lineNumber - 1)
-          if inheritedBlock == nil { try finish(existing) }
-          else { try reject(block: existing, fallbackURL: sourceURL, reason: .unsupportedOption) }
+          if inheritedBlock == nil { try finish(existing) } else { try reject(block: existing, fallbackURL: sourceURL, reason: .unsupportedOption) }
         }
         block = nil
         isInsideMatch = true
@@ -233,8 +232,7 @@ private struct Evaluator {
         }
         if block?.declaration.span.sourceID == sourceURL.path { block?.endLine = lineNumber }
         if line.values.isEmpty {
-          if block != nil { block?.reasons.append(.includeUnavailable) }
-          else { try appendRejection(line.span, [.includeUnavailable]) }
+          if block != nil { block?.reasons.append(.includeUnavailable) } else { try appendRejection(line.span, [.includeUnavailable]) }
           continue
         }
         if var existing = block {
@@ -243,19 +241,16 @@ private struct Evaluator {
         }
         for pattern in line.values {
           guard !hasExpansion(pattern) else {
-            if block != nil { block?.reasons.append(.includeUnavailable) }
-            else { try appendRejection(line.span, [.includeUnavailable]) }
+            if block != nil { block?.reasons.append(.includeUnavailable) } else { try appendRejection(line.span, [.includeUnavailable]) }
             continue
           }
           let urls = resolve(pattern, relativeTo: sourceURL.deletingLastPathComponent())
           if globTraversalExceeded {
-            if block != nil { block?.reasons.append(.resourceLimitExceeded) }
-            else { try appendRejection(line.span, [.resourceLimitExceeded]) }
+            if block != nil { block?.reasons.append(.resourceLimitExceeded) } else { try appendRejection(line.span, [.resourceLimitExceeded]) }
             continue
           }
           guard !urls.isEmpty else {
-            if block != nil { block?.reasons.append(.includeUnavailable) }
-            else { try appendRejection(line.span, [.includeUnavailable]) }
+            if block != nil { block?.reasons.append(.includeUnavailable) } else { try appendRejection(line.span, [.includeUnavailable]) }
             continue
           }
           for include in urls {
@@ -277,8 +272,7 @@ private struct Evaluator {
         block = existing
       }
     }
-    if inheritedBlock == nil, let block { try finish(block) }
-    else if let inheritedBlock, let block, block.declaration.span == inheritedBlock.declaration.span {
+    if inheritedBlock == nil, let block { try finish(block) } else if let inheritedBlock, let block, block.declaration.span == inheritedBlock.declaration.span {
       try finish(block)
     }
   }
@@ -383,8 +377,7 @@ private struct Evaluator {
         }
       case "permitlocalcommand": permit = yesNo(line.values, reasons: &reasons)
       case "localcommand":
-        if line.remainder.isEmpty || hasLocalCommandExpansion(line.remainder) { reasons.append(.localCommandExecution) }
-        else { command = line.remainder }
+        if line.remainder.isEmpty || hasLocalCommandExpansion(line.remainder) { reasons.append(.localCommandExecution) } else { command = line.remainder }
       default: reasons.append(.unsupportedOption)
       }
     }
@@ -538,16 +531,13 @@ private struct Evaluator {
     var result = "", quote: Character?, escaped = false
     while index < raw.endIndex {
       let character = raw[index]
-      if escaped { result.append(character); escaped = false }
-      else if character == "\\" { result.append(character); escaped = true }
-      else if let activeQuote = quote {
+      if escaped { result.append(character); escaped = false } else if character == "\\" { result.append(character); escaped = true } else if let activeQuote = quote {
         result.append(character)
         if character == activeQuote { quote = nil }
       } else if character == "\"" || character == "'" {
         quote = character
         result.append(character)
-      } else if character == "#" { break }
-      else { result.append(character) }
+      } else if character == "#" { break } else { result.append(character) }
       index = raw.index(after: index)
     }
     return result.trimmingCharacters(in: .whitespaces)
@@ -564,8 +554,7 @@ private struct Evaluator {
       if escaped { escaped = false; continue }
       if character == "\\" { escaped = true; continue }
       if let activeQuote = quote {
-        if character == activeQuote { quote = nil }
-        else if activeQuote == "\"", character == "$" || character == "%" { return true }
+        if character == activeQuote { quote = nil } else if activeQuote == "\"", character == "$" || character == "%" { return true }
         continue
       }
       if character == "'" || character == "\"" { quote = character; continue }
@@ -593,7 +582,7 @@ private struct Evaluator {
   private func stableID(_ provenance: SSHProfileSourceProvenance, ordinal: UInt64) -> UUID {
     var bytes = [UInt8](repeating: 0, count: 16)
     for (index, byte) in (provenance.sourceID + "\0" + provenance.hostSelector + "\0" + String(provenance.declaration.startLine) + "\0" + String(ordinal)).utf8.enumerated() { bytes[index % 16] = bytes[index % 16] &* 31 &+ byte }
-    return UUID(uuid: (bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],bytes[6],bytes[7],bytes[8],bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15]))
+    return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
   }
   private mutating func appendRejection(_ span: SSHSourceSpan, _ reasons: [SSHImportReasonCode]) throws { outcomes.append(.rejected(try SSHImportRejection(location: span, reasonCodes: unique(reasons)))) }
   private mutating func reject(block: HostBlock?, fallbackURL: URL, reason: SSHImportReasonCode) throws { try appendRejection(block?.declaration.span ?? SSHSourceSpan(sourceID: fallbackURL.path, startLine: 1, endLine: 1), [reason]) }

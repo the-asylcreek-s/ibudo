@@ -40,9 +40,11 @@ extension RuntimePersistenceComposition {
         return
       }
       if let runtime = runtimeReference.runtime {
-        runtime.refreshActionContextProjection()
+        runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+        runtime.refreshSSHProfilePaneProjection()
       } else {
         projectionInvalidationObserver?()
+        dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
   }
@@ -138,11 +140,16 @@ extension RuntimePersistenceComposition {
       { request, result in
         coordinator.recordDispatch(request: request, result: result)
         if case .succeeded = result {
+          if let runtime = runtimeReference.runtime {
+            runtime.refreshSSHProfilePaneProjection()
+          } else {
+            dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
+          }
           if request.id == "file_tree.open_preview" {
             runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile(
               previewWatchOnly: true
             )
-          } else if shouldReconcileFileWatchSubscriptionsAfterDispatch(request.id) {
+          } else if RuntimePersistenceReconciliationPolicy.contains(request.id) {
             runtimeReference.runtime?.scheduleFilePreviewRuntimeReconcile()
             runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           }
@@ -163,6 +170,11 @@ extension RuntimePersistenceComposition {
       providedWorkspaceTabMutationObserver,
       { notification in
         if case .succeeded = notification.result {
+          if let runtime = runtimeReference.runtime {
+            runtime.refreshSSHProfilePaneProjection()
+          } else {
+            dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
+          }
           runtimeReference.runtime?.removeTerminalContextProviders(
             for: notification.removedTerminalPaneIDs
           )
@@ -281,9 +293,9 @@ private func refreshCommandPaletteResultsIfOpen(
   )
 }
 
-private func shouldReconcileFileWatchSubscriptionsAfterDispatch(_ actionID: ActionID) -> Bool {
-  switch actionID {
-  case "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
+enum RuntimePersistenceReconciliationPolicy {
+  private static let actionIDs: Set<ActionID> = [
+    "pane.focus", "pane.focus_left", "pane.focus_right", "pane.focus_up", "pane.focus_down",
     "pane.focus_in_slot", "pane.close", "pane.move_to_tab", "pane.split_down", "pane.split_right",
     "pane.swap", "pane.move_focus", "pane.goto", "pane.go_back", "pane.go_forward", "pane.go_up",
     "pane.go_down", "pane.go_left", "pane.go_right", "pane.toggle_maximize", "pane.unmaximize",
@@ -291,9 +303,10 @@ private func shouldReconcileFileWatchSubscriptionsAfterDispatch(_ actionID: Acti
     "pane.balance", "file_tree.open_preview", "file_preview.open", "file_preview.refresh",
     "workspace_tab.create", "workspace_tab.select", "workspace_tab.close",
     "workspace_tab.toggle_files_sidebar", "workspace_tab.toggle_snippets_sidebar",
-    "workspace_tab.toggle_git_sidebar", "workspace_tab.goto":
-    return true
-  default:
-    return false
+    "workspace_tab.toggle_git_sidebar", "workspace_tab.toggle_ssh_sidebar", "workspace_tab.goto",
+  ]
+
+  static func contains(_ actionID: ActionID) -> Bool {
+    actionIDs.contains(actionID)
   }
 }

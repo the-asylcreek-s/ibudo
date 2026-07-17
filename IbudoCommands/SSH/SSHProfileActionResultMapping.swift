@@ -1,0 +1,160 @@
+import IbudoCore
+
+extension SSHProfileActionHandlers {
+  static func presentationEffectResult(
+    _ actionID: ActionID,
+    _ effect: SSHProfileActionEffectResult,
+    success: ActionDispatchResult
+  ) -> ActionDispatchResult {
+    effectResult(actionID, effect, purpose: .presentation, success: success)
+  }
+
+  static func refreshEffectResult(
+    _ actionID: ActionID,
+    _ effect: SSHProfileActionEffectResult,
+    success: ActionDispatchResult
+  ) -> ActionDispatchResult {
+    effectResult(actionID, effect, purpose: .refresh, success: success)
+  }
+
+  static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
+    .succeeded(ActionDispatchReceipt(actionID: actionID))
+  }
+
+  static func unavailableRuntime() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "SSH profile runtime is not available.",
+      diagnosticCode: "missing_ssh_profile_runtime"
+    )
+  }
+
+  static func unavailableMutation() -> ActionDispatchResult {
+    .unavailable(
+      ActionUnavailable(
+        reason: "SSH profile operation is unavailable.",
+        diagnosticCode: "ssh_profile_unavailable"
+      )
+    )
+  }
+
+  static func invalidConfirmation(_ actionID: ActionID) -> ActionDispatchResult {
+    failure(
+      actionID,
+      "SSH profile confirmation is invalid.",
+      "ssh_invalid_profile_confirmation"
+    )
+  }
+
+  static func missingFailure(_ actionID: ActionID) -> ActionDispatchResult {
+    failure(actionID, "SSH profile is missing.", "ssh_profile_missing")
+  }
+
+  static func conflictFailure(_ actionID: ActionID) -> ActionDispatchResult {
+    failure(actionID, "SSH profile changed.", "ssh_profile_conflict")
+  }
+
+  static func mutationFailure(
+    _ actionID: ActionID,
+    _ code: SSHProfileMutationFailureCode
+  ) -> ActionDispatchResult {
+    switch code {
+    case .persistenceUnavailable:
+      return failure(
+        actionID,
+        "SSH profile persistence is unavailable.",
+        "ssh_profile_persistence_unavailable"
+      )
+    case .transactionFailed:
+      return failure(
+        actionID,
+        "SSH profile operation failed.",
+        "ssh_profile_transaction_failed"
+      )
+    }
+  }
+
+  static func actionFailure(_ actionID: ActionID, _ error: Error) -> ActionDispatchResult {
+    switch error {
+    case let codec as SSHProfileActionDraftCodecError:
+      return failure(actionID, "SSH profile draft is invalid.", codec.rawValue)
+    case SSHProfileActionPayloadError.invalidRevision:
+      return failure(actionID, "SSH profile revision is invalid.", "ssh_invalid_revision")
+    case SSHProfileActionPayloadError.invalidDeleteTarget:
+      return failure(actionID, "SSH delete target is invalid.", "ssh_invalid_delete_target")
+    case SSHProfileActionPayloadError.invalidProfileID:
+      return failure(actionID, "SSH profile ID is invalid.", "ssh_invalid_profile_id")
+    case SSHProfileActionPayloadError.invalidRecoveryToken:
+      return failure(actionID, "SSH recovery token is invalid.", "ssh_invalid_recovery_token")
+    default:
+      return failure(actionID, "SSH profile operation failed.", "ssh_profile_action_failed")
+    }
+  }
+
+  static func failure(
+    _ actionID: ActionID,
+    _ message: String,
+    _ diagnosticCode: String
+  ) -> ActionDispatchResult {
+    .failed(
+      ActionDispatchFailure(
+        message: message,
+        diagnostic: ActionDispatchDiagnostic(
+          actionID: actionID,
+          domain: .ssh,
+          severity: .error,
+          recovery: .needsUserAction,
+          message: message,
+          diagnosticCode: diagnosticCode
+        )
+      )
+    )
+  }
+}
+
+extension SSHProfileActionHandlers {
+  fileprivate enum EffectPurpose {
+    case presentation
+    case refresh
+
+    var unavailable: ActionUnavailable {
+      switch self {
+      case .presentation:
+        return ActionUnavailable(
+          reason: "SSH profile presentation is unavailable.",
+          diagnosticCode: "ssh_profile_presentation_unavailable"
+        )
+      case .refresh:
+        return ActionUnavailable(
+          reason: "SSH profile refresh is unavailable.",
+          diagnosticCode: "ssh_profile_refresh_unavailable"
+        )
+      }
+    }
+
+    var failure: (message: String, diagnosticCode: String) {
+      switch self {
+      case .presentation:
+        return ("SSH profile presentation failed.", "ssh_profile_presentation_failed")
+      case .refresh:
+        return ("SSH profile refresh failed.", "ssh_profile_refresh_failed")
+      }
+    }
+  }
+
+  fileprivate static func effectResult(
+    _ actionID: ActionID,
+    _ effect: SSHProfileActionEffectResult,
+    purpose: EffectPurpose,
+    success: ActionDispatchResult
+  ) -> ActionDispatchResult {
+    switch effect {
+    case .succeeded:
+      return success
+    case .unavailable:
+      return .unavailable(purpose.unavailable)
+    case .failed:
+      let bounded = purpose.failure
+      return failure(actionID, bounded.message, bounded.diagnosticCode)
+    }
+  }
+}

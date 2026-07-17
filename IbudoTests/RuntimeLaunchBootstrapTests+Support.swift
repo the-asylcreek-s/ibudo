@@ -368,7 +368,7 @@ func runtimeTemporaryDirectory() throws -> URL {
 @MainActor
 final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter, TerminalLifecycleReportingAdapter, TerminalProcessExitReportingAdapter,
-  SSHProcessEvidenceReportingAdapter
+  SSHProcessEvidenceReportingAdapter, TerminalClosePreflightingAdapter
 {
   var lifecycleHandler:
     (@MainActor (PaneContentID, TerminalRuntimeState, TerminalRuntimeFailureCode?) -> Void)?
@@ -377,6 +377,7 @@ final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAda
   private(set) var sshPrepareRequests: [SSHTerminalLaunchRequest] = []
   private(set) var hostManagedSSHStartRequests: [SSHTerminalLaunchRequest] = []
   private(set) var lifecycleCounters: [PaneContentID: Int] = [:]
+  var closeHandler: ((PaneContentID, TerminalCloseReason) -> TerminalClosePolicyResult)?
   private var states: [PaneContentID: TerminalRuntimeState] = [:]
   private var hostViews: [PaneContentID: NSView] = [:]
 
@@ -432,8 +433,18 @@ final class RuntimeLaunchBootstrapHostManagedSSHDebugAdapter: TerminalRuntimeAda
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult {
+    if let closeHandler {
+      return closeHandler(paneContentID, reason)
+    }
     states[paneContentID] = .destroyed
     return .closed(paneContentID)
+  }
+
+  func preflightClose(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeHandler?(paneContentID, reason) ?? .closed(paneContentID)
   }
 
   func destroy(_ paneContentID: PaneContentID) {

@@ -20,7 +20,7 @@ extension RuntimeLaunchBootstrapTests {
       updatedAt: Date(timeIntervalSince1970: 2)
     )
     let loader = CommandPaletteSSHProfileLoaderRecorder(results: [.valid(profile)])
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,
       database: Self.migratedDatabase(),

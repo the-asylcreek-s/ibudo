@@ -105,6 +105,125 @@ struct SSHProfileStoreSwiftPMTests {
   }
 
   @Test
+  func listProfilesStreamsEveryParentAndBoundsExcessChildrenPerProfile() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let observations = LockedValues<[SSHProfileRecoveryReadObservation]>([])
+    let store = SSHProfileStore(
+      database: database,
+      recoveryObservation: observations.append
+    )
+    let excessProfile = try completeProfile(id: UUID(), displayName: "excess")
+    try store.insert(profile: excessProfile)
+    let expectedOtherIDs = (0..<320).map { _ in UUID() }
+    try database.queue.write { db in
+      for (index, id) in expectedOtherIDs.enumerated() {
+        try db.execute(
+          sql: """
+            INSERT INTO ssh_profiles
+            (id, profile_revision, display_name, address, authentication_mode, is_favorite,
+             created_at, updated_at)
+            VALUES (?, 1, ?, 'bounded.example', 'agent_or_default', 0, 10, 10)
+            """,
+          arguments: [id.uuidString, "other-\(index)"]
+        )
+      }
+      let lastPosition = 4_095
+      try db.execute(
+        sql: """
+          WITH RECURSIVE positions(position) AS (
+            VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
+          )
+          INSERT INTO ssh_profile_identity_files(profile_id, position, path)
+          SELECT ?, position, '/keys/excess-' || position FROM positions
+          """,
+        arguments: [lastPosition, excessProfile.id.uuidString]
+      )
+      try db.execute(
+        sql: """
+          WITH RECURSIVE positions(position) AS (
+            VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
+          )
+          INSERT INTO ssh_profile_tags(profile_id, position, tag)
+          SELECT ?, position, 'tag-' || position FROM positions
+          """,
+        arguments: [lastPosition, excessProfile.id.uuidString]
+      )
+      try db.execute(
+        sql: """
+          WITH RECURSIVE positions(position) AS (
+            VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
+          )
+          INSERT INTO ssh_profile_credential_links(profile_id, position, credential_id)
+          SELECT ?, position, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' FROM positions
+          """,
+        arguments: [lastPosition, excessProfile.id.uuidString]
+      )
+      try db.execute(
+        sql: """
+          WITH RECURSIVE positions(position) AS (
+            VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
+          )
+          INSERT INTO ssh_profile_set_env(profile_id, position, name, value)
+          SELECT ?, position, 'KEY', 'value-' || position FROM positions
+          """,
+        arguments: [lastPosition, excessProfile.id.uuidString]
+      )
+      try db.execute(
+        sql: """
+          WITH RECURSIVE positions(position) AS (
+            VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
+          )
+          INSERT INTO ssh_profile_provenance_spans(
+            profile_id, position, source_id, start_line, end_line
+          )
+          SELECT ?, position, '~/.ssh/config', position + 20, position + 20 FROM positions
+          """,
+        arguments: [lastPosition, excessProfile.id.uuidString]
+      )
+    }
+    let statements = LockedValues<[String]>([])
+    database.queue.writeWithoutTransaction { db in
+      db.trace(options: .statement) { event in
+        if case .statement(let statement) = event,
+          statement.sql.uppercased().hasPrefix("SELECT")
+        {
+          statements.append(statement.sql)
+        }
+      }
+    }
+
+    let results = try store.listProfiles()
+
+    #expect(results.count == expectedOtherIDs.count + 1)
+    #expect(statements.values.count == 6)
+    #expect(
+      results.first
+        == .invalid(
+          try SSHProfileInvalidResult(
+            profileID: excessProfile.id,
+            reasonCodes: [.tooManyValues]
+          )))
+    let validIDs = Set(results.compactMap { result -> UUID? in
+      guard case .valid(let profile) = result else { return nil }
+      return profile.id
+    })
+    #expect(validIDs == Set(expectedOtherIDs))
+    let metadata: [(String, Int, Int)] = observations.values.compactMap { observation in
+      guard
+        case .listChildMetadata(
+          let table,
+          let maximumRetainedRowCount,
+          let limit
+        ) = observation
+      else { return nil }
+      return (table, maximumRetainedRowCount, limit)
+    }
+    #expect(metadata.count == 5)
+    #expect(Set(metadata.map { $0.0 }).count == 5)
+    #expect(metadata.allSatisfy { $0.1 == 257 && $0.2 == 257 })
+  }
+
+  @Test
   func profileLookupScopesEveryChildQueryToRequestedProfile() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = SSHProfileStore(database: database)
@@ -181,6 +300,77 @@ struct SSHProfileStoreSwiftPMTests {
         == .invalid(
           try SSHProfileInvalidResult(
             profileID: invalidPortID, reasonCodes: [.invalidPort])))
+  }
+
+  @Test
+  func oversizedParentAndChildTextStayBoundedAcrossProfileAndListReads() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = SSHProfileStore(database: database)
+    let parentID = UUID()
+    let childID = UUID()
+    try store.insert(profile: completeProfile(id: parentID, displayName: "parent"))
+    try store.insert(profile: completeProfile(id: childID, displayName: "child"))
+    let oversizedParent = String(
+      repeating: "p",
+      count: 4 * SSHProfileLimits.maxDisplayNameLength + 1
+    )
+    let oversizedChild = String(
+      repeating: "t",
+      count: 4 * SSHProfileLimits.maxTagLength + 1
+    )
+    try database.queue.write { db in
+      try db.execute(
+        sql: "UPDATE ssh_profiles SET display_name = ? WHERE id = ?",
+        arguments: [oversizedParent, parentID.uuidString]
+      )
+      try db.execute(
+        sql: "UPDATE ssh_profile_tags SET tag = ? WHERE profile_id = ? AND position = 0",
+        arguments: [oversizedChild, childID.uuidString]
+      )
+    }
+
+    let parentResult = try store.profile(id: parentID)
+    let childResult = try store.profile(id: childID)
+    let listed = try store.listProfiles()
+
+    #expect(
+      parentResult == .invalid(
+        try SSHProfileInvalidResult(profileID: parentID, reasonCodes: [.valueTooLong])
+      ))
+    #expect(
+      childResult == .invalid(
+        try SSHProfileInvalidResult(profileID: childID, reasonCodes: [.valueTooLong])
+      ))
+    #expect(listed == [parentResult, childResult].compactMap { $0 })
+    #expect(!String(describing: listed).contains(oversizedParent))
+    #expect(!String(describing: listed).contains(oversizedChild))
+  }
+
+  @Test
+  func malformedStoredIdentityDoesNotAbortValidProfileSnapshot() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = SSHProfileStore(database: database)
+    let valid = try completeProfile(id: UUID(), displayName: "valid")
+    try store.insert(profile: valid)
+    try database.queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO ssh_profiles
+          (id, profile_revision, display_name, address, authentication_mode, is_favorite,
+           created_at, updated_at)
+          VALUES ('not-a-uuid', 1, 'malformed identity', 'invalid.example',
+                  'agent_or_default', 0, 10, 10)
+          """
+      )
+    }
+
+    let results = try store.listProfiles()
+
+    #expect(results.first == .valid(valid))
+    #expect(
+      results.last == .invalid(
+        try SSHProfileInvalidResult(profileID: nil, reasonCodes: [.invalidSourceIdentity])
+      ))
   }
 
   @Test
@@ -269,6 +459,8 @@ struct SSHProfileStoreSwiftPMTests {
     #expect(!inserted.map(\.id).contains(first.id) && !inserted.map(\.id).contains(second.id))
     #expect(Set(inserted.map(\.createdAt)).count == 1)
     #expect(inserted.allSatisfy { $0.createdAt == $0.updatedAt })
+    #expect(inserted.allSatisfy { $0.lastSuccessfulConnectionAt == nil })
+    #expect(inserted.allSatisfy { $0.lastLaunchAttemptAt == nil })
     #expect(try store.profile(id: sentinel.id) == .valid(sentinel))
     #expect(try store.listProfiles().count == 3)
   }
@@ -351,7 +543,8 @@ struct SSHProfileStoreSwiftPMTests {
       sourceProvenance: provenance,
       createdAt: Date(timeIntervalSince1970: 1_700_000_000.125),
       updatedAt: Date(timeIntervalSince1970: 1_700_000_001.5),
-      lastSuccessfulConnectionAt: Date(timeIntervalSince1970: 1_700_000_002.75)
+      lastSuccessfulConnectionAt: Date(timeIntervalSince1970: 1_700_000_002.75),
+      lastLaunchAttemptAt: Date(timeIntervalSince1970: 1_700_000_003.875)
     )
   }
 }
@@ -401,5 +594,11 @@ extension LockedValues where Value == [String] {
 
   func removeAll() {
     lock.withLock { storage.removeAll() }
+  }
+}
+
+extension LockedValues where Value == [SSHProfileRecoveryReadObservation] {
+  func append(_ value: SSHProfileRecoveryReadObservation) {
+    lock.withLock { storage.append(value) }
   }
 }

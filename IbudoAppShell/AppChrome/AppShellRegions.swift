@@ -507,6 +507,9 @@ struct RightSidebarView: View {
   let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   let gitModel: GitPanelModel
   let snippetsModel: SnippetsPanelModel
+  let sshModel: SSHProfilesPanelModel
+  let sshState: SSHProfilesPanelState
+  let currentActionContext: () -> ActionContextSnapshot
   @Binding var snippetsState: SnippetsPanelState
   let dispatchFileTreeAction: (ActionRequest) -> ActionDispatchResult
   let dispatchGitAction: (ActionRequest) -> ActionDispatchResult
@@ -514,6 +517,9 @@ struct RightSidebarView: View {
   let updateGitPanelInteraction: (GitPanelInteraction) -> Void
   let dispatchSnippetAction: (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   let refreshSnippets: () -> Void
+  let dispatchSSHAction:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  let refreshSSHProfiles: () -> Void
 
   var body: some View {
     VStack(spacing: 0) {
@@ -538,6 +544,14 @@ struct RightSidebarView: View {
           state: $snippetsState,
           dispatch: dispatchSnippetAction,
           refresh: refreshSnippets
+        )
+      } else if sidebarPresentation.rendersSSHPanel(activeMode: activeMode.id) {
+        SSHProfilesPanelView(
+          model: sshModel,
+          state: sshState,
+          context: currentActionContext,
+          dispatch: dispatchSSHAction,
+          refresh: refreshSSHProfiles
         )
       } else {
         Spacer(minLength: 0)

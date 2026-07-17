@@ -140,7 +140,10 @@ enum RuntimeLaunchComposition {
       tmuxContextProvider: terminal.tmuxContextProvider,
       tmuxNow: inputs.tools.tmuxNow,
       tmuxNavigationWait: inputs.tools.tmuxNavigationWait,
-      refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles
+      refreshSSHProfileSnapshot: inputs.ssh.refreshProfiles,
+      refreshSSHProfilePaneSnapshot: {
+        inputs.ssh.publishPaneProjection(in: persistence.activeWorkspaceStore)
+      }
     )
     foundation.runtimeReference.runtime = runtime
     scheduleInitialRuntimeWork(runtime, persistence: persistence, coordinator: coordinator)
@@ -154,6 +157,7 @@ enum RuntimeLaunchComposition {
   ) {
     runtime.scheduleInitialSnippetsLoad()
     runtime.refreshSSHProfiles()
+    runtime.refreshSSHProfilePaneProjection()
     runtime.scheduleFilePreviewRuntimeReconcile()
     if persistence.workspaceLaunchState.didApplyRestoredState {
       runtime.restoreSelectedSessionFocus()

@@ -186,3 +186,15 @@ enum AppChromeStyle {
     return max(windowControlsReservedWidth, ceil(maxButtonX + innerPadding))
   }
 }
+
+struct AppShellRightSidebarSizing: Equatable {
+  let minimumWidth: CGFloat
+  let idealWidth: CGFloat
+  let maximumWidth: CGFloat
+
+  init(maximumBudget: CGFloat?) {
+    minimumWidth = AppChromeStyle.rightSidebarMinimumWidth
+    idealWidth = AppChromeStyle.rightSidebarIdealWidth
+    maximumWidth = AppChromeStyle.rightSidebarMaximumWidth(maximumBudget: maximumBudget)
+  }
+}

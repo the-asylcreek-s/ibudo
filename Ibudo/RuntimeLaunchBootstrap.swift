@@ -172,8 +172,23 @@ enum RuntimeLaunchBootstrap {
             reason: "SSH import runtime is not available.",
             diagnosticCode: "missing_ssh_import_runtime"))
       },
-    sshProfileSearchRuntime: SSHProfileSearchRuntimeStore? = nil,
+    sshProfileSearchRuntime: SSHProfileRuntimeStore? = nil,
     sshCurrentProfileRead: (@Sendable (UUID) throws -> SSHProfileReadResult?)? = nil,
+    sshProfileActionPresentation:
+      @escaping @Sendable (SSHProfileActionPresentationRequest) ->
+      SSHProfileActionEffectResult = { _ in .unavailable },
+    sshLaunchAttemptClock: @escaping @MainActor @Sendable () -> Date = { Date() },
+    sshLaunchAttemptScheduler:
+      @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { operation in
+        DispatchQueue.global(qos: .utility).async(execute: operation)
+      },
+    sshRecordLaunchAttempt:
+      (
+        @Sendable (UUID, Date) throws ->
+          SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
+      )? = nil,
+    sshLaunchAttemptDiagnosticRecorder:
+      (@Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void)? = nil,
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -241,8 +256,30 @@ enum RuntimeLaunchBootstrap {
     let sshProfileStore = SSHProfileStore(database: database)
     let profileSearchRuntime =
       sshProfileSearchRuntime
-      ?? SSHProfileSearchRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
+      ?? SSHProfileRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
     let currentProfileRead = sshCurrentProfileRead ?? sshProfileStore.profile(id:)
+    let recordLaunchAttemptDiagnostic =
+      sshLaunchAttemptDiagnosticRecorder ?? { diagnostic in
+        guard let runtimeTraceRecorder else { return }
+        let span = runtimeTraceRecorder.startSpan(
+          name: "ssh.profile_launch_attempt",
+          category: .action,
+          attributes: [
+            "operation": .string(diagnostic.operation),
+            "result": .string(diagnostic.result),
+            "failure.code": .string(diagnostic.failureCode.rawValue),
+          ]
+        )
+        span.finish(status: .failed)
+      }
+    let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult = {
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { profileSearchRuntime.refresh() }
+      } else {
+        Task { @MainActor in profileSearchRuntime.refresh() }
+      }
+      return .succeeded
+    }
     let inputs = RuntimeLaunchInputs(
       core: RuntimeLaunchInputs.Core(
         configuration: configuration,
@@ -314,15 +351,44 @@ enum RuntimeLaunchBootstrap {
         localControlEndpointFactory: localControlEndpointFactory
       ),
       ssh: RuntimeLaunchInputs.SSH(
-        profileSnapshot: { profileSearchRuntime.profiles },
+        profileSnapshot: { profileSearchRuntime.validProfiles },
         resolveProfileIdentity: { profileID in
           guard case .valid(let profile) = try currentProfileRead(profileID) else {
             return nil
           }
           return try? SSHPaneLaunchIdentity(profile: profile)
         },
+        readProfile: sshProfileStore.profile(id:),
+        readRecoveryIntent: sshProfileStore.recoveryIntent(id:),
+        readInvalidDeletionToken: { profileID in
+          switch try sshProfileStore.invalidDeletionToken(id: profileID) {
+          case .succeeded(let token):
+            return .succeeded(
+              SSHInvalidProfileDeletionIntent(profileID: profileID, token: token))
+          case .missing: return .missing
+          case .stale: return .stale
+          case .unavailable: return .unavailable
+          case .failed(let code): return .failed(code)
+          }
+        },
+        createProfile: sshProfileStore.createProfile(draft:),
+        updateProfile: sshProfileStore.updateProfile(id:expectedRevision:draft:),
+        recoverProfile: sshProfileStore.recoverProfile(id:token:draft:),
+        duplicateProfile: sshProfileStore.duplicateProfile(sourceID:expectedRevision:),
+        deleteProfile: sshProfileStore.deleteProfile(id:expectedRevision:),
+        deleteInvalidProfile: sshProfileStore.deleteInvalidProfile(id:token:),
+        setFavorite: sshProfileStore.setFavorite(id:expectedRevision:isFavorite:),
+        presentProfileAction: sshProfileActionPresentation,
+        refreshProfileAction: refreshProfileAction,
         refreshProfiles: profileSearchRuntime.refresh,
-        observeProfileChanges: { profileSearchRuntime.onProfilesChanged = $0 }
+        observeProfileChanges: { kinds, observer in
+          profileSearchRuntime.addObserver(for: kinds, observer)
+        },
+        publishPaneProjection: profileSearchRuntime.publishPaneProjection,
+        launchAttemptClock: sshLaunchAttemptClock,
+        launchAttemptScheduler: sshLaunchAttemptScheduler,
+        recordLaunchAttempt: sshRecordLaunchAttempt ?? sshProfileStore.recordLaunchAttempt(id:at:),
+        recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic
       )
     )
     return try RuntimeLaunchComposition.runtime(inputs: inputs)

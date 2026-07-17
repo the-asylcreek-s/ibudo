@@ -475,6 +475,13 @@ targets:
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
           - SSH09RuntimeIntegrationTests.swift
+          - SSH07RuntimeIntegrationTests.swift
+          - SSH07RuntimeIntegrationTests+AppShell.swift
+          - SSH07ConfirmationFailureRecoveryTests.swift
+          - SSH07RuntimePublicationTests.swift
+          - SSH07HostedAppShellPublicationTests.swift
+          - SSH07PrivacyAcceptanceTests.swift
+          - SSH07PrivacyAcceptanceSentinels.swift
           - SSHOpenSSHAcceptanceTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
@@ -638,6 +645,12 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
+      - IbudoTests/SSH07RuntimeIntegrationTests.swift
+      - IbudoTests/SSH07RuntimeIntegrationTests+AppShell.swift
+      - IbudoTests/SSH07ConfirmationFailureRecoveryTests.swift
+      - IbudoTests/SSH07RuntimePublicationTests.swift
+      - IbudoTests/SSH07PrivacyAcceptanceTests.swift
+      - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
@@ -651,6 +664,26 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
+    postBuildScripts:
+      - name: Copy SSH presentation source contracts
+        script: |
+          set -euo pipefail
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/SSHSourceContracts"
+          mkdir -p "$destination"
+          cp "$SRCROOT/IbudoAppShell/SSH/SSHProfilesPanelView.swift" "$destination/"
+          cp "$SRCROOT/IbudoAppShell/SSH/SSHProfileEditorView.swift" "$destination/"
+          cp "$SRCROOT/IbudoAppShell/SSH/SSHProfilesPanelModels.swift" "$destination/"
+          cp "$SRCROOT/IbudoAppShell/SSH/SSHProfileEditorModels.swift" "$destination/"
+        inputFiles:
+          - $(SRCROOT)/IbudoAppShell/SSH/SSHProfilesPanelView.swift
+          - $(SRCROOT)/IbudoAppShell/SSH/SSHProfileEditorView.swift
+          - $(SRCROOT)/IbudoAppShell/SSH/SSHProfilesPanelModels.swift
+          - $(SRCROOT)/IbudoAppShell/SSH/SSHProfileEditorModels.swift
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfilesPanelView.swift
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfileEditorView.swift
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfilesPanelModels.swift
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/SSHSourceContracts/SSHProfileEditorModels.swift
     settings:
       groups:
         - unit_test_settings
@@ -756,6 +789,9 @@ targets:
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
+      - IbudoTests/SSH07PrivacyAcceptanceTests.swift
+      - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSH07HostedAppShellPublicationTests.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift

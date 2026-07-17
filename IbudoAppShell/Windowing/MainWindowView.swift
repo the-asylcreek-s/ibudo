@@ -32,17 +32,24 @@ public struct MainWindowView: View {
   private let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
   private let snippets: () -> [Snippet]
   private let snippetsLoadState: () -> SnippetsPanelLoadState
+  private let sshProfilesSnapshot: () -> SSHProfilesRuntimeSnapshot
+  private let sshProfilesProjection: () -> SSHProfilesPanelProjection?
+  private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
+  private let sshProfilesPanelState: SSHProfilesPanelState
   private let dispatchWorkspaceTabAction: (ActionRequest) -> ActionDispatchResult
   private let dispatchSnippetAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
-  private let dispatchSSHAction: (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  private let dispatchSSHAction:
+    (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
+  private let sshProfileActionPresentationState: SSHProfileActionPresentationState?
   @State private var sshImportPreviewState: SSHImportPreviewState
   private let cancelSSHImport: () -> Void
   private let confirmSSHImport: SSHImportConfirmation
   private let refreshSnippets: () -> Void
+  private let refreshSSHProfiles: () -> Void
   private let refreshTitlebarTitleVisibility: (NSWindow?) -> Void
   private let onWindowResolved: (NSWindow) -> Void
   @State private var resolvedWindow: MainWindowReference?
@@ -81,6 +88,11 @@ public struct MainWindowView: View {
     },
     snippets: @escaping () -> [Snippet] = { [] },
     snippetsLoadState: @escaping () -> SnippetsPanelLoadState = { .idle },
+    sshProfilesSnapshot: @escaping () -> SSHProfilesRuntimeSnapshot = { .initialLoading },
+    sshProfilesProjection: @escaping () -> SSHProfilesPanelProjection? = { nil },
+    sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState =
+      SSHProfilesRuntimeInvalidationState(),
+    sshProfilesPanelState: SSHProfilesPanelState = SSHProfilesPanelState(),
     dispatchWorkspaceTabAction: @escaping (ActionRequest) -> ActionDispatchResult = { _ in
       .unavailable(
         ActionUnavailable(
@@ -102,22 +114,28 @@ public struct MainWindowView: View {
           )
         )
       },
-    dispatchSSHAction: @escaping (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
-      _, _ in
-      .unavailable(
-        ActionUnavailable(
-          reason: "Action dispatch unavailable",
-          diagnosticCode: "dispatch_unavailable"
+    dispatchSSHAction:
+      @escaping (
+        ActionRequest,
+        ActionContextSnapshot,
+        ActionDispatchConfirmation
+      ) -> ActionDispatchResult = { _, _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Action dispatch unavailable",
+            diagnosticCode: "dispatch_unavailable"
+          )
         )
-      )
-    },
+      },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
+    sshProfileActionPresentationState: SSHProfileActionPresentationState? = nil,
     sshImportPreviewState: SSHImportPreviewState = SSHImportPreviewState(),
     cancelSSHImport: @escaping () -> Void = {},
     confirmSSHImport: @escaping SSHImportConfirmation = { _ in .failure(.confirmationFailed) },
     refreshSnippets: @escaping () -> Void = {},
+    refreshSSHProfiles: @escaping () -> Void = {},
     refreshTitlebarTitleVisibility: @escaping (NSWindow?) -> Void = { _ in },
     onWindowResolved: @escaping (NSWindow) -> Void
   ) {
@@ -139,16 +157,22 @@ public struct MainWindowView: View {
     self.updateFileTreeSearchQuery = updateFileTreeSearchQuery
     self.snippets = snippets
     self.snippetsLoadState = snippetsLoadState
+    self.sshProfilesSnapshot = sshProfilesSnapshot
+    self.sshProfilesProjection = sshProfilesProjection
+    self.sshProfilesInvalidationState = sshProfilesInvalidationState
+    self.sshProfilesPanelState = sshProfilesPanelState
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
+    self.sshProfileActionPresentationState = sshProfileActionPresentationState
     _sshImportPreviewState = State(initialValue: sshImportPreviewState)
     self.cancelSSHImport = cancelSSHImport
     self.confirmSSHImport = confirmSSHImport
     self.refreshSnippets = refreshSnippets
+    self.refreshSSHProfiles = refreshSSHProfiles
     self.refreshTitlebarTitleVisibility = refreshTitlebarTitleVisibility
     self.onWindowResolved = onWindowResolved
   }
@@ -177,16 +201,22 @@ public struct MainWindowView: View {
           updateFileTreeSearchQuery: updateFileTreeSearchQuery,
           snippets: snippets,
           snippetsLoadState: snippetsLoadState,
+          sshProfilesSnapshot: sshProfilesSnapshot,
+          sshProfilesProjection: sshProfilesProjection,
+          sshProfilesInvalidationState: sshProfilesInvalidationState,
+          sshProfilesPanelState: sshProfilesPanelState,
           dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
           focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
           sshPickerIntentState: sshPickerIntentState,
+          sshProfileActionPresentationState: sshProfileActionPresentationState,
           sshImportPreviewState: sshImportPreviewState,
           cancelSSHImport: cancelSSHImport,
           confirmSSHImport: confirmSSHImport,
           refreshSnippets: refreshSnippets,
+          refreshSSHProfiles: refreshSSHProfiles,
           onSidebarPresentationChanged: scheduleTitlebarTitleVisibilityRefresh,
           workspaceTabLeadingInset: workspaceTabLeadingInset,
           showsWorkspaceTabStrip: false,

@@ -17,7 +17,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let imported = try Self.profile(name: "SSH Imported", address: "imported.example.com")
     let invalid = try SSHProfileInvalidResult(profileID: UUID(), reasonCodes: [.emptyAddress])
     let loader = SSH09MutableProfileLoader(results: [.valid(initial), .invalid(invalid)])
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
       currentProfileRead: { id in id == initial.id ? .valid(initial) : nil }
@@ -30,7 +30,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     var rows = Self.paletteRows(runtime)
 
     XCTAssertEqual(loader.callCount, 1)
-    XCTAssertEqual(profileRuntime.profiles, [initial])
+    XCTAssertEqual(profileRuntime.validProfiles, [initial])
     XCTAssertTrue(rows.contains { $0.id == Self.profileRowID(initial) })
     XCTAssertTrue(rows.contains { $0.kind == .action })
 
@@ -56,7 +56,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     rows = Self.paletteRows(runtime)
 
     XCTAssertEqual(loader.callCount, 2)
-    XCTAssertEqual(profileRuntime.profiles, [initial, imported])
+    XCTAssertEqual(profileRuntime.validProfiles, [initial, imported])
     XCTAssertTrue(rows.contains { $0.id == Self.profileRowID(imported) })
 
     for result in [SSHImportConfirmationResult.cancelled, .failure(.confirmationFailed)] {
@@ -73,7 +73,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     await profileRuntime.waitForPendingLoadForTesting()
 
     XCTAssertEqual(loader.callCount, 2)
-    XCTAssertEqual(profileRuntime.profiles, [initial, imported])
+    XCTAssertEqual(profileRuntime.validProfiles, [initial, imported])
   }
 
   func testSelectionResolvesCurrentProfileAndKeepsManualAndProfileInvocationDistinct()
@@ -83,7 +83,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let stale = try Self.profile(id: profileID, revision: 1, address: "stale.example.com")
     let edited = try Self.profile(id: profileID, revision: 2, address: "edited.example.com")
     let later = try Self.profile(id: profileID, revision: 3, address: "later.example.com")
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: { [.valid(stale)] })
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(stale)] })
     let reader = MutableSSHProfileReader(result: nil)
     let adapter = RecordingBootstrapTerminalRuntimeAdapter()
     let runtime = try Self.runtime(
@@ -134,7 +134,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     async throws
   {
     let profile = try Self.privateProfile()
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: { [.valid(profile)] })
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
     let traceLines = RuntimeTraceLineSink()
     let scanner = SSH09CountingLocalPortScanner()
@@ -225,7 +225,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     async throws
   {
     let profile = try Self.profile(revision: 7, address: "saved.example.com")
-    let profileRuntime = SSHProfileSearchRuntimeStore(loadProfiles: { [.valid(profile)] })
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
     let freshAdapter = RecordingBootstrapTerminalRuntimeAdapter()
     let database = try StorageTestFixture.migratedDatabase()
     let runtime = try Self.runtime(
@@ -270,7 +270,7 @@ final class SSH09RuntimeIntegrationTests: XCTestCase {
     let restoredAdapter = RecordingBootstrapTerminalRuntimeAdapter()
     let restored = try Self.runtime(
       database: StorageTestFixture.migratedDatabase(),
-      profileRuntime: SSHProfileSearchRuntimeStore(loadProfiles: { [] }),
+      profileRuntime: SSHProfileRuntimeStore(loadProfiles: { [] }),
       currentProfileRead: { _ in nil },
       adapter: restoredAdapter,
       restorePlan: plan
@@ -297,7 +297,7 @@ extension SSH09RuntimeIntegrationTests {
 
   private static func runtime(
     database: AppDatabase? = nil,
-    profileRuntime: SSHProfileSearchRuntimeStore,
+    profileRuntime: SSHProfileRuntimeStore,
     currentProfileRead: @escaping @Sendable (UUID) throws -> SSHProfileReadResult?,
     adapter: TerminalRuntimeAdapter = RecordingBootstrapTerminalRuntimeAdapter(),
     traceRecorder: RuntimeTraceRecorder? = nil,

@@ -33,6 +33,7 @@ final class SessionPersistenceDiagnosticReference {
 @MainActor
 final class CommandPaletteControllerReference {
   weak var controller: CommandPaletteController?
+  var sshProfileObservation: SSHProfileRuntimeObservation?
 }
 
 @MainActor

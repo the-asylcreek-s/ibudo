@@ -25,6 +25,7 @@ public final class SSHProfileConnectionPreparation: @unchecked Sendable {
 }
 
 public struct SSHActionHandlers: Sendable {
+  public let profileActions: SSHProfileActionHandlers
   public let importOpenSSHConfigAvailability: ActionAvailabilityEvaluator
   public let importOpenSSHConfig:
     @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
@@ -60,6 +61,7 @@ public struct SSHActionHandlers: Sendable {
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       },
+    profileActions: SSHProfileActionHandlers = .unavailable,
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane: @escaping @MainActor @Sendable (SSHHostIntent) -> SSHPaneCreationResult,
     createPaneIdentity:
@@ -75,6 +77,7 @@ public struct SSHActionHandlers: Sendable {
       availability: availability,
       importOpenSSHConfigAvailability: importOpenSSHConfigAvailability,
       importOpenSSHConfig: importOpenSSHConfig,
+      profileActions: profileActions,
       openPicker: openPicker,
       createPane: { intent, _ in createPane(intent) },
       createPaneIdentity: createPaneIdentity
@@ -96,6 +99,7 @@ public struct SSHActionHandlers: Sendable {
           ActionUnavailable(
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       },
+    profileActions: SSHProfileActionHandlers = .unavailable,
     openPicker: @escaping @MainActor @Sendable () throws -> Void,
     createPane:
       @escaping @MainActor @Sendable (SSHHostIntent, ActionContextSnapshot) ->
@@ -108,6 +112,7 @@ public struct SSHActionHandlers: Sendable {
             reason: "SSH runtime is not available.", diagnosticCode: "missing_ssh_runtime"))
       }
   ) {
+    self.profileActions = profileActions
     self.prepareConnectProfile = { request in
       try Task.checkCancellation()
       guard let profileID = Self.profileID(from: request) else {

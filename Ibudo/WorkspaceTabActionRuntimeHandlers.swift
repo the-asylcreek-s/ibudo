@@ -76,6 +76,11 @@ extension WorkspaceTabActionHandlers {
       toggleGitSidebar: toggleGitSidebarHandler(
         storeProvider,
         storeProviderForContext: storeProviderForContext
+      ),
+      toggleSSHSidebarAvailability: { _, _ in .available },
+      toggleSSHSidebar: toggleSSHSidebarHandler(
+        storeProvider,
+        storeProviderForContext: storeProviderForContext
       )
     )
   }
@@ -324,6 +329,28 @@ extension WorkspaceTabActionHandlers {
         )
         let tabID = context.workspaceTab?.id ?? store.selectedTabID
         store.toggleSidebarMode(.git, for: tabID)
+        return succeeded(request.id)
+      }
+    }
+  }
+
+  private static func toggleSSHSidebarHandler(
+    _ storeProvider: @escaping @MainActor () -> WorkspaceTabStore,
+    storeProviderForContext: WorkspaceTabStoreForActionContextProvider?
+  ) -> ActionHandler {
+    { request, context, _ in
+      guard Thread.isMainThread else {
+        return offMainThreadFailure(actionID: request.id)
+      }
+
+      return MainActor.assumeIsolated {
+        let store = resolvedStore(
+          storeProvider,
+          storeProviderForContext: storeProviderForContext,
+          context: context
+        )
+        let tabID = context.workspaceTab?.id ?? store.selectedTabID
+        store.toggleSidebarMode(.ssh, for: tabID)
         return succeeded(request.id)
       }
     }

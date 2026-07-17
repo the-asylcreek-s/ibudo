@@ -29,6 +29,7 @@ public struct RootSearchEngine: Sendable {
     }
 
     let matches = topMatches(rows: rows, limit: limit) { row in
+      guard row.matchesQueryPolicy(normalizedQuery) else { return nil }
       guard let match = RootSearchFuzzy.match(query: normalizedQuery, row: row) else {
         return nil
       }
@@ -185,5 +186,17 @@ public struct RootSearchEngine: Sendable {
       context.activeContexts.filter {
         $0 != .workspace && $0 != .workspaceTab
       })
+  }
+}
+
+extension RootSearchRow {
+  fileprivate func matchesQueryPolicy(_ normalizedQuery: String) -> Bool {
+    switch queryPolicy {
+    case .fuzzy:
+      return true
+    case .sshProfile(let projection, let effectivePort):
+      return SSHProfileMatching.matches(projection, query: normalizedQuery)
+        || String(effectivePort).contains(normalizedQuery)
+    }
   }
 }

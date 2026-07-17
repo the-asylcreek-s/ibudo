@@ -98,12 +98,12 @@ final class AppShellSSHImportTests: XCTestCase {
     let invalid = try SSHProfileInvalidResult(
       profileID: UUID(), reasonCodes: [.emptyAddress])
     let loader = SSHProfileLoaderRecorder(results: [.valid(valid), .invalid(invalid)])
-    let runtime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    let runtime = SSHProfileRuntimeStore(loadProfiles: loader.load)
 
     runtime.refresh()
     await runtime.waitForPendingLoadForTesting()
 
-    XCTAssertEqual(runtime.profiles, [valid])
+    XCTAssertEqual(runtime.validProfiles, [valid])
     XCTAssertEqual(loader.callCount, 1)
     XCTAssertFalse(loader.calledOnMainThread)
 
@@ -121,9 +121,9 @@ final class AppShellSSHImportTests: XCTestCase {
       results: [[.valid(older)], [.valid(newer)]],
       started: [olderStarted, newerStarted]
     )
-    let runtime = SSHProfileSearchRuntimeStore(loadProfiles: loader.load)
+    let runtime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     var publications: [[SSHProfile]] = []
-    runtime.onProfilesChanged = { publications.append(runtime.profiles) }
+    let observation = runtime.addObserver { publications.append(runtime.validProfiles) }
 
     runtime.refresh()
     await fulfillment(of: [olderStarted], timeout: 10)
@@ -133,14 +133,15 @@ final class AppShellSSHImportTests: XCTestCase {
     loader.releaseLoad(at: 1)
     await runtime.waitForPendingLoadForTesting()
 
-    XCTAssertEqual(runtime.profiles, [newer])
+    XCTAssertEqual(runtime.validProfiles, [newer])
     XCTAssertEqual(publications, [[newer]])
 
     loader.releaseLoad(at: 0)
     await runtime.waitForAllPendingLoadsForTesting()
 
-    XCTAssertEqual(runtime.profiles, [newer])
+    XCTAssertEqual(runtime.validProfiles, [newer])
     XCTAssertEqual(publications, [[newer]])
+    withExtendedLifetime(observation) {}
   }
 
   func testImportConfirmationRefreshesProfilesOnlyAfterSuccess() async throws {

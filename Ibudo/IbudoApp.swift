@@ -15,9 +15,13 @@ struct IbudoApp: App {
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
   @MainActor private let sshPickerIntentState: SSHPickerIntentState
+  @MainActor private let sshProfilesPanelState: SSHProfilesPanelState
+  @MainActor private let sshProfileActionPresentationState: SSHProfileActionPresentationState
   @MainActor private let sshImportPreviewState: SSHImportPreviewState
   @MainActor private let sshImportCoordinator: SSHImportCoordinator?
-  @MainActor private let sshProfileSearchRuntime: SSHProfileSearchRuntimeStore?
+  @MainActor private let sshProfileSearchRuntime: SSHProfileRuntimeStore?
+  @MainActor private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
+  @MainActor private let sshProfileRuntimeViewObservation: SSHProfileRuntimeViewObservation?
   @MainActor let runtime: IbudoRuntime?
   @MainActor let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -35,6 +39,12 @@ struct IbudoApp: App {
     self.snippetEditIntentState = snippetEditIntentState
     let sshPickerIntentState = SSHPickerIntentState()
     self.sshPickerIntentState = sshPickerIntentState
+    let sshProfilesPanelState = SSHProfilesPanelState()
+    self.sshProfilesPanelState = sshProfilesPanelState
+    let sshProfilesInvalidationState = SSHProfilesRuntimeInvalidationState()
+    self.sshProfilesInvalidationState = sshProfilesInvalidationState
+    let sshProfileActionPresentationState = SSHProfileActionPresentationState()
+    self.sshProfileActionPresentationState = sshProfileActionPresentationState
     let sshImportPreviewState = SSHImportPreviewState()
     self.sshImportPreviewState = sshImportPreviewState
     let configurationBootstrap = AppDiagnosticsBootstrap.bootstrapConfigurationWithTrace(
@@ -50,8 +60,12 @@ struct IbudoApp: App {
     do {
       let activityStore = ActivityEventStore(database: storage.database)
       let sshProfileStore = SSHProfileStore(database: storage.database)
-      let sshProfileSearchRuntime = SSHProfileSearchRuntimeStore(
+      let sshProfileSearchRuntime = SSHProfileRuntimeStore(
         loadProfiles: sshProfileStore.listProfiles)
+      let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
+        store: sshProfileSearchRuntime,
+        invalidationState: sshProfilesInvalidationState
+      )
       let sshImportCoordinator = SSHImportCoordinator(
         state: sshImportPreviewState,
         chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
@@ -124,6 +138,12 @@ struct IbudoApp: App {
           return sshImportCoordinator.beginImport()
         },
         sshProfileSearchRuntime: sshProfileSearchRuntime,
+        sshProfileActionPresentation: { request in
+          Task { @MainActor in
+            _ = sshProfileActionPresentationState.present(request)
+          }
+          return .succeeded
+        },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         restorePlan: restorePlan,
@@ -246,7 +266,9 @@ struct IbudoApp: App {
       runtime = initializedRuntime
       self.sshImportCoordinator = sshImportCoordinator
       self.sshProfileSearchRuntime = sshProfileSearchRuntime
+      self.sshProfileRuntimeViewObservation = sshProfileRuntimeViewObservation
       appDelegate.onApplicationWillTerminate = {
+        sshProfileRuntimeViewObservation.cancel()
         initializedRuntime.applicationWillTerminate()
       }
       appDelegate.onMainWindowMetadataChanged = { window in
@@ -265,6 +287,7 @@ struct IbudoApp: App {
       runtime = nil
       sshImportCoordinator = nil
       sshProfileSearchRuntime = nil
+      sshProfileRuntimeViewObservation = nil
       _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }
@@ -441,8 +464,11 @@ struct IbudoApp: App {
           return result
         }
       let dispatchSSHAction:
-        @MainActor @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult = {
-          request, context in
+        @MainActor @Sendable (
+          ActionRequest,
+          ActionContextSnapshot,
+          ActionDispatchConfirmation
+        ) -> ActionDispatchResult = { request, context, confirmation in
           guard let runtime else {
             return .unavailable(
               ActionUnavailable(
@@ -455,7 +481,8 @@ struct IbudoApp: App {
             request,
             context: context,
             runtime: runtime.commandRoutingRuntime,
-            source: "ssh_picker",
+            source: "ssh_ui",
+            confirmation: confirmation,
             tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
           )
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
@@ -624,12 +651,17 @@ struct IbudoApp: App {
         },
         snippets: { runtime?.snippets ?? [] },
         snippetsLoadState: { runtime?.snippetsLoadState ?? .idle },
+        sshProfilesSnapshot: { sshProfileSearchRuntime?.snapshot ?? .initialLoading },
+        sshProfilesProjection: { sshProfileSearchRuntime?.panelProjection },
+        sshProfilesInvalidationState: sshProfilesInvalidationState,
+        sshProfilesPanelState: sshProfilesPanelState,
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
         focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
+        sshProfileActionPresentationState: sshProfileActionPresentationState,
         sshImportPreviewState: sshImportPreviewState,
         cancelSSHImport: { sshImportCoordinator?.cancel() },
         confirmSSHImport: { profiles in
@@ -637,6 +669,7 @@ struct IbudoApp: App {
           return await sshImportCoordinator.confirm(profiles)
         },
         refreshSnippets: { runtime?.refreshSnippets() },
+        refreshSSHProfiles: { sshProfileSearchRuntime?.refresh() },
         refreshTitlebarTitleVisibility: windowAppearanceController.refreshTitlebarTitleVisibility,
         onWindowResolved: onWindowResolved
       )
