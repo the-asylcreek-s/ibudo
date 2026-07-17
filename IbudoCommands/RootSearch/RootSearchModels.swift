@@ -100,15 +100,6 @@ public struct RootSearchMatchRange: Equatable, Sendable {
   }
 }
 
-enum RootSearchQueryPolicy: Equatable, Sendable {
-  case fuzzy
-  case sshProfile(
-    SSHProfileSearchProjection,
-    effectivePort: UInt16,
-    actionVocabulary: String
-  )
-}
-
 public struct RootSearchRow: Equatable, Identifiable, Sendable {
   public let id: String
   public let kind: RootSearchResultKind
@@ -126,7 +117,6 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
   let searchableTitle: String
   let searchableActionID: String
   let searchableHaystack: String
-  let queryPolicy: RootSearchQueryPolicy
 
   public init(
     id: String,
@@ -143,42 +133,6 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     score: Int = 0,
     matchedRanges: [RootSearchMatchRange] = [],
     searchableText: String? = nil
-  ) {
-    self.init(
-      id: id,
-      kind: kind,
-      title: title,
-      subtitle: subtitle,
-      category: category,
-      typeLabel: typeLabel,
-      actionID: actionID,
-      context: context,
-      shortcutLabel: shortcutLabel,
-      primaryAction: primaryAction,
-      secondaryActions: secondaryActions,
-      score: score,
-      matchedRanges: matchedRanges,
-      searchableText: searchableText,
-      queryPolicy: .fuzzy
-    )
-  }
-
-  init(
-    id: String,
-    kind: RootSearchResultKind,
-    title: String,
-    subtitle: String?,
-    category: String,
-    typeLabel: String,
-    actionID: ActionID?,
-    context: ActionContext = .workspace,
-    shortcutLabel: String?,
-    primaryAction: RootSearchAction,
-    secondaryActions: [RootSearchAction],
-    score: Int = 0,
-    matchedRanges: [RootSearchMatchRange] = [],
-    searchableText: String? = nil,
-    queryPolicy: RootSearchQueryPolicy
   ) {
     let searchableTitle = title.lowercased()
     let searchableSubtitle = subtitle?.lowercased() ?? ""
@@ -207,8 +161,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       matchedRanges: matchedRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
-      searchableHaystack: searchableHaystack,
-      queryPolicy: queryPolicy
+      searchableHaystack: searchableHaystack
     )
   }
 
@@ -228,8 +181,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     matchedRanges: [RootSearchMatchRange],
     searchableTitle: String,
     searchableActionID: String,
-    searchableHaystack: String,
-    queryPolicy: RootSearchQueryPolicy
+    searchableHaystack: String
   ) {
     self.id = id
     self.kind = kind
@@ -247,7 +199,6 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
     self.searchableTitle = searchableTitle
     self.searchableActionID = searchableActionID
     self.searchableHaystack = searchableHaystack
-    self.queryPolicy = queryPolicy
   }
 
   public func scored(_ score: Int, matchedRanges: [RootSearchMatchRange]) -> RootSearchRow {
@@ -267,8 +218,7 @@ public struct RootSearchRow: Equatable, Identifiable, Sendable {
       matchedRanges: matchedRanges,
       searchableTitle: searchableTitle,
       searchableActionID: searchableActionID,
-      searchableHaystack: searchableHaystack,
-      queryPolicy: queryPolicy
+      searchableHaystack: searchableHaystack
     )
   }
 }

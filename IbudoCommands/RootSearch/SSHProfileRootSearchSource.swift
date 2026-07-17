@@ -33,12 +33,7 @@ public struct SSHProfileRootSearchSource: Sendable {
         ),
         secondaryActions: [],
         searchableText: searchableValues(for: searchProjection)
-          + " \(port) \(actionVocabulary)",
-        queryPolicy: .sshProfile(
-          searchProjection,
-          effectivePort: UInt16(port),
-          actionVocabulary: actionVocabulary
-        )
+          + " \(port) \(actionVocabulary)"
       )
     }
   }
