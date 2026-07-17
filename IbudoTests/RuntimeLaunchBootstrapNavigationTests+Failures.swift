@@ -38,7 +38,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     )
   }
 
-  func testStaleNvimSourceStopsBeforeTmuxAndIbudoPaneFocus() async throws {
+  func testStaleNvimSourceFallsBackToTmuxNavigation() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let tmux = NavigationRecordingTmuxCommandRunner(
       outputs: .available(extraActiveWindowPaneID: "%7", activePaneCurrentCommand: "nvim")
@@ -63,13 +63,9 @@ extension RuntimeLaunchBootstrapNavigationTests {
     )
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
-    assertUnavailableNavigation(result, diagnosticCode: .rejectedStaleRequest)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
     let commands = await tmux.selectPaneCommands()
-    XCTAssertTrue(commands.isEmpty)
-    XCTAssertTrue(
-      traces.lines.contains {
-        $0.contains(ToolPaneNavigationDiagnosticCase.rejectedStaleRequest.rawValue)
-      })
+    XCTAssertFalse(commands.isEmpty)
   }
 
   func testNvimSourceMismatchStopsBeforeTmuxAndIbudoPaneFocus() async throws {

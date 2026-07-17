@@ -68,7 +68,11 @@ extension TerminalToolRuntimeCoordinator {
       )
     }
     let target: NvimRuntimeTarget
-    switch nvimTarget(paneID: request.paneID, context: context) {
+    switch nvimTarget(
+      paneID: request.paneID,
+      context: context,
+      refreshVisibleTmuxSurface: true
+    ) {
     case .success(let resolvedTarget):
       target = resolvedTarget
     case .failure(let unavailable):
@@ -231,7 +235,11 @@ extension TerminalToolRuntimeCoordinator {
       )
     }
     let target: NvimRuntimeTarget
-    switch nvimTarget(paneID: nil, context: context) {
+    switch nvimTarget(
+      paneID: nil,
+      context: context,
+      refreshVisibleTmuxSurface: true
+    ) {
     case .success(let resolvedTarget):
       target = resolvedTarget
     case .failure(let unavailable):

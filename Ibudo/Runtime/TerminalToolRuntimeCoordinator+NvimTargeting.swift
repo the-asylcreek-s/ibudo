@@ -170,7 +170,9 @@ private enum NvimRuntimeTargetLocationResolution {
 extension TerminalToolRuntimeCoordinator {
   func nvimTarget(
     paneID requestedPaneID: String?,
-    context: ActionContextSnapshot
+    context: ActionContextSnapshot,
+    activeProvider: NvimTerminalContextProviderSnapshot? = nil,
+    refreshVisibleTmuxSurface: Bool = false
   ) -> NvimRuntimeTargetResolution {
     let location: NvimRuntimeTargetLocation
     if let explicitPaneID = nvimExplicitTargetPaneID(requestedPaneID) {
@@ -196,7 +198,14 @@ extension TerminalToolRuntimeCoordinator {
       )
     }
     let paneID = location.paneID
-    let provider = terminalContextProviders.snapshot().nvimProvider(for: paneID)
+    let provider: NvimTerminalContextProviderSnapshot
+    if let activeProvider {
+      provider = activeProvider
+    } else if refreshVisibleTmuxSurface {
+      provider = nvimActionProvider(for: paneID)
+    } else {
+      provider = nvimTargetProvider(for: paneID)
+    }
     guard provider.status == .available else {
       return .failure(
         nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue))
@@ -205,7 +214,8 @@ extension TerminalToolRuntimeCoordinator {
       return .failure(
         nvimActionUnavailable(NvimTerminalContextDiagnosticCode.instanceMissing.rawValue))
     }
-    if let resolvedInstanceID = nvimResolvedInstanceID(for: paneID, context: context),
+    if !refreshVisibleTmuxSurface,
+      let resolvedInstanceID = nvimResolvedInstanceID(for: paneID, context: context),
       resolvedInstanceID != instanceID
     {
       return .failure(
@@ -227,6 +237,57 @@ extension TerminalToolRuntimeCoordinator {
         provider: provider
       )
     )
+  }
+
+  func nvimActiveProvider(
+    for paneID: PaneContentID,
+    tmuxProvider: TmuxTerminalContextProviderSnapshot? = nil
+  ) -> NvimTerminalContextProviderSnapshot {
+    let snapshot = terminalContextProviders.snapshot()
+    return snapshot.nvimProvider(
+      for: paneID,
+      tmuxProvider: tmuxProvider ?? snapshot.tmuxProvider(for: paneID),
+      now: tmuxNow()
+    )
+  }
+
+  func nvimTargetProvider(
+    for paneID: PaneContentID,
+    tmuxProvider: TmuxTerminalContextProviderSnapshot? = nil
+  ) -> NvimTerminalContextProviderSnapshot {
+    let snapshot = terminalContextProviders.snapshot()
+    let tmuxProvider = tmuxProvider ?? snapshot.tmuxProvider(for: paneID)
+    let activeProvider = snapshot.nvimProvider(
+      for: paneID,
+      tmuxProvider: tmuxProvider,
+      now: tmuxNow()
+    )
+    guard activeProvider.status != .available else {
+      return activeProvider
+    }
+    if tmuxProvider.status == .notRegistered {
+      return snapshot.nvimProvider(for: paneID, surfaceIdentity: .local)
+    }
+    return activeProvider
+  }
+
+  func nvimActionProvider(for paneID: PaneContentID) -> NvimTerminalContextProviderSnapshot {
+    guard usableTmuxIdentityHintExists(for: paneID) else {
+      return nvimTargetProvider(for: paneID)
+    }
+    let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
+    guard
+      let refreshedProvider = refreshTmuxProviderForNavigation(
+        paneID: paneID,
+        paneKind: .terminal,
+        previousProvider: cachedProvider,
+        preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+        now: tmuxNow()
+      )
+    else {
+      return NvimTerminalContextProviderSnapshot()
+    }
+    return nvimTargetProvider(for: paneID, tmuxProvider: refreshedProvider)
   }
 
   func nvimTraceTarget(for target: NvimRuntimeTarget) -> NvimRuntimeTraceTarget? {

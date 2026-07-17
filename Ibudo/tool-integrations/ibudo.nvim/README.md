@@ -19,6 +19,14 @@ When Ibudo identity and a local-control endpoint are available, the helper
 registers the Neovim instance, sends lifecycle updates and heartbeats, and
 unregisters on exit.
 
+Inside a supported `ibudo-tmux` binding, an existing Neovim process
+automatically re-registers after Ibudo restarts. Navigation and file routing may
+be briefly unavailable while the tmux binding and new app route converge; no
+Neovim restart or tmux config reload is required for an ordinary app restart.
+
+Recovery does not promise to recreate context after the tmux server terminates,
+and one tmux pane supports one owning Ibudo Neovim instance.
+
 Registered helper capabilities:
 
 | Capability | Behavior |

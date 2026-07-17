@@ -279,8 +279,10 @@ extension LocalControlRequest: Decodable {
       return .heartbeat(try container.decodeNvimFreshnessPayload())
     case .nvimUnregister:
       try container.rejectNullPayloadIfPresent()
-      _ = try container.decodeIfPresent(StrictEmptyLocalControlPayload.self, forKey: .payload)
-      return .unregister
+      let decoded =
+        try container.decodeIfPresent(LocalControlNvimSurfacePayloadDecoder.self, forKey: .payload)
+        ?? .empty
+      return .unregister(decoded.tmuxIdentity?.payload)
     case .appPing, .appIdentify, .appCapabilities, .contextCurrent,
       .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return nil
@@ -406,6 +408,8 @@ private struct LocalControlNvimRegistrationPayloadDecoder: Decodable {
   let capabilities: [NvimTerminalContextCapability]
   let lastSeenAt: Date?
   let staleAfter: TimeInterval?
+  let tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?
+  let recovery: LocalControlRecoveryTracePayload?
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case cwd
@@ -415,6 +419,8 @@ private struct LocalControlNvimRegistrationPayloadDecoder: Decodable {
     case capabilities
     case lastSeenAt = "last_seen_at"
     case staleAfter = "stale_after"
+    case tmuxIdentity = "tmux_identity"
+    case recovery
   }
 
   init(from decoder: Decoder) throws {
@@ -435,6 +441,9 @@ private struct LocalControlNvimRegistrationPayloadDecoder: Decodable {
     )
     lastSeenAt = try container.decodeIfPresent(Date.self, forKey: .lastSeenAt)
     staleAfter = try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
+    tmuxIdentity = try container.decodeNvimTmuxIdentityIfPresent(forKey: .tmuxIdentity)
+    recovery = try container.decodeIfPresent(
+      LocalControlRecoveryTracePayload.self, forKey: .recovery)
   }
 
   private static func bound(_ value: String?) -> String? {
@@ -453,10 +462,12 @@ private struct LocalControlNvimRegistrationPayloadDecoder: Decodable {
 private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
   let lastSeenAt: Date?
   let staleAfter: TimeInterval?
+  let tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case lastSeenAt = "last_seen_at"
     case staleAfter = "stale_after"
+    case tmuxIdentity = "tmux_identity"
   }
 
   init(from decoder: Decoder) throws {
@@ -467,11 +478,17 @@ private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     lastSeenAt = try container.decodeIfPresent(Date.self, forKey: .lastSeenAt)
     staleAfter = try container.decodeIfPresent(TimeInterval.self, forKey: .staleAfter)
+    tmuxIdentity = try container.decodeNvimTmuxIdentityIfPresent(forKey: .tmuxIdentity)
   }
 
-  fileprivate init(lastSeenAt: Date?, staleAfter: TimeInterval?) {
+  fileprivate init(
+    lastSeenAt: Date?,
+    staleAfter: TimeInterval?,
+    tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?
+  ) {
     self.lastSeenAt = lastSeenAt
     self.staleAfter = staleAfter
+    self.tmuxIdentity = tmuxIdentity
   }
 
   private static func validateKeys(_ decoder: Decoder, allowed: [String]) throws {
@@ -480,6 +497,30 @@ private struct LocalControlNvimFreshnessPayloadDecoder: Decodable {
     guard container.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
       throw LocalControlRequestError(code: .invalidRequest)
     }
+  }
+}
+
+private struct LocalControlNvimSurfacePayloadDecoder: Decodable {
+  let tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?
+
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case tmuxIdentity = "tmux_identity"
+  }
+
+  init(from decoder: Decoder) throws {
+    let anyContainer = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    let allowed = Set(CodingKeys.allCases.map(\.stringValue))
+    guard anyContainer.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    tmuxIdentity = try container.decodeNvimTmuxIdentityIfPresent(forKey: .tmuxIdentity)
+  }
+
+  fileprivate static let empty = LocalControlNvimSurfacePayloadDecoder(tmuxIdentity: nil)
+
+  private init(tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?) {
+    self.tmuxIdentity = tmuxIdentity
   }
 }
 
@@ -493,6 +534,7 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
   let clientTTY: String?
   let proofSource: String
   let proofValue: String
+  let recovery: LocalControlRecoveryTracePayload?
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case tmux
@@ -503,6 +545,7 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
     case clientName = "client_name"
     case clientTTY = "client_tty"
     case paneTTY = "pane_tty"
+    case recovery
   }
 
   init(from decoder: Decoder) throws {
@@ -513,6 +556,8 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
       container.contains(.socketPath) || container.contains(.serverPID)
       || container.contains(.clientName) || container.contains(.clientTTY)
       || container.contains(.paneTTY)
+    recovery = try container.decodeIfPresent(
+      LocalControlRecoveryTracePayload.self, forKey: .recovery)
     guard hasLegacyFields != hasExplicitFields else {
       throw LocalControlRequestError(code: .invalidRequest)
     }
@@ -553,8 +598,12 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
 
   private static func tmuxEnvironmentValue(_ value: String) throws -> String {
     let value = try identityValue(value)
-    let socketPath = value.split(separator: ",", omittingEmptySubsequences: false).first
-    guard socketPath?.hasPrefix("/") == true else {
+    let fields = value.split(separator: ",", omittingEmptySubsequences: false)
+    guard fields.first?.hasPrefix("/") == true,
+      fields.count > 1,
+      let serverPID = Int(fields[1]),
+      serverPID > 0
+    else {
       throw LocalControlRequestError(code: .invalidRequest)
     }
     return value
@@ -596,6 +645,79 @@ private struct LocalControlTmuxIdentityPayloadDecoder: Decodable {
   }
 }
 
+extension LocalControlRecoveryTracePayload: Decodable {
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case reason
+    case attempt
+    case bindingEpoch = "binding_epoch"
+    case wasSuspended = "was_suspended"
+  }
+
+  public init(from decoder: Decoder) throws {
+    let anyContainer = try decoder.container(keyedBy: LocalControlAnyCodingKey.self)
+    let allowed = Set(CodingKeys.allCases.map(\.stringValue))
+    guard anyContainer.allKeys.allSatisfy({ allowed.contains($0.stringValue) }) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let reasonValue = try container.decode(String.self, forKey: .reason)
+    guard let reason = LocalControlRecoveryReasonCode(rawValue: reasonValue) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    let attempt = try container.decode(Int.self, forKey: .attempt)
+    guard (1...100).contains(attempt) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    let bindingEpoch = try container.decodeIfPresent(String.self, forKey: .bindingEpoch)
+    if let bindingEpoch {
+      guard bindingEpoch.count == 64,
+        bindingEpoch.allSatisfy({ $0.isASCII && ($0.isNumber || ("a"..."f").contains(String($0))) })
+      else {
+        throw LocalControlRequestError(code: .invalidRequest)
+      }
+    }
+    self.reason = reason
+    self.attempt = attempt
+    self.bindingEpoch = bindingEpoch
+    wasSuspended = try container.decodeIfPresent(Bool.self, forKey: .wasSuspended) ?? false
+  }
+}
+
+extension LocalControlTmuxIdentityPayloadDecoder {
+  fileprivate var payload: LocalControlTmuxIdentityPayload {
+    LocalControlTmuxIdentityPayload(
+      tmux: tmux,
+      socketPath: socketPath,
+      serverPID: serverPID,
+      tmuxPane: tmuxPane,
+      tty: tty,
+      clientName: clientName,
+      clientTTY: clientTTY,
+      proofSource: proofSource,
+      proofValue: proofValue,
+      recovery: recovery
+    )
+  }
+}
+
+extension KeyedDecodingContainer {
+  fileprivate func decodeNvimTmuxIdentityIfPresent(
+    forKey key: Key
+  ) throws -> LocalControlTmuxIdentityPayloadDecoder? {
+    guard contains(key) else {
+      return nil
+    }
+    guard try !decodeNil(forKey: key) else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    let identity = try decode(LocalControlTmuxIdentityPayloadDecoder.self, forKey: key)
+    guard identity.recovery == nil else {
+      throw LocalControlRequestError(code: .invalidRequest)
+    }
+    return identity
+  }
+}
+
 extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
   fileprivate func decodeNvimRegistrationPayload() throws -> LocalControlNvimRegistrationPayload {
     try rejectNullPayloadIfPresent()
@@ -609,7 +731,9 @@ extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
       rpcAddress: decoded.rpcAddress,
       capabilities: decoded.capabilities,
       lastSeenAt: decoded.lastSeenAt,
-      staleAfter: decoded.staleAfter
+      staleAfter: decoded.staleAfter,
+      tmuxIdentity: decoded.tmuxIdentity?.payload,
+      recovery: decoded.recovery
     )
   }
 
@@ -617,27 +741,22 @@ extension KeyedDecodingContainer where Key == LocalControlIntent.CodingKeys {
     try rejectNullPayloadIfPresent()
     let decoded =
       try decodeIfPresent(LocalControlNvimFreshnessPayloadDecoder.self, forKey: .payload)
-      ?? LocalControlNvimFreshnessPayloadDecoder(lastSeenAt: nil, staleAfter: nil)
+      ?? LocalControlNvimFreshnessPayloadDecoder(
+        lastSeenAt: nil,
+        staleAfter: nil,
+        tmuxIdentity: nil
+      )
     return LocalControlNvimFreshnessPayload(
       lastSeenAt: decoded.lastSeenAt,
-      staleAfter: decoded.staleAfter
+      staleAfter: decoded.staleAfter,
+      tmuxIdentity: decoded.tmuxIdentity?.payload
     )
   }
 
   fileprivate func decodeTmuxIdentityPayload() throws -> LocalControlTmuxIdentityPayload {
     try rejectNullPayloadIfPresent()
     let decoded = try decode(LocalControlTmuxIdentityPayloadDecoder.self, forKey: .payload)
-    return LocalControlTmuxIdentityPayload(
-      tmux: decoded.tmux,
-      socketPath: decoded.socketPath,
-      serverPID: decoded.serverPID,
-      tmuxPane: decoded.tmuxPane,
-      tty: decoded.tty,
-      clientName: decoded.clientName,
-      clientTTY: decoded.clientTTY,
-      proofSource: decoded.proofSource,
-      proofValue: decoded.proofValue
-    )
+    return decoded.payload
   }
 
   fileprivate func rejectNullPayloadIfPresent() throws {
@@ -656,7 +775,9 @@ extension LocalControlNvimRegistrationPayloadDecoder {
     rpcAddress: nil,
     capabilities: [],
     lastSeenAt: nil,
-    staleAfter: nil
+    staleAfter: nil,
+    tmuxIdentity: nil,
+    recovery: nil
   )
 
   private init(
@@ -666,7 +787,9 @@ extension LocalControlNvimRegistrationPayloadDecoder {
     rpcAddress: String?,
     capabilities: [NvimTerminalContextCapability],
     lastSeenAt: Date?,
-    staleAfter: TimeInterval?
+    staleAfter: TimeInterval?,
+    tmuxIdentity: LocalControlTmuxIdentityPayloadDecoder?,
+    recovery: LocalControlRecoveryTracePayload?
   ) {
     self.cwd = cwd
     self.currentFile = currentFile
@@ -675,6 +798,8 @@ extension LocalControlNvimRegistrationPayloadDecoder {
     self.capabilities = capabilities
     self.lastSeenAt = lastSeenAt
     self.staleAfter = staleAfter
+    self.tmuxIdentity = tmuxIdentity
+    self.recovery = recovery
   }
 }
 

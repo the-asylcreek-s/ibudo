@@ -154,6 +154,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try registerNvim(runtime, paneID: sourcePaneID, capabilities: [.tryMove], tmuxPaneID: "%9")
     try registerNvim(runtime, paneID: "pane-2", capabilities: [.focusEdge], tmuxPaneID: "%8")
+    try registerTargetTmuxIdentityHint(runtime, paneID: sourcePaneID)
     try registerTargetTmuxIdentityHint(runtime, paneID: "pane-2")
     recordTargetTmuxProvider(runtime, paneID: "pane-2")
     await runtime.waitForPendingTmuxWork()
@@ -358,6 +359,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
         activeSessionID: "$2",
         activeWindowID: "@8",
         activePaneID: "%9",
@@ -407,6 +409,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
         activeSessionID: "$2",
         activeWindowID: "@8",
         activePaneID: "%100",
@@ -478,6 +481,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
         activeSessionID: "$2",
         activeWindowID: "@8",
         activePaneID: "%12",

@@ -1,12 +1,58 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+
+enum TmuxRecoveryTraceEvent: String, CaseIterable {
+  case started = "terminal.context.tmux.recovery_started"
+  case suspended = "terminal.context.tmux.recovery_suspended"
+  case rebound = "terminal.context.tmux.rebound"
+  case failed = "terminal.context.tmux.recovery_failed"
+
+  var succeeded: Bool { self != .failed }
+}
 
 struct TmuxRuntimeTraceRecorder {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
 
   init(runtimeTraceRecorder: RuntimeTraceRecorder) {
     self.runtimeTraceRecorder = runtimeTraceRecorder
+  }
+
+  func recordRecovery(
+    _ event: TmuxRecoveryTraceEvent,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    reason: LocalControlRecoveryReasonCode,
+    attempt: Int,
+    bindingEpoch: String?,
+    tmuxPaneID: String?,
+    providerStatus: TerminalContextProviderStatus,
+    requestID: String? = nil
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "workspace.id": .string(bound(workspaceID.rawValue)),
+      "workspace_tab.id": .string(bound(workspaceTabID.rawValue)),
+      "pane.id": .string(bound(paneID.rawValue)),
+      "provider.kind": .string(TerminalContextProviderKind.tmux.rawValue),
+      "provider.status": .string(providerStatus.rawValue),
+      "source.tool": .string("tmux"),
+      "source.instance_id": .string(bound(instanceID)),
+      "recovery.reason": .string(reason.rawValue),
+      "recovery.attempt": .number(Double(max(0, min(attempt, 100)))),
+    ]
+    if let bindingEpoch {
+      attributes["binding.epoch"] = .string(bound(bindingEpoch))
+    }
+    if let tmuxPaneID {
+      attributes["tmux.pane_id"] = .string(bound(tmuxPaneID))
+    }
+    if let requestID {
+      attributes["request.id"] = .string(bound(requestID))
+    }
+    record(event.rawValue, attributes: attributes, succeeded: event.succeeded)
   }
 
   func recordLifecycle(

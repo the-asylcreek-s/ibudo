@@ -90,8 +90,15 @@ public enum TerminalContextResolver {
     now: Date
   ) -> ResolvedTerminalContextSnapshot {
     let terminalContext = pane.terminalContext
-    let nvim = normalizedNvim(providers.nvimProvider(for: pane.id), now: now)
     let tmux = normalizedTmux(providers.tmuxProvider(for: pane.id), now: now)
+    let nvim = normalizedNvim(
+      providers.nvimProvider(
+        for: pane.id,
+        tmuxProvider: tmux,
+        now: tmux.status == .notRegistered ? nil : now
+      ),
+      now: now
+    )
     let shell = shellProvider(from: terminalContext)
     let requested = requestedProvider(from: terminalContext)
     let candidates: [(String?, TerminalContextCWDSource, TerminalContextProviderStatus)] = [

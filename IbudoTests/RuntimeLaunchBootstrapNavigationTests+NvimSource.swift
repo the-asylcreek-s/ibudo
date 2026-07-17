@@ -151,6 +151,290 @@ extension RuntimeLaunchBootstrapNavigationTests {
       ])
   }
 
+  func testNvimRoutingFollowsVisibleTmuxSurfaceWithoutCallingHiddenProvider() async throws {
+    let rpc = NavigationRecordingNvimRPCClient(navigationResult: .success(.handled))
+    let tmux = NavigationRecordingTmuxCommandRunner(
+      outputs: .available(extraActiveWindowPaneID: "%7", activePaneCurrentCommand: "nvim")
+    )
+    let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    try registerNvim(
+      runtime,
+      paneID: paneID,
+      capabilities: [.tryMove],
+      instanceID: "nvim-3",
+      tmuxPaneID: "%3"
+    )
+    try registerNvim(
+      runtime,
+      paneID: paneID,
+      capabilities: [.tryMove],
+      instanceID: "nvim-7",
+      tmuxPaneID: "%7"
+    )
+    try await registerTmux(runtime, tmux, paneID: paneID)
+
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.focus_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+    await tmux.setClientPaneID("%7")
+    await runtime.refreshFocusedTmuxTerminalContext()
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.focus_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(rpc.navigationRequests.map(\.instanceID), ["nvim-3", "nvim-7"])
+  }
+
+  func testNvimFileActionRefreshesLiveTmuxSurfaceBeforeSelectingProvider() async throws {
+    let rpc = NavigationRecordingNvimRPCClient()
+    let tmux = NavigationRecordingTmuxCommandRunner(
+      outputs: .available(extraActiveWindowPaneID: "%7", activePaneCurrentCommand: "nvim")
+    )
+    let (runtime, _) = try makeRuntime(rpc: rpc, tmux: tmux)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("visible.swift")
+    try "let visible = true\n".write(to: file, atomically: true, encoding: .utf8)
+    try registerNvim(
+      runtime,
+      paneID: paneID,
+      capabilities: [.openFileInCurrentWindow],
+      instanceID: "nvim-3",
+      tmuxPaneID: "%3",
+      directory: directory
+    )
+    try registerNvim(
+      runtime,
+      paneID: paneID,
+      capabilities: [.openFileInCurrentWindow],
+      instanceID: "nvim-7",
+      tmuxPaneID: "%7",
+      directory: directory
+    )
+    try await registerTmux(runtime, tmux, paneID: paneID)
+
+    _ = runtime.openFileInRegisteredNvim(
+      NvimOpenFileRequest(path: file.path, mode: .currentWindow, paneID: nil),
+      context: runtime.currentActionContext()
+    )
+    await tmux.setClientPaneID("%7")
+    _ = runtime.openFileInRegisteredNvim(
+      NvimOpenFileRequest(path: file.path, mode: .currentWindow, paneID: nil),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(rpc.openFileRequests.map(\.instanceID), ["nvim-3", "nvim-7"])
+  }
+
+  func testRestartedRuntimeReconstructsEmptyRegistryAndRoutesRecoveredNvim() async throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let before = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab")
+    )
+    let paneID = try XCTUnwrap(
+      before.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    before.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        instanceID: "old-instance",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+      ),
+      for: paneID
+    )
+
+    let rpc = NavigationRecordingNvimRPCClient(navigationResult: .success(.handled))
+    let tmux = NavigationRecordingTmuxCommandRunner(
+      outputs: .available(activePaneCurrentCommand: "nvim"))
+    let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
+    var localControlEndpoint: LocalControlEndpoint?
+    let restarted = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: database,
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traces.enqueue),
+      copyToPasteboard: { _ in },
+      workspaceTabIDGenerator: .deterministic(prefix: "tab"),
+      nvimRPCClient: rpc,
+      tmuxCommandRunner: tmux,
+      localControlEndpointFactory: {
+        identity,
+        workspaceStore,
+        commandRoutingRuntime,
+        runtimeTraceRecorder,
+        _,
+        terminalContextProviders,
+        nvimLifecycle,
+        tmuxLifecycle in
+        var acceptedNvimLifecycle = nvimLifecycle
+        acceptedNvimLifecycle.tmuxIdentityValidator.paneValidationFailure = { _, _ in nil }
+        localControlEndpoint = LocalControlEndpoint(
+          identity: identity,
+          workspaceStore: workspaceStore,
+          bundleID: "com.ibudo.tests",
+          pid: getpid(),
+          bridge: LocalControlDispatchBridge(
+            resolver: LocalControlTargetResolver(
+              workspaceStore: workspaceStore,
+              identity: identity,
+              terminalContextProviders: terminalContextProviders
+            ),
+            dispatcher: commandRoutingRuntime.dispatcher
+          ),
+          traceRecorder: LocalControlTraceRecorder(
+            runtimeTraceRecorder: runtimeTraceRecorder,
+            identity: identity
+          ),
+          nvimTraceRecorder: NvimRuntimeTraceRecorder(
+            runtimeTraceRecorder: runtimeTraceRecorder),
+          tmuxTraceRecorder: TmuxRuntimeTraceRecorder(
+            runtimeTraceRecorder: runtimeTraceRecorder),
+          nvimLifecycle: acceptedNvimLifecycle,
+          tmuxLifecycle: tmuxLifecycle,
+          contextPreflight: tmuxLifecycle.contextPreflight
+        )
+        return nil
+      }
+    )
+    let restoredPaneID = try XCTUnwrap(
+      restarted.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    XCTAssertEqual(restoredPaneID, paneID)
+    XCTAssertEqual(
+      restarted.terminalContextProviderSnapshot().nvimProvider(for: restoredPaneID).status,
+      .notRegistered
+    )
+    let endpoint = try XCTUnwrap(localControlEndpoint)
+    let workspaceID = restarted.workspaceStore.selectedWorkspaceID
+    let tabID = try XCTUnwrap(restarted.workspaceTabStore.selectedTabID)
+    _ = restarted.workspaceTabStore.replacePaneContent(
+      restoredPaneID,
+      with: PaneContentRecord(
+        id: restoredPaneID,
+        displayIndex: 1,
+        kind: .terminal,
+        terminalContext: TerminalPaneContext(requestedCWD: "/workspace/restarted"),
+        fallbackTitle: "Terminal"
+      ),
+      in: tabID
+    )
+    let tmuxIdentity: [String: Any] = [
+      "socket_path": "/private/tmp/tmux-501/default",
+      "server_pid": 12345,
+      "tmux_pane": "%3",
+      "client_name": "client-restarted",
+      "client_tty": "/dev/ttys001",
+      "pane_tty": "/dev/ttys001",
+    ]
+    func address(appBootID: String? = nil) -> [String: Any] {
+      [
+        "workspace": "workspace:\(workspaceID.rawValue)",
+        "workspace_tab": "tab:\(tabID.rawValue)",
+        "pane": "pane:\(restoredPaneID.rawValue)",
+        "origin_workspace": "workspace:\(workspaceID.rawValue)",
+        "origin_workspace_tab": "tab:\(tabID.rawValue)",
+        "origin_pane": "pane:\(restoredPaneID.rawValue)",
+        "app_boot_id": appBootID ?? restarted.localControlRuntimeIdentity.appBootID,
+        "context_generation": restarted.localControlRuntimeIdentity.contextGeneration,
+      ]
+    }
+    func send(_ request: [String: Any], expectedFailure: Bool = false) async throws -> Bool {
+      let data = try JSONSerialization.data(withJSONObject: request)
+      let response = try JSONSerialization.jsonObject(with: await endpoint.handleAsync(data))
+      let object = try XCTUnwrap(response as? [String: Any])
+      let ok = object["ok"] as? Bool ?? false
+      if !ok && !expectedFailure {
+        XCTFail("unexpected local-control response: \(object)")
+      }
+      return ok
+    }
+    let recovery: [String: Any] = [
+      "reason": "app_boot_id_mismatch",
+      "attempt": 1,
+      "binding_epoch": String(repeating: "a", count: 64),
+    ]
+    let tmuxRegistered = try await send([
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "restart-tmux-current",
+      "source": ["kind": "helper", "tool": "tmux", "instance_id": "tmux-restarted"],
+      "address": address(),
+      "intent": [
+        "kind": "tool_context.tmux.register",
+        "payload": tmuxIdentity.merging(["recovery": recovery]) { _, new in new },
+      ],
+    ])
+    XCTAssertTrue(tmuxRegistered)
+    await restarted.waitForPendingTmuxWork()
+    let nvimRegistered = try await send([
+      "protocol": "ibudo-control",
+      "schema_version": 1,
+      "request_id": "restart-nvim-current",
+      "source": [
+        "kind": "helper", "tool": "nvim", "instance_id": "same-process-instance",
+      ],
+      "address": address(),
+      "intent": [
+        "kind": "tool_context.nvim.register",
+        "payload": [
+          "rpc_address": "/tmp/recovered-nvim.sock",
+          "capabilities": ["tool.nvim.try_move"],
+          "tmux_identity": tmuxIdentity,
+          "recovery": recovery,
+        ],
+      ],
+    ])
+    XCTAssertTrue(nvimRegistered)
+    let staleRegistration = try await send(
+      [
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "restart-nvim-stale-boot",
+        "source": ["kind": "helper", "tool": "nvim", "instance_id": "stale-instance"],
+        "address": address(appBootID: "stale-app-boot"),
+        "intent": [
+          "kind": "tool_context.nvim.register",
+          "payload": ["tmux_identity": tmuxIdentity, "recovery": recovery],
+        ],
+      ], expectedFailure: true)
+    XCTAssertFalse(staleRegistration)
+
+    let result = await restarted.moveNvimSplit(
+      paneID: restoredPaneID,
+      direction: .right,
+      context: restarted.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .handledMovement)
+    XCTAssertEqual(rpc.navigationRequests.map(\.instanceID), ["same-process-instance"])
+    XCTAssertTrue(
+      traces.lines.contains {
+        $0.contains(ToolPaneNavigationDiagnosticCase.handledNvimSplit.rawValue)
+      }
+    )
+    XCTAssertFalse(traces.lines.joined().contains("/tmp/recovered-nvim.sock"))
+    XCTAssertTrue(
+      traces.lines.contains {
+        $0.contains(#""name":"terminal.context.nvim.rebound""#)
+          && $0.contains(#""request.id":"restart-nvim-current""#)
+      }
+    )
+    XCTAssertFalse(
+      traces.lines.contains {
+        $0.contains(#""name":"terminal.context.nvim.rebound""#)
+          && $0.contains(#""request.id":"restart-nvim-stale-boot""#)
+      }
+    )
+  }
+
   func testNvimProviderIsIgnoredWhenVisibleTmuxPaneIsNotNvim() async throws {
     let rpc = NavigationRecordingNvimRPCClient(navigationResult: .success(.handled))
     let tmux = NavigationRecordingTmuxCommandRunner(
@@ -209,7 +493,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       ])
   }
 
-  func testNvimProviderRegisteredBeforeTmuxIdentityGetsTmuxPaneIDBackfill() async throws {
+  func testLocalNvimProviderIsHiddenAfterTmuxIdentityBecomesActive() async throws {
     let rpc = NavigationRecordingNvimRPCClient(navigationResult: .success(.handled))
     let tmux = NavigationRecordingTmuxCommandRunner(
       outputs: .available(extraActiveWindowPaneID: "%7", activePaneCurrentCommand: "nvim")
@@ -224,19 +508,16 @@ extension RuntimeLaunchBootstrapNavigationTests {
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).tmuxPaneID,
-      "%3"
-    )
+    XCTAssertNil(runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).tmuxPaneID)
     let result = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "pane.focus_right"),
       context: runtime.currentActionContext(focusedWindowID: "window-1")
     )
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
-    XCTAssertEqual(rpc.navigationRequests.map(\.kind), [.tryMove])
+    XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertTrue(commands.isEmpty)
+    XCTAssertFalse(commands.isEmpty)
   }
 
   private func recordFreshSourceTmuxProvider(
@@ -278,6 +559,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
         activeSessionID: "$1",
         activeWindowID: "@2",
         activePaneID: "%3",

@@ -3,6 +3,12 @@
 set -eu
 
 plugin_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+mapping_lock=""
+mapping_lock_acquiring=0
+mapping_lock_signal_status=""
+runtime_lock=""
+runtime_lock_acquiring=0
+runtime_lock_signal_status=""
 
 tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
@@ -95,6 +101,79 @@ include_ibudo_update_environment() {
 
 hash_value() {
   printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
+}
+
+new_epoch() {
+  hash_value "$1|$$|$(date +%s)|$(date +%N 2>/dev/null || true)"
+}
+
+acquire_mapping_lock() {
+  lock_name="ibudo-tmux-mapping-$1"
+  mapping_lock_acquiring=1
+  if tmux wait-for -L "$lock_name" 2>/dev/null; then
+    mapping_lock="$lock_name"
+    mapping_lock_acquiring=0
+    [ -z "$mapping_lock_signal_status" ] || exit "$mapping_lock_signal_status"
+    return 0
+  fi
+  mapping_lock_acquiring=0
+  [ -z "$mapping_lock_signal_status" ] || exit "$mapping_lock_signal_status"
+  return 1
+}
+
+release_mapping_lock() {
+  [ -n "$mapping_lock" ] || return 0
+  tmux wait-for -U "$mapping_lock" 2>/dev/null || true
+  mapping_lock=""
+}
+
+acquire_runtime_lock() {
+  lock_name="ibudo-tmux-runtime"
+  runtime_lock_acquiring=1
+  if tmux wait-for -L "$lock_name" 2>/dev/null; then
+    runtime_lock="$lock_name"
+    runtime_lock_acquiring=0
+    [ -z "$runtime_lock_signal_status" ] || exit "$runtime_lock_signal_status"
+    return 0
+  fi
+  runtime_lock_acquiring=0
+  [ -z "$runtime_lock_signal_status" ] || exit "$runtime_lock_signal_status"
+  return 1
+}
+
+release_runtime_lock() {
+  [ -n "$runtime_lock" ] || return 0
+  tmux wait-for -U "$runtime_lock" 2>/dev/null || true
+  runtime_lock=""
+}
+
+cleanup_locks() {
+  release_mapping_lock
+  release_runtime_lock
+}
+
+handle_signal() {
+  signal_status="$1"
+  if [ "$mapping_lock_acquiring" = 1 ]; then
+    mapping_lock_signal_status="$signal_status"
+    return 0
+  fi
+  if [ "$runtime_lock_acquiring" = 1 ]; then
+    runtime_lock_signal_status="$signal_status"
+    return 0
+  fi
+  exit "$signal_status"
+}
+
+trap cleanup_locks EXIT
+trap 'handle_signal 129' HUP
+trap 'handle_signal 130' INT
+trap 'handle_signal 143' TERM
+
+hold_acquired_lock() {
+  [ -n "${IBUDO_TMUX_LOCK_READY_FILE:-}" ] || return 0
+  printf '%s\n' "$1" >"$IBUDO_TMUX_LOCK_READY_FILE"
+  while [ -e "${IBUDO_TMUX_LOCK_HOLD_FILE:-}" ]; do sleep 0.01; done
 }
 
 format_available() {
@@ -273,6 +352,9 @@ probe_surface() {
   client_formats_probeable || return 1
   tmux run-shell -b true >/dev/null 2>&1 || return 1
   tmux run-shell -b -d 0 true >/dev/null 2>&1 || return 1
+  lock_probe="ibudo-tmux-probe-$$"
+  tmux wait-for -L "$lock_probe" >/dev/null 2>&1 || return 1
+  tmux wait-for -U "$lock_probe" >/dev/null 2>&1 || return 1
   base="$(normalized_hook_base "$(option_get "@ibudo-tmux-hook-index-base")")"
   if [ -z "$(hook_entry_line global client-attached "$base")" ]; then
     tmux set-hook -g "client-attached[$base]" 'run-shell -b true' >/dev/null 2>&1 || return 1
@@ -369,6 +451,38 @@ uninstall_hooks() {
   [ "$base" = "$installed_base" ] || uninstall_hooks_at_base "$base"
 }
 
+cleanup_runtime() {
+  acquire_runtime_lock || return 0
+  option_set "@ibudo-tmux-runtime-state" inactive
+  if [ -n "${IBUDO_TMUX_RUNTIME_LOCK_READY_FILE:-}" ]; then
+    printf '%s\n' "$runtime_lock" >"$IBUDO_TMUX_RUNTIME_LOCK_READY_FILE"
+    while [ -e "${IBUDO_TMUX_RUNTIME_LOCK_HOLD_FILE:-}" ]; do sleep 0.01; done
+  fi
+  uninstall_hooks
+  clients="$(option_get "@ibudo-tmux-clients")"
+  old_ifs="$IFS"
+  IFS=,
+  for client_proof in $clients; do
+    [ -n "$client_proof" ] || continue
+    "$plugin_root/scripts/recovery.sh" cancel "$client_proof" >/dev/null 2>&1 || true
+  done
+  IFS="$old_ifs"
+  owned_options="$(tmux show-options -g 2>/dev/null |
+    awk '$1 ~ /^@ibudo-tmux-(client-|pane-|commit-backup-|heartbeat-(active|failures|lease|epoch)-|recovery-(active|lease|epoch|state|next-delay)-)/ { print $1 }')"
+  for owned_option in $owned_options; do
+    option_unset "$owned_option"
+  done
+  option_unset "@ibudo-tmux-clients"
+  option_unset "@ibudo-tmux-installed-hook-index-base"
+  release_runtime_lock
+}
+
+activate_runtime() {
+  acquire_runtime_lock || return 1
+  option_set "@ibudo-tmux-runtime-state" active
+  release_runtime_lock
+}
+
 install_hooks() {
   base="$(option_get "@ibudo-tmux-hook-index-base")"
   case "$base" in
@@ -378,28 +492,62 @@ install_hooks() {
   uninstall_hooks
   sync="$plugin_root/scripts/sync.sh"
   heartbeat="$plugin_root/scripts/heartbeat.sh"
+  recovery="$plugin_root/scripts/recovery.sh"
   unregister="$plugin_root/scripts/unregister.sh"
 
-  tmux set-hook -g "client-attached[$base]" "run-shell -b \"$(hook_command "$sync" client register)\""
-  tmux set-hook -g "client-active[$((base + 1))]" "run-shell -b \"$(hook_command "$sync" client update)\""
-  tmux set-hook -g "client-session-changed[$((base + 2))]" "run-shell -b \"$(hook_command "$sync" client update)\""
-  tmux set-hook -g "client-detached[$((base + 3))]" "run-shell -b \"$(hook_command "$unregister" client)\""
-  tmux set-hook -g "session-window-changed[$((base + 4))]" "run-shell -b \"$(hook_command "$sync" window update)\""
-  tmux set-hook -g "session-closed[$((base + 5))]" "run-shell -b \"$(hook_command "$unregister" session)\""
-  tmux set-hook -g "window-unlinked[$((base + 6))]" "run-shell -b \"$(hook_command "$unregister" window)\""
-  tmux set-hook -gw "window-pane-changed[$((base + 7))]" "run-shell -b \"$(hook_command "$sync" pane update)\""
-  tmux set-hook -gw "pane-exited[$((base + 8))]" "run-shell -b \"$(hook_command "$unregister" pane)\""
-  tmux set-hook -gw "pane-died[$((base + 9))]" "run-shell -b \"$(hook_command "$unregister" pane)\""
+  tmux set-hook -g "client-attached[$base]" "run-shell \"IBUDO_TMUX_NEW_ATTACH=1 $(hook_command "$sync" client queue-register)\""
+  tmux set-hook -g "client-active[$((base + 1))]" "run-shell \"$(hook_command "$sync" client queue-update)\""
+  tmux set-hook -g "client-session-changed[$((base + 2))]" "run-shell \"$(hook_command "$sync" client queue-update)\""
+  tmux set-hook -g "client-detached[$((base + 3))]" "run-shell \"$(hook_command "$unregister" client queue)\""
+  tmux set-hook -g "session-window-changed[$((base + 4))]" "run-shell \"$(hook_command "$sync" window queue-update)\""
+  tmux set-hook -g "session-closed[$((base + 5))]" "run-shell \"$(hook_command "$unregister" session queue)\""
+  tmux set-hook -g "window-unlinked[$((base + 6))]" "run-shell \"$(hook_command "$unregister" window queue)\""
+  tmux set-hook -gw "window-pane-changed[$((base + 7))]" "run-shell \"$(hook_command "$sync" pane queue-update)\""
+  tmux set-hook -gw "pane-exited[$((base + 8))]" "run-shell \"$(hook_command "$unregister" pane queue)\""
+  tmux set-hook -gw "pane-died[$((base + 9))]" "run-shell \"$(hook_command "$unregister" pane queue)\""
+
+  option_set "@ibudo-tmux-installed-hook-index-base" "$base"
+}
+
+retained_client_eligible() {
+  client_proof="$1"
+  [ "$(option_get "@ibudo-tmux-client-$client_proof-primary")" = "$client_proof" ] || return 1
+  stored_socket="$(option_get "@ibudo-tmux-client-$client_proof-tmux-socket")"
+  stored_pid="$(option_get "@ibudo-tmux-client-$client_proof-tmux-pid")"
+  stored_name="$(option_get "@ibudo-tmux-client-$client_proof-name")"
+  stored_tty="$(option_get "@ibudo-tmux-client-$client_proof-tty")"
+  [ -n "$stored_socket" ] && [ -n "$stored_pid" ] && [ -n "$stored_name" ] && [ -n "$stored_tty" ] || return 1
+  [ "$stored_socket" = "$(tmux_get '#{socket_path}')" ] || return 1
+  [ "$stored_pid" = "$(tmux_get '#{pid}')" ] || return 1
+  tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}|#{client_pid}' 2>/dev/null |
+    awk -F'|' -v name="$stored_name" -v tty="$stored_tty" '
+      $1 == name && $2 == tty && $3 != "" && $4 ~ /^[0-9]+$/ { matches += 1 }
+      END { exit(matches == 1 ? 0 : 1) }
+    '
+}
+
+resume_retained_clients() {
+  heartbeat="$plugin_root/scripts/heartbeat.sh"
+  recovery="$plugin_root/scripts/recovery.sh"
+  unregister="$plugin_root/scripts/unregister.sh"
 
   clients="$(option_get "@ibudo-tmux-clients")"
   old_ifs="$IFS"
   IFS=,
   for client_proof in $clients; do
     [ -n "$client_proof" ] || continue
-    "$heartbeat" schedule "$client_proof" >/dev/null 2>&1 || true
+    retained_epoch="$(option_get "@ibudo-tmux-client-$client_proof-epoch")"
+    if ! retained_client_eligible "$client_proof"; then
+      [ -n "$retained_epoch" ] && "$unregister" run "$client_proof" "$retained_epoch" >/dev/null 2>&1 || true
+      continue
+    fi
+    recovery_state="$(option_get "@ibudo-tmux-recovery-state-$client_proof")"
+    case "$recovery_state" in
+      discovering|suspended) "$recovery" wake "$client_proof" "$retained_epoch" >/dev/null 2>&1 || true ;;
+      *) "$heartbeat" schedule "$client_proof" "$retained_epoch" >/dev/null 2>&1 || true ;;
+    esac
   done
   IFS="$old_ifs"
-  option_set "@ibudo-tmux-installed-hook-index-base" "$base"
 }
 
 append_client() {
@@ -534,11 +682,38 @@ seed_client_mapping() {
   [ -n "$client_tty" ] && tty_proof="$(hash_value "$socket_path|$server_pid|tty:$client_tty")"
   pane_proof="$(hash_value "$socket_path|$server_pid|pane:$pane_id")"
 
+  acquire_mapping_lock "$client_proof" || return 0
+  seed_mapping_lock="$client_proof"
+  acquire_runtime_lock || {
+    release_mapping_lock
+    seed_mapping_lock=""
+    return 0
+  }
+  if [ "$(option_get "@ibudo-tmux-runtime-state")" = inactive ] ||
+    [ "$(option_get "@ibudo-tmux-enabled")" != on ]; then
+    release_runtime_lock
+    release_mapping_lock
+    seed_mapping_lock=""
+    return 0
+  fi
+  hold_acquired_lock "$client_proof"
+  binding_epoch="$(new_epoch "$client_proof")"
+  option_unset "@ibudo-tmux-client-$client_proof-epoch"
+  option_unset "@ibudo-tmux-client-$client_proof-registered-epoch"
+  [ -n "$tty_proof" ] && option_unset "@ibudo-tmux-client-$tty_proof-epoch"
+  option_unset "@ibudo-tmux-client-$pane_proof-epoch"
+
   store_client_mapping "$client_proof" "$client_proof"
   [ -n "$tty_proof" ] && store_client_mapping "$tty_proof" "$client_proof"
   store_client_mapping "$pane_proof" "$client_proof"
   option_set "@ibudo-tmux-pane-$pane_proof-client" "$client_proof"
+  [ -n "$tty_proof" ] && option_set "@ibudo-tmux-client-$tty_proof-epoch" "$binding_epoch"
+  option_set "@ibudo-tmux-client-$pane_proof-epoch" "$binding_epoch"
   append_client "$client_proof"
+  option_set "@ibudo-tmux-client-$client_proof-epoch" "$binding_epoch"
+  release_runtime_lock
+  release_mapping_lock
+  seed_mapping_lock=""
   IBUDO_TMUX_SEEDED_CLIENT_PROOF="$client_proof"
 }
 
@@ -620,9 +795,11 @@ bootstrap() {
     exit 0
   fi
   if ! probe_surface; then
+    cleanup_runtime
     option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
     exit 0
   fi
+  activate_runtime || exit 0
   seed_client_mapping
   register_seeded_client
 }
@@ -631,6 +808,7 @@ case "${1:-load}" in
   bootstrap)
     option_default "@ibudo-tmux-enabled" "on"
     option_default "@ibudo-tmux-heartbeat-seconds" "10"
+    option_default "@ibudo-tmux-recovery-seconds" "5"
     option_default "@ibudo-tmux-hook-index-base" "7700"
     option_default "@ibudo-tmux-helper" "$plugin_root/bin/ibudo-tmux"
     include_ibudo_update_environment
@@ -639,15 +817,35 @@ case "${1:-load}" in
   __seed)
     seed_client_mapping "${2:-}" "${3:-global}"
     ;;
+  unload)
+    cleanup_runtime
+    option_set "@ibudo-tmux-diagnostic" "unloaded"
+    option_set "@ibudo-tmux-load-complete" "$(load_marker unloaded)"
+    ;;
   load|*)
     option_default "@ibudo-tmux-enabled" "on"
     option_default "@ibudo-tmux-heartbeat-seconds" "10"
+    option_default "@ibudo-tmux-recovery-seconds" "5"
     option_default "@ibudo-tmux-hook-index-base" "7700"
     option_default "@ibudo-tmux-helper" "$plugin_root/bin/ibudo-tmux"
     enabled="$(option_get "@ibudo-tmux-enabled")"
     [ -n "$enabled" ] || enabled="on"
     if [ "$enabled" != "on" ]; then
+      acquire_runtime_lock || exit 0
+      option_set "@ibudo-tmux-runtime-state" inactive
+      release_runtime_lock
       uninstall_hooks
+      clients="$(option_get "@ibudo-tmux-clients")"
+      old_ifs="$IFS"
+      IFS=,
+      for client_proof in $clients; do
+        [ -n "$client_proof" ] || continue
+        "$plugin_root/scripts/recovery.sh" cancel "$client_proof" >/dev/null 2>&1 || true
+        option_set "@ibudo-tmux-heartbeat-active-$client_proof" off
+        option_unset "@ibudo-tmux-heartbeat-lease-$client_proof"
+        option_unset "@ibudo-tmux-heartbeat-epoch-$client_proof"
+      done
+      IFS="$old_ifs"
       option_unset "@ibudo-tmux-installed-hook-index-base"
       option_set "@ibudo-tmux-diagnostic" "disabled"
       option_set "@ibudo-tmux-load-complete" "$(load_marker disabled)"
@@ -661,8 +859,10 @@ case "${1:-load}" in
       exit 0
     fi
     if probe_surface; then
+      activate_runtime || exit 0
       if install_hooks; then
         auto_bootstrap_attached_clients
+        resume_retained_clients
         option_set "@ibudo-tmux-diagnostic" "supported"
         option_set "@ibudo-tmux-load-complete" "$(load_marker complete)"
       else
@@ -671,6 +871,7 @@ case "${1:-load}" in
         exit 0
       fi
     else
+      cleanup_runtime
       option_set "@ibudo-tmux-diagnostic" "unsupported-tmux-surface"
       option_set "@ibudo-tmux-load-complete" "$(load_marker unsupported)"
       exit 0

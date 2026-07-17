@@ -82,7 +82,7 @@ final class TerminalContextProviderState {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    store.recordNvimProvider(providerMergingTmuxIdentity(provider, for: paneID), for: paneID)
+    store.recordNvimProvider(provider, for: paneID)
   }
 
   func recordNvimRegistration(
@@ -90,7 +90,7 @@ final class TerminalContextProviderState {
     for paneID: PaneContentID
   ) -> Bool {
     let generation = store.generation
-    store.recordNvimRegistration(providerMergingTmuxIdentity(provider, for: paneID), for: paneID)
+    store.recordNvimRegistration(provider, for: paneID)
     return store.generation != generation
   }
 
@@ -99,11 +99,12 @@ final class TerminalContextProviderState {
     for paneID: PaneContentID
   ) -> Bool {
     let generation = store.generation
-    store.recordNvimUpdate(providerMergingTmuxIdentity(provider, for: paneID), for: paneID)
+    store.recordNvimUpdate(provider, for: paneID)
     return store.generation != generation
   }
 
   func recordNvimHeartbeat(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
     instanceID: String,
     lastSeenAt: Date,
     staleAfter: TimeInterval,
@@ -112,20 +113,39 @@ final class TerminalContextProviderState {
   ) -> Bool {
     let generation = store.generation
     store.recordNvimHeartbeat(
+      surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
       lastSeenAt: lastSeenAt,
       receivedAt: receivedAt,
       staleAfter: staleAfter,
       for: paneID
     )
-    let didMutate = store.generation != generation
-    return mergeNvimTmuxPaneID(for: paneID) || didMutate
+    return store.generation != generation
   }
 
-  func unregisterNvimProvider(instanceID: String, for paneID: PaneContentID) -> Bool {
+  func unregisterNvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    instanceID: String,
+    for paneID: PaneContentID
+  ) -> Bool {
     let generation = store.generation
-    store.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+    store.unregisterNvimProvider(
+      surfaceIdentity: surfaceIdentity,
+      instanceID: instanceID,
+      for: paneID
+    )
     return store.generation != generation
+  }
+
+  func nvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    for paneID: PaneContentID
+  ) -> NvimTerminalContextProviderSnapshot {
+    store.snapshot().nvimProvider(for: paneID, surfaceIdentity: surfaceIdentity)
+  }
+
+  func nvimSurfaceIdentities(for paneID: PaneContentID) -> [NvimTerminalSurfaceIdentity] {
+    store.snapshot().nvimSurfaceIdentities(for: paneID)
   }
 
   func recordTmuxProvider(
@@ -186,33 +206,6 @@ final class TerminalContextProviderState {
     store.removeRecordedProviders(for: paneID)
   }
 
-  private func providerMergingTmuxIdentity(
-    _ provider: NvimTerminalContextProviderSnapshot,
-    for paneID: PaneContentID
-  ) -> NvimTerminalContextProviderSnapshot {
-    guard let tmuxPaneID = tmuxIdentityRegistry.identityHint(for: paneID)?.tmuxPaneID,
-      provider.tmuxPaneID?.isEmpty ?? true
-    else {
-      return provider
-    }
-    var mergedProvider = provider
-    mergedProvider.tmuxPaneID = tmuxPaneID
-    return mergedProvider
-  }
-
-  private func mergeNvimTmuxPaneID(for paneID: PaneContentID) -> Bool {
-    guard let tmuxPaneID = tmuxIdentityRegistry.identityHint(for: paneID)?.tmuxPaneID else {
-      return false
-    }
-    var provider = store.snapshot().nvimProvider(for: paneID)
-    guard provider.instanceID?.isEmpty == false, provider.tmuxPaneID?.isEmpty ?? true else {
-      return false
-    }
-    provider.tmuxPaneID = tmuxPaneID
-    store.recordNvimProvider(provider, for: paneID)
-    return true
-  }
-
   private func recordTmuxIdentity(
     _ hint: TmuxTerminalIdentityHint,
     mutation: (TmuxTerminalIdentityHint) -> TmuxIdentityRecordResult
@@ -220,11 +213,10 @@ final class TerminalContextProviderState {
     let generation = tmuxIdentityRegistry.generation
     let result = mutation(hint)
     let didMutate = result.didMutate && tmuxIdentityRegistry.generation != generation
-    let didMergeNvimProvider = mergeNvimTmuxPaneID(for: hint.paneContentID)
     if didMutate {
       store.removeTmuxProvider(for: hint.paneContentID)
     }
-    return (result, didMutate || didMergeNvimProvider)
+    return (result, didMutate)
   }
 }
 

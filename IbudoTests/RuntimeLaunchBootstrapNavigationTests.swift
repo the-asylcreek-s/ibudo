@@ -48,9 +48,20 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     capabilities: [NvimTerminalContextCapability],
     instanceID: String? = nil,
     tmuxPaneID: String? = nil,
+    directory: URL? = nil,
     staleAfter: TimeInterval? = nil
   ) throws {
-    let directory = try runtimeTemporaryDirectory()
+    let directory = try directory ?? runtimeTemporaryDirectory()
+    let surfaceIdentity: NvimTerminalSurfaceIdentity =
+      tmuxPaneID.map {
+        .tmux(
+          NvimTmuxTerminalSurfaceIdentity(
+            socketPath: "/private/tmp/tmux-501/default",
+            serverPID: 12345,
+            tmuxPaneID: $0
+          )
+        )
+      } ?? .local
     runtime.recordNvimTerminalContextProvider(
       NvimTerminalContextProviderSnapshot(
         status: .available,
@@ -59,6 +70,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
         bufferFilePaths: [directory.appendingPathComponent("buffer.swift").path],
         rpcAddress: "/tmp/ibudo-\(paneID.rawValue)-nvim.sock",
         tmuxPaneID: tmuxPaneID,
+        surfaceIdentity: surfaceIdentity,
         supportedOpenModes: [.currentWindow, .verticalSplit, .horizontalSplit],
         nvimCapabilities: capabilities,
         lastSeenAt: Date(),
@@ -102,6 +114,7 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
 
 final class NavigationRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
   private let navigationResult: Result<NvimRPCNavigationOutcome, NvimRPCNavigationFailure>
+  private(set) var openFileRequests: [NvimRPCOpenFileRequest] = []
   private(set) var navigationRequests: [NvimRPCNavigationRequest] = []
 
   init(
@@ -112,7 +125,8 @@ final class NavigationRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable
   }
 
   func openFile(_ request: NvimRPCOpenFileRequest) -> Result<Void, NvimRPCOpenFileFailure> {
-    .success(())
+    openFileRequests.append(request)
+    return .success(())
   }
 
   func navigate(_ request: NvimRPCNavigationRequest)

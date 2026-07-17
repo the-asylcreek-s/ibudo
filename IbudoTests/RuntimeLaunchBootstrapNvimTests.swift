@@ -82,6 +82,124 @@ final class RuntimeLaunchBootstrapNvimTests: XCTestCase {
       XCTAssertEqual(failure.message, message)
     }
   }
+
+  func testFileRoutingFollowsOnlyTheActiveTmuxNvimSurface() throws {
+    let rpc = RecordingNvimRPCClient()
+    let runtime = try Self.runtime(fakeRPC: rpc)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("visible.swift")
+    try "let visible = true\n".write(to: file, atomically: true, encoding: .utf8)
+
+    for (tmuxPaneID, instanceID) in [("%3", "nvim-3"), ("%7", "nvim-7")] {
+      runtime.recordNvimTerminalContextProvider(
+        NvimTerminalContextProviderSnapshot(
+          status: .available,
+          workingDirectory: directory.path,
+          instanceID: instanceID,
+          bufferFilePaths: [file.path],
+          rpcAddress: "/tmp/\(instanceID).sock",
+          tmuxPaneID: tmuxPaneID,
+          surfaceIdentity: .tmux(
+            NvimTmuxTerminalSurfaceIdentity(
+              socketPath: "/private/tmp/tmux-501/default",
+              serverPID: 12345,
+              tmuxPaneID: tmuxPaneID
+            )),
+          supportedOpenModes: [.currentWindow],
+          nvimCapabilities: [.openFileInCurrentWindow],
+          lastSeenAt: Date(),
+          staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+        ),
+        for: paneID
+      )
+    }
+
+    recordTmuxProvider(runtime, paneID: paneID, activeTmuxPaneID: "%3")
+    _ = runtime.openFileInRegisteredNvim(
+      NvimOpenFileRequest(path: file.path, mode: .currentWindow, paneID: nil),
+      context: runtime.currentActionContext()
+    )
+    recordTmuxProvider(runtime, paneID: paneID, activeTmuxPaneID: "%7")
+    _ = runtime.openFileInRegisteredNvim(
+      NvimOpenFileRequest(path: file.path, mode: .currentWindow, paneID: nil),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(rpc.requests.map(\.instanceID), ["nvim-3", "nvim-7"])
+  }
+
+  func testFileRoutingRejectsFreshNvimWhenTmuxProjectionIsStale() throws {
+    let rpc = RecordingNvimRPCClient()
+    let runtime = try Self.runtime(fakeRPC: rpc)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    let directory = try runtimeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("visible.swift")
+    try "let visible = true\n".write(to: file, atomically: true, encoding: .utf8)
+    runtime.recordNvimTerminalContextProvider(
+      NvimTerminalContextProviderSnapshot(
+        status: .available,
+        workingDirectory: directory.path,
+        instanceID: "nvim-3",
+        bufferFilePaths: [file.path],
+        rpcAddress: "/tmp/nvim-3.sock",
+        tmuxPaneID: "%3",
+        surfaceIdentity: .tmux(
+          NvimTmuxTerminalSurfaceIdentity(
+            socketPath: "/private/tmp/tmux-501/default",
+            serverPID: 12345,
+            tmuxPaneID: "%3"
+          )),
+        supportedOpenModes: [.currentWindow],
+        nvimCapabilities: [.openFileInCurrentWindow],
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+      ),
+      for: paneID
+    )
+    runtime.recordTmuxTerminalContextProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
+        activePaneID: "%3",
+        activePaneCurrentCommand: "nvim",
+        lastSeenAt: Date().addingTimeInterval(-60),
+        staleAfter: Date().addingTimeInterval(-1).timeIntervalSince1970
+      ),
+      for: paneID
+    )
+
+    _ = runtime.openFileInRegisteredNvim(
+      NvimOpenFileRequest(path: file.path, mode: .currentWindow, paneID: nil),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertTrue(rpc.requests.isEmpty)
+  }
+
+  private func recordTmuxProvider(
+    _ runtime: IbudoRuntime,
+    paneID: PaneContentID,
+    activeTmuxPaneID: String
+  ) {
+    runtime.recordTmuxTerminalContextProvider(
+      TmuxTerminalContextProviderSnapshot(
+        status: .available,
+        socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
+        activePaneID: activeTmuxPaneID,
+        activePaneCurrentCommand: "nvim",
+        lastSeenAt: Date(),
+        staleAfter: Date().addingTimeInterval(60).timeIntervalSince1970
+      ),
+      for: paneID
+    )
+  }
 }
 
 struct RuntimeNvimMutationState: Equatable {

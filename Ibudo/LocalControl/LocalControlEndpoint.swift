@@ -120,7 +120,7 @@ struct LocalControlEndpoint {
     } else {
       switch request.intent {
       case .endpoint(let intent):
-        let result = endpointResponse(request: request, intent: intent)
+        let result = await endpointResponseAsync(request: request, intent: intent)
         response = result.response
         targetHandles = result.targetHandles
       case .action(let kind, let actionRequest):
@@ -232,9 +232,30 @@ struct LocalControlEndpoint {
         )
       }
     case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
-      return nvimLifecycleResponse(request: request, intent: intent)
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .controlUnavailable,
+            diagnosticCode: "endpoint_async_required"
+          )
+        ),
+        [:]
+      )
     case .tmuxRegister, .tmuxUpdate, .tmuxHeartbeat, .tmuxUnregister:
       return tmuxLifecycleResponse(request: request, intent: intent)
+    }
+  }
+
+  private func endpointResponseAsync(
+    request: LocalControlRequest,
+    intent: LocalControlEndpointIntent
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    switch intent {
+    case .nvimRegister, .nvimUpdate, .nvimHeartbeat, .nvimUnregister:
+      return await nvimLifecycleResponse(request: request, intent: intent)
+    default:
+      return endpointResponse(request: request, intent: intent)
     }
   }
 
@@ -336,7 +357,7 @@ struct LocalControlEndpoint {
     guard let paneID = action.target.paneID else {
       return LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
     }
-    let provider = nvimLifecycle.provider(paneID)
+    let provider = nvimLifecycle.activeProvider(paneID)
     guard provider.instanceID == sourceInstanceID else {
       return LocalControlRequestError(
         code: .staleRequest,

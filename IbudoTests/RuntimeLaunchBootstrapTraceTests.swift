@@ -260,6 +260,13 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
         status: .available,
         workingDirectory: "/private/secret-project",
         instanceID: "nvim-1",
+        tmuxPaneID: "%99",
+        surfaceIdentity: .tmux(
+          NvimTmuxTerminalSurfaceIdentity(
+            socketPath: "/private/tmp/tmux-501/default",
+            serverPID: 12345,
+            tmuxPaneID: "%99"
+          )),
         lastSeenAt: Date(),
         staleAfter: Date().addingTimeInterval(30).timeIntervalSince1970,
         capabilities: [.reportLocalCWD, .reportFocusedFile]
@@ -270,6 +277,7 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
       TmuxTerminalContextProviderSnapshot(
         status: .available,
         socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
         activeSessionID: "$1",
         activeWindowID: "@2",
         activePaneID: "%99",
@@ -351,13 +359,10 @@ final class RuntimeLaunchBootstrapTraceTests: XCTestCase {
     let events = try Self.traceEvents(in: record)
     let stale = try XCTUnwrap(
       events.first(named: "terminal.context.provider_stale", providerKind: "tmux"))
-    let invalid = try XCTUnwrap(
-      events.first(named: "terminal.context.provider_invalid", providerKind: "nvim"))
 
     XCTAssertEqual(stale.attributes["diagnostic.code"] as? String, "stale_context")
     XCTAssertEqual(stale.attributes["provider.capability.0"] as? String, "report_active_pane")
-    XCTAssertEqual(invalid.attributes["diagnostic.code"] as? String, "invalid_context")
-    XCTAssertEqual(invalid.attributes["provider.capability.0"] as? String, "report_focused_file")
+    XCTAssertNil(events.first(named: "terminal.context.provider_invalid", providerKind: "nvim"))
     XCTAssertFalse(lines.joined.contains("relative/path-with-token"))
     XCTAssertFalse(lines.joined.contains("/Users/asyl/secret-token.txt"))
     XCTAssertFalse(lines.joined.contains("Bearer raw-helper-token"))

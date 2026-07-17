@@ -22,11 +22,23 @@ per-client identity, hooks synchronize client/pane changes, heartbeat keeps the
 client alive, and unregister removes helper-owned state. It does not require
 Neovim or any pane-navigation plugin.
 
+After Ibudo restarts, an already loaded helper automatically discovers the new
+local-control route and rebinds attached clients. Ordinary app restart does not
+require sourcing tmux configuration or reloading this plugin. Recovery is
+bounded and may be briefly unavailable while the new route converges.
+
+Sourcing tmux configuration remains appropriate after changing this plugin or
+its configuration. Manual bootstrap is a diagnostic fallback, not a normal app
+startup or restart step.
+
 Unsupported tmux surfaces and disabled plugin configuration exit successfully
 without installing hooks, starting heartbeat, or syncing identity.
 
 Missing local-control endpoints or missing Ibudo identity exit successfully and
 no-op without disrupting tmux.
+
+Automatic rebinding does not promise recovery after the tmux server itself
+terminates. A tmux pane may have only one owning Ibudo Neovim instance.
 
 For diagnostics or explicit recovery, manually bootstrap a tmux client from an
 Ibudo-launched shell:

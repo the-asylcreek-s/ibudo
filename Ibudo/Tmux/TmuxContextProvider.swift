@@ -31,27 +31,46 @@ struct TmuxContextProvider {
 
   func refresh(_ request: TmuxContextRefreshRequest) async -> TmuxTerminalContextProviderSnapshot {
     guard request.paneKind == .terminal else {
-      return unavailable(.unsupportedPaneKind, status: .notApplicable, now: request.now)
+      return unavailable(
+        .unsupportedPaneKind,
+        status: .notApplicable,
+        serverPID: request.hint?.serverPID,
+        now: request.now
+      )
     }
     guard
       let hint = request.hint,
       hint.workspaceTabID == request.workspaceTabID,
       hint.paneContentID == request.paneID
     else {
-      return unavailable(.identityUnavailable, now: request.now)
+      return unavailable(
+        .identityUnavailable,
+        serverPID: request.hint?.serverPID,
+        now: request.now
+      )
     }
     guard !isStale(hint, now: request.now) else {
-      return unavailable(.staleContext, now: request.now)
+      return unavailable(.staleContext, serverPID: hint.serverPID, now: request.now)
     }
     guard let selector = TmuxServerSelector(hint: hint) else {
-      return unavailable(.identityUnavailable, now: request.now)
+      return unavailable(.identityUnavailable, serverPID: hint.serverPID, now: request.now)
     }
     guard TmuxPaneID(hint.tmuxPaneID) != nil else {
-      return unavailable(.identityUnavailable, selector: selector, now: request.now)
+      return unavailable(
+        .identityUnavailable,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
     guard let executableURL = executableResolver() else {
       return staleFailure(
-        .missing, previous: request.previousProvider, selector: selector, now: request.now)
+        .missing,
+        previous: request.previousProvider,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
 
     let clientsResult = await run(
@@ -65,12 +84,18 @@ struct TmuxContextProvider {
         diagnosticCode(from: clientsResult),
         previous: request.previousProvider,
         selector: selector,
+        serverPID: hint.serverPID,
         now: request.now
       )
     }
     guard let clients = try? TmuxFormatParser.parseClients(clientsOutput) else {
       return staleFailure(
-        .parseFailed, previous: request.previousProvider, selector: selector, now: request.now)
+        .parseFailed,
+        previous: request.previousProvider,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
 
     let client = provenClient(from: clients, hint: hint)
@@ -83,7 +108,12 @@ struct TmuxContextProvider {
     let canPublishActivePaneCWD = displayClient != nil
     let displayTarget = TmuxPaneID(displayClient?.paneID) ?? TmuxPaneID(hint.tmuxPaneID)
     guard let displayTarget else {
-      return unavailable(.identityUnavailable, selector: selector, now: request.now)
+      return unavailable(
+        .identityUnavailable,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
 
     let displayResult = await run(
@@ -97,12 +127,18 @@ struct TmuxContextProvider {
         diagnosticCode(from: displayResult),
         previous: request.previousProvider,
         selector: selector,
+        serverPID: hint.serverPID,
         now: request.now
       )
     }
     guard let activePane = try? TmuxFormatParser.parsePanes(displayOutput).first else {
       return staleFailure(
-        .parseFailed, previous: request.previousProvider, selector: selector, now: request.now)
+        .parseFailed,
+        previous: request.previousProvider,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
     let activeSessionID = activePane.sessionID
     let activeWindowID = activePane.windowID
@@ -147,6 +183,7 @@ struct TmuxContextProvider {
           .compactMap { $0 }),
         previous: request.previousProvider,
         selector: selector,
+        serverPID: hint.serverPID,
         now: request.now
       )
     }
@@ -158,13 +195,23 @@ struct TmuxContextProvider {
         activeWindowPanesOutput)
     else {
       return staleFailure(
-        .parseFailed, previous: request.previousProvider, selector: selector, now: request.now)
+        .parseFailed,
+        previous: request.previousProvider,
+        selector: selector,
+        serverPID: hint.serverPID,
+        now: request.now
+      )
     }
     let sessions: [TmuxSessionSnapshot]
     if let sessionsResult, case .success(let sessionsOutput) = sessionsResult {
       guard let parsedSessions = try? TmuxFormatParser.parseSessions(sessionsOutput) else {
         return staleFailure(
-          .parseFailed, previous: request.previousProvider, selector: selector, now: request.now)
+          .parseFailed,
+          previous: request.previousProvider,
+          selector: selector,
+          serverPID: hint.serverPID,
+          now: request.now
+        )
       }
       sessions = parsedSessions
     } else {
@@ -182,6 +229,7 @@ struct TmuxContextProvider {
       status: .available,
       socketPath: selector.socketPath,
       socketName: selector.socketName,
+      serverPID: hint.serverPID,
       activeSessionID: activeSessionID,
       activeSessionName: activeSession?.name,
       activeWindowID: activeWindowID,
@@ -265,12 +313,14 @@ struct TmuxContextProvider {
     _ code: TmuxTerminalContextDiagnosticCode,
     status: TerminalContextProviderStatus = .unavailable,
     selector: TmuxServerSelector? = nil,
+    serverPID: Int? = nil,
     now: Date
   ) -> TmuxTerminalContextProviderSnapshot {
     TmuxTerminalContextProviderSnapshot(
       status: status,
       socketPath: selector?.socketPath,
       socketName: selector?.socketName,
+      serverPID: serverPID,
       lastSeenAt: now,
       toolContext: toolContext(code),
       unavailableReasons: unavailableReasons(for: code)
@@ -281,12 +331,14 @@ struct TmuxContextProvider {
     _ code: TmuxTerminalContextDiagnosticCode,
     previous: TmuxTerminalContextProviderSnapshot,
     selector: TmuxServerSelector,
+    serverPID: Int?,
     now: Date
   ) -> TmuxTerminalContextProviderSnapshot {
     TmuxTerminalContextProviderSnapshot(
       status: .stale,
       socketPath: selector.socketPath ?? previous.socketPath,
       socketName: selector.socketName ?? previous.socketName,
+      serverPID: serverPID ?? previous.serverPID,
       activeSessionID: previous.activeSessionID,
       activeSessionName: previous.activeSessionName,
       activeWindowID: previous.activeWindowID,
