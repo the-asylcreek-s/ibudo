@@ -12,7 +12,6 @@ struct RuntimeLaunchCommandPaletteDependencies {
   let foundation: RuntimeLaunchFoundationAssembly
   let filesRuntime: FilesRuntimeAssembly
   let registry: RuntimeLaunchRegistryAssembly
-  let sshActions: SSHActionHandlers
   let commandRoutingRuntime: CommandRoutingRuntime
   let postDispatchObserver: ActionPostDispatchObserver?
   let focus: RuntimeLaunchFocusAssembly
@@ -38,7 +37,6 @@ extension CommandRoutingLaunchBootstrap {
     let builder = ControllerBuilder(
       inputs: CommandPaletteControllerInputs(
         registry: dependencies.registry.registry,
-        sshActions: dependencies.sshActions,
         controllerReference: dependencies.foundation.controllerReference,
         runtimeReference: runtimeReference,
         snippetsProvider: {
@@ -196,7 +194,6 @@ extension CommandRoutingLaunchBootstrap {
   @MainActor
   private struct CommandPaletteControllerInputs {
     let registry: ActionRegistry
-    let sshActions: SSHActionHandlers
     let controllerReference: CommandPaletteControllerReference
     let runtimeReference: RuntimeReference
     let snippetsProvider: @MainActor () -> [Snippet]
@@ -241,12 +238,14 @@ extension CommandRoutingLaunchBootstrap {
         searchRows: searchRows,
         dispatchWithConfirmation: dispatchWithConfirmation,
         needsDispatchContextPreflight: { request, context in
-          request.id == "ssh.connect_profile"
+          trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request)
             || (inputs.runtimeReference.runtime?
               .needsTmuxPaletteDispatchContextPreflight(for: request, context: context) ?? false)
         },
         dispatchContextPreflight: { request, context in
-          if request.id == "ssh.connect_profile" { return context }
+          if trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) {
+            return context
+          }
           guard let runtime = inputs.runtimeReference.runtime else {
             return context
           }
@@ -375,9 +374,9 @@ extension CommandRoutingLaunchBootstrap {
       _ request: ActionRequest,
       context: ActionContextSnapshot
     ) async throws -> ActionDispatchResult? {
-      guard request.id == "ssh.connect_profile" else { return nil }
-      let preparation = try await inputs.sshActions.prepareConnectProfile(request)
-      try Task.checkCancellation()
+      guard trace.commandRoutingRuntime.dispatcher.requiresAsyncDispatch(request) else {
+        return nil
+      }
 
       let selectionSpan = trace.runtimeTraceRecorder.startSpan(
         name: "palette.dispatch_selected",
@@ -389,22 +388,24 @@ extension CommandRoutingLaunchBootstrap {
         recorder: inputs.recorder,
         appendActivity: recordDispatchActivity
       )
-      let result = trace.commandRoutingRuntime
-        .dispatchSuppressingActionMediatedObservations(request) {
-          RuntimeLaunchBootstrap.dispatchWithTrace(
-            request,
-            context: context,
-            runtime: trace.commandRoutingRuntime,
-            source: "command_palette",
-            tracing: traceContext,
-            perform: {
-              inputs.sshActions.connectPreparedProfile(preparation, request, context)
-            }
-          )
-        }
-      trace.postDispatchObserver?(request, result)
-      selectionSpan.finish(status: result.traceStatus, attributes: result.traceAttributes)
-      return result
+      do {
+        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request,
+          context: context,
+          runtime: trace.commandRoutingRuntime,
+          source: "command_palette",
+          tracing: traceContext
+        )
+        trace.postDispatchObserver?(request, result)
+        selectionSpan.finish(status: result.traceStatus, attributes: result.traceAttributes)
+        return result
+      } catch is CancellationError {
+        selectionSpan.cancel()
+        throw CancellationError()
+      } catch {
+        selectionSpan.fail(error: error)
+        throw error
+      }
     }
 
     private func recordDispatchActivity(

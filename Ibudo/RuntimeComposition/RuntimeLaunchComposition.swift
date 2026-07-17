@@ -62,7 +62,7 @@ enum RuntimeLaunchComposition {
       let controller = CommandRoutingLaunchBootstrap.makeController(
         RuntimeLaunchCommandPaletteDependencies(
           inputs: inputs, foundation: foundation, filesRuntime: filesRuntime,
-          registry: actions.registryAssembly, sshActions: actions.earlyHandlers.sshActions,
+          registry: actions.registryAssembly,
           commandRoutingRuntime: commandRouting.runtime,
           postDispatchObserver: persistence.postDispatchObserver, focus: focus))
 

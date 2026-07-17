@@ -102,7 +102,11 @@ public struct RootSearchMatchRange: Equatable, Sendable {
 
 enum RootSearchQueryPolicy: Equatable, Sendable {
   case fuzzy
-  case sshProfile(SSHProfileSearchProjection, effectivePort: UInt16)
+  case sshProfile(
+    SSHProfileSearchProjection,
+    effectivePort: UInt16,
+    actionVocabulary: String
+  )
 }
 
 public struct RootSearchRow: Equatable, Identifiable, Sendable {

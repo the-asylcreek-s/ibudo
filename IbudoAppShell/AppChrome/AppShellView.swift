@@ -32,6 +32,7 @@ struct AppShellView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
@@ -105,6 +106,14 @@ struct AppShellView: View {
       )
     }
     self.dispatchSSHAction = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    }
+    self.dispatchAsyncSSHAction = { _, _, _ in
       .unavailable(
         ActionUnavailable(
           reason: "Action dispatch unavailable",
@@ -199,6 +208,14 @@ struct AppShellView: View {
           )
         )
       },
+    dispatchAsyncSSHAction: @escaping SSHProfilesPanelAsyncActionDispatch = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
@@ -241,6 +258,7 @@ struct AppShellView: View {
     self.dispatchWorkspaceTabAction = dispatchWorkspaceTabAction
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
+    self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
@@ -435,6 +453,7 @@ struct AppShellView: View {
       dispatchSnippetAction: dispatchSnippetActionFromPanel,
       refreshSnippets: refreshSnippets,
       dispatchSSHAction: dispatchSSHAction,
+      dispatchAsyncSSHAction: dispatchAsyncSSHAction,
       refreshSSHProfiles: refreshSSHProfiles
     )
     .frame(maxHeight: .infinity)

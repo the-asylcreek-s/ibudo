@@ -8,6 +8,7 @@ public struct SSHProfilesPanelView: View {
   private let context: () -> ActionContextSnapshot
   private let dispatch:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  private let dispatchAsync: SSHProfilesPanelAsyncActionDispatch
   private let refresh: () -> Void
 
   public init(
@@ -20,12 +21,21 @@ public struct SSHProfilesPanelView: View {
         ActionContextSnapshot,
         ActionDispatchConfirmation
       ) -> ActionDispatchResult,
+    dispatchAsync: @escaping SSHProfilesPanelAsyncActionDispatch = { _, _, _ in
+      .unavailable(
+        ActionUnavailable(
+          reason: "Action dispatch unavailable",
+          diagnosticCode: "dispatch_unavailable"
+        )
+      )
+    },
     refresh: @escaping () -> Void
   ) {
     self.model = model
     self.state = state
     self.context = context
     self.dispatch = dispatch
+    self.dispatchAsync = dispatchAsync
     self.refresh = refresh
   }
 
@@ -156,6 +166,7 @@ public struct SSHProfilesPanelView: View {
             row: row,
             selected: state.selectedProfileID == row.profile.id,
             select: { state.selectedProfileID = row.profile.id },
+            connect: performAsync,
             perform: perform
           )
         }
@@ -186,12 +197,19 @@ public struct SSHProfilesPanelView: View {
   private func perform(_ request: ActionRequest) {
     state.dispatch(request, context: context(), using: dispatch)
   }
+
+  private func performAsync(_ request: ActionRequest) {
+    Task { @MainActor in
+      try? await state.dispatchAsync(request, context: context(), using: dispatchAsync)
+    }
+  }
 }
 
 private struct SSHProfilePanelRow: View {
   let row: SSHProfilesPanelValidRow
   let selected: Bool
   let select: () -> Void
+  let connect: (ActionRequest) -> Void
   let perform: (ActionRequest) -> Void
 
   var body: some View {
@@ -218,7 +236,7 @@ private struct SSHProfilePanelRow: View {
         .buttonStyle(.plain)
 
         Button("Connect") {
-          perform(SSHProfilesPanelActionRequests.connect(row.profile.id))
+          connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)

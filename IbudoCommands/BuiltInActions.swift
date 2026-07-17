@@ -488,6 +488,13 @@ public enum BuiltInActions {
         payloadSchema: sshConnectProfilePayloadSchema,
         sideEffects: [.mutatesSession],
         availability: actions.connectProfileAvailability,
+        asyncHandler: { request, context, _, execute in
+          let preparation = try await actions.prepareConnectProfile(request)
+          try Task.checkCancellation()
+          return execute {
+            actions.connectPreparedProfile(preparation, request, context)
+          }
+        },
         handler: { request, context, _ in actions.connectProfile(request, context) }
       ),
       descriptor(
@@ -804,6 +811,7 @@ public enum BuiltInActions {
     confirmationPrompt: ActionConfirmationPrompt? = nil,
     recordsActivity: Bool = false,
     availability: @escaping ActionAvailabilityEvaluator,
+    asyncHandler: AsyncActionHandler? = nil,
     handler: ActionHandler? = nil
   ) -> ActionDescriptor {
     ActionDescriptor(
@@ -817,6 +825,7 @@ public enum BuiltInActions {
       confirmationPrompt: confirmationPrompt,
       recordsActivity: recordsActivity,
       availability: availability,
+      asyncHandler: asyncHandler,
       handler: handler ?? { request, _, _ in
         .unavailable(
           ActionUnavailable(

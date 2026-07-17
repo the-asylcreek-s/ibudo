@@ -133,6 +133,16 @@ public typealias ActionAvailabilityEvaluator =
 public typealias ActionHandler =
   @Sendable (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) ->
   ActionDispatchResult
+public typealias ActionDispatchOperation = @MainActor @Sendable () -> ActionDispatchResult
+public typealias ActionDispatchExecutor =
+  @MainActor @Sendable (@escaping ActionDispatchOperation) -> ActionDispatchResult
+public typealias AsyncActionHandler =
+  @MainActor @Sendable (
+    ActionRequest,
+    ActionContextSnapshot,
+    ActionDispatchConfirmation,
+    ActionDispatchExecutor
+  ) async throws -> ActionDispatchResult
 
 public struct ActionDescriptor: Sendable {
   public let id: ActionID
@@ -145,6 +155,7 @@ public struct ActionDescriptor: Sendable {
   public let confirmationPrompt: ActionConfirmationPrompt?
   public let recordsActivity: Bool
   public let availability: ActionAvailabilityEvaluator
+  public let asyncHandler: AsyncActionHandler?
   public let handler: ActionHandler
 
   public init(
@@ -158,6 +169,7 @@ public struct ActionDescriptor: Sendable {
     confirmationPrompt: ActionConfirmationPrompt? = nil,
     recordsActivity: Bool,
     availability: @escaping ActionAvailabilityEvaluator,
+    asyncHandler: AsyncActionHandler? = nil,
     handler: @escaping ActionHandler
   ) {
     self.id = id
@@ -170,6 +182,7 @@ public struct ActionDescriptor: Sendable {
     self.confirmationPrompt = confirmationPrompt
     self.recordsActivity = recordsActivity
     self.availability = availability
+    self.asyncHandler = asyncHandler
     self.handler = handler
   }
 }

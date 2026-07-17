@@ -26,38 +26,89 @@ public struct ActionDispatcher: Sendable {
     context: ActionContextSnapshot,
     confirmation: ActionDispatchConfirmation = .none
   ) -> ActionDispatchResult {
-    let descriptor: ActionDescriptor
-    let canonicalRequest: ActionRequest
+    switch prepare(request, context: context, confirmation: confirmation) {
+    case .completed(let result):
+      return result
+    case .ready(let descriptor, let canonicalRequest):
+      return descriptor.handler(canonicalRequest, context, confirmation)
+    }
+  }
+
+  @MainActor
+  public func dispatchAsync(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation = .none,
+    execute: @escaping ActionDispatchExecutor = { operation in operation() }
+  ) async throws -> ActionDispatchResult {
+    switch prepare(request, context: context, confirmation: confirmation) {
+    case .completed(let result):
+      return result
+    case .ready(let descriptor, let canonicalRequest):
+      guard let asyncHandler = descriptor.asyncHandler else {
+        return descriptor.handler(canonicalRequest, context, confirmation)
+      }
+      return try await asyncHandler(canonicalRequest, context, confirmation, execute)
+    }
+  }
+
+  public func requiresAsyncDispatch(_ request: ActionRequest) -> Bool {
+    guard case .valid(let success) = registry.validate(request) else {
+      return false
+    }
+    return success.descriptor.asyncHandler != nil
+  }
+
+  private func prepare(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation
+  ) -> DispatchPreparation {
     switch registry.validate(request) {
     case .valid(let success):
-      descriptor = success.descriptor
-      canonicalRequest = ActionRequest(id: success.canonicalID, payload: request.payload)
+      let descriptor = success.descriptor
+      let canonicalRequest = ActionRequest(id: success.canonicalID, payload: request.payload)
+      return prepare(
+        descriptor: descriptor,
+        canonicalRequest: canonicalRequest,
+        context: context,
+        confirmation: confirmation
+      )
     case .invalid(.unknownActionID(let actionID)):
-      return .failed(
-        Self.failure(
-          actionID: actionID,
-          message: "Unknown action: \(actionID.rawValue)",
-          diagnosticCode: "unknown_action",
-          recovery: .needsUserAction
-        ))
+      return .completed(
+        .failed(
+          Self.failure(
+            actionID: actionID,
+            message: "Unknown action: \(actionID.rawValue)",
+            diagnosticCode: "unknown_action",
+            recovery: .needsUserAction
+          )))
     case .invalid(let failure):
-      return .failed(Self.invalidPayloadFailure(failure))
+      return .completed(.failed(Self.invalidPayloadFailure(failure)))
     }
+  }
 
+  private func prepare(
+    descriptor: ActionDescriptor,
+    canonicalRequest: ActionRequest,
+    context: ActionContextSnapshot,
+    confirmation: ActionDispatchConfirmation
+  ) -> DispatchPreparation {
     switch descriptor.availability(canonicalRequest, context) {
     case .available:
       break
     case .unavailable(let unavailable), .hidden(let unavailable):
       availabilityRejectionObserver?(canonicalRequest, context, unavailable)
-      return .unavailable(unavailable)
+      return .completed(.unavailable(unavailable))
     }
 
     if descriptor.requiresConfirmation && !confirmation.isConfirmed {
-      return .requiresConfirmation(
-        descriptor.confirmationPrompt ?? Self.confirmationPrompt(for: descriptor))
+      return .completed(
+        .requiresConfirmation(
+          descriptor.confirmationPrompt ?? Self.confirmationPrompt(for: descriptor)))
     }
 
-    return descriptor.handler(canonicalRequest, context, confirmation)
+    return .ready(descriptor, canonicalRequest)
   }
 
   public func availability(_ request: ActionRequest, context: ActionContextSnapshot)
@@ -157,6 +208,11 @@ public struct ActionDispatcher: Sendable {
   private static func diagnosticDomain(for actionID: ActionID) -> DiagnosticDomain {
     actionID.rawValue.hasPrefix("file_preview.") || actionID.rawValue.hasPrefix("file_tree.")
       ? .fileTree : .system
+  }
+
+  private enum DispatchPreparation {
+    case completed(ActionDispatchResult)
+    case ready(ActionDescriptor, ActionRequest)
   }
 }
 

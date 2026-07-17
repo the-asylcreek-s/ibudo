@@ -120,6 +120,36 @@ struct SSHActionSwiftPMTests {
     #expect(recorder.createdIdentities == [try SSHPaneLaunchIdentity(profile: current)])
   }
 
+  @Test @MainActor
+  func connectProfileExecutesThroughRegisteredAsyncDispatcher() async throws {
+    let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
+    let current = try Self.profile(id: profileID, revision: 9, address: "edited.example.com")
+    let recorder = SSHActionRecorder()
+    recorder.profileIdentity = try SSHPaneLaunchIdentity(profile: current)
+    let handlers = SSHActionHandlers(
+      resolveProfileIdentity: recorder.resolveProfileIdentity,
+      openPicker: {},
+      createPane: { _ in .succeeded },
+      createPaneIdentity: recorder.createPane
+    )
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(sshActions: handlers)
+    )
+    let request = ActionRequest(
+      id: "ssh.connect_profile",
+      payload: ["profile_id": .string(profileID.uuidString)]
+    )
+
+    let result = try await dispatcher.dispatchAsync(
+      request,
+      context: ActionContextSnapshot()
+    )
+
+    #expect(result == .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+    #expect(recorder.resolvedIDs == [profileID])
+    #expect(recorder.createdIdentities == [try SSHPaneLaunchIdentity(profile: current)])
+  }
+
   @Test func connectProfileRejectsUnavailableMalformedAndFailedLookupsWithoutPane() async throws {
     let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
     var created = false

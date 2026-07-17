@@ -194,9 +194,10 @@ extension RootSearchRow {
     switch queryPolicy {
     case .fuzzy:
       return true
-    case .sshProfile(let projection, let effectivePort):
+    case .sshProfile(let projection, let effectivePort, let actionVocabulary):
       return SSHProfileMatching.matches(projection, query: normalizedQuery)
         || String(effectivePort).contains(normalizedQuery)
+        || actionVocabulary.contains(normalizedQuery)
     }
   }
 }

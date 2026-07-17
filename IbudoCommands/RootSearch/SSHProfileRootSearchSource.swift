@@ -11,6 +11,7 @@ public struct SSHProfileRootSearchSource: Sendable {
   public func rows(context: RootSearchContext) -> [RootSearchRow] {
     profiles.map { profile in
       let searchProjection = SSHProfileSearchProjection(profile: profile)
+      let actionVocabulary = "connect to ssh profile"
       let port = profile.port ?? 22
       let endpoint = "\(profile.address):\(port)"
       let subtitle = profile.username.map { "\($0)@\(endpoint)" } ?? endpoint
@@ -31,8 +32,13 @@ public struct SSHProfileRootSearchSource: Sendable {
           enabled: true
         ),
         secondaryActions: [],
-        searchableText: searchableValues(for: searchProjection) + " \(port)",
-        queryPolicy: .sshProfile(searchProjection, effectivePort: UInt16(port))
+        searchableText: searchableValues(for: searchProjection)
+          + " \(port) \(actionVocabulary)",
+        queryPolicy: .sshProfile(
+          searchProjection,
+          effectivePort: UInt16(port),
+          actionVocabulary: actionVocabulary
+        )
       )
     }
   }

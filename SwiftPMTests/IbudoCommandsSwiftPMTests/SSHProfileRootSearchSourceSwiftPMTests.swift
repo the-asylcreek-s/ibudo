@@ -77,12 +77,21 @@ struct SSHProfileRootSearchSourceSwiftPMTests {
   }
 
   @Test
-  func actualSSHQueryRejectsFuzzyTitleAndSubsequenceMatchesOutsideSharedPolicy() throws {
+  func profileActionVocabularyRemainsSearchableWithoutFuzzyMetadataMatches() throws {
     let profile = try Self.profile()
     let rows = SSHProfileRootSearchSource(profiles: [profile]).rows(context: .empty)
     let engine = RootSearchEngine()
 
-    for query in ["connect", "ctp", "prdctn", "ssh profile"] {
+    for query in ["connect", "connect to", "ssh", "ssh profile"] {
+      #expect(
+        Self.ids(
+          engine.search(
+            RootSearchQuery(query), rows: rows, usage: [:], context: .empty, limit: 10
+          )
+        ) == ["ssh-profile:\(profile.id.uuidString)"]
+      )
+    }
+    for query in ["ctp", "prdctn"] {
       #expect(
         Self.ids(
           engine.search(

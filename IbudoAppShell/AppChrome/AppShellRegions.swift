@@ -519,6 +519,7 @@ struct RightSidebarView: View {
   let refreshSnippets: () -> Void
   let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
   let refreshSSHProfiles: () -> Void
 
   var body: some View {
@@ -551,6 +552,7 @@ struct RightSidebarView: View {
           state: sshState,
           context: currentActionContext,
           dispatch: dispatchSSHAction,
+          dispatchAsync: dispatchAsyncSSHAction,
           refresh: refreshSSHProfiles
         )
       } else {

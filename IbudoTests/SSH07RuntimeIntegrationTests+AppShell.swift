@@ -7,6 +7,34 @@ import XCTest
 
 @MainActor
 extension SSH07RuntimeIntegrationTests {
+  func testPanelConnectUsesRegisteredAsyncActionDispatcher() async throws {
+    let profile = try Self.profile(name: "Panel Connect")
+    let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
+    let reader = SSH07MutableProfileReader(.valid(profile))
+    let runtime = try Self.runtime(
+      profileRuntime: profileRuntime,
+      profileRead: reader.read
+    )
+    await profileRuntime.waitForPendingLoadForTesting()
+    let state = SSHProfilesPanelState()
+    let request = SSHProfilesPanelActionRequests.connect(profile.id)
+    let context = runtime.currentActionContext(focusedWindowID: "window-1")
+
+    try await state.dispatchAsync(request, context: context) { request, context, confirmation in
+      try await runtime.actionDispatcher.dispatchAsync(
+        request,
+        context: context,
+        confirmation: confirmation
+      )
+    }
+
+    XCTAssertNil(state.failureMessage)
+    XCTAssertEqual(
+      runtime.workspaceTabStore.selectedTab?.paneContents.last?.sshTerminalContext?.launchIdentity,
+      try SSHPaneLaunchIdentity(profile: profile)
+    )
+  }
+
   func testPanelModelKeepsLoadingFailureEmptyAndNoResultsDistinct() throws {
     let profile = try Self.profile(name: "Production")
     var state = SSHProfilesPanelState()

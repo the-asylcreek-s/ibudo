@@ -4,6 +4,54 @@ import Testing
 @testable import IbudoCommands
 
 struct ActionDispatcherSwiftPMTests {
+  @Test @MainActor
+  func asyncHandlerExecutesThroughDispatcher() async throws {
+    let executed = ExecutionProbe()
+    let wrapped = ExecutionProbe()
+    let descriptor = ActionDescriptor(
+      id: "ssh.connect_profile",
+      title: "Connect SSH Profile",
+      category: .ssh,
+      context: .workspaceTab,
+      payloadSchema: ActionPayloadSchema(fields: [
+        "profile_id": ActionPayloadField(.string)
+      ]),
+      sideEffects: [.mutatesSession],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      asyncHandler: { request, _, _, execute in
+        execute {
+          expectTrue(wrapped.didExecute)
+          executed.markExecuted()
+          return .succeeded(ActionDispatchReceipt(actionID: request.id))
+        }
+      },
+      handler: { _, _, _ in
+        Issue.record("Synchronous handler should not execute during asynchronous dispatch.")
+        return .unavailable(
+          ActionUnavailable(reason: "Use async dispatch.", diagnosticCode: "async_required")
+        )
+      }
+    )
+    let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: [descriptor]))
+
+    let result = try await dispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.connect_profile",
+        payload: ["profile_id": .string("11111111-2222-3333-4444-555555555555")]
+      ),
+      context: ActionContextSnapshot(),
+      execute: { operation in
+        wrapped.markExecuted()
+        return operation()
+      }
+    )
+
+    expectTrue(executed.didExecute)
+    expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "ssh.connect_profile")))
+  }
+
   @Test
   func unknownActionReturnsFailure() throws {
     let dispatcher = ActionDispatcher(registry: try ActionRegistry(descriptors: []))

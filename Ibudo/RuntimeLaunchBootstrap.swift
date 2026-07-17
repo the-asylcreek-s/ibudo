@@ -623,6 +623,57 @@ extension RuntimeLaunchBootstrap {
     return result
   }
 
+  @MainActor
+  static func dispatchWithTraceAsync(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: CommandRoutingRuntime,
+    source: String,
+    confirmation: ActionDispatchConfirmation = .none,
+    tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
+  ) async throws -> ActionDispatchResult {
+    let span = tracing.runtimeTraceRecorder?.startSpan(
+      name: "action.dispatch",
+      category: .action,
+      attributes: dispatchSpanAttributes(request: request, source: source, context: context)
+    )
+
+    do {
+      let result = try await runtime.dispatcher.dispatchAsync(
+        request,
+        context: context,
+        confirmation: confirmation,
+        execute: { operation in
+          runtime.dispatchSuppressingActionMediatedObservations(request) {
+            operation()
+          }
+        }
+      )
+      let appendFailure = tracing.appendActivity(result, request, context, span?.context)
+      if let appendFailure {
+        span?.addEvent(
+          name: "activity_event.append.failed",
+          attributes: [
+            "action.id": .string(request.id.rawValue),
+            "diagnostic.code": .string("activity_event.append.failed"),
+            "failure.message": .string(LaunchFailureDetail.format(appendFailure)),
+          ]
+        )
+      }
+      span?.finish(
+        status: RuntimeLaunchBootstrap.traceStatus(for: result),
+        attributes: traceAttributes(for: result)
+      )
+      return result
+    } catch is CancellationError {
+      span?.cancel()
+      throw CancellationError()
+    } catch {
+      span?.fail(error: error)
+      throw error
+    }
+  }
+
   static func dispatchSpanAttributes(
     request: ActionRequest,
     source: String,

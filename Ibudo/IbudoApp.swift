@@ -488,6 +488,27 @@ struct IbudoApp: App {
           observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
           return result
         }
+      let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch = {
+        request, context, confirmation in
+        guard let runtime else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "SSH runtime is not available.",
+              diagnosticCode: "missing_ssh_runtime"
+            )
+          )
+        }
+        let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request,
+          context: context,
+          runtime: runtime.commandRoutingRuntime,
+          source: "ssh_ui",
+          confirmation: confirmation,
+          tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
+        )
+        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        return result
+      }
       let onWindowResolved: (NSWindow) -> Void = { window in
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
@@ -658,6 +679,7 @@ struct IbudoApp: App {
         dispatchWorkspaceTabAction: dispatchWorkspaceTabAction,
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
+        dispatchAsyncSSHAction: dispatchAsyncSSHAction,
         focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,

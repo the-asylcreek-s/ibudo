@@ -3,6 +3,13 @@ import IbudoCommands
 import IbudoCore
 import Observation
 
+public typealias SSHProfilesPanelAsyncActionDispatch =
+  @MainActor @Sendable (
+    ActionRequest,
+    ActionContextSnapshot,
+    ActionDispatchConfirmation
+  ) async throws -> ActionDispatchResult
+
 @MainActor
 @Observable
 public final class SSHProfilesRuntimeInvalidationState {
@@ -139,6 +146,20 @@ public final class SSHProfilesPanelState {
   ) {
     finish(
       dispatch(request, context, .none),
+      request: request,
+      closesEditorOnSuccess: Self.isEditorSave(request.id)
+    )
+  }
+
+  public func dispatchAsync(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    using dispatch: SSHProfilesPanelAsyncActionDispatch
+  ) async throws {
+    let result = try await dispatch(request, context, .none)
+    try Task.checkCancellation()
+    finish(
+      result,
       request: request,
       closesEditorOnSuccess: Self.isEditorSave(request.id)
     )
