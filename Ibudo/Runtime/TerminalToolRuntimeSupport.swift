@@ -26,12 +26,19 @@ extension TmuxTerminalContextProviderSnapshot {
   }
 
   func normalizedNavigationProvider() -> TmuxTerminalContextProviderSnapshot {
-    guard clientIdentity == nil, let soleActiveWindowPaneID, activePaneID != soleActiveWindowPaneID
+    guard
+      clientIdentity == nil,
+      let soleActiveWindowPaneID,
+      activePaneID != soleActiveWindowPaneID,
+      let activePane = selectablePanes.first(where: { $0.id == soleActiveWindowPaneID })
     else {
       return self
     }
     var provider = self
-    provider.activePaneID = soleActiveWindowPaneID
+    provider.activePaneID = activePane.id
+    provider.activePaneCWD = activePane.cwd
+    provider.activePaneCurrentCommand = activePane.currentCommand
+    provider.activePanePID = activePane.pid
     return provider
   }
 

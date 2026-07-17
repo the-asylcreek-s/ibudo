@@ -165,6 +165,9 @@ extension LocalControlEndpoint {
       return nvimLifecycleSuccess(request: request, target: target)
     case (.tmuxUnregister, .unregister):
       let identityHint = tmuxLifecycle.identityHint(paneID)
+      guard identityHint != nil else {
+        return nvimLifecycleSuccess(request: request, target: target)
+      }
       guard tmuxLifecycle.unregister(instanceID, paneID) else {
         return tmuxInstanceMismatch(
           request: request,

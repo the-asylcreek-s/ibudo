@@ -221,6 +221,7 @@ struct NavigationTmuxCommand: Equatable {
 
 struct NavigationTmuxOutputs {
   var socketPath = "/private/tmp/tmux-501/default"
+  var serverPID = 12345
   var clients: [String]?
   var clientSessionID = "$1"
   var clientWindowID = "@2"
@@ -263,6 +264,12 @@ struct NavigationTmuxOutputs {
   }
 
   func output(for argv: [String]) -> String {
+    if argv.contains("#{pid}|#{pane_id}"),
+      let targetIndex = argv.firstIndex(of: "-t"),
+      argv.indices.contains(targetIndex + 1)
+    {
+      return "\(serverPID)|\(argv[targetIndex + 1])\n"
+    }
     if argv.contains("display-message") {
       return paneRow(
         sessionID: clientSessionID,

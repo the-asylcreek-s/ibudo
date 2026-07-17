@@ -208,8 +208,10 @@ extension RuntimePersistenceComposition {
           runtimeReference.runtime?.tmuxIdentityHint(for: paneID)
         },
         paneValidationFailure: { identity, paneID in
-          await runtimeReference.runtime?.nvimTmuxPaneValidationFailure(identity, for: paneID)
-            ?? .paneMissing
+          guard let runtime = runtimeReference.runtime else {
+            return .paneMissing
+          }
+          return await runtime.nvimTmuxPaneValidationFailure(identity, for: paneID)
         }
       ),
       register: { provider, paneID in

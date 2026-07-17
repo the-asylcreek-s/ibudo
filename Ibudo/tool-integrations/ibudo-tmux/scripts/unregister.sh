@@ -285,8 +285,10 @@ if [ -n "$requested_proof" ]; then
 else
   case "$hook_scope" in
     client)
-      append_only_detached_client_proof
-      [ -n "$client_proofs" ] || append_client_or_tty_proof "$hook_client"
+      append_client_or_tty_proof "$hook_client"
+      if [ -z "$client_proofs" ]; then
+        append_only_detached_client_proof
+      fi
       ;;
     pane)
       append_pane_proof "$hook_pane_id"

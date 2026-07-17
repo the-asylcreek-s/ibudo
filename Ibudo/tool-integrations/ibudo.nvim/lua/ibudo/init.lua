@@ -32,7 +32,6 @@ local capabilities = {
   "tool.nvim.focus_edge",
 }
 
-local handled_move_update_timeout_ms = 250
 local begin_recovery
 
 local function encode(value)
@@ -534,31 +533,8 @@ local function schedule_rpc_response(client, value)
   end)
 end
 
-local function respond_after_handled_move_update(client, result)
-  local responded = false
-  local timer = uv.new_timer()
-
-  local function respond(updated)
-    if responded then
-      return
-    end
-    responded = true
-    if timer and not timer:is_closing() then
-      timer:stop()
-      timer:close()
-    end
-    rpc_response(client, { ok = true, result = result, updated = updated })
-  end
-
-  update(function(updated)
-    respond(updated)
-  end)
-
-  timer:start(handled_move_update_timeout_ms, 0, function()
-    vim.schedule(function()
-      respond(false)
-    end)
-  end)
+local function respond_to_handled_move(client, result)
+  rpc_response(client, { ok = true, result = result })
 end
 
 local function handle_rpc_request(client, raw)
@@ -575,7 +551,7 @@ local function handle_rpc_request(client, raw)
     local result = try_move_split(decoded.direction)
     if result then
       if result == "handled" then
-        respond_after_handled_move_update(client, result)
+        respond_to_handled_move(client, result)
       else
         rpc_response(client, { ok = true, result = result })
       end
@@ -588,7 +564,7 @@ local function handle_rpc_request(client, raw)
     local result = focus_edge_split(decoded.direction)
     if result then
       if result == "handled" then
-        respond_after_handled_move_update(client, result)
+        respond_to_handled_move(client, result)
       else
         rpc_response(client, { ok = true, result = result })
       end
@@ -776,10 +752,15 @@ local permanent_recovery_diagnostics = {
 
 local recovery_trigger_diagnostics = {
   app_boot_id_mismatch = true,
+  nvim_tmux_route_unavailable = true,
   pane_not_found = true,
   pane_stale = true,
   nvim_instance_stale = true,
   nvim_provider_unavailable = true,
+}
+
+local recovery_reason_aliases = {
+  nvim_tmux_route_unavailable = "route_unavailable",
 }
 
 local function recovery_disposition(response)
@@ -812,44 +793,56 @@ local function recovery_handshake(candidate, callback)
     end
     finish(false, "transient")
   end))
-  transport = socket_roundtrip(request("context.current", nil, false, candidate), function(ok, response)
-    if cancelled then
-      return
-    end
-    if not ok then
-      finish(false, recovery_disposition(response))
-      return
-    end
-    local generation = response and response.data and response.data.context_generation
-    if type(generation) ~= "number" or generation < 1 or generation ~= math.floor(generation) then
-      finish(false, "transient")
-      return
-    end
-    candidate.context_generation = generation
-    transport = socket_roundtrip(
-      request("tool_context.nvim.register", lifecycle_payload(candidate), true, candidate),
-      function(registered, registration_response)
-        if not registered then
-          finish(false, recovery_disposition(registration_response))
-          return
-        end
-        local registered_generation = registration_response
-          and registration_response.data
-          and registration_response.data.context_generation
-        if
-          type(registered_generation) ~= "number"
-          or registered_generation < 1
-          or registered_generation ~= math.floor(registered_generation)
-        then
-          finish(false, "transient")
-          return
-        end
-        candidate.context_generation = registered_generation
-        finish(true)
-      end,
-      candidate
-    )
-  end, candidate)
+  local function register_candidate(generation_retries_remaining)
+    transport = socket_roundtrip(request("context.current", nil, false, candidate), function(ok, response)
+      if cancelled then
+        return
+      end
+      if not ok then
+        finish(false, recovery_disposition(response))
+        return
+      end
+      local generation = response and response.data and response.data.context_generation
+      if type(generation) ~= "number" or generation < 1 or generation ~= math.floor(generation) then
+        finish(false, "transient")
+        return
+      end
+      candidate.context_generation = generation
+      transport = socket_roundtrip(
+        request(
+          "tool_context.nvim.register",
+          lifecycle_payload(candidate),
+          true,
+          candidate
+        ),
+        function(registered, registration_response)
+          if not registered then
+            if is_generation_mismatch(registration_response) and generation_retries_remaining > 0 then
+              register_candidate(generation_retries_remaining - 1)
+              return
+            end
+            finish(false, recovery_disposition(registration_response))
+            return
+          end
+          local registered_generation = registration_response
+            and registration_response.data
+            and registration_response.data.context_generation
+          if
+            type(registered_generation) ~= "number"
+            or registered_generation < 1
+            or registered_generation ~= math.floor(registered_generation)
+          then
+            finish(false, "transient")
+            return
+          end
+          candidate.context_generation = registered_generation
+          finish(true)
+        end,
+        candidate
+      )
+    end, candidate)
+  end
+  register_candidate(3)
   return {
     cancel = function()
       cancelled = true
@@ -952,7 +945,8 @@ begin_recovery = function(failure_kind, response)
   if state.recovery:is_running() then
     return
   end
-  local reason = recovery_module.reason_code(diagnostic)
+  local reason = recovery_reason_aliases[diagnostic]
+    or recovery_module.reason_code(diagnostic)
     or recovery_module.reason_code(failure_kind)
   if reason and state.recovery:start(reason) then
     if instance_mismatch then

@@ -37,6 +37,16 @@ mapped() {
     [ "$(option_get "@ibudo-tmux-client-$1-registered-epoch")" = "$(option_get "@ibudo-tmux-client-$1-epoch")" ]
 }
 
+client_attached() {
+  proof="$1"
+  name="$(option_get "@ibudo-tmux-client-$proof-name")"
+  tty="$(option_get "@ibudo-tmux-client-$proof-tty")"
+  [ -n "$name" ] || return 1
+  [ -n "$tty" ] || return 1
+  tmux list-clients -F '#{client_name}|#{client_tty}' 2>/dev/null |
+    awk -F'|' -v name="$name" -v tty="$tty" '$1 == name && $2 == tty { found = 1 } END { exit(found ? 0 : 1) }'
+}
+
 clear_heartbeat_if_owner() {
   proof="$1"
   lease="$2"
@@ -135,6 +145,12 @@ tick() {
   tick_complete=0
   enabled || { clear_heartbeat_if_owner "$client_proof" "$lease" "$observed_epoch"; tick_complete=1; exit 0; }
   mapped "$client_proof" || { clear_heartbeat_if_owner "$client_proof" "$lease" "$observed_epoch"; tick_complete=1; exit 0; }
+  if ! client_attached "$client_proof"; then
+    clear_heartbeat_if_owner "$client_proof" "$lease" "$observed_epoch"
+    tick_complete=1
+    "$plugin_root/scripts/unregister.sh" run "$client_proof" "$observed_epoch" >/dev/null 2>&1 || true
+    exit 0
+  fi
 
   ibudo_socket="$(option_get "@ibudo-tmux-client-$client_proof-socket")"
   app_boot_id="$(option_get "@ibudo-tmux-client-$client_proof-app-boot")"

@@ -32,6 +32,25 @@ tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
 }
 
+refresh_client_route() {
+  target_client="$1"
+  [ -n "$target_client" ] || return 0
+  client_route="$(tmux list-clients -F '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' 2>/dev/null |
+    awk -F'|' -v name="$target_client" '$1 == name { found += 1; route = $0 } END { if (found == 1) print route }')"
+  [ -n "$client_route" ] || return 0
+  routed_client_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $2 }')"
+  routed_session_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $3 }')"
+  routed_window_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $4 }')"
+  routed_pane_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $5 }')"
+  routed_pane_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $6 }')"
+  client_name="$target_client"
+  [ -n "$routed_client_tty" ] && client_tty="$routed_client_tty"
+  [ -n "$routed_session_id" ] && session_id="$routed_session_id"
+  [ -n "$routed_window_id" ] && window_id="$routed_window_id"
+  [ -n "$routed_pane_id" ] && pane_id="$routed_pane_id"
+  [ -n "$routed_pane_tty" ] && pane_tty="$routed_pane_tty"
+}
+
 option_get() {
   tmux show-options -gqv "$1" 2>/dev/null || true
 }
@@ -532,21 +551,7 @@ pane_id="$(first_bounded "$hook_pane_id" "${IBUDO_TMUX_PANE_ID:-}" || true)"
 pane_tty="$(first_bounded "${IBUDO_TMUX_PANE_TTY:-}" || true)"
 [ -n "$pane_tty" ] || pane_tty="$(tmux_get '#{pane_tty}')"
 if [ "$hook_scope" = client ] && [ -n "$client_name" ]; then
-  client_route="$(tmux list-clients -F '#{client_name}|#{client_tty}|#{client_session}' 2>/dev/null |
-    awk -F'|' -v name="$client_name" '$1 == name { found += 1; route = $0 } END { if (found == 1) print route }')"
-  if [ -n "$client_route" ]; then
-    routed_client_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $2 }')"
-    routed_session_name="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $3 }')"
-    routed_session_id="$(tmux display-message -p -t "$routed_session_name:" '#{session_id}' 2>/dev/null || true)"
-    routed_window_id="$(tmux display-message -p -t "$routed_session_name:" '#{window_id}' 2>/dev/null || true)"
-    routed_pane_id="$(tmux display-message -p -t "$routed_session_name:" '#{pane_id}' 2>/dev/null || true)"
-    routed_pane_tty="$(tmux display-message -p -t "$routed_session_name:" '#{pane_tty}' 2>/dev/null || true)"
-    [ -n "$routed_client_tty" ] && client_tty="$routed_client_tty"
-    [ -n "$routed_session_id" ] && session_id="$routed_session_id"
-    [ -n "$routed_window_id" ] && window_id="$routed_window_id"
-    [ -n "$routed_pane_id" ] && pane_id="$routed_pane_id"
-    [ -n "$routed_pane_tty" ] && pane_tty="$routed_pane_tty"
-  fi
+  refresh_client_route "$client_name"
 fi
 if [ "$action" = "register" ] && [ "$hook_scope" = "client" ] && [ "${IBUDO_TMUX_NEW_ATTACH:-}" = 1 ]; then
   "$plugin_root/ibudo.tmux" __seed "$client_name" process >/dev/null 2>&1 || true
@@ -644,6 +649,7 @@ fi
 published_epoch="$current_epoch"
 if [ "$action" != "unregister" ]; then
   backup_committed_mapping
+  refresh_client_route "$stored_client_name"
   published_epoch="$(new_epoch "$client_proof")"
 fi
 [ -n "$published_epoch" ] || {

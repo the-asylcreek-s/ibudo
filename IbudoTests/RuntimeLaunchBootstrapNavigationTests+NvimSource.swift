@@ -275,8 +275,6 @@ extension RuntimeLaunchBootstrapNavigationTests {
         terminalContextProviders,
         nvimLifecycle,
         tmuxLifecycle in
-        var acceptedNvimLifecycle = nvimLifecycle
-        acceptedNvimLifecycle.tmuxIdentityValidator.paneValidationFailure = { _, _ in nil }
         localControlEndpoint = LocalControlEndpoint(
           identity: identity,
           workspaceStore: workspaceStore,
@@ -298,7 +296,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
             runtimeTraceRecorder: runtimeTraceRecorder),
           tmuxTraceRecorder: TmuxRuntimeTraceRecorder(
             runtimeTraceRecorder: runtimeTraceRecorder),
-          nvimLifecycle: acceptedNvimLifecycle,
+          nvimLifecycle: nvimLifecycle,
           tmuxLifecycle: tmuxLifecycle,
           contextPreflight: tmuxLifecycle.contextPreflight
         )
