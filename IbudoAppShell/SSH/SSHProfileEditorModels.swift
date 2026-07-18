@@ -35,19 +35,39 @@ public struct SSHProfileEnvironmentForm: Equatable, Sendable, Identifiable {
   }
 }
 
+struct SSHProfileStringForm: Equatable, Sendable, Identifiable {
+  let id: UUID
+  var value: String
+
+  init(id: UUID = UUID(), value: String = "") {
+    self.id = id
+    self.value = value
+  }
+}
+
 public struct SSHProfileEditorForm: Equatable, Sendable {
   public var displayName: String
   public var address: String
   public var username: String
   public var port: String
-  public var identityFilePaths: [String]
-  public var tags: [String]
+  var identityFileRows: [SSHProfileStringForm]
+  var tagRows: [SSHProfileStringForm]
   public var isFavorite: Bool
   public var identitiesOnly: SSHYesNo?
   public var addKeysToAgent: SSHAddKeysToAgentValue?
   public var setEnv: [SSHProfileEnvironmentForm]
   public var permitLocalCommand: SSHYesNo?
   public var localCommand: String
+
+  public var identityFilePaths: [String] {
+    get { identityFileRows.map(\.value) }
+    set { identityFileRows = newValue.map { SSHProfileStringForm(value: $0) } }
+  }
+
+  public var tags: [String] {
+    get { tagRows.map(\.value) }
+    set { tagRows = newValue.map { SSHProfileStringForm(value: $0) } }
+  }
 
   public init(
     displayName: String = "",
@@ -67,8 +87,8 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     self.address = address
     self.username = username
     self.port = port
-    self.identityFilePaths = identityFilePaths
-    self.tags = tags
+    identityFileRows = identityFilePaths.map { SSHProfileStringForm(value: $0) }
+    tagRows = tags.map { SSHProfileStringForm(value: $0) }
     self.isFavorite = isFavorite
     self.identitiesOnly = identitiesOnly
     self.addKeysToAgent = addKeysToAgent
@@ -82,8 +102,8 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     address = draft.address
     username = draft.username ?? ""
     port = draft.port.map(String.init) ?? "22"
-    identityFilePaths = draft.identityFilePaths
-    tags = draft.tags
+    identityFileRows = draft.identityFilePaths.map { SSHProfileStringForm(value: $0) }
+    tagRows = draft.tags.map { SSHProfileStringForm(value: $0) }
     isFavorite = draft.isFavorite
     identitiesOnly = draft.identitiesOnly
     addKeysToAgent = draft.addKeysToAgent
@@ -200,11 +220,11 @@ public final class SSHProfileEditorState {
     at index: Int,
     direction: SSHProfileEditorMoveDirection
   ) {
-    Self.move(&form.identityFilePaths, at: index, direction: direction)
+    Self.move(&form.identityFileRows, at: index, direction: direction)
   }
 
   public func moveTag(at index: Int, direction: SSHProfileEditorMoveDirection) {
-    Self.move(&form.tags, at: index, direction: direction)
+    Self.move(&form.tagRows, at: index, direction: direction)
   }
 
   public func moveEnvironmentValue(

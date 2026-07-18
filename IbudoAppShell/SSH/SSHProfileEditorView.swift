@@ -86,7 +86,7 @@ public struct SSHProfileEditorView: View {
       Toggle("Favorite", isOn: $editor.form.isFavorite)
       orderedStrings(
         title: "Tags",
-        values: $editor.form.tags,
+        values: $editor.form.tagRows,
         addLabel: "Add tag",
         field: .tags
       )
@@ -100,7 +100,7 @@ public struct SSHProfileEditorView: View {
         .foregroundStyle(AppChromeStyle.secondaryText)
       orderedStrings(
         title: "Identity files",
-        values: $editor.form.identityFilePaths,
+        values: $editor.form.identityFileRows,
         addLabel: "Add identity file",
         field: .identityFilePaths
       )
@@ -158,18 +158,27 @@ public struct SSHProfileEditorView: View {
     VStack(alignment: .leading, spacing: 7) {
       Text("SetEnv")
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      ForEach(editor.form.setEnv.indices, id: \.self) { index in
+      ForEach($editor.form.setEnv) { $environment in
+        let environmentID = environment.id
+        let index = editor.form.setEnv.firstIndex { $0.id == environmentID } ?? 0
         HStack(spacing: 7) {
-          TextField("Name", text: environmentName(index))
-          TextField("Value", text: environmentValue(index))
+          TextField("Name", text: $environment.name)
+          TextField("Value", text: $environment.value)
           reorderButtons(
             index: index,
             count: editor.form.setEnv.count,
             label: "environment value",
-            move: { editor.moveEnvironmentValue(at: index, direction: $0) }
+            move: { direction in
+              guard
+                let currentIndex = editor.form.setEnv.firstIndex(where: {
+                  $0.id == environmentID
+                })
+              else { return }
+              editor.moveEnvironmentValue(at: currentIndex, direction: direction)
+            }
           )
           Button {
-            editor.form.setEnv.remove(at: index)
+            editor.form.setEnv.removeAll { $0.id == environmentID }
           } label: {
             Image(systemName: "minus.circle")
           }
@@ -240,24 +249,26 @@ public struct SSHProfileEditorView: View {
 
   private func orderedStrings(
     title: String,
-    values: Binding<[String]>,
+    values: Binding<[SSHProfileStringForm]>,
     addLabel: String,
     field: SSHProfileEditableField
   ) -> some View {
     VStack(alignment: .leading, spacing: 7) {
       Text(title)
         .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      ForEach(values.wrappedValue.indices, id: \.self) { index in
+      ForEach(values) { $value in
+        let valueID = value.id
+        let index = values.wrappedValue.firstIndex { $0.id == valueID } ?? 0
         HStack(spacing: 7) {
-          TextField(title, text: stringValue(values, at: index))
+          TextField(title, text: $value.value)
           reorderButtons(
             index: index,
             count: values.wrappedValue.count,
             label: title.lowercased(),
-            move: { moveValue(values, at: index, direction: $0) }
+            move: { moveValue(values, id: valueID, direction: $0) }
           )
           Button {
-            values.wrappedValue.remove(at: index)
+            values.wrappedValue.removeAll { $0.id == valueID }
           } label: {
             Image(systemName: "minus.circle")
           }
@@ -265,7 +276,7 @@ public struct SSHProfileEditorView: View {
           .accessibilityLabel("Remove \(title.lowercased()) value")
         }
       }
-      Button(addLabel) { values.wrappedValue.append("") }
+      Button(addLabel) { values.wrappedValue.append(SSHProfileStringForm()) }
         .buttonStyle(.borderless)
       fieldError(field)
     }
@@ -329,10 +340,11 @@ public struct SSHProfileEditorView: View {
   }
 
   private func moveValue(
-    _ values: Binding<[String]>,
-    at index: Int,
+    _ values: Binding<[SSHProfileStringForm]>,
+    id: UUID,
     direction: SSHProfileEditorMoveDirection
   ) {
+    guard let index = values.wrappedValue.firstIndex(where: { $0.id == id }) else { return }
     let destination = direction == .up ? index - 1 : index + 1
     guard values.wrappedValue.indices.contains(index),
       values.wrappedValue.indices.contains(destination)
@@ -347,27 +359,6 @@ public struct SSHProfileEditorView: View {
         .font(AppChromeStyle.bodyFont(size: 10))
         .foregroundStyle(IbudoTheme.accent)
     }
-  }
-
-  private func stringValue(_ values: Binding<[String]>, at index: Int) -> Binding<String> {
-    Binding(
-      get: { values.wrappedValue[index] },
-      set: { values.wrappedValue[index] = $0 }
-    )
-  }
-
-  private func environmentName(_ index: Int) -> Binding<String> {
-    Binding(
-      get: { editor.form.setEnv[index].name },
-      set: { editor.form.setEnv[index].name = $0 }
-    )
-  }
-
-  private func environmentValue(_ index: Int) -> Binding<String> {
-    Binding(
-      get: { editor.form.setEnv[index].value },
-      set: { editor.form.setEnv[index].value = $0 }
-    )
   }
 
   private func submit() {
