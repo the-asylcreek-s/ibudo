@@ -4,9 +4,51 @@ set -eu
 
 plugin_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 action="${1:-update}"
+queue_mode=0
+case "$action" in
+  queue-register) action=register; queue_mode=1 ;;
+  queue-update) action=update; queue_mode=1 ;;
+esac
+requested_proof="${2:-}"
+requested_epoch="${3:-${IBUDO_TMUX_BINDING_EPOCH:-}}"
+mapping_lock=""
+mapping_lock_acquiring=0
+mapping_lock_signal_status=""
+runtime_lock=""
+runtime_lock_acquiring=0
+runtime_lock_signal_status=""
+auto_seeded=0
+status_file=""
+helper_pid=""
+helper_started=0
+published_epoch=""
+client_proof=""
+base_epoch=""
+sync_complete=0
+queued_update="${IBUDO_TMUX_QUEUED_UPDATE:-}"
+coalesced_epoch="${IBUDO_TMUX_COALESCED_EPOCH:-}"
 
 tmux_get() {
   tmux display-message -p "$1" 2>/dev/null || true
+}
+
+refresh_client_route() {
+  target_client="$1"
+  [ -n "$target_client" ] || return 0
+  client_route="$(tmux list-clients -F '#{client_name}|#{client_tty}|#{session_id}|#{window_id}|#{pane_id}|#{pane_tty}' 2>/dev/null |
+    awk -F'|' -v name="$target_client" '$1 == name { found += 1; route = $0 } END { if (found == 1) print route }')"
+  [ -n "$client_route" ] || return 0
+  routed_client_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $2 }')"
+  routed_session_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $3 }')"
+  routed_window_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $4 }')"
+  routed_pane_id="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $5 }')"
+  routed_pane_tty="$(printf '%s\n' "$client_route" | awk -F'|' '{ print $6 }')"
+  client_name="$target_client"
+  [ -n "$routed_client_tty" ] && client_tty="$routed_client_tty"
+  [ -n "$routed_session_id" ] && session_id="$routed_session_id"
+  [ -n "$routed_window_id" ] && window_id="$routed_window_id"
+  [ -n "$routed_pane_id" ] && pane_id="$routed_pane_id"
+  [ -n "$routed_pane_tty" ] && pane_tty="$routed_pane_tty"
 }
 
 option_get() {
@@ -24,6 +66,161 @@ option_unset() {
 hash_value() {
   printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
 }
+
+new_epoch() {
+  hash_value "$1|$$|$(date +%s)|$(date +%N 2>/dev/null || true)"
+}
+
+queue_sync() {
+  command="$(ruby -rshellwords -e 'puts Shellwords.shelljoin(ARGV)' \
+    env \
+    "IBUDO_TMUX_QUEUED_UPDATE=1" \
+    "IBUDO_TMUX_HOOK_SCOPE=$hook_scope" \
+    "IBUDO_TMUX_HOOK_CLIENT=$hook_client" \
+    "IBUDO_TMUX_HOOK_SESSION=$hook_session_id" \
+    "IBUDO_TMUX_HOOK_WINDOW=$hook_window_id" \
+    "IBUDO_TMUX_HOOK_PANE=$hook_pane_id" \
+    "IBUDO_TMUX_SOCKET_PATH=$socket_path" \
+    "IBUDO_TMUX_SERVER_PID=$server_pid" \
+    "IBUDO_TMUX_CLIENT_NAME=$client_name" \
+    "IBUDO_TMUX_CLIENT_TTY=$client_tty" \
+    "IBUDO_TMUX_SESSION_ID=$session_id" \
+    "IBUDO_TMUX_WINDOW_ID=$window_id" \
+    "IBUDO_TMUX_PANE_ID=$pane_id" \
+    "IBUDO_TMUX_PANE_TTY=$pane_tty" \
+    "$plugin_root/scripts/sync.sh" "$action" "$client_proof" "$observed_epoch")"
+  tmux run-shell -b "$command" >/dev/null 2>&1
+}
+
+queue_current_update() {
+  current_epoch="$1"
+  pending_option="@ibudo-tmux-client-$client_proof-sync-pending"
+  [ "$(option_get "$pending_option")" != "$current_epoch" ] || return 0
+  [ "$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")" = "$current_epoch" ] || return 0
+
+  live_client_name="$(option_get "@ibudo-tmux-client-$client_proof-name")"
+  live_socket_path="$(option_get "@ibudo-tmux-client-$client_proof-tmux-socket")"
+  live_server_pid="$(option_get "@ibudo-tmux-client-$client_proof-tmux-pid")"
+  [ -n "$live_client_name" ] || return 0
+  [ -n "$live_socket_path" ] || return 0
+  [ -n "$live_server_pid" ] || return 0
+
+  option_set "$pending_option" "$current_epoch"
+  release_runtime_lock
+  release_mapping_lock
+  IBUDO_TMUX_QUEUED_UPDATE=1 \
+  IBUDO_TMUX_COALESCED_EPOCH="$current_epoch" \
+  IBUDO_TMUX_RESULT_FILE= \
+  IBUDO_TMUX_HOOK_SCOPE=client \
+  IBUDO_TMUX_HOOK_CLIENT="$live_client_name" \
+  IBUDO_TMUX_SOCKET_PATH="$live_socket_path" \
+  IBUDO_TMUX_SERVER_PID="$live_server_pid" \
+  IBUDO_TMUX_CLIENT_NAME="$live_client_name" \
+  IBUDO_TMUX_CLIENT_TTY= \
+  IBUDO_TMUX_SESSION_ID= \
+  IBUDO_TMUX_WINDOW_ID= \
+  IBUDO_TMUX_PANE_ID= \
+  IBUDO_TMUX_PANE_TTY= \
+    "$plugin_root/scripts/sync.sh" update "$client_proof" "$current_epoch" >/dev/null 2>&1 || true
+  [ "$(option_get "$pending_option")" != "$current_epoch" ] || option_unset "$pending_option"
+}
+
+clear_coalesced_update() {
+  [ -n "$coalesced_epoch" ] || return 0
+  pending_option="@ibudo-tmux-client-$client_proof-sync-pending"
+  [ "$(option_get "$pending_option")" != "$coalesced_epoch" ] || option_unset "$pending_option"
+}
+
+release_mapping_lock() {
+  [ -n "$mapping_lock" ] || return 0
+  tmux wait-for -U "$mapping_lock" 2>/dev/null || true
+  mapping_lock=""
+}
+
+acquire_mapping_lock() {
+  lock_name="ibudo-tmux-mapping-$1"
+  mapping_lock_acquiring=1
+  if tmux wait-for -L "$lock_name" 2>/dev/null; then
+    mapping_lock="$lock_name"
+    mapping_lock_acquiring=0
+    [ -z "$mapping_lock_signal_status" ] || exit "$mapping_lock_signal_status"
+    return 0
+  fi
+  mapping_lock_acquiring=0
+  [ -z "$mapping_lock_signal_status" ] || exit "$mapping_lock_signal_status"
+  return 1
+}
+
+release_runtime_lock() {
+  [ -n "$runtime_lock" ] || return 0
+  tmux wait-for -U "$runtime_lock" 2>/dev/null || true
+  runtime_lock=""
+}
+
+acquire_runtime_lock() {
+  lock_name="ibudo-tmux-runtime"
+  runtime_lock_acquiring=1
+  if tmux wait-for -L "$lock_name" 2>/dev/null; then
+    runtime_lock="$lock_name"
+    runtime_lock_acquiring=0
+    [ -z "$runtime_lock_signal_status" ] || exit "$runtime_lock_signal_status"
+    return 0
+  fi
+  runtime_lock_acquiring=0
+  [ -z "$runtime_lock_signal_status" ] || exit "$runtime_lock_signal_status"
+  return 1
+}
+
+record_result() {
+  [ -n "${IBUDO_TMUX_RESULT_FILE:-}" ] || return 0
+  [ -f "$IBUDO_TMUX_RESULT_FILE" ] || return 0
+  [ ! -L "$IBUDO_TMUX_RESULT_FILE" ] || return 0
+  printf '%s' "$1" >"$IBUDO_TMUX_RESULT_FILE" 2>/dev/null || true
+}
+
+secure_status_file() {
+  (umask 077; mktemp "${TMPDIR:-/tmp}/ibudo-tmux-sync.XXXXXX")
+}
+
+cleanup_sync() {
+  if [ -n "$helper_pid" ]; then
+    kill "$helper_pid" 2>/dev/null || true
+    wait "$helper_pid" 2>/dev/null || true
+    helper_pid=""
+  fi
+  [ -z "$status_file" ] || rm -f "$status_file"
+  if [ "$sync_complete" != 1 ] && [ "$helper_started" = 1 ] && [ "$action" != unregister ] &&
+    [ -n "$client_proof" ] && [ -n "$base_epoch" ] &&
+    [ "$(option_get "@ibudo-tmux-client-$client_proof-epoch")" = "$base_epoch" ]; then
+    if [ "$(option_get "@ibudo-tmux-heartbeat-active-$client_proof")" = on ]; then
+      option_set "@ibudo-tmux-heartbeat-active-$client_proof" off
+      option_unset "@ibudo-tmux-heartbeat-lease-$client_proof"
+      option_unset "@ibudo-tmux-heartbeat-epoch-$client_proof"
+    fi
+    "$plugin_root/scripts/recovery.sh" wake "$client_proof" "$base_epoch" >/dev/null 2>&1 || true
+  fi
+  clear_coalesced_update
+  release_mapping_lock
+  release_runtime_lock
+}
+
+handle_signal() {
+  signal_status="$1"
+  if [ "$mapping_lock_acquiring" = 1 ]; then
+    mapping_lock_signal_status="$signal_status"
+    return 0
+  fi
+  if [ "$runtime_lock_acquiring" = 1 ]; then
+    runtime_lock_signal_status="$signal_status"
+    return 0
+  fi
+  exit "$signal_status"
+}
+
+trap cleanup_sync EXIT
+trap 'handle_signal 129' HUP
+trap 'handle_signal 130' INT
+trap 'handle_signal 143' TERM
 
 bounded_env() {
   value="${1:-}"
@@ -81,11 +278,11 @@ mapped_client_tty_proof() {
 }
 
 mapped_hook_client_proof() {
-  [ -n "$hook_client" ] && {
-    mapped_client_or_tty_proof "$hook_client" && return 0
-  }
   [ -n "$client_name" ] && {
     mapped_client_name_proof "$client_name" && return 0
+  }
+  [ -n "$hook_client" ] && {
+    mapped_client_or_tty_proof "$hook_client" && return 0
   }
   [ -n "$client_tty" ] && {
     mapped_client_tty_proof "$client_tty" && return 0
@@ -143,22 +340,22 @@ resolve_client_proof() {
       mapped_hook_client_proof && return 0
       ;;
     pane)
-      mapped_hook_client_proof && return 0
       mapped_target_pane_proof && return 0
       mapped_target_window_proof && return 0
       mapped_target_session_proof && return 0
+      mapped_hook_client_proof && return 0
       ;;
     window)
-      mapped_hook_client_proof && return 0
       mapped_target_window_proof && return 0
       mapped_target_pane_proof && return 0
       mapped_target_session_proof && return 0
+      mapped_hook_client_proof && return 0
       ;;
     session)
-      mapped_hook_client_proof && return 0
       mapped_target_session_proof && return 0
       mapped_target_window_proof && return 0
       mapped_target_pane_proof && return 0
+      mapped_hook_client_proof && return 0
       ;;
     *)
       mapped_hook_client_proof && return 0
@@ -172,10 +369,14 @@ resolve_client_proof() {
 
 try_auto_bootstrap_seed() {
   case "$action" in
-    register|update) ;;
+    register) ;;
+    update) ;;
     *) return 1 ;;
   esac
   client_count="$(tmux list-clients -F '#{client_name}' 2>/dev/null | awk 'NF { count += 1 } END { print count + 0 }')"
+  if [ "$action" = update ] && [ "$hook_scope" = client ] && [ "$client_count" -gt 1 ]; then
+    [ "${IBUDO_TMUX_CURRENT_IDENTITY:-}" = 1 ] || return 1
+  fi
   identity_fallback=process
   [ "$client_count" -eq 1 ] && identity_fallback=global
   seed_client_target=""
@@ -205,25 +406,88 @@ try_auto_bootstrap_seed() {
     export IBUDO_TMUX_PANE_ID IBUDO_TMUX_PANE_TTY
     "$plugin_root/ibudo.tmux" __seed "$seed_client_target" "$identity_fallback" >/dev/null 2>&1
   )
+  auto_seeded=1
 }
 
-store_mapping_for_proof() {
+append_client() {
   proof="$1"
-  primary="$2"
-  option_set "@ibudo-tmux-client-$proof-socket" "$ibudo_socket"
-  option_set "@ibudo-tmux-client-$proof-app-boot" "$app_boot_id"
-  option_set "@ibudo-tmux-client-$proof-workspace" "$workspace_id"
-  option_set "@ibudo-tmux-client-$proof-workspace-tab" "$workspace_tab_id"
-  option_set "@ibudo-tmux-client-$proof-pane" "$ibudo_pane_id"
-  option_set "@ibudo-tmux-client-$proof-name" "$client_name"
-  option_set "@ibudo-tmux-client-$proof-tty" "$client_tty"
-  option_set "@ibudo-tmux-client-$proof-pane-tty" "$pane_tty"
-  option_set "@ibudo-tmux-client-$proof-tmux-socket" "$socket_path"
-  option_set "@ibudo-tmux-client-$proof-tmux-pid" "$server_pid"
-  option_set "@ibudo-tmux-client-$proof-session" "$session_id"
-  option_set "@ibudo-tmux-client-$proof-window" "$window_id"
-  option_set "@ibudo-tmux-client-$proof-tmux-pane" "$pane_id"
-  option_set "@ibudo-tmux-client-$proof-primary" "$primary"
+  clients="$(option_get "@ibudo-tmux-clients")"
+  case ",$clients," in
+    *",$proof,"*) ;;
+    ,,) option_set "@ibudo-tmux-clients" "$proof" ;;
+    *) option_set "@ibudo-tmux-clients" "$clients,$proof" ;;
+  esac
+}
+
+backup_committed_mapping() {
+  [ "$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")" = "$current_epoch" ] || return 0
+  prefix="@ibudo-tmux-client-$client_proof"
+  backup_prefix="@ibudo-tmux-commit-backup-$client_proof"
+  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary; do
+    option_set "$backup_prefix-$suffix" "$(option_get "$prefix-$suffix")"
+  done
+  option_set "$backup_prefix-epoch" "$current_epoch"
+}
+
+commit_client_mapping() {
+  current_tty_proof="$1"
+  current_pane_proof="$2"
+  ruby -e '
+    primary, tty_proof, pane_proof, epoch, *values = ARGV
+    suffixes = %w[socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane]
+    fields = suffixes.zip(values).to_h
+    commands = []
+    add = lambda do |proof|
+      return if proof.empty?
+      fields.merge("primary" => primary).each do |suffix, value|
+        commands << ";" unless commands.empty?
+        commands.concat(["set-option", "-gq", "@ibudo-tmux-client-#{proof}-#{suffix}", value])
+      end
+      commands.concat([";", "set-option", "-gq", "@ibudo-tmux-client-#{proof}-epoch", epoch])
+    end
+    add.call(tty_proof)
+    add.call(pane_proof)
+    unless pane_proof.empty?
+      commands.concat([";", "set-option", "-gq", "@ibudo-tmux-pane-#{pane_proof}-client", primary])
+    end
+    add.call(primary)
+    exec("tmux", *commands)
+  ' "$client_proof" "$current_tty_proof" "$current_pane_proof" "$published_epoch" \
+    "$ibudo_socket" "$app_boot_id" "$workspace_id" "$workspace_tab_id" "$ibudo_pane_id" \
+    "$client_name" "$client_tty" "$pane_tty" "$socket_path" "$server_pid" \
+    "$session_id" "$window_id" "$pane_id"
+  attempts=0
+  while [ "$attempts" -lt 100 ]; do
+    [ "$(option_get "@ibudo-tmux-client-$client_proof-epoch")" = "$published_epoch" ] && return 0
+    attempts=$((attempts + 1))
+    sleep 0.01
+  done
+  return 1
+}
+
+acknowledge_client_mapping() {
+  ruby -e '
+    proof, epoch = ARGV
+    exec(
+      "tmux",
+      "set-option", "-gq", "@ibudo-tmux-client-#{proof}-registered-epoch", epoch,
+      ";", "set-option", "-gu", "@ibudo-tmux-client-#{proof}-commit-pending"
+    )
+  ' "$client_proof" "$published_epoch"
+  attempts=0
+  while [ "$attempts" -lt 100 ]; do
+    [ "$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")" = "$published_epoch" ] &&
+      [ -z "$(option_get "@ibudo-tmux-client-$client_proof-commit-pending")" ] && return 0
+    attempts=$((attempts + 1))
+    sleep 0.01
+  done
+  return 1
+}
+
+clear_committed_mapping_backup() {
+  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary epoch; do
+    option_unset "@ibudo-tmux-commit-backup-$client_proof-$suffix"
+  done
 }
 
 unset_mapping_for_proof() {
@@ -231,12 +495,13 @@ unset_mapping_for_proof() {
   [ -n "$proof" ] || return 0
   [ "$proof" != "$client_proof" ] || return 0
   [ "$(option_get "@ibudo-tmux-client-$proof-primary")" = "$client_proof" ] || return 0
-  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary; do
+  for suffix in socket app-boot workspace workspace-tab pane name tty pane-tty tmux-socket tmux-pid session window tmux-pane primary epoch; do
     option_unset "@ibudo-tmux-client-$proof-$suffix"
   done
 }
 
 refresh_client_mapping() {
+  published_epoch="$1"
   current_tty_proof=""
   current_pane_proof=""
   previous_tty_proof=""
@@ -246,17 +511,13 @@ refresh_client_mapping() {
   [ -n "$stored_client_tty" ] && previous_tty_proof="$(hash_value "$stored_socket_path|$stored_server_pid|tty:$stored_client_tty")"
   [ -n "$stored_pane_id" ] && previous_pane_proof="$(hash_value "$stored_socket_path|$stored_server_pid|pane:$stored_pane_id")"
 
+  append_client "$client_proof"
+  commit_client_mapping "$current_tty_proof" "$current_pane_proof"
+
   [ "$previous_tty_proof" = "$current_tty_proof" ] || unset_mapping_for_proof "$previous_tty_proof"
   if [ "$previous_pane_proof" != "$current_pane_proof" ]; then
     [ -n "$previous_pane_proof" ] && option_unset "@ibudo-tmux-pane-$previous_pane_proof-client"
     unset_mapping_for_proof "$previous_pane_proof"
-  fi
-
-  store_mapping_for_proof "$client_proof" "$client_proof"
-  [ -n "$current_tty_proof" ] && store_mapping_for_proof "$current_tty_proof" "$client_proof"
-  if [ -n "$current_pane_proof" ]; then
-    store_mapping_for_proof "$current_pane_proof" "$client_proof"
-    option_set "@ibudo-tmux-pane-$current_pane_proof-client" "$client_proof"
   fi
 }
 
@@ -276,7 +537,7 @@ socket_path="$(first_bounded "${IBUDO_TMUX_SOCKET_PATH:-}" || true)"
 [ -n "$socket_path" ] || socket_path="$(tmux_get '#{socket_path}')"
 server_pid="$(first_bounded "${IBUDO_TMUX_SERVER_PID:-}" || true)"
 [ -n "$server_pid" ] || server_pid="$(tmux_get '#{pid}')"
-client_name="$(first_bounded "$hook_client" "${IBUDO_TMUX_CLIENT_NAME:-}" || true)"
+client_name="$(first_bounded "${IBUDO_TMUX_CLIENT_NAME:-}" "$hook_client" || true)"
 [ -n "$client_name" ] || client_name="$(tmux_get '#{client_name}')"
 [ -n "$client_name" ] || client_name="$(tmux_get '#{hook_client}')"
 client_tty="$(first_bounded "${IBUDO_TMUX_CLIENT_TTY:-}" || true)"
@@ -289,10 +550,22 @@ pane_id="$(first_bounded "$hook_pane_id" "${IBUDO_TMUX_PANE_ID:-}" || true)"
 [ -n "$pane_id" ] || pane_id="$(tmux_get '#{pane_id}')"
 pane_tty="$(first_bounded "${IBUDO_TMUX_PANE_TTY:-}" || true)"
 [ -n "$pane_tty" ] || pane_tty="$(tmux_get '#{pane_tty}')"
-client_proof="$(resolve_client_proof)" || {
+if [ "$hook_scope" = client ] && [ -n "$client_name" ]; then
+  refresh_client_route "$client_name"
+fi
+if [ "$action" = "register" ] && [ "$hook_scope" = "client" ] && [ "${IBUDO_TMUX_NEW_ATTACH:-}" = 1 ]; then
+  "$plugin_root/ibudo.tmux" __seed "$client_name" process >/dev/null 2>&1 || true
+fi
+if [ -n "$requested_proof" ]; then
+  client_proof="$(mapped_proof "$requested_proof")" || exit 0
+else
+  client_proof="$(resolve_client_proof)" || {
   try_auto_bootstrap_seed || exit 0
   client_proof="$(resolve_client_proof)" || exit 0
-}
+  }
+fi
+observed_epoch="$(option_get "@ibudo-tmux-client-$client_proof-epoch")"
+registered_epoch="$(option_get "@ibudo-tmux-client-$client_proof-registered-epoch")"
 
 ibudo_socket="$(option_get "@ibudo-tmux-client-$client_proof-socket")"
 app_boot_id="$(option_get "@ibudo-tmux-client-$client_proof-app-boot")"
@@ -307,6 +580,13 @@ stored_session_id="$(option_get "@ibudo-tmux-client-$client_proof-session")"
 stored_window_id="$(option_get "@ibudo-tmux-client-$client_proof-window")"
 stored_pane_id="$(option_get "@ibudo-tmux-client-$client_proof-tmux-pane")"
 stored_pane_tty="$(option_get "@ibudo-tmux-client-$client_proof-pane-tty")"
+if [ "${IBUDO_TMUX_RECOVERY:-}" = 1 ]; then
+  ibudo_socket="$(first_bounded "${IBUDO_TMUX_RECOVERY_SOCKET_PATH:-}" || true)"
+  app_boot_id="$(first_bounded "${IBUDO_TMUX_RECOVERY_APP_BOOT_ID:-}" || true)"
+  workspace_id="$(first_bounded "${IBUDO_TMUX_RECOVERY_WORKSPACE_ID:-}" || true)"
+  workspace_tab_id="$(first_bounded "${IBUDO_TMUX_RECOVERY_WORKSPACE_TAB_ID:-}" || true)"
+  ibudo_pane_id="$(first_bounded "${IBUDO_TMUX_RECOVERY_PANE_ID:-}" || true)"
+fi
 if [ "$action" = "unregister" ]; then
   client_name="$stored_client_name"
   client_tty="$stored_client_tty"
@@ -344,7 +624,46 @@ if [ "$action" != "unregister" ]; then
   [ -n "$pane_tty" ] || exit 0
 fi
 
-status_file="${TMPDIR:-/tmp}/ibudo-tmux-sync-$$.status"
+if [ "$queue_mode" = 1 ]; then
+  [ -n "$observed_epoch" ] || exit 0
+  queue_sync || true
+  exit 0
+fi
+
+acquire_mapping_lock "$client_proof" || exit 0
+acquire_runtime_lock || exit 0
+[ "$(option_get "@ibudo-tmux-runtime-state")" != inactive ] || exit 0
+[ "$(option_get "@ibudo-tmux-enabled")" = on ] || exit 0
+current_epoch="$(option_get "@ibudo-tmux-client-$client_proof-epoch")"
+base_epoch="$current_epoch"
+[ "$observed_epoch" = "$current_epoch" ] || {
+  record_result stale-epoch
+  [ "$action" != update ] || [ "$queued_update" != 1 ] || queue_current_update "$current_epoch"
+  exit 0
+}
+if [ -n "$requested_epoch" ] && [ "$requested_epoch" != "$current_epoch" ]; then
+  record_result stale-epoch
+  [ "$action" != update ] || [ "$queued_update" != 1 ] || queue_current_update "$current_epoch"
+  exit 0
+fi
+published_epoch="$current_epoch"
+if [ "$action" != "unregister" ]; then
+  backup_committed_mapping
+  refresh_client_route "$stored_client_name"
+  published_epoch="$(new_epoch "$client_proof")"
+fi
+[ -n "$published_epoch" ] || {
+  record_result missing-epoch
+  exit 0
+}
+[ "$action" = unregister ] || {
+  option_set "@ibudo-tmux-client-$client_proof-commit-pending" "$published_epoch"
+  refresh_client_mapping "$published_epoch"
+  base_epoch="$published_epoch"
+}
+release_runtime_lock
+
+status_file="$(secure_status_file)" || exit 1
 IBUDO_SOCKET_PATH="$ibudo_socket" \
 IBUDO_APP_BOOT_ID="$app_boot_id" \
 IBUDO_WORKSPACE_ID="$workspace_id" \
@@ -360,17 +679,57 @@ IBUDO_TMUX_CLIENT_TTY="$client_tty" \
 IBUDO_TMUX_PANE_TTY="$pane_tty" \
 IBUDO_TMUX_CLIENT_PROOF="$client_proof" \
 IBUDO_TMUX_INSTANCE_ID= \
+IBUDO_TMUX_RECOVERY="${IBUDO_TMUX_RECOVERY:-}" \
+IBUDO_TMUX_RECOVERY_REASON="${IBUDO_TMUX_RECOVERY_REASON:-}" \
+IBUDO_TMUX_RECOVERY_ATTEMPT="${IBUDO_TMUX_RECOVERY_ATTEMPT:-}" \
+IBUDO_TMUX_RECOVERY_BINDING_EPOCH="${IBUDO_TMUX_BINDING_EPOCH:-}" \
+IBUDO_TMUX_RECOVERY_WAS_SUSPENDED="${IBUDO_TMUX_RECOVERY_WAS_SUSPENDED:-}" \
 IBUDO_TMUX_STATUS_FILE="$status_file" \
-"$(option_get "@ibudo-tmux-helper")" "$action" >/dev/null 2>&1 || true
+"$(option_get "@ibudo-tmux-helper")" "$action" >/dev/null 2>&1 &
+helper_pid=$!
+helper_started=1
+wait "$helper_pid" 2>/dev/null || true
+helper_pid=""
 
 status="$(cat "$status_file" 2>/dev/null || true)"
 rm -f "$status_file"
+status_file=""
+acquire_runtime_lock || exit 0
+[ "$(option_get "@ibudo-tmux-runtime-state")" != inactive ] || {
+  record_result stale-runtime
+  exit 0
+}
+[ "$(option_get "@ibudo-tmux-enabled")" = on ] || {
+  record_result stale-runtime
+  exit 0
+}
+[ "$published_epoch" = "$(option_get "@ibudo-tmux-client-$client_proof-epoch")" ] || {
+  record_result stale-epoch
+  exit 0
+}
+if [ "${IBUDO_TMUX_RECOVERY:-}" = "1" ]; then
+  record_result "$status:$published_epoch"
+else
+  record_result "$status"
+fi
 if [ "$status" = "ok" ]; then
   [ "$action" = "unregister" ] && exit 0
-  refresh_client_mapping
+  acknowledge_client_mapping
+  clear_committed_mapping_backup
   option_set "@ibudo-tmux-heartbeat-failures-$client_proof" "0"
   option_set "@ibudo-tmux-heartbeat-active-$client_proof" "off"
-  "$plugin_root/scripts/heartbeat.sh" schedule "$client_proof" >/dev/null 2>&1 || true
+  if [ "${IBUDO_TMUX_RECOVERY:-}" != "1" ]; then
+    "$plugin_root/scripts/recovery.sh" cancel "$client_proof" "$published_epoch" >/dev/null 2>&1 || true
+    "$plugin_root/scripts/heartbeat.sh" schedule "$client_proof" "$published_epoch" >/dev/null 2>&1 || true
+  fi
+else
+  option_set "@ibudo-tmux-heartbeat-active-$client_proof" "off"
+  option_unset "@ibudo-tmux-heartbeat-lease-$client_proof"
+  option_unset "@ibudo-tmux-heartbeat-epoch-$client_proof"
+  if [ "$action" != unregister ] && [ "${IBUDO_TMUX_RECOVERY:-}" != "1" ]; then
+    "$plugin_root/scripts/recovery.sh" wake "$client_proof" "$published_epoch" >/dev/null 2>&1 || true
+  fi
 fi
+sync_complete=1
 
 exit 0

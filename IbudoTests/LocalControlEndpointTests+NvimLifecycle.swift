@@ -7,12 +7,359 @@ import IbudoDiagnostics
 import XCTest
 
 extension LocalControlEndpointTests {
-  func testNvimLifecycleRegisterUpdateHeartbeatAndUnregisterMutatesProviderState() throws {
+  func testNvimLifecycleRegistersIndependentExplicitTmuxSurfaces() async throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.setExistingTmuxPanes(["%3", "%7"])
+    let endpoint = fixture.endpoint()
+    let paneID = PaneContentID("pane-one-a-1")
+
+    let tmuxRegistration = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "tmux-1"],
+        address: fixture.validPaneAddress(),
+        intent: [
+          "kind": "tool_context.tmux.register",
+          "payload": Self.tmuxIdentityPayload(pane: "%3"),
+        ],
+        requestID: "tmux-route-register"
+      )
+    )
+    XCTAssertTrue(tmuxRegistration.ok)
+
+    let registerThree = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-3"],
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/three",
+          "tmux_identity": Self.tmuxIdentityPayload(pane: "%3"),
+        ],
+        requestID: "nvim-register-three"
+      )
+    )
+    XCTAssertTrue(registerThree.ok)
+
+    let registerSeven = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-7"],
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/seven",
+          "tmux_identity": Self.tmuxIdentityPayload(pane: "%7"),
+        ],
+        requestID: "nvim-register-seven"
+      )
+    )
+
+    XCTAssertTrue(registerSeven.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID, surfaceIdentity: Self.nvimSurface("%3")).instanceID,
+      "nvim-3"
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: paneID, surfaceIdentity: Self.nvimSurface("%7")).instanceID,
+      "nvim-7"
+    )
+  }
+
+  func testNvimLifecycleHeartbeatsAndUnregistersOnlyTheExactTmuxSurface() async throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.setExistingTmuxPanes(["%3", "%7"])
+    let endpoint = fixture.endpoint()
+    try await Self.registerTmuxRoute(fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%3", instanceID: "nvim-3", fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%7", instanceID: "nvim-7", fixture: fixture, endpoint: endpoint)
+
+    let updateSeven = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-7"],
+        kind: "tool_context.nvim.update",
+        payload: [
+          "current_file": "/workspace/7/updated.swift",
+          "tmux_identity": Self.tmuxIdentityPayload(pane: "%7"),
+        ],
+        requestID: "update-seven"
+      )
+    )
+    XCTAssertTrue(updateSeven.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%7"))
+        .currentFilePath,
+      "/workspace/7/updated.swift"
+    )
+
+    let heartbeat = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-3"],
+        kind: "tool_context.nvim.heartbeat",
+        payload: ["tmux_identity": Self.tmuxIdentityPayload(pane: "%3")],
+        requestID: "heartbeat-three"
+      )
+    )
+    XCTAssertTrue(heartbeat.ok)
+
+    let wrongSurfaceHeartbeat = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-3"],
+        kind: "tool_context.nvim.heartbeat",
+        payload: ["tmux_identity": Self.tmuxIdentityPayload(pane: "%7")],
+        requestID: "heartbeat-three-as-seven"
+      )
+    )
+    XCTAssertFalse(wrongSurfaceHeartbeat.ok)
+    XCTAssertEqual(wrongSurfaceHeartbeat.error?.diagnosticCode, "nvim_instance_mismatch")
+
+    let unregister = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-3"],
+        kind: "tool_context.nvim.unregister",
+        payload: ["tmux_identity": Self.tmuxIdentityPayload(pane: "%3")],
+        requestID: "unregister-three"
+      )
+    )
+
+    XCTAssertTrue(unregister.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%3"))
+        .status,
+      .notRegistered
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%7"))
+        .instanceID,
+      "nvim-7"
+    )
+  }
+
+  func testNvimLifecycleExplicitRegistrationReplacesOnlyTheSameTmuxSurface() async throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.setExistingTmuxPanes(["%3", "%7"])
+    let endpoint = fixture.endpoint()
+    try await Self.registerTmuxRoute(fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%3", instanceID: "nvim-old", fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%7", instanceID: "nvim-seven", fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%3", instanceID: "nvim-new", fixture: fixture, endpoint: endpoint)
+
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%3"))
+        .instanceID,
+      "nvim-new"
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%7"))
+        .instanceID,
+      "nvim-seven"
+    )
+
+    let lateHeartbeat = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-old"],
+        kind: "tool_context.nvim.heartbeat",
+        payload: ["tmux_identity": Self.tmuxIdentityPayload(pane: "%3")],
+        requestID: "late-old-heartbeat"
+      )
+    )
+    XCTAssertFalse(lateHeartbeat.ok)
+    XCTAssertEqual(lateHeartbeat.error?.diagnosticCode, "nvim_instance_mismatch")
+  }
+
+  func testNvimLifecycleRejectsMismatchedTmuxOwnershipWithoutMutation() async throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.setExistingTmuxPanes(["%3"])
+    let endpoint = fixture.endpoint()
+    try await Self.registerTmuxRoute(fixture: fixture, endpoint: endpoint)
+    try await Self.registerNvimSurface(
+      "%3", instanceID: "nvim-owner", fixture: fixture, endpoint: endpoint)
+    let providerGeneration = fixture.providerGeneration()
+    let contextGeneration = fixture.identity.contextGeneration
+
+    let cases: [(String, [String: Any], String)] = [
+      (
+        "wrong-server",
+        Self.tmuxIdentityPayload(pane: "%3", serverPID: 54321),
+        "nvim_tmux_server_mismatch"
+      ),
+      (
+        "wrong-proof",
+        Self.tmuxIdentityPayload(pane: "%3", paneTTY: "/dev/ttys999"),
+        "nvim_tmux_proof_mismatch"
+      ),
+      (
+        "missing-pane",
+        Self.tmuxIdentityPayload(pane: "%7"),
+        "nvim_tmux_pane_missing"
+      ),
+    ]
+
+    for (name, tmuxIdentity, diagnosticCode) in cases {
+      let response = try await fixture.responseAsync(
+        from: endpoint,
+        request: Self.nvimRequest(
+          fixture: fixture,
+          source: ["kind": "helper", "tool": "nvim", "instance_id": "nvim-rejected"],
+          kind: "tool_context.nvim.register",
+          payload: [
+            "cwd": "/workspace/rejected",
+            "tmux_identity": tmuxIdentity,
+          ],
+          requestID: name
+        )
+      )
+      XCTAssertFalse(response.ok, name)
+      XCTAssertEqual(response.error?.diagnosticCode, diagnosticCode, name)
+    }
+
+    XCTAssertEqual(fixture.providerGeneration(), providerGeneration)
+    XCTAssertEqual(fixture.identity.contextGeneration, contextGeneration)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%3"))
+        .instanceID,
+      "nvim-owner"
+    )
+  }
+
+  func testNvimIdentitylessLifecycleRemainsLocalAcrossTmuxRouteChanges() async throws {
+    let fixture = LocalControlEndpointFixture()
+    fixture.setExistingTmuxPanes(["%3"])
+    var paneProbeCount = 0
+    let endpoint = fixture.endpoint(
+      nvimTmuxPaneProbe: { _, _ in
+        paneProbeCount += 1
+        return nil
+      }
+    )
+
+    let localRegister = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "local-nvim"],
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/local-before-tmux"],
+        requestID: "local-register-before-tmux"
+      )
+    )
+    XCTAssertTrue(localRegister.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: .local).instanceID,
+      "local-nvim"
+    )
+    XCTAssertEqual(paneProbeCount, 0)
+
+    try await Self.registerTmuxRoute(fixture: fixture, endpoint: endpoint)
+
+    let localReregister = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "local-nvim"],
+        kind: "tool_context.nvim.register",
+        payload: ["cwd": "/workspace/local-during-tmux"],
+        requestID: "local-reregister-during-tmux"
+      )
+    )
+    XCTAssertTrue(localReregister.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: .local).workingDirectory,
+      "/workspace/local-during-tmux"
+    )
+    XCTAssertEqual(paneProbeCount, 0)
+
+    try await Self.registerNvimSurface(
+      "%3", instanceID: "nested-nvim", fixture: fixture, endpoint: endpoint)
+
+    let localUpdate = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "local-nvim"],
+        kind: "tool_context.nvim.update",
+        payload: ["cwd": "/workspace/local-with-nested-nvim"],
+        requestID: "local-update-with-nested-nvim"
+      )
+    )
+    XCTAssertTrue(localUpdate.ok)
+
+    let localHeartbeat = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "local-nvim"],
+        kind: "tool_context.nvim.heartbeat",
+        requestID: "local-heartbeat-with-nested-nvim"
+      )
+    )
+    XCTAssertTrue(localHeartbeat.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: .local).instanceID,
+      "local-nvim"
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%3"))
+        .instanceID,
+      "nested-nvim"
+    )
+    XCTAssertEqual(paneProbeCount, 1)
+
+    let unregisterRoute = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.request(
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "tmux-1"],
+        address: fixture.validPaneAddress(),
+        intent: ["kind": "tool_context.tmux.unregister"],
+        requestID: "tmux-route-unregister"
+      )
+    )
+    XCTAssertTrue(unregisterRoute.ok)
+
+    let localUnregister = try await fixture.responseAsync(
+      from: endpoint,
+      request: Self.nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": "local-nvim"],
+        kind: "tool_context.nvim.unregister",
+        requestID: "local-unregister-after-tmux"
+      )
+    )
+    XCTAssertTrue(localUnregister.ok)
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: .local).status,
+      .notRegistered
+    )
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: Self.nvimSurface("%3"))
+        .instanceID,
+      "nested-nvim"
+    )
+    XCTAssertEqual(paneProbeCount, 1)
+  }
+
+  func testNvimLifecycleRegisterUpdateHeartbeatAndUnregisterMutatesProviderState() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let paneID = PaneContentID("pane-one-a-1")
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -41,7 +388,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(registered.rpcAddress, "/tmp/ibudo-nvim.sock")
     XCTAssertEqual(registered.staleAfter, fixture.now.addingTimeInterval(15).timeIntervalSince1970)
 
-    let contextAfterRegister = try fixture.response(
+    let contextAfterRegister = try await fixture.responseAsync(
       from: endpoint,
       request: Self.request(
         address: fixture.validPaneAddress(),
@@ -54,7 +401,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(resolvedAfterRegister["cwd_source"], .string("nvim_plugin"))
 
     let updateGeneration = fixture.identity.contextGeneration
-    let update = try fixture.response(
+    let update = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -80,7 +427,7 @@ extension LocalControlEndpointTests {
     )
 
     let heartbeatGeneration = fixture.identity.contextGeneration
-    let heartbeat = try fixture.response(
+    let heartbeat = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -104,7 +451,7 @@ extension LocalControlEndpointTests {
     )
 
     let staleAddress = fixture.validPaneAddress()
-    let unregister = try fixture.response(
+    let unregister = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -118,12 +465,12 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(fixture.nvimProvider(for: paneID).status, .notRegistered)
   }
 
-  func testNvimLifecycleDoesNotAllowHelperFreshnessBeyondFifteenSeconds() throws {
+  func testNvimLifecycleDoesNotAllowHelperFreshnessBeyondFifteenSeconds() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let paneID = PaneContentID("pane-one-a-1")
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -143,7 +490,7 @@ extension LocalControlEndpointTests {
       fixture.now.addingTimeInterval(15).timeIntervalSince1970
     )
 
-    let heartbeat = try fixture.response(
+    let heartbeat = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -164,12 +511,12 @@ extension LocalControlEndpointTests {
     )
   }
 
-  func testNvimLifecycleIgnoresFutureHelperLastSeenAtForRegisterAndUpdate() throws {
+  func testNvimLifecycleIgnoresFutureHelperLastSeenAtForRegisterAndUpdate() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let paneID = PaneContentID("pane-one-a-1")
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -190,7 +537,7 @@ extension LocalControlEndpointTests {
       fixture.now.addingTimeInterval(15).timeIntervalSince1970
     )
 
-    let update = try fixture.response(
+    let update = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -214,12 +561,12 @@ extension LocalControlEndpointTests {
     )
   }
 
-  func testNvimHeartbeatIgnoresOldHelperLastSeenAtAndRefreshesProvider() throws {
+  func testNvimHeartbeatIgnoresOldHelperLastSeenAtAndRefreshesProvider() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let paneID = PaneContentID("pane-one-a-1")
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -237,7 +584,7 @@ extension LocalControlEndpointTests {
     let providerBeforeHeartbeat = fixture.nvimProvider(for: paneID)
     let generationBeforeHeartbeat = fixture.identity.contextGeneration
 
-    let heartbeat = try fixture.response(
+    let heartbeat = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -260,7 +607,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(
       fixture.nvimProvider(for: paneID).workingDirectory, providerBeforeHeartbeat.workingDirectory)
 
-    let current = try fixture.response(
+    let current = try await fixture.responseAsync(
       from: endpoint,
       request: Self.request(
         address: fixture.validPaneAddress(),
@@ -272,13 +619,13 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(resolved["cwd_source"], .string("nvim_plugin"))
   }
 
-  func testNvimRegistrationRejectionsDoNotMutateProviderState() throws {
+  func testNvimRegistrationRejectionsDoNotMutateProviderState() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let paneID = PaneContentID("pane-one-a-1")
     let originalGeneration = fixture.identity.contextGeneration
 
-    let staleBoot = try fixture.response(
+    let staleBoot = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -291,7 +638,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(staleBoot.ok)
     XCTAssertEqual(staleBoot.error?.diagnosticCode, "app_boot_id_mismatch")
 
-    let wrongPane = try fixture.response(
+    let wrongPane = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -304,7 +651,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(wrongPane.ok)
     XCTAssertEqual(wrongPane.error?.diagnosticCode, "pane_stale")
 
-    let missingInstance = try fixture.response(
+    let missingInstance = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -317,7 +664,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(missingInstance.ok)
     XCTAssertEqual(missingInstance.error?.diagnosticCode, "nvim_instance_missing")
 
-    let unsupportedSource = try fixture.response(
+    let unsupportedSource = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -341,7 +688,7 @@ extension LocalControlEndpointTests {
         fallbackTitle: "ssh prod"
       )
     )
-    let sshPane = try fixture.response(
+    let sshPane = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -357,11 +704,11 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(fixture.identity.contextGeneration, originalGeneration + 1)
   }
 
-  func testNvimInvalidCWDDoesNotContributeNvimPluginContext() throws {
+  func testNvimInvalidCWDDoesNotContributeNvimPluginContext() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -381,7 +728,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(provider.currentFilePath, "/workspace/project/Sources/App.swift")
     XCTAssertEqual(provider.bufferFilePaths, ["/workspace/project/Sources/App.swift"])
 
-    let current = try fixture.response(
+    let current = try await fixture.responseAsync(
       from: endpoint,
       request: Self.request(
         address: fixture.validPaneAddress(),
@@ -393,11 +740,11 @@ extension LocalControlEndpointTests {
     XCTAssertNotEqual(resolved["cwd_source"], .string("nvim_plugin"))
   }
 
-  func testNvimLifecycleReportsDroppedInvalidCurrentFileAndBuffers() throws {
+  func testNvimLifecycleReportsDroppedInvalidCurrentFileAndBuffers() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
 
-    let register = try fixture.response(
+    let register = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -426,7 +773,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(registeredTrace.contains("relative-file.swift"))
     XCTAssertFalse(registeredTrace.contains("secret-buffer.swift"))
 
-    let update = try fixture.response(
+    let update = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -456,7 +803,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(updatedTrace.contains("secret-update.swift"))
   }
 
-  func testNvimRegistrationRequiresCurrentContextGenerationButUnregisterDoesNot() throws {
+  func testNvimRegistrationRequiresCurrentContextGenerationButUnregisterDoesNot() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     let staleAddress = fixture.validPaneAddress()
@@ -470,7 +817,7 @@ extension LocalControlEndpointTests {
       for: "pane-one-a-1"
     )
 
-    let staleRegister = try fixture.response(
+    let staleRegister = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -483,7 +830,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(staleRegister.ok)
     XCTAssertEqual(staleRegister.error?.diagnosticCode, "context_generation_mismatch")
 
-    let staleUpdate = try fixture.response(
+    let staleUpdate = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -496,7 +843,7 @@ extension LocalControlEndpointTests {
     XCTAssertFalse(staleUpdate.ok)
     XCTAssertEqual(staleUpdate.error?.diagnosticCode, "context_generation_mismatch")
 
-    let unregister = try fixture.response(
+    let unregister = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -509,7 +856,7 @@ extension LocalControlEndpointTests {
     XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1").status, .notRegistered)
   }
 
-  func testNvimUnregisterInstanceMismatchDoesNotMutateProviderState() throws {
+  func testNvimUnregisterInstanceMismatchDoesNotMutateProviderState() async throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()
     fixture.recordNvimProvider(
@@ -522,7 +869,7 @@ extension LocalControlEndpointTests {
     )
     let generation = fixture.identity.contextGeneration
 
-    let unregister = try fixture.response(
+    let unregister = try await fixture.responseAsync(
       from: endpoint,
       request: Self.nvimRequest(
         fixture: fixture,
@@ -533,13 +880,82 @@ extension LocalControlEndpointTests {
 
     XCTAssertFalse(unregister.ok)
     XCTAssertEqual(unregister.error?.diagnosticCode, "nvim_instance_mismatch")
-    XCTAssertEqual(fixture.nvimProvider(for: "pane-one-a-1").instanceID, "other-nvim")
+    XCTAssertEqual(
+      fixture.nvimProvider(for: "pane-one-a-1", surfaceIdentity: .local).instanceID,
+      "other-nvim"
+    )
     XCTAssertEqual(fixture.identity.contextGeneration, generation)
   }
 }
 
 extension LocalControlEndpointTests {
-  private static func nvimRequest(
+  static func tmuxIdentityPayload(
+    pane: String,
+    serverPID: Int = 12345,
+    paneTTY: String = "/dev/ttys001"
+  ) -> [String: Any] {
+    [
+      "socket_path": "/private/tmp/tmux-501/default",
+      "server_pid": serverPID,
+      "tmux_pane": pane,
+      "client_name": "client-1",
+      "client_tty": "/dev/ttys001",
+      "pane_tty": paneTTY,
+    ]
+  }
+
+  static func registerTmuxRoute(
+    fixture: LocalControlEndpointFixture,
+    endpoint: LocalControlEndpoint
+  ) async throws {
+    let response = try await fixture.responseAsync(
+      from: endpoint,
+      request: request(
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "tmux-1"],
+        address: fixture.validPaneAddress(),
+        intent: [
+          "kind": "tool_context.tmux.register",
+          "payload": tmuxIdentityPayload(pane: "%3"),
+        ],
+        requestID: "tmux-route-register"
+      )
+    )
+    XCTAssertTrue(response.ok)
+  }
+
+  static func registerNvimSurface(
+    _ pane: String,
+    instanceID: String,
+    fixture: LocalControlEndpointFixture,
+    endpoint: LocalControlEndpoint
+  ) async throws {
+    let response = try await fixture.responseAsync(
+      from: endpoint,
+      request: nvimRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "nvim", "instance_id": instanceID],
+        kind: "tool_context.nvim.register",
+        payload: [
+          "cwd": "/workspace/\(pane.dropFirst())",
+          "tmux_identity": tmuxIdentityPayload(pane: pane),
+        ],
+        requestID: "register-\(instanceID)"
+      )
+    )
+    XCTAssertTrue(response.ok)
+  }
+
+  static func nvimSurface(_ pane: String) -> NvimTerminalSurfaceIdentity {
+    .tmux(
+      NvimTmuxTerminalSurfaceIdentity(
+        socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12345,
+        tmuxPaneID: pane
+      )
+    )
+  }
+
+  static func nvimRequest(
     fixture: LocalControlEndpointFixture,
     source: [String: Any] = ["kind": "helper", "tool": "nvim", "instance_id": "nvim-1"],
     address: [String: Any]? = nil,

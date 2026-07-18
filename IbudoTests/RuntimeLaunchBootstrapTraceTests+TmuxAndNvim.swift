@@ -327,6 +327,59 @@ extension RuntimeLaunchBootstrapTraceTests {
     XCTAssertFalse(lines.joined.contains(String(repeating: "r", count: 200)))
   }
 
+  func testRecoveryTraceEventsUseExactNamesAndRedactTransportValues() throws {
+    let lines = TraceTestLineSink()
+    let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
+    let tmuxRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    let nvimRecorder = NvimRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+
+    for event in TmuxRecoveryTraceEvent.allCases {
+      tmuxRecorder.recordRecovery(
+        event,
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        paneID: "pane-1",
+        instanceID: "tmux-1",
+        reason: .endpointUnavailable,
+        attempt: 2,
+        bindingEpoch: "epoch-2",
+        tmuxPaneID: "%3",
+        providerStatus: .available
+      )
+    }
+    for event in NvimRecoveryTraceEvent.allCases {
+      nvimRecorder.recordRecovery(
+        event,
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        paneID: "pane-1",
+        instanceID: "nvim-1",
+        reason: .appBootIDMismatch,
+        attempt: 3,
+        bindingEpoch: "epoch-3",
+        tmuxPaneID: "%7",
+        providerStatus: .available
+      )
+    }
+
+    for event in TmuxRecoveryTraceEvent.allCases {
+      let object = try Self.parseTraceObject(from: lines.lines, named: event.rawValue)
+      let attributes = try XCTUnwrap(object["attributes"] as? [String: Any])
+      XCTAssertEqual(attributes["recovery.reason"] as? String, "endpoint_unavailable")
+      XCTAssertEqual(attributes["recovery.attempt"] as? Double, 2)
+      XCTAssertEqual(attributes["binding.epoch"] as? String, "epoch-2")
+      XCTAssertFalse(attributes.keys.contains { $0.contains("socket") || $0.contains("payload") })
+    }
+    for event in NvimRecoveryTraceEvent.allCases {
+      let object = try Self.parseTraceObject(from: lines.lines, named: event.rawValue)
+      let attributes = try XCTUnwrap(object["attributes"] as? [String: Any])
+      XCTAssertEqual(attributes["recovery.reason"] as? String, "app_boot_id_mismatch")
+      XCTAssertEqual(attributes["recovery.attempt"] as? Double, 3)
+      XCTAssertEqual(attributes["tmux.pane_id"] as? String, "%7")
+      XCTAssertFalse(attributes.keys.contains { $0.contains("socket") || $0.contains("payload") })
+    }
+  }
+
   func testNvimRuntimeTraceRecordsRoutingEventsWithBoundedAttributes() throws {
     let lines = TraceTestLineSink()
     let recorder = NvimRuntimeTraceRecorder(

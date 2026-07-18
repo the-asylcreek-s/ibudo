@@ -122,6 +122,90 @@ extension LocalControlEndpointTests {
     XCTAssertNil(provider.activePaneCWD)
   }
 
+  func testTmuxRecoveryRegistrationRecordsRealTransitionSequenceOnlyAfterCurrentRouteAcceptance()
+    throws
+  {
+    let fixture = LocalControlEndpointFixture()
+    let endpoint = fixture.endpoint()
+    let epoch = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    var payload: [String: Any] = [
+      "socket_path": "/private/tmp/tmux-501/default",
+      "server_pid": 12345,
+      "tmux_pane": "%3",
+      "client_name": "client-1",
+      "client_tty": "/dev/ttys001",
+      "pane_tty": "/dev/ttys009",
+    ]
+    payload["recovery"] = [
+      "reason": "endpoint_unavailable",
+      "attempt": 2,
+      "binding_epoch": epoch,
+      "was_suspended": true,
+    ]
+
+    let accepted = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        kind: "tool_context.tmux.register",
+        payload: payload,
+        requestID: "tmux-recovery-current"
+      )
+    )
+
+    XCTAssertTrue(accepted.ok)
+    let joined = fixture.traceLines.lines.joined(separator: "\n")
+    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.recovery_started""#))
+    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.recovery_suspended""#))
+    XCTAssertTrue(joined.contains(#""name":"terminal.context.tmux.rebound""#))
+    XCTAssertTrue(joined.contains(#""binding.epoch":"\#(epoch)""#))
+    XCTAssertFalse(joined.contains("/private/tmp/tmux-501/default"))
+
+    var staleAddress = fixture.validPaneAddress()
+    staleAddress["app_boot_id"] = "old-boot"
+    let stale = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        address: staleAddress,
+        kind: "tool_context.tmux.register",
+        payload: payload,
+        requestID: "tmux-recovery-old-boot"
+      )
+    )
+
+    XCTAssertFalse(stale.ok)
+    XCTAssertFalse(
+      fixture.traceLines.lines.contains {
+        $0.contains(#""name":"terminal.context.tmux.rebound""#)
+          && $0.contains(#""request.id":"tmux-recovery-old-boot""#)
+      }
+    )
+    let failed = try fixture.response(
+      from: endpoint,
+      request: Self.tmuxRequest(
+        fixture: fixture,
+        source: ["kind": "helper", "tool": "tmux", "instance_id": "other-process"],
+        kind: "tool_context.tmux.register",
+        payload: payload,
+        requestID: "tmux-recovery-failed"
+      )
+    )
+    XCTAssertFalse(failed.ok)
+    XCTAssertTrue(
+      fixture.traceLines.lines.contains {
+        $0.contains(#""name":"terminal.context.tmux.recovery_failed""#)
+          && $0.contains(#""request.id":"tmux-recovery-failed""#)
+      }
+    )
+    XCTAssertFalse(
+      fixture.traceLines.lines.contains {
+        $0.contains(#""name":"terminal.context.tmux.rebound""#)
+          && $0.contains(#""request.id":"tmux-recovery-failed""#)
+      }
+    )
+  }
+
   func testTmuxLifecycleAcceptsRepeatedSameInstanceRegisterAndUpdate() throws {
     let fixture = LocalControlEndpointFixture()
     let endpoint = fixture.endpoint()

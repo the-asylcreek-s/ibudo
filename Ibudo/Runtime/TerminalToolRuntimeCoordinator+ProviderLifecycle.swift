@@ -32,6 +32,7 @@ extension IbudoRuntime {
   }
 
   func recordNvimHeartbeat(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
     instanceID: String,
     lastSeenAt: Date,
     staleAfter: TimeInterval,
@@ -39,6 +40,7 @@ extension IbudoRuntime {
     for paneID: PaneContentID
   ) -> Bool {
     terminalToolRuntimeCoordinator.recordNvimHeartbeat(
+      surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
       lastSeenAt: lastSeenAt,
       staleAfter: staleAfter,
@@ -47,11 +49,34 @@ extension IbudoRuntime {
     )
   }
 
-  func unregisterNvimProvider(instanceID: String, for paneID: PaneContentID) -> Bool {
+  func unregisterNvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    instanceID: String,
+    for paneID: PaneContentID
+  ) -> Bool {
     terminalToolRuntimeCoordinator.unregisterNvimProvider(
+      surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
       for: paneID
     )
+  }
+
+  func nvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    for paneID: PaneContentID
+  ) -> NvimTerminalContextProviderSnapshot {
+    terminalToolRuntimeCoordinator.nvimProvider(surfaceIdentity: surfaceIdentity, for: paneID)
+  }
+
+  func nvimSurfaceIdentities(for paneID: PaneContentID) -> [NvimTerminalSurfaceIdentity] {
+    terminalToolRuntimeCoordinator.nvimSurfaceIdentities(for: paneID)
+  }
+
+  func nvimTmuxPaneValidationFailure(
+    _ identity: NvimTmuxTerminalSurfaceIdentity,
+    for paneID: PaneContentID
+  ) async -> LocalControlNvimTmuxIdentityValidationFailure? {
+    await terminalToolRuntimeCoordinator.nvimTmuxPaneValidationFailure(identity, for: paneID)
   }
 
   func recordTmuxTerminalContextProvider(
@@ -155,6 +180,7 @@ extension TerminalToolRuntimeCoordinator {
   }
 
   func recordNvimHeartbeat(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
     instanceID: String,
     lastSeenAt: Date,
     staleAfter: TimeInterval,
@@ -162,6 +188,7 @@ extension TerminalToolRuntimeCoordinator {
     for paneID: PaneContentID
   ) -> Bool {
     let didMutate = terminalContextProviders.recordNvimHeartbeat(
+      surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
       lastSeenAt: lastSeenAt,
       staleAfter: staleAfter,
@@ -174,8 +201,13 @@ extension TerminalToolRuntimeCoordinator {
     return didMutate
   }
 
-  func unregisterNvimProvider(instanceID: String, for paneID: PaneContentID) -> Bool {
+  func unregisterNvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    instanceID: String,
+    for paneID: PaneContentID
+  ) -> Bool {
     let didMutate = terminalContextProviders.unregisterNvimProvider(
+      surfaceIdentity: surfaceIdentity,
       instanceID: instanceID,
       for: paneID
     )
@@ -183,6 +215,39 @@ extension TerminalToolRuntimeCoordinator {
       terminalContextProviderDidMutate(recordingLocalControlMutation: false)
     }
     return didMutate
+  }
+
+  func nvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
+    for paneID: PaneContentID
+  ) -> NvimTerminalContextProviderSnapshot {
+    terminalContextProviders.nvimProvider(surfaceIdentity: surfaceIdentity, for: paneID)
+  }
+
+  func nvimSurfaceIdentities(for paneID: PaneContentID) -> [NvimTerminalSurfaceIdentity] {
+    terminalContextProviders.nvimSurfaceIdentities(for: paneID)
+  }
+
+  func nvimTmuxPaneValidationFailure(
+    _ identity: NvimTmuxTerminalSurfaceIdentity,
+    for paneID: PaneContentID
+  ) async -> LocalControlNvimTmuxIdentityValidationFailure? {
+    guard currentPaneKind(for: paneID) == .terminal,
+      let executableURL = tmuxContextProvider.executableResolver()
+    else {
+      return .paneMissing
+    }
+    let result = await tmuxContextProvider.runner.run(
+      TmuxCommandRequest(
+        executableURL: executableURL,
+        argv: LocalControlNvimTmuxPaneProbe.argv(for: identity),
+        timeout: tmuxContextProvider.timeout
+      )
+    )
+    guard case .success(let output) = result else {
+      return .paneMissing
+    }
+    return LocalControlNvimTmuxPaneProbe.validationFailure(output, identity: identity)
   }
 
   func recordTmuxTerminalContextProvider(

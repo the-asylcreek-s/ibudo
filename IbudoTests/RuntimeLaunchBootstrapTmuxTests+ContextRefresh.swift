@@ -75,6 +75,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
     )
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertEqual(provider.status, .stale)
+    XCTAssertEqual(provider.serverPID, 12_345)
     XCTAssertEqual(provider.activePaneCWD, nil)
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_timeout"])
   }
@@ -193,10 +194,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     )
 
     await runtime.waitForPendingTmuxWork()
-    XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status,
-      .available
-    )
+    let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    XCTAssertEqual(provider.status, .available)
+    XCTAssertEqual(provider.serverPID, 12_345)
   }
 
   func testCurrentActionContextDoesNotRefreshFreshAvailableTmuxProvider() async throws {
@@ -274,7 +274,9 @@ extension RuntimeLaunchBootstrapTmuxTests {
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).status, .notRegistered)
     XCTAssertEqual(
-      runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).instanceID, "nvim-1")
+      runtime.terminalContextProviderSnapshot().nvimProvider(for: paneID).status, .notRegistered)
+    XCTAssertEqual(
+      runtime.nvimProvider(surfaceIdentity: .local, for: paneID).instanceID, "nvim-1")
 
     await runtime.waitForPendingTmuxWork()
 
@@ -397,6 +399,7 @@ extension RuntimeLaunchBootstrapTmuxTests {
 
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertEqual(provider.status, .unavailable)
+    XCTAssertEqual(provider.serverPID, 12_345)
     XCTAssertEqual(provider.toolContext?.displayDetails, ["tmux_identity_unavailable"])
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands, [])

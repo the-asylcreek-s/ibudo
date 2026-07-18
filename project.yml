@@ -410,7 +410,9 @@ targets:
           - LocalControlEndpointTests+ActionRouting.swift
           - LocalControlEndpointTests+EndpointContracts.swift
           - LocalControlEndpointTests+HelperActionsAndRuntime.swift
+          - LocalControlEndpointTests+NvimIdentityValidation.swift
           - LocalControlEndpointTests+NvimLifecycle.swift
+          - LocalControlEndpointTests+RecoveryTracing.swift
           - LocalControlEndpointTests+Support.swift
           - LocalControlEndpointTests+TargetResolution.swift
           - LocalControlEndpointTests+TmuxLifecycle.swift
@@ -584,7 +586,9 @@ targets:
       - IbudoTests/LocalControlEndpointTests+ActionRouting.swift
       - IbudoTests/LocalControlEndpointTests+EndpointContracts.swift
       - IbudoTests/LocalControlEndpointTests+HelperActionsAndRuntime.swift
+      - IbudoTests/LocalControlEndpointTests+NvimIdentityValidation.swift
       - IbudoTests/LocalControlEndpointTests+NvimLifecycle.swift
+      - IbudoTests/LocalControlEndpointTests+RecoveryTracing.swift
       - IbudoTests/LocalControlEndpointTests+Support.swift
       - IbudoTests/LocalControlEndpointTests+TargetResolution.swift
       - IbudoTests/LocalControlEndpointTests+TmuxLifecycle.swift

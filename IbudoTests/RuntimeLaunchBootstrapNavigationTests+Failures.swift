@@ -38,7 +38,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     )
   }
 
-  func testStaleNvimSourceStopsBeforeTmuxAndIbudoPaneFocus() async throws {
+  func testStaleNvimSourceFallsBackToTmuxNavigation() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let tmux = NavigationRecordingTmuxCommandRunner(
       outputs: .available(extraActiveWindowPaneID: "%7", activePaneCurrentCommand: "nvim")
@@ -63,13 +63,9 @@ extension RuntimeLaunchBootstrapNavigationTests {
     )
 
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
-    assertUnavailableNavigation(result, diagnosticCode: .rejectedStaleRequest)
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
     let commands = await tmux.selectPaneCommands()
-    XCTAssertTrue(commands.isEmpty)
-    XCTAssertTrue(
-      traces.lines.contains {
-        $0.contains(ToolPaneNavigationDiagnosticCase.rejectedStaleRequest.rawValue)
-      })
+    XCTAssertFalse(commands.isEmpty)
   }
 
   func testNvimSourceMismatchStopsBeforeTmuxAndIbudoPaneFocus() async throws {
@@ -168,7 +164,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       })
   }
 
-  func testTmuxPreflightRefreshTimeoutStopsBeforeSelectPaneAndIbudoPaneFocus() async throws {
+  func testStaleTmuxRefreshTimeoutStopsBeforeSelectPaneAndIbudoPaneFocus() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let suspension = NavigationTmuxCommandSuspension(target: .refresh)
     let tmux = NavigationRecordingTmuxCommandRunner(
@@ -182,6 +178,10 @@ extension RuntimeLaunchBootstrapNavigationTests {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    var staleProvider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    staleProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    staleProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(staleProvider, for: paneID)
     await tmux.setSuspension(suspension)
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
@@ -259,7 +259,6 @@ final class NavigationTmuxCommandSuspension: @unchecked Sendable {
   private let lock = NSLock()
   private var suspendedContinuation: CheckedContinuation<Void, Never>?
   private var shouldRelease = false
-  private var waitInvocationCount = 0
   private var waitFailure: String?
 
   var failure: String? {
@@ -289,17 +288,6 @@ final class NavigationTmuxCommandSuspension: @unchecked Sendable {
   }
 
   func timeoutWait(_ semaphore: DispatchSemaphore, _: TimeInterval) -> Bool {
-    let invocation = lock.withLock {
-      waitInvocationCount += 1
-      return waitInvocationCount
-    }
-    if target == .selectPane, invocation == 1 {
-      guard semaphore.wait(timeout: .now() + 10) == .success else {
-        recordWaitFailure("Timed out waiting for tmux navigation preflight")
-        return false
-      }
-      return true
-    }
     guard entered.wait(timeout: .now() + 10) == .success else {
       recordWaitFailure("Timed out waiting for suspended tmux navigation command")
       releaseSuspension()

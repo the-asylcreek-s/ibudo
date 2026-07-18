@@ -70,6 +70,7 @@ final class LocalControlEndpointFixture {
   let traceLines = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
   private var terminalContextProviders = TerminalContextProviderStore()
   private let tmuxIdentityRegistry = TmuxIdentityRegistry()
+  private var existingTmuxPaneIDs: Set<String> = []
 
   init(duplicateBaseTabDisplayIndex: Bool = false) {
     let secondBaseTabIndex = duplicateBaseTabDisplayIndex ? 1 : 2
@@ -130,7 +131,12 @@ final class LocalControlEndpointFixture {
     dispatcher: ActionDispatcher? = nil,
     runAction: LocalControlActionRunner? = nil,
     contextPreflight: LocalControlContextReadPreflight? = nil,
-    sourcePolicy: LocalControlSourcePolicy = LocalControlSourcePolicy()
+    sourcePolicy: LocalControlSourcePolicy = LocalControlSourcePolicy(),
+    nvimTmuxPaneProbe:
+      (
+        @MainActor (NvimTmuxTerminalSurfaceIdentity, PaneContentID) async
+          -> LocalControlNvimTmuxIdentityValidationFailure?
+      )? = nil
   ) -> LocalControlEndpoint {
     let dispatcher = dispatcher ?? ActionDispatcher(registry: Self.registry())
     return LocalControlEndpoint(
@@ -160,6 +166,19 @@ final class LocalControlEndpointFixture {
         runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
       ),
       nvimLifecycle: LocalControlNvimProviderLifecycle(
+        tmuxIdentityValidator: LocalControlNvimTmuxIdentityValidator(
+          currentRoute: { [weak self] paneID in
+            self?.tmuxIdentityRegistry.identityHint(for: paneID)
+          },
+          paneValidationFailure: { [weak self] identity, paneID in
+            if let nvimTmuxPaneProbe {
+              return await nvimTmuxPaneProbe(identity, paneID)
+            }
+            return self?.existingTmuxPaneIDs.contains(identity.tmuxPaneID) == true
+              ? nil
+              : .paneMissing
+          }
+        ),
         register: { [weak self] provider, paneID in
           guard let self else { return false }
           let generation = terminalContextProviders.generation
@@ -172,10 +191,12 @@ final class LocalControlEndpointFixture {
           terminalContextProviders.recordNvimUpdate(provider, for: paneID)
           return terminalContextProviders.generation != generation
         },
-        heartbeat: { [weak self] instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
+        heartbeat: {
+          [weak self] surfaceIdentity, instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
           guard let self else { return false }
           let generation = terminalContextProviders.generation
           terminalContextProviders.recordNvimHeartbeat(
+            surfaceIdentity: surfaceIdentity,
             instanceID: instanceID,
             lastSeenAt: lastSeenAt,
             receivedAt: receivedAt,
@@ -184,15 +205,36 @@ final class LocalControlEndpointFixture {
           )
           return terminalContextProviders.generation != generation
         },
-        unregister: { [weak self] instanceID, paneID in
+        unregister: { [weak self] surfaceIdentity, instanceID, paneID in
           guard let self else { return false }
           let generation = terminalContextProviders.generation
-          terminalContextProviders.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+          terminalContextProviders.unregisterNvimProvider(
+            surfaceIdentity: surfaceIdentity,
+            instanceID: instanceID,
+            for: paneID
+          )
           return terminalContextProviders.generation != generation
         },
-        provider: { [weak self] paneID in
-          self?.terminalContextProviders.snapshot().nvimProvider(for: paneID)
+        provider: { [weak self] surfaceIdentity, paneID in
+          self?.terminalContextProviders.snapshot().nvimProvider(
+            for: paneID,
+            surfaceIdentity: surfaceIdentity
+          )
             ?? NvimTerminalContextProviderSnapshot()
+        },
+        activeProvider: { [weak self] paneID in
+          guard let self else {
+            return NvimTerminalContextProviderSnapshot()
+          }
+          let snapshot = terminalContextProviders.snapshot()
+          return snapshot.nvimProvider(
+            for: paneID,
+            tmuxProvider: snapshot.tmuxProvider(for: paneID),
+            now: now
+          )
+        },
+        surfaceIdentities: { [weak self] paneID in
+          self?.terminalContextProviders.snapshot().nvimSurfaceIdentities(for: paneID) ?? []
         }
       ),
       tmuxLifecycle: LocalControlTmuxIdentityLifecycle(
@@ -236,7 +278,30 @@ final class LocalControlEndpointFixture {
   }
 
   func nvimProvider(for paneID: PaneContentID) -> NvimTerminalContextProviderSnapshot {
-    terminalContextProviders.snapshot().nvimProvider(for: paneID)
+    let snapshot = terminalContextProviders.snapshot()
+    return snapshot.nvimProvider(
+      for: paneID,
+      tmuxProvider: snapshot.tmuxProvider(for: paneID),
+      now: now
+    )
+  }
+
+  func nvimProvider(
+    for paneID: PaneContentID,
+    surfaceIdentity: NvimTerminalSurfaceIdentity
+  ) -> NvimTerminalContextProviderSnapshot {
+    terminalContextProviders.snapshot().nvimProvider(
+      for: paneID,
+      surfaceIdentity: surfaceIdentity
+    )
+  }
+
+  func setExistingTmuxPanes(_ paneIDs: Set<String>) {
+    existingTmuxPaneIDs = paneIDs
+  }
+
+  func providerGeneration() -> UInt64 {
+    terminalContextProviders.generation
   }
 
   func tmuxProvider(for paneID: PaneContentID) -> TmuxTerminalContextProviderSnapshot {

@@ -6,18 +6,32 @@ import IbudoPaneRuntime
 
 @MainActor
 struct LocalControlNvimProviderLifecycle {
+  var tmuxIdentityValidator = LocalControlNvimTmuxIdentityValidator()
   var register: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in
     false
   }
   var update: @MainActor (NvimTerminalContextProviderSnapshot, PaneContentID) -> Bool = { _, _ in
     false
   }
-  var heartbeat: @MainActor (String, Date, TimeInterval, Date, PaneContentID) -> Bool = {
-    _, _, _, _, _ in false
+  var heartbeat:
+    @MainActor (
+      NvimTerminalSurfaceIdentity, String, Date, TimeInterval, Date, PaneContentID
+    ) -> Bool = {
+      _, _, _, _, _, _ in false
+    }
+  var unregister: @MainActor (NvimTerminalSurfaceIdentity, String, PaneContentID) -> Bool = {
+    _, _, _ in false
   }
-  var unregister: @MainActor (String, PaneContentID) -> Bool = { _, _ in false }
-  var provider: @MainActor (PaneContentID) -> NvimTerminalContextProviderSnapshot = { _ in
+  var provider:
+    @MainActor (NvimTerminalSurfaceIdentity, PaneContentID)
+      -> NvimTerminalContextProviderSnapshot = { _, _ in
+        NvimTerminalContextProviderSnapshot()
+      }
+  var activeProvider: @MainActor (PaneContentID) -> NvimTerminalContextProviderSnapshot = { _ in
     NvimTerminalContextProviderSnapshot()
+  }
+  var surfaceIdentities: @MainActor (PaneContentID) -> [NvimTerminalSurfaceIdentity] = { _ in
+    []
   }
 }
 
@@ -33,6 +47,11 @@ struct LocalControlTmuxIdentityLifecycle {
   var unregister: @MainActor (String, PaneContentID) -> Bool = { _, _ in false }
   var identityHint: @MainActor (PaneContentID) -> TmuxTerminalIdentityHint? = { _ in nil }
   var contextPreflight: LocalControlContextReadPreflight?
+}
+
+private enum LocalControlNvimLifecycleTargetResolution {
+  case success(LocalControlResolvedTarget, PaneContentID)
+  case failure(LocalControlResponse, [String: String])
 }
 
 @MainActor
@@ -146,6 +165,9 @@ extension LocalControlEndpoint {
       return nvimLifecycleSuccess(request: request, target: target)
     case (.tmuxUnregister, .unregister):
       let identityHint = tmuxLifecycle.identityHint(paneID)
+      guard identityHint != nil else {
+        return nvimLifecycleSuccess(request: request, target: target)
+      }
       guard tmuxLifecycle.unregister(instanceID, paneID) else {
         return tmuxInstanceMismatch(
           request: request,
@@ -187,7 +209,25 @@ extension LocalControlEndpoint {
     lifecycleName: String,
     record: (TmuxTerminalIdentityHint, String) -> TmuxIdentityRecordResult
   ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    recordTmuxRecoveryStarted(
+      payload.recovery,
+      target: target,
+      paneID: paneID,
+      requestID: request.requestID,
+      instanceID: instanceID,
+      tmuxPaneID: payload.tmuxPane
+    )
     guard let identityHint = tmuxIdentityHint(from: payload, target: target, paneID: paneID) else {
+      recordTmuxRecoveryFinished(
+        .failed,
+        recovery: payload.recovery,
+        target: target,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: payload.tmuxPane,
+        providerStatus: .notRegistered
+      )
       tmuxTraceRecorder?.recordLifecycleRejected(
         lifecycleName,
         workspaceID: target.workspaceID,
@@ -211,6 +251,16 @@ extension LocalControlEndpoint {
     }
     let recordResult = record(identityHint, instanceID)
     guard recordResult.isAccepted else {
+      recordTmuxRecoveryFinished(
+        .failed,
+        recovery: payload.recovery,
+        target: target,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: payload.tmuxPane,
+        providerStatus: .notRegistered
+      )
       return tmuxInstanceMismatch(
         request: request,
         target: target,
@@ -231,6 +281,16 @@ extension LocalControlEndpoint {
       requestID: request.requestID,
       instanceID: instanceID,
       tmuxPaneID: identityHint.tmuxPaneID
+    )
+    recordTmuxRecoveryFinished(
+      .rebound,
+      recovery: payload.recovery,
+      target: target,
+      paneID: paneID,
+      requestID: request.requestID,
+      instanceID: instanceID,
+      tmuxPaneID: identityHint.tmuxPaneID,
+      providerStatus: .available
     )
     return nvimLifecycleSuccess(request: request, target: target)
   }
@@ -325,7 +385,7 @@ extension LocalControlEndpoint {
   func nvimLifecycleResponse(
     request: LocalControlRequest,
     intent: LocalControlEndpointIntent
-  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+  ) async -> (response: LocalControlResponse, targetHandles: [String: String]) {
     guard request.source.kind == "helper", request.source.tool == "nvim" else {
       return (
         failure(
@@ -352,34 +412,90 @@ extension LocalControlEndpoint {
     }
     let freshness: LocalControlFreshnessRequirement =
       intent == .nvimRegister || intent == .nvimUpdate ? .paneTarget : .paneTargetCurrentAppBoot
-    let target: LocalControlResolvedTarget
-    switch bridge.resolver.resolve(address: request.address, freshness: freshness) {
+    var target: LocalControlResolvedTarget
+    var paneID: PaneContentID
+    switch nvimLifecycleTarget(request: request, freshness: freshness) {
+    case .failure(let response, let targetHandles):
+      return (response, targetHandles)
+    case .success(let resolvedTarget, let resolvedPaneID):
+      target = resolvedTarget
+      paneID = resolvedPaneID
+    }
+
+    let tmuxIdentity: LocalControlTmuxIdentityPayload?
+    switch (intent, request.nvimEndpointPayload) {
+    case (.nvimRegister, .registration(let payload)):
+      tmuxIdentity = payload.tmuxIdentity
+    case (.nvimUpdate, .update(let payload)):
+      tmuxIdentity = payload.tmuxIdentity
+    case (.nvimHeartbeat, .heartbeat(let payload)):
+      tmuxIdentity = payload.tmuxIdentity
+    case (.nvimUnregister, .unregister(let payload)):
+      tmuxIdentity = payload
+    default:
+      return (
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .invalidRequest)
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+
+    let surfaceIdentity: NvimTerminalSurfaceIdentity
+    let recovery: LocalControlRecoveryTracePayload?
+    if case (.nvimRegister, .registration(let payload)) = (intent, request.nvimEndpointPayload) {
+      recovery = payload.recovery
+    } else {
+      recovery = nil
+    }
+    recordNvimRecoveryStarted(
+      recovery,
+      target: target,
+      paneID: paneID,
+      requestID: request.requestID,
+      instanceID: instanceID,
+      tmuxPaneID: tmuxIdentity?.tmuxPane
+    )
+    switch await nvimSurfaceIdentity(
+      tmuxIdentity,
+      paneID: paneID
+    ) {
     case .failure(let error):
-      return (failure(requestID: request.requestID, error: error), [:])
+      recordNvimRecoveryFinished(
+        .rejected,
+        recovery: recovery,
+        target: target,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: tmuxIdentity?.tmuxPane,
+        providerStatus: .notRegistered
+      )
+      return nvimSurfaceFailure(error, request: request, target: target)
     case .success(let resolved):
-      target = resolved
+      surfaceIdentity = resolved
     }
-    guard target.actionContext.commandDeliveryTargetPane?.kind == .terminal else {
-      return (
-        failure(
-          requestID: request.requestID,
-          error: LocalControlRequestError(
-            code: .controlUnavailable,
-            diagnosticCode: "nvim_terminal_unavailable",
-            detail: "Nvim registration is available only for local terminal panes."
-          )
-        ),
-        target.canonicalTargetHandles
+    switch nvimLifecycleTarget(
+      request: request,
+      freshness: freshness,
+      expectedPaneID: paneID
+    ) {
+    case .failure(let response, let targetHandles):
+      recordNvimRecoveryFinished(
+        .failed,
+        recovery: recovery,
+        target: target,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: surfaceIdentity.tmuxPaneID,
+        providerStatus: .notRegistered
       )
-    }
-    guard let paneID = target.paneID else {
-      return (
-        failure(
-          requestID: request.requestID,
-          error: LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
-        ),
-        target.canonicalTargetHandles
-      )
+      return (response, targetHandles)
+    case .success(let refreshedTarget, let refreshedPaneID):
+      target = refreshedTarget
+      paneID = refreshedPaneID
     }
 
     switch (intent, request.nvimEndpointPayload) {
@@ -387,9 +503,19 @@ extension LocalControlEndpoint {
       let provider = nvimProvider(
         from: payload,
         instanceID: instanceID,
-        tmuxPaneID: tmuxLifecycle.identityHint(paneID)?.tmuxPaneID
+        surfaceIdentity: surfaceIdentity
       )
       guard nvimLifecycle.register(provider, paneID) else {
+        recordNvimRecoveryFinished(
+          .failed,
+          recovery: recovery,
+          target: target,
+          paneID: paneID,
+          requestID: request.requestID,
+          instanceID: instanceID,
+          tmuxPaneID: surfaceIdentity.tmuxPaneID,
+          providerStatus: .notRegistered
+        )
         return (
           failure(
             requestID: request.requestID,
@@ -409,12 +535,22 @@ extension LocalControlEndpoint {
         requestID: request.requestID,
         instanceID: instanceID
       )
+      recordNvimRecoveryFinished(
+        .rebound,
+        recovery: recovery,
+        target: target,
+        paneID: paneID,
+        requestID: request.requestID,
+        instanceID: instanceID,
+        tmuxPaneID: surfaceIdentity.tmuxPaneID,
+        providerStatus: .available
+      )
       return nvimLifecycleSuccess(request: request, target: target)
     case (.nvimUpdate, .update(let payload)):
       let provider = nvimProvider(
         from: payload,
         instanceID: instanceID,
-        tmuxPaneID: tmuxLifecycle.identityHint(paneID)?.tmuxPaneID
+        surfaceIdentity: surfaceIdentity
       )
       guard nvimLifecycle.update(provider, paneID) else {
         return nvimInstanceMismatch(request: request, target: target)
@@ -429,7 +565,7 @@ extension LocalControlEndpoint {
       )
       return nvimLifecycleSuccess(request: request, target: target)
     case (.nvimHeartbeat, .heartbeat):
-      let provider = nvimLifecycle.provider(paneID)
+      let provider = nvimLifecycle.provider(surfaceIdentity, paneID)
       guard provider.instanceID == instanceID else {
         return nvimInstanceMismatch(request: request, target: target)
       }
@@ -449,7 +585,7 @@ extension LocalControlEndpoint {
         )
       }
       let didMutate = nvimLifecycle.heartbeat(
-        instanceID, lastSeenAt, staleAfter, receivedAt, paneID)
+        surfaceIdentity, instanceID, lastSeenAt, staleAfter, receivedAt, paneID)
       if didMutate {
         identity.recordContextMutation(from: workspaceStore)
       }
@@ -465,8 +601,8 @@ extension LocalControlEndpoint {
       )
       return nvimLifecycleSuccess(request: request, target: target)
     case (.nvimUnregister, .unregister):
-      let provider = nvimLifecycle.provider(paneID)
-      guard nvimLifecycle.unregister(instanceID, paneID) else {
+      let provider = nvimLifecycle.provider(surfaceIdentity, paneID)
+      guard nvimLifecycle.unregister(surfaceIdentity, instanceID, paneID) else {
         return nvimInstanceMismatch(request: request, target: target)
       }
       identity.recordContextMutation(from: workspaceStore)
@@ -489,6 +625,43 @@ extension LocalControlEndpoint {
         target.canonicalTargetHandles
       )
     }
+  }
+
+  private func nvimLifecycleTarget(
+    request: LocalControlRequest,
+    freshness: LocalControlFreshnessRequirement,
+    expectedPaneID: PaneContentID? = nil
+  ) -> LocalControlNvimLifecycleTargetResolution {
+    let target: LocalControlResolvedTarget
+    switch bridge.resolver.resolve(address: request.address, freshness: freshness) {
+    case .failure(let error):
+      return .failure(failure(requestID: request.requestID, error: error), [:])
+    case .success(let resolved):
+      target = resolved
+    }
+    guard target.actionContext.commandDeliveryTargetPane?.kind == .terminal else {
+      return .failure(
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(
+            code: .controlUnavailable,
+            diagnosticCode: "nvim_terminal_unavailable",
+            detail: "Nvim registration is available only for local terminal panes."
+          )
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+    guard let paneID = target.paneID, expectedPaneID == nil || expectedPaneID == paneID else {
+      return .failure(
+        failure(
+          requestID: request.requestID,
+          error: LocalControlRequestError(code: .targetNotFound, diagnosticCode: "pane_not_found")
+        ),
+        target.canonicalTargetHandles
+      )
+    }
+    return .success(target, paneID)
   }
 
   private func nvimLifecycleSuccess(
@@ -521,10 +694,37 @@ extension LocalControlEndpoint {
     )
   }
 
+  private func nvimSurfaceIdentity(
+    _ tmuxIdentity: LocalControlTmuxIdentityPayload?,
+    paneID: PaneContentID
+  ) async -> Result<NvimTerminalSurfaceIdentity, LocalControlNvimTmuxIdentityValidationFailure> {
+    guard let tmuxIdentity else {
+      return .success(.local)
+    }
+    return await nvimLifecycle.tmuxIdentityValidator.validate(tmuxIdentity, for: paneID)
+  }
+
+  private func nvimSurfaceFailure(
+    _ validationFailure: LocalControlNvimTmuxIdentityValidationFailure,
+    request: LocalControlRequest,
+    target: LocalControlResolvedTarget
+  ) -> (response: LocalControlResponse, targetHandles: [String: String]) {
+    (
+      failure(
+        requestID: request.requestID,
+        error: LocalControlRequestError(
+          code: .staleRequest,
+          diagnosticCode: validationFailure.rawValue
+        )
+      ),
+      target.canonicalTargetHandles
+    )
+  }
+
   private func nvimProvider(
     from payload: LocalControlNvimRegistrationPayload,
     instanceID: String,
-    tmuxPaneID: String?
+    surfaceIdentity: NvimTerminalSurfaceIdentity
   ) -> NvimTerminalContextProviderSnapshot {
     let cwd = NvimTrustedFilePolicy(registeredCWD: payload.cwd).registeredCWD
     let currentFile = NvimTrustedFilePolicy(
@@ -541,7 +741,8 @@ extension LocalControlEndpoint {
       currentFilePath: currentFile,
       bufferFilePaths: buffers,
       rpcAddress: payload.rpcAddress,
-      tmuxPaneID: tmuxPaneID,
+      tmuxPaneID: surfaceIdentity.tmuxPaneID,
+      surfaceIdentity: surfaceIdentity,
       nvimCapabilities: payload.capabilities,
       lastSeenAt: observedAt,
       staleAfter: nvimStaleDeadline(after: observedAt),

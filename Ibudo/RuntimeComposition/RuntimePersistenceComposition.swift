@@ -204,14 +204,27 @@ extension RuntimePersistenceComposition {
     runtimeReference: RuntimeReference
   ) -> LocalControlNvimProviderLifecycle {
     LocalControlNvimProviderLifecycle(
+      tmuxIdentityValidator: LocalControlNvimTmuxIdentityValidator(
+        currentRoute: { paneID in
+          runtimeReference.runtime?.tmuxIdentityHint(for: paneID)
+        },
+        paneValidationFailure: { identity, paneID in
+          guard let runtime = runtimeReference.runtime else {
+            return .paneMissing
+          }
+          return await runtime.nvimTmuxPaneValidationFailure(identity, for: paneID)
+        }
+      ),
       register: { provider, paneID in
         runtimeReference.runtime?.recordNvimRegistration(provider, for: paneID) ?? false
       },
       update: { provider, paneID in
         runtimeReference.runtime?.recordNvimUpdate(provider, for: paneID) ?? false
       },
-      heartbeat: { instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
+      heartbeat: {
+        surfaceIdentity, instanceID, lastSeenAt, staleAfter, receivedAt, paneID in
         runtimeReference.runtime?.recordNvimHeartbeat(
+          surfaceIdentity: surfaceIdentity,
           instanceID: instanceID,
           lastSeenAt: lastSeenAt,
           staleAfter: staleAfter,
@@ -219,13 +232,24 @@ extension RuntimePersistenceComposition {
           for: paneID
         ) ?? false
       },
-      unregister: { instanceID, paneID in
-        runtimeReference.runtime?.unregisterNvimProvider(instanceID: instanceID, for: paneID)
+      unregister: { surfaceIdentity, instanceID, paneID in
+        runtimeReference.runtime?.unregisterNvimProvider(
+          surfaceIdentity: surfaceIdentity,
+          instanceID: instanceID,
+          for: paneID
+        )
           ?? false
       },
-      provider: { paneID in
+      provider: { surfaceIdentity, paneID in
+        runtimeReference.runtime?.nvimProvider(surfaceIdentity: surfaceIdentity, for: paneID)
+          ?? NvimTerminalContextProviderSnapshot()
+      },
+      activeProvider: { paneID in
         runtimeReference.runtime?.terminalContextProviderSnapshot().nvimProvider(for: paneID)
           ?? NvimTerminalContextProviderSnapshot()
+      },
+      surfaceIdentities: { paneID in
+        runtimeReference.runtime?.nvimSurfaceIdentities(for: paneID) ?? []
       }
     )
   }

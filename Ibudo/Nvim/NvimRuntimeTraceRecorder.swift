@@ -1,12 +1,64 @@
 import Foundation
+import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+
+enum NvimRecoveryTraceEvent: String, CaseIterable {
+  case started = "terminal.context.nvim.rebind_started"
+  case waitingForBinding = "terminal.context.nvim.rebind_waiting_for_binding"
+  case rebound = "terminal.context.nvim.rebound"
+  case rejected = "terminal.context.nvim.rebind_rejected"
+  case failed = "terminal.context.nvim.rebind_failed"
+
+  var succeeded: Bool {
+    self != .rejected && self != .failed
+  }
+}
 
 struct NvimRuntimeTraceRecorder {
   private let runtimeTraceRecorder: RuntimeTraceRecorder
 
   init(runtimeTraceRecorder: RuntimeTraceRecorder) {
     self.runtimeTraceRecorder = runtimeTraceRecorder
+  }
+
+  func recordRecovery(
+    _ event: NvimRecoveryTraceEvent,
+    workspaceID: WorkspaceID,
+    workspaceTabID: WorkspaceTabID,
+    paneID: PaneContentID,
+    instanceID: String,
+    reason: LocalControlRecoveryReasonCode,
+    attempt: Int,
+    bindingEpoch: String?,
+    tmuxPaneID: String?,
+    providerStatus: TerminalContextProviderStatus,
+    requestID: String? = nil
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "recovery.reason": .string(reason.rawValue),
+      "recovery.attempt": .number(Double(max(0, min(attempt, 100)))),
+      "provider.status": .string(providerStatus.rawValue),
+    ]
+    if let bindingEpoch {
+      attributes["binding.epoch"] = .string(bound(bindingEpoch))
+    }
+    if let tmuxPaneID {
+      attributes["tmux.pane_id"] = .string(bound(tmuxPaneID))
+    }
+    if let requestID {
+      attributes["request.id"] = .string(bound(requestID))
+    }
+    record(
+      event.rawValue,
+      workspaceID: workspaceID,
+      workspaceTabID: workspaceTabID,
+      paneID: paneID,
+      instanceID: instanceID,
+      attributes: attributes,
+      diagnosticCodes: [],
+      succeeded: event.succeeded
+    )
   }
 
   func recordRegistered(
@@ -289,7 +341,8 @@ struct NvimRuntimeTraceRecorder {
     paneID: PaneContentID,
     instanceID: String,
     attributes additionalAttributes: [String: RuntimeTraceAttributeValue],
-    diagnosticCodes: [String]
+    diagnosticCodes: [String],
+    succeeded: Bool = true
   ) {
     var attributes: [String: RuntimeTraceAttributeValue] = [
       "workspace.id": .string(bound(workspaceID.rawValue)),
@@ -310,7 +363,7 @@ struct NvimRuntimeTraceRecorder {
       category: .diagnostics,
       attributes: attributes
     )
-    span.finish(status: .succeeded)
+    span.finish(status: succeeded ? .succeeded : .failed)
   }
 
   private func recordRouting(

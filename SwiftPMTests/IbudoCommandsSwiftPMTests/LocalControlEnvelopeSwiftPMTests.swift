@@ -5,28 +5,37 @@ import IbudoCore
 import Testing
 
 @Test func localControlDecodesLegacyActionIntentAsRun() throws {
-  let request = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_1",
-      "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
-      "address": { "window": "window:main", "workspace": "workspace:base", "workspace_tab": "tab:one", "pane": "pane:two" },
-      "intent": { "action_id": "pane.focus_left", "payload": { "count": 2, "force": true, "name": "left", "empty": null } }
-    }
-    """))
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_1",
+        "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
+        "address": { "window": "window:main", "workspace": "workspace:base", "workspace_tab": "tab:one", "pane": "pane:two" },
+        "intent": { "action_id": "pane.focus_left", "payload": { "count": 2, "force": true, "name": "left", "empty": null } }
+      }
+      """))
 
-  expectEqual(request.intent, .action(.run, ActionRequest(id: "pane.focus_left", payload: [
-    "count": .number(2),
-    "force": .bool(true),
-    "name": .string("left"),
-    "empty": .null,
-  ])))
+  expectEqual(
+    request.intent,
+    .action(
+      .run,
+      ActionRequest(
+        id: "pane.focus_left",
+        payload: [
+          "count": .number(2),
+          "force": .bool(true),
+          "name": .string("left"),
+          "empty": .null,
+        ])))
   expectNil(request.sourcePayloadValue(named: "tool"))
 }
 
 @Test func localControlRejectsMismatchedActionIntentKind() throws {
-  let error = try localControlDecodeError("""
+  let error = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -41,41 +50,45 @@ import Testing
 
 @Test func localControlDecodesEndpointOwnedIntents() throws {
   for kind in ["app.ping", "app.identify", "app.capabilities", "context.current"] {
-    let request = try LocalControlRequest.decode(from: requestData("""
-      {
-        "protocol": "ibudo-control",
-        "schema_version": 1,
-        "request_id": "req_endpoint",
-        "source": { "kind": "helper", "tool": "nvim" },
-        "intent": { "kind": "\(kind)" }
-      }
-      """))
+    let request = try LocalControlRequest.decode(
+      from: requestData(
+        """
+        {
+          "protocol": "ibudo-control",
+          "schema_version": 1,
+          "request_id": "req_endpoint",
+          "source": { "kind": "helper", "tool": "nvim" },
+          "intent": { "kind": "\(kind)" }
+        }
+        """))
 
     expectEqual(request.intent, .endpoint(LocalControlEndpointIntent(rawValue: kind)!))
   }
 }
 
 @Test func localControlDecodesNvimEndpointPayloadsWithoutWideningActionPayloads() throws {
-  let request = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_nvim_register",
-      "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
-      "intent": {
-        "kind": "tool_context.nvim.register",
-        "payload": {
-          "cwd": "/repo",
-          "current_file": "/repo/Sources/App.swift",
-          "buffers": ["/repo/Sources/App.swift", "/repo/README.md"],
-          "rpc_address": "/tmp/nvim.sock",
-          "capabilities": ["open_file_current_window", "open_file_vertical_split"],
-          "last_seen_at": "2026-07-03T09:00:00Z",
-          "stale_after": 15
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_nvim_register",
+        "source": { "kind": "helper", "tool": "nvim", "version": "0.1.0", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": {
+            "cwd": "/repo",
+            "current_file": "/repo/Sources/App.swift",
+            "buffers": ["/repo/Sources/App.swift", "/repo/README.md"],
+            "rpc_address": "/tmp/nvim.sock",
+            "capabilities": ["open_file_current_window", "open_file_vertical_split"],
+            "last_seen_at": "2026-07-03T09:00:00Z",
+            "stale_after": 15
+          }
         }
       }
-    }
-    """))
+      """))
 
   expectEqual(request.intent, .endpoint(.nvimRegister))
   guard case .registration(let registration) = request.nvimEndpointPayload
@@ -91,8 +104,10 @@ import Testing
   expectEqual(registration.capabilities, [.openFileInCurrentWindow, .openFileInVerticalSplit])
   expectEqual(registration.lastSeenAt, ISO8601DateFormatter().date(from: "2026-07-03T09:00:00Z"))
   expectEqual(registration.staleAfter, 15)
+  expectNil(registration.tmuxIdentity)
 
-  let nestedActionPayloadError = try localControlDecodeError("""
+  let nestedActionPayloadError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -107,19 +122,309 @@ import Testing
   expectEqual(nestedActionPayloadError.code, .invalidRequest)
 }
 
-@Test func localControlDecodesNvimHeartbeatAndUnregisterPayloads() throws {
-  let heartbeat = try LocalControlRequest.decode(from: requestData("""
+@Test func localControlDecodesBoundedRecoveryTraceMetadataForLifecycleRegistration() throws {
+  expectEqual(
+    LocalControlRecoveryReasonCode.allCases.map(\.rawValue),
+    [
+      "endpoint_unavailable",
+      "route_unavailable",
+      "route_changed",
+      "startup",
+      "transport",
+      "repeated_lifecycle_failure",
+      "nvim_instance_mismatch",
+      "app_boot_id_mismatch",
+      "pane_not_found",
+      "pane_stale",
+      "nvim_instance_stale",
+      "nvim_provider_unavailable",
+    ]
+  )
+  let nvim = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_nvim_recovery",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": {
+            "recovery": {
+              "reason": "app_boot_id_mismatch",
+              "attempt": 3,
+              "binding_epoch": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "was_suspended": true
+            }
+          }
+        }
+      }
+      """))
+  guard case .registration(let nvimPayload) = nvim.nvimEndpointPayload else {
+    Issue.record("Expected nvim registration payload")
+    return
+  }
+  expectEqual(nvimPayload.recovery?.reason, .appBootIDMismatch)
+  expectEqual(nvimPayload.recovery?.attempt, 3)
+  expectEqual(nvimPayload.recovery?.wasSuspended, true)
+
+  let tmux = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_tmux_recovery",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.register",
+          "payload": {
+            "socket_path": "/private/tmp/tmux-501/default",
+            "server_pid": 12345,
+            "tmux_pane": "%3",
+            "client_name": "client-1",
+            "client_tty": "/dev/ttys001",
+            "pane_tty": "/dev/ttys009",
+            "recovery": {
+              "reason": "endpoint_unavailable",
+              "attempt": 2,
+              "binding_epoch": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+              "was_suspended": false
+            }
+          }
+        }
+      }
+      """))
+  guard case .registration(let tmuxPayload) = tmux.tmuxEndpointPayload else {
+    Issue.record("Expected tmux registration payload")
+    return
+  }
+  expectEqual(tmuxPayload.recovery?.reason, .endpointUnavailable)
+  expectEqual(tmuxPayload.recovery?.attempt, 2)
+  expectEqual(tmuxPayload.recovery?.wasSuspended, false)
+}
+
+@Test func localControlRejectsMalformedRecoveryTraceMetadata() throws {
+  for recovery in [
+    #"{"reason":"","attempt":1,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"/tmp/socket","attempt":1,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"token_ghp_0123456789","attempt":1,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"uid=501(asyl) gid=20(staff)","attempt":1,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"endpoint_unavailable","attempt":0,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"endpoint_unavailable","attempt":101,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+    #"{"reason":"endpoint_unavailable","attempt":1,"binding_epoch":"not-an-epoch"}"#,
+    #"{"reason":"endpoint_unavailable","attempt":1,"binding_epoch":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","raw_socket":"/tmp/secret"}"#,
+  ] {
+    let error = try localControlDecodeError(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_recovery",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": { "recovery": \(recovery) }
+        }
+      }
+      """)
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
+@Test func localControlRejectsRecoveryMetadataInsideNestedNvimTmuxIdentity() throws {
+  let error = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
-      "request_id": "req_nvim_heartbeat",
+      "request_id": "req_nested_recovery",
       "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
       "intent": {
-        "kind": "tool_context.nvim.heartbeat",
-        "payload": { "last_seen_at": "2026-07-03T09:00:01Z", "stale_after": 10 }
+        "kind": "tool_context.nvim.register",
+        "payload": {
+          "tmux_identity": {
+            "socket_path": "/private/tmp/tmux-501/default",
+            "server_pid": 12345,
+            "tmux_pane": "%3",
+            "client_name": "client-1",
+            "client_tty": "/dev/ttys001",
+            "pane_tty": "/dev/ttys009",
+            "recovery": { "reason": "nested", "attempt": 1 }
+          }
+        }
       }
     }
-    """))
+    """)
+  expectEqual(error.code, .invalidRequest)
+}
+
+@Test func localControlDecodesNvimNestedTmuxIdentityAcrossLifecycle() throws {
+  for (kind, expectedPayload) in [
+    ("tool_context.nvim.register", "registration"),
+    ("tool_context.nvim.update", "update"),
+    ("tool_context.nvim.heartbeat", "heartbeat"),
+    ("tool_context.nvim.unregister", "unregister"),
+  ] {
+    let request = try LocalControlRequest.decode(
+      from: requestData(
+        """
+        {
+          "protocol": "ibudo-control",
+          "schema_version": 1,
+          "request_id": "req_nvim_nested_identity",
+          "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+          "intent": {
+            "kind": "\(kind)",
+            "payload": {
+              "tmux_identity": {
+                "socket_path": "/private/tmp/tmux-501/default",
+                "server_pid": 12345,
+                "tmux_pane": "%7",
+                "client_name": "client-1",
+                "client_tty": "/dev/ttys001",
+                "pane_tty": "/dev/ttys009"
+              }
+            }
+          }
+        }
+        """))
+
+    let identity: LocalControlTmuxIdentityPayload?
+    switch request.nvimEndpointPayload {
+    case .registration(let payload):
+      expectEqual(expectedPayload, "registration")
+      identity = payload.tmuxIdentity
+    case .update(let payload):
+      expectEqual(expectedPayload, "update")
+      identity = payload.tmuxIdentity
+    case .heartbeat(let payload):
+      expectEqual(expectedPayload, "heartbeat")
+      identity = payload.tmuxIdentity
+    case .unregister(let payload):
+      expectEqual(expectedPayload, "unregister")
+      identity = payload
+    case nil:
+      Issue.record("Expected nvim lifecycle payload")
+      continue
+    }
+
+    expectEqual(identity?.socketPath, "/private/tmp/tmux-501/default")
+    expectEqual(identity?.serverPID, 12_345)
+    expectEqual(identity?.tmuxPane, "%7")
+    expectEqual(identity?.clientName, "client-1")
+    expectEqual(identity?.clientTTY, "/dev/ttys001")
+    expectEqual(identity?.proofSource, "pane_tty")
+    expectEqual(identity?.proofValue, "/dev/ttys009")
+  }
+}
+
+@Test func localControlRejectsInvalidNestedNvimTmuxIdentity() throws {
+  let longString = String(repeating: "x", count: LocalControlIntent.maxPayloadStringLength + 1)
+  for malformedIdentity in [
+    #"{}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%7", "client_name": "client-1", "client_tty": "/dev/ttys001"}"#,
+    #"{"socket_path": "", "server_pid": 12345, "tmux_pane": "%7", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 0, "tmux_pane": "%7", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": "12345", "tmux_pane": "%7", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "7", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%7", "client_name": "client\u0001", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%7", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009", "proof_source": "unsupported"}"#,
+    #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%7", "client_name": "\#(longString)", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
+  ] {
+    let error = try localControlDecodeError(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_nvim_nested_identity",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": { "tmux_identity": \(malformedIdentity) }
+        }
+      }
+      """)
+
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
+@Test func localControlRejectsInvalidLegacyTmuxPIDWithinNvimIdentity() throws {
+  for tmux in [
+    "/tmp/default,not-a-pid,0",
+    "/tmp/default,,0",
+    "/tmp/default,0,0",
+  ] {
+    let error = try localControlDecodeError(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_bad_legacy_nvim_tmux_pid",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.register",
+          "payload": {
+            "tmux_identity": {
+              "tmux": "\(tmux)",
+              "tmux_pane": "%7",
+              "tty": "/dev/ttys001"
+            }
+          }
+        }
+      }
+      """)
+
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
+@Test func localControlRejectsNullNvimTmuxIdentityAcrossLifecycle() throws {
+  for kind in [
+    "tool_context.nvim.register",
+    "tool_context.nvim.update",
+    "tool_context.nvim.heartbeat",
+    "tool_context.nvim.unregister",
+  ] {
+    let error = try localControlDecodeError(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_null_nvim_tmux_identity",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "\(kind)",
+          "payload": { "tmux_identity": null }
+        }
+      }
+      """)
+
+    expectEqual(error.code, .invalidRequest)
+  }
+}
+
+@Test func localControlEndpointIntentsDoNotAddRebind() {
+  expectNil(LocalControlEndpointIntent(rawValue: "tool_context.nvim.rebind"))
+}
+
+@Test func localControlDecodesNvimHeartbeatAndUnregisterPayloads() throws {
+  let heartbeat = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_nvim_heartbeat",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.heartbeat",
+          "payload": { "last_seen_at": "2026-07-03T09:00:01Z", "stale_after": 10 }
+        }
+      }
+      """))
 
   expectEqual(heartbeat.intent, .endpoint(.nvimHeartbeat))
   guard case .heartbeat(let freshness) = heartbeat.nvimEndpointPayload
@@ -131,18 +436,20 @@ import Testing
   expectEqual(freshness.lastSeenAt, ISO8601DateFormatter().date(from: "2026-07-03T09:00:01Z"))
   expectEqual(freshness.staleAfter, 10)
 
-  let unregister = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_nvim_unregister",
-      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
-      "intent": {
-        "kind": "tool_context.nvim.unregister",
-        "payload": {}
+  let unregister = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_nvim_unregister",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.unregister",
+          "payload": {}
+        }
       }
-    }
-    """))
+      """))
 
   expectEqual(unregister.intent, .endpoint(.nvimUnregister))
   guard case .unregister = unregister.nvimEndpointPayload
@@ -153,22 +460,24 @@ import Testing
 }
 
 @Test func localControlDecodesTmuxLifecyclePayloads() throws {
-  let register = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_tmux_register",
-      "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
-      "intent": {
-        "kind": "tool_context.tmux.register",
-        "payload": {
-          "tmux": "/private/tmp/tmux-501/default,12345,0",
-          "tmux_pane": "%3",
-          "tty": "/dev/ttys001"
+  let register = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_tmux_register",
+        "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.register",
+          "payload": {
+            "tmux": "/private/tmp/tmux-501/default,12345,0",
+            "tmux_pane": "%3",
+            "tty": "/dev/ttys001"
+          }
         }
       }
-    }
-    """))
+      """))
 
   expectEqual(register.intent, .endpoint(.tmuxRegister))
   guard case .registration(let payload) = register.tmuxEndpointPayload else {
@@ -179,22 +488,24 @@ import Testing
   expectEqual(payload.tmuxPane, "%3")
   expectEqual(payload.tty, "/dev/ttys001")
 
-  let update = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_tmux_update",
-      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
-      "intent": {
-        "kind": "tool_context.tmux.update",
-        "payload": {
-          "tmux": "/private/tmp/tmux-501/default,12345,0",
-          "tmux_pane": "%4",
-          "tty": "/dev/ttys002"
+  let update = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_tmux_update",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.update",
+          "payload": {
+            "tmux": "/private/tmp/tmux-501/default,12345,0",
+            "tmux_pane": "%4",
+            "tty": "/dev/ttys002"
+          }
         }
       }
-    }
-    """))
+      """))
 
   expectEqual(update.intent, .endpoint(.tmuxUpdate))
   guard case .update(let updatePayload) = update.tmuxEndpointPayload else {
@@ -203,15 +514,17 @@ import Testing
   }
   expectEqual(updatePayload.tmuxPane, "%4")
 
-  let heartbeat = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_tmux_heartbeat",
-      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
-      "intent": { "kind": "tool_context.tmux.heartbeat", "payload": {} }
-    }
-    """))
+  let heartbeat = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_tmux_heartbeat",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": { "kind": "tool_context.tmux.heartbeat", "payload": {} }
+      }
+      """))
 
   expectEqual(heartbeat.intent, .endpoint(.tmuxHeartbeat))
   guard case .heartbeat = heartbeat.tmuxEndpointPayload else {
@@ -219,15 +532,17 @@ import Testing
     return
   }
 
-  let unregister = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_tmux_unregister",
-      "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
-      "intent": { "kind": "tool_context.tmux.unregister", "payload": {} }
-    }
-    """))
+  let unregister = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_tmux_unregister",
+        "source": { "kind": "helper", "tool": "tmux", "instance_id": "tmux-1" },
+        "intent": { "kind": "tool_context.tmux.unregister", "payload": {} }
+      }
+      """))
 
   expectEqual(unregister.intent, .endpoint(.tmuxUnregister))
   guard case .unregister = unregister.tmuxEndpointPayload else {
@@ -237,25 +552,27 @@ import Testing
 }
 
 @Test func localControlDecodesExplicitTmuxLifecyclePayloads() throws {
-  let register = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_explicit_tmux_register",
-      "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
-      "intent": {
-        "kind": "tool_context.tmux.register",
-        "payload": {
-          "socket_path": "/private/tmp/tmux-501/default",
-          "server_pid": 12345,
-          "tmux_pane": "%3",
-          "client_name": "client-1",
-          "client_tty": "/dev/ttys001",
-          "pane_tty": "/dev/ttys009"
+  let register = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_explicit_tmux_register",
+        "source": { "kind": "helper", "tool": "tmux", "version": "0.1.0", "instance_id": "tmux-1" },
+        "intent": {
+          "kind": "tool_context.tmux.register",
+          "payload": {
+            "socket_path": "/private/tmp/tmux-501/default",
+            "server_pid": 12345,
+            "tmux_pane": "%3",
+            "client_name": "client-1",
+            "client_tty": "/dev/ttys001",
+            "pane_tty": "/dev/ttys009"
+          }
         }
       }
-    }
-    """))
+      """))
 
   expectEqual(register.intent, .endpoint(.tmuxRegister))
   guard case .registration(let payload) = register.tmuxEndpointPayload else {
@@ -274,7 +591,8 @@ import Testing
 }
 
 @Test func localControlRequiresTmuxSourceForTmuxLifecycle() throws {
-  let missingInstance = try localControlDecodeError("""
+  let missingInstance = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -286,7 +604,8 @@ import Testing
   expectEqual(missingInstance.code, .unauthorizedSource)
   expectEqual(missingInstance.diagnosticCode, "tmux_instance_missing")
 
-  let wrongTool = try localControlDecodeError("""
+  let wrongTool = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -310,7 +629,8 @@ import Testing
     #"{"tmux": "/tmp/default,1,0", "tmux_pane": "%1", "tty": ""}"#,
     #"null"#,
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -326,7 +646,8 @@ import Testing
   }
 
   for malformedPayload in [#"{"reason": "done"}"#, #"[]"#, #""done""#, #"true"#, #"null"#] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -350,7 +671,8 @@ import Testing
     #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "client-1", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009", "cwd": "/repo"}"#,
     #"{"socket_path": "/private/tmp/tmux-501/default", "server_pid": 12345, "tmux_pane": "%3", "client_name": "\#(longString)", "client_tty": "/dev/ttys001", "pane_tty": "/dev/ttys009"}"#,
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -367,7 +689,8 @@ import Testing
 }
 
 @Test func localControlRequiresNvimSourceForNvimEndpointAndActions() throws {
-  let missingInstance = try localControlDecodeError("""
+  let missingInstance = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -379,7 +702,8 @@ import Testing
   expectEqual(missingInstance.code, .unauthorizedSource)
   expectEqual(missingInstance.diagnosticCode, "nvim_instance_missing")
 
-  let wrongTool = try localControlDecodeError("""
+  let wrongTool = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -391,7 +715,8 @@ import Testing
   expectEqual(wrongTool.code, .unsupportedSource)
   expectEqual(wrongTool.diagnosticCode, "unsupported_source_tool")
 
-  let wrongActionTool = try localControlDecodeError("""
+  let wrongActionTool = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -405,27 +730,32 @@ import Testing
 }
 
 @Test func localControlBoundsNvimEndpointPayloadFields() throws {
-  let longString = String(repeating: "x", count: TerminalContextProviderDetailLimits.maxStringLength + 5)
-  let longBuffers = Array(repeating: "\"/repo/file.swift\"", count: TerminalContextProviderDetailLimits.maxListCount + 3)
-    .joined(separator: ",")
+  let longString = String(
+    repeating: "x", count: TerminalContextProviderDetailLimits.maxStringLength + 5)
+  let longBuffers = Array(
+    repeating: "\"/repo/file.swift\"", count: TerminalContextProviderDetailLimits.maxListCount + 3
+  )
+  .joined(separator: ",")
 
-  let request = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_nvim_bounded",
-      "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
-      "intent": {
-        "kind": "tool_context.nvim.update",
-        "payload": {
-          "cwd": "/repo/\(longString)",
-          "current_file": "/repo/\(longString)",
-          "buffers": [\(longBuffers)],
-          "rpc_address": "/tmp/\(longString)"
+  let request = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_nvim_bounded",
+        "source": { "kind": "helper", "tool": "nvim", "instance_id": "nvim-1" },
+        "intent": {
+          "kind": "tool_context.nvim.update",
+          "payload": {
+            "cwd": "/repo/\(longString)",
+            "current_file": "/repo/\(longString)",
+            "buffers": [\(longBuffers)],
+            "rpc_address": "/tmp/\(longString)"
+          }
         }
       }
-    }
-    """))
+      """))
 
   expectEqual(request.intent, .endpoint(.nvimUpdate))
   guard case .update(let update) = request.nvimEndpointPayload
@@ -447,7 +777,8 @@ import Testing
     #"{"capabilities": ["open_file_current_window"], "extra": []}"#,
     #"null"#,
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -467,7 +798,8 @@ import Testing
     #"{"last_seen_at": {"nested": true}}"#,
     #"null"#,
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -489,7 +821,8 @@ import Testing
     #"true"#,
     #"null"#,
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -509,12 +842,14 @@ import Testing
   let invalidJSON = try localControlDecodeError("{")
   expectEqual(invalidJSON.code, .invalidJSON)
 
-  let malformed = try localControlDecodeError("""
+  let malformed = try localControlDecodeError(
+    """
     { "protocol": "ibudo-control", "schema_version": 1 }
     """)
   expectEqual(malformed.code, .invalidRequest)
 
-  let badProtocol = try localControlDecodeError("""
+  let badProtocol = try localControlDecodeError(
+    """
     {
       "protocol": "other",
       "schema_version": 1,
@@ -525,7 +860,8 @@ import Testing
     """)
   expectEqual(badProtocol.code, .unsupportedProtocol)
 
-  let badSchema = try localControlDecodeError("""
+  let badSchema = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 2,
@@ -539,7 +875,8 @@ import Testing
 
 @Test func localControlValidatesSourceFieldBounds() throws {
   let longTool = String(repeating: "a", count: LocalControlSource.maxToolLength + 1)
-  let error = try localControlDecodeError("""
+  let error = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -552,7 +889,8 @@ import Testing
   expectEqual(error.code, .unauthorizedSource)
   expectEqual(error.diagnosticCode, "malformed_source")
 
-  let unsupportedSource = try localControlDecodeError("""
+  let unsupportedSource = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -571,7 +909,8 @@ import Testing
     "\"workspace\": \"workspace:#0\"",
     "\"workspace_tab\": \"tab:#x\"",
   ] {
-    let error = try localControlDecodeError("""
+    let error = try localControlDecodeError(
+      """
       {
         "protocol": "ibudo-control",
         "schema_version": 1,
@@ -588,7 +927,8 @@ import Testing
 
 @Test func localControlRejectsOversizedRequestStrings() throws {
   let longAddress = String(repeating: "a", count: LocalControlAddress.maxAddressValueLength + 1)
-  let addressError = try localControlDecodeError("""
+  let addressError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -601,7 +941,8 @@ import Testing
   expectEqual(addressError.code, .invalidSelector)
 
   let longBootID = String(repeating: "b", count: LocalControlAddress.maxAppBootIDLength + 1)
-  let bootError = try localControlDecodeError("""
+  let bootError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -614,7 +955,8 @@ import Testing
   expectEqual(bootError.code, .invalidRequest)
 
   let longActionID = String(repeating: "c", count: LocalControlIntent.maxActionIDLength + 1)
-  let actionError = try localControlDecodeError("""
+  let actionError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -626,7 +968,8 @@ import Testing
   expectEqual(actionError.code, .invalidRequest)
 
   let longPayloadKey = String(repeating: "d", count: LocalControlIntent.maxPayloadKeyLength + 1)
-  let keyError = try localControlDecodeError("""
+  let keyError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -637,8 +980,10 @@ import Testing
     """)
   expectEqual(keyError.code, .invalidRequest)
 
-  let longPayloadString = String(repeating: "e", count: LocalControlIntent.maxPayloadStringLength + 1)
-  let valueError = try localControlDecodeError("""
+  let longPayloadString = String(
+    repeating: "e", count: LocalControlIntent.maxPayloadStringLength + 1)
+  let valueError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -651,23 +996,32 @@ import Testing
 }
 
 @Test func localControlRejectsNestedActionPayloadsWithoutChangingScalarPayloads() throws {
-  let scalarRequest = try LocalControlRequest.decode(from: requestData("""
-    {
-      "protocol": "ibudo-control",
-      "schema_version": 1,
-      "request_id": "req_scalar_payload",
-      "source": { "kind": "helper", "tool": "nvim" },
-      "intent": { "action_id": "pane.focus_left", "payload": { "text": "ok", "count": 1, "flag": true, "empty": null } }
-    }
-    """))
-  expectEqual(scalarRequest.intent, .action(.run, ActionRequest(id: "pane.focus_left", payload: [
-    "text": .string("ok"),
-    "count": .number(1),
-    "flag": .bool(true),
-    "empty": .null,
-  ])))
+  let scalarRequest = try LocalControlRequest.decode(
+    from: requestData(
+      """
+      {
+        "protocol": "ibudo-control",
+        "schema_version": 1,
+        "request_id": "req_scalar_payload",
+        "source": { "kind": "helper", "tool": "nvim" },
+        "intent": { "action_id": "pane.focus_left", "payload": { "text": "ok", "count": 1, "flag": true, "empty": null } }
+      }
+      """))
+  expectEqual(
+    scalarRequest.intent,
+    .action(
+      .run,
+      ActionRequest(
+        id: "pane.focus_left",
+        payload: [
+          "text": .string("ok"),
+          "count": .number(1),
+          "flag": .bool(true),
+          "empty": .null,
+        ])))
 
-  let nestedObjectError = try localControlDecodeError("""
+  let nestedObjectError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -678,7 +1032,8 @@ import Testing
     """)
   expectEqual(nestedObjectError.code, .invalidRequest)
 
-  let nestedArrayError = try localControlDecodeError("""
+  let nestedArrayError = try localControlDecodeError(
+    """
     {
       "protocol": "ibudo-control",
       "schema_version": 1,
@@ -758,7 +1113,8 @@ import Testing
   expectEqual(error["code"] as? String, "invalid_selector")
   expectEqual(error["message"] as? String, "The request contains an invalid handle or selector.")
   expectEqual(error["diagnostic_code"] as? String, "bad_pane_selector")
-  expectLessThanOrEqual((error["detail"] as? String ?? "").count, LocalControlErrorDetail.maxDetailLength)
+  expectLessThanOrEqual(
+    (error["detail"] as? String ?? "").count, LocalControlErrorDetail.maxDetailLength)
 }
 
 @Test func localControlEncodingFailureReturnsProtocolErrorEnvelope() throws {
@@ -805,15 +1161,26 @@ import Testing
   case .compatible(let endpoint):
     expectEqual(endpoint.socketPath, socketPath)
   case .failure(let response):
-    Issue.record("Expected helper probe to use private record, got \(String(data: response.encoded(), encoding: .utf8) ?? "")")
+    Issue.record(
+      "Expected helper probe to use private record, got \(String(data: response.encoded(), encoding: .utf8) ?? "")"
+    )
   }
 }
 
 @Test func localControlEncodesStableDecodeFailureEnvelopes() throws {
   let expectations: [(LocalControlErrorCode, String)] = [
-    (.invalidJSON, #"{"error":{"code":"invalid_json","message":"The request body is not valid JSON."},"ok":false,"schema_version":1}"#),
-    (.invalidRequest, #"{"error":{"code":"invalid_request","message":"The request envelope is malformed."},"ok":false,"schema_version":1}"#),
-    (.unsupportedProtocol, #"{"error":{"code":"unsupported_protocol","message":"The control protocol or schema version is unsupported."},"ok":false,"schema_version":1}"#),
+    (
+      .invalidJSON,
+      #"{"error":{"code":"invalid_json","message":"The request body is not valid JSON."},"ok":false,"schema_version":1}"#
+    ),
+    (
+      .invalidRequest,
+      #"{"error":{"code":"invalid_request","message":"The request envelope is malformed."},"ok":false,"schema_version":1}"#
+    ),
+    (
+      .unsupportedProtocol,
+      #"{"error":{"code":"unsupported_protocol","message":"The control protocol or schema version is unsupported."},"ok":false,"schema_version":1}"#
+    ),
   ]
 
   for (code, expected) in expectations {
@@ -870,7 +1237,8 @@ import Testing
   expectThrowsError(
     try JSONDecoder.localControl.decode(
       LocalControlDiscoveryRecord.self,
-      from: requestData("""
+      from: requestData(
+        """
         {
           "protocol": "ibudo-control",
           "schema_version": 1,
@@ -893,7 +1261,8 @@ import Testing
   expectThrowsError(
     try JSONDecoder.localControl.decode(
       LocalControlDiscoveryRecord.self,
-      from: requestData("""
+      from: requestData(
+        """
         {
           "protocol": "ibudo-control",
           "schema_version": 1,
@@ -916,7 +1285,8 @@ import Testing
   expectThrowsError(
     try JSONDecoder.localControl.decode(
       LocalControlDiscoveryRecord.self,
-      from: requestData("""
+      from: requestData(
+        """
         {
           "protocol": "ibudo-control",
           "schema_version": 1,
@@ -937,7 +1307,10 @@ import Testing
   var checkedPID: Int32?
   let probe = LocalControlDiscoveryProbe(
     environment: ["IBUDO_SOCKET_PATH": "/env.sock"],
-    discoveryRecord: { Issue.record("Discovery fallback should not be read"); return nil },
+    discoveryRecord: {
+      Issue.record("Discovery fallback should not be read")
+      return nil
+    },
     fileMetadata: { path in
       expectEqual(path, "/env.sock")
       return LocalControlEndpointFileMetadata(
@@ -947,7 +1320,10 @@ import Testing
         processID: 42
       )
     },
-    processIsAlive: { pid in checkedPID = pid; return true },
+    processIsAlive: { pid in
+      checkedPID = pid
+      return true
+    },
     connect: { path in
       expectEqual(path, "/env.sock")
       return .compatible(localControlDiscoveryRecord(socketPath: path))
@@ -961,7 +1337,9 @@ import Testing
     expectEqual(record.socketPath, "/env.sock")
     expectEqual(checkedPID, 42)
   case .failure(let response):
-    Issue.record("Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")")
+    Issue.record(
+      "Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")"
+    )
   }
 }
 
@@ -979,7 +1357,10 @@ import Testing
         modificationDate: Date()
       )
     },
-    processIsAlive: { pid in checkedPID = pid; return pid == 42 },
+    processIsAlive: { pid in
+      checkedPID = pid
+      return pid == 42
+    },
     connect: { path in
       didConnect = true
       return .compatible(localControlDiscoveryRecord(socketPath: path))
@@ -994,7 +1375,9 @@ import Testing
     expectEqual(record.socketPath, "/env.sock")
     expectEqual(checkedPID, 42)
   case .failure(let response):
-    Issue.record("Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")")
+    Issue.record(
+      "Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")"
+    )
   }
 }
 
@@ -1026,7 +1409,9 @@ import Testing
     expectTrue(didConnect)
     expectEqual(record.socketPath, "/env.sock")
   case .failure(let response):
-    Issue.record("Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")")
+    Issue.record(
+      "Expected compatible endpoint, got \(String(data: response.encoded(), encoding: .utf8) ?? "")"
+    )
   }
 }
 
@@ -1055,7 +1440,9 @@ import Testing
   let probe = LocalControlDiscoveryProbe(
     environment: [:],
     discoveryRecord: { localControlDiscoveryRecord(socketPath: "/record.sock") },
-    fileMetadata: { _ in LocalControlEndpointFileMetadata(ownerUserID: 501, kind: .socket, modificationDate: Date()) },
+    fileMetadata: { _ in
+      LocalControlEndpointFileMetadata(ownerUserID: 501, kind: .socket, modificationDate: Date())
+    },
     processIsAlive: { pid in pid == 42 },
     connect: { path in .compatible(localControlDiscoveryRecord(socketPath: path)) },
     currentUserID: 501,
@@ -1220,7 +1607,8 @@ private func expectProbeFailure(
   modificationDate: Date = Date(),
   now: Date = Date(),
   alive: Bool = true,
-  connect: LocalControlEndpointConnectResult = .compatible(localControlDiscoveryRecord(socketPath: "/record.sock")),
+  connect: LocalControlEndpointConnectResult = .compatible(
+    localControlDiscoveryRecord(socketPath: "/record.sock")),
   code: LocalControlErrorCode
 ) {
   let probe = LocalControlDiscoveryProbe(

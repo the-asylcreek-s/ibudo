@@ -68,6 +68,7 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(snapshot.activePaneCWD == "/Users/asyl/project")
     #expect(snapshot.socketPath == nil)
     #expect(snapshot.socketName == nil)
+    #expect(snapshot.serverPID == nil)
     #expect(snapshot.activeSessionID == nil)
     #expect(snapshot.activeWindowID == nil)
     #expect(snapshot.selectableSessions.isEmpty)
@@ -80,10 +81,114 @@ struct ResolvedTerminalContextContractSwiftPMTests {
   }
 
   @Test
+  func tmuxSnapshotRoundTripsPositiveServerPIDAndNormalizesNonpositiveValues() throws {
+    let snapshot = TmuxTerminalContextProviderSnapshot(
+      status: .available,
+      serverPID: 12_345
+    )
+
+    let roundTripped = try JSONDecoder().decode(
+      TmuxTerminalContextProviderSnapshot.self,
+      from: JSONEncoder().encode(snapshot)
+    )
+
+    #expect(roundTripped.serverPID == 12_345)
+    #expect(TmuxTerminalContextProviderSnapshot(serverPID: 0).serverPID == nil)
+    #expect(TmuxTerminalContextProviderSnapshot(serverPID: -1).serverPID == nil)
+
+    let nonpositiveData = """
+      {
+        "status": "available",
+        "serverPID": -1
+      }
+      """.data(using: .utf8)!
+    let decodedNonpositive = try JSONDecoder().decode(
+      TmuxTerminalContextProviderSnapshot.self,
+      from: nonpositiveData
+    )
+    #expect(decodedNonpositive.serverPID == nil)
+  }
+
+  @Test
+  func tmuxSnapshotServerPIDIsReadOnlyAfterNormalization() {
+    let keyPath: KeyPath<TmuxTerminalContextProviderSnapshot, Int?> = \.serverPID
+
+    #expect(
+      !(keyPath is WritableKeyPath<TmuxTerminalContextProviderSnapshot, Int?>)
+    )
+  }
+
+  @Test
   func nvimOpenFileModesUseStablePluginRawValues() {
     #expect(NvimOpenFileMode.currentWindow.rawValue == "current_window")
     #expect(NvimOpenFileMode.verticalSplit.rawValue == "vertical_split")
     #expect(NvimOpenFileMode.horizontalSplit.rawValue == "horizontal_split")
+  }
+
+  @Test
+  func nvimSurfaceIdentityDefaultsLocalAndRoundTripsNestedSnapshot() throws {
+    let legacyData = """
+      {
+        "status": "available",
+        "workingDirectory": "/Users/asyl/project"
+      }
+      """.data(using: .utf8)!
+
+    let legacy = try JSONDecoder().decode(
+      NvimTerminalContextProviderSnapshot.self,
+      from: legacyData
+    )
+    #expect(legacy.surfaceIdentity == .local)
+
+    let identity = NvimTerminalSurfaceIdentity.tmux(
+      NvimTmuxTerminalSurfaceIdentity(
+        socketPath: "/private/tmp/tmux-501/default",
+        serverPID: 12_345,
+        tmuxPaneID: "%7"
+      )
+    )
+    let snapshot = NvimTerminalContextProviderSnapshot(
+      status: .available,
+      instanceID: "nvim-1",
+      surfaceIdentity: identity
+    )
+
+    let data = try JSONEncoder().encode(snapshot)
+    let decoded = try JSONDecoder().decode(NvimTerminalContextProviderSnapshot.self, from: data)
+
+    #expect(decoded.surfaceIdentity == identity)
+    #expect(decoded == snapshot)
+  }
+
+  @Test
+  func nvimTmuxSurfaceIdentityBoundsDurableStringFields() {
+    let longValue = String(repeating: "x", count: 400)
+    let identity = NvimTmuxTerminalSurfaceIdentity(
+      socketPath: "/" + longValue,
+      serverPID: 12_345,
+      tmuxPaneID: "%" + longValue
+    )
+
+    #expect(identity.socketPath.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(identity.tmuxPaneID.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(identity.serverPID == 12_345)
+  }
+
+  @Test
+  func nvimTmuxSurfaceIdentityDecodingCannotBypassBounds() throws {
+    let longValue = String(repeating: "x", count: 400)
+    let data = """
+      {
+        "socketPath": "/\(longValue)",
+        "serverPID": 12345,
+        "tmuxPaneID": "%\(longValue)"
+      }
+      """.data(using: .utf8)!
+
+    let identity = try JSONDecoder().decode(NvimTmuxTerminalSurfaceIdentity.self, from: data)
+
+    #expect(identity.socketPath.count == TerminalContextProviderDetailLimits.maxStringLength)
+    #expect(identity.tmuxPaneID.count == TerminalContextProviderDetailLimits.maxStringLength)
   }
 
   @Test
@@ -109,6 +214,7 @@ struct ResolvedTerminalContextContractSwiftPMTests {
     #expect(decoded.nvimCapabilities.isEmpty)
     #expect(decoded.lastSeenAt == nil)
     #expect(decoded.staleAfter == nil)
+    #expect(decoded.surfaceIdentity == .local)
   }
 
   @Test

@@ -317,6 +317,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
   public var status: TerminalContextProviderStatus
   public var socketPath: String?
   public var socketName: String?
+  public let serverPID: Int?
   public var activeSessionID: String?
   public var activeSessionName: String?
   public var activeWindowID: String?
@@ -341,6 +342,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     status: TerminalContextProviderStatus = .notRegistered,
     socketPath: String? = nil,
     socketName: String? = nil,
+    serverPID: Int? = nil,
     activeSessionID: String? = nil,
     activeSessionName: String? = nil,
     activeWindowID: String? = nil,
@@ -364,6 +366,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     self.status = status
     self.socketPath = TerminalContextProviderDetailLimits.bounded(socketPath)
     self.socketName = TerminalContextProviderDetailLimits.bounded(socketName)
+    self.serverPID = serverPID.flatMap { $0 > 0 ? $0 : nil }
     self.activeSessionID = TerminalContextProviderDetailLimits.bounded(activeSessionID)
     self.activeSessionName = TerminalContextProviderDetailLimits.bounded(activeSessionName)
     self.activeWindowID = TerminalContextProviderDetailLimits.bounded(activeWindowID)
@@ -391,6 +394,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     case status
     case socketPath
     case socketName
+    case serverPID
     case activeSessionID
     case activeSessionName
     case activeWindowID
@@ -419,6 +423,7 @@ public struct TmuxTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
         ?? .notRegistered,
       socketPath: try container.decodeIfPresent(String.self, forKey: .socketPath),
       socketName: try container.decodeIfPresent(String.self, forKey: .socketName),
+      serverPID: try container.decodeIfPresent(Int.self, forKey: .serverPID),
       activeSessionID: try container.decodeIfPresent(String.self, forKey: .activeSessionID),
       activeSessionName: try container.decodeIfPresent(String.self, forKey: .activeSessionName),
       activeWindowID: try container.decodeIfPresent(String.self, forKey: .activeWindowID),
@@ -480,6 +485,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
   public var bufferFilePaths: [String]
   public var rpcAddress: String?
   public var tmuxPaneID: String?
+  public var surfaceIdentity: NvimTerminalSurfaceIdentity
   public var supportedOpenModes: [NvimOpenFileMode]
   public var nvimCapabilities: [NvimTerminalContextCapability]
   public var lastSeenAt: Date?
@@ -506,6 +512,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     bufferFilePaths: [String] = [],
     rpcAddress: String? = nil,
     tmuxPaneID: String? = nil,
+    surfaceIdentity: NvimTerminalSurfaceIdentity = .local,
     supportedOpenModes: [NvimOpenFileMode] = [],
     nvimCapabilities: [NvimTerminalContextCapability] = [],
     lastSeenAt: Date? = nil,
@@ -523,6 +530,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     self.bufferFilePaths = TerminalContextProviderDetailLimits.bounded(bufferFilePaths)
     self.rpcAddress = TerminalContextProviderDetailLimits.bounded(rpcAddress)
     self.tmuxPaneID = TerminalContextProviderDetailLimits.bounded(tmuxPaneID)
+    self.surfaceIdentity = surfaceIdentity
     self.supportedOpenModes = TerminalContextProviderDetailLimits.bounded(supportedOpenModes)
     self.nvimCapabilities = TerminalContextProviderDetailLimits.bounded(nvimCapabilities)
     self.lastSeenAt = lastSeenAt
@@ -541,6 +549,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     case bufferFilePaths
     case rpcAddress
     case tmuxPaneID
+    case surfaceIdentity
     case supportedOpenModes
     case nvimCapabilities
     case lastSeenAt
@@ -562,6 +571,10 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
       bufferFilePaths: try container.decodeIfPresent([String].self, forKey: .bufferFilePaths) ?? [],
       rpcAddress: try container.decodeIfPresent(String.self, forKey: .rpcAddress),
       tmuxPaneID: try container.decodeIfPresent(String.self, forKey: .tmuxPaneID),
+      surfaceIdentity: try container.decodeIfPresent(
+        NvimTerminalSurfaceIdentity.self,
+        forKey: .surfaceIdentity
+      ) ?? .local,
       supportedOpenModes: try container.decodeIfPresent(
         [NvimOpenFileMode].self,
         forKey: .supportedOpenModes
@@ -597,6 +610,7 @@ public struct NvimTerminalContextProviderSnapshot: Sendable, Codable, Equatable 
     try container.encode(bufferFilePaths, forKey: .bufferFilePaths)
     try container.encodeIfPresent(rpcAddress, forKey: .rpcAddress)
     try container.encodeIfPresent(tmuxPaneID, forKey: .tmuxPaneID)
+    try container.encode(surfaceIdentity, forKey: .surfaceIdentity)
     try container.encode(supportedOpenModes, forKey: .supportedOpenModes)
     try container.encode(nvimCapabilities, forKey: .nvimCapabilities)
     try container.encodeIfPresent(lastSeenAt, forKey: .lastSeenAt)

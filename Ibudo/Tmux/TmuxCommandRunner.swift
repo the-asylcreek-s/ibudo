@@ -42,6 +42,10 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
     let stderrPipe = Pipe()
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
+    let terminationSignal = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in
+      terminationSignal.signal()
+    }
 
     do {
       try process.run()
@@ -49,13 +53,9 @@ final class TmuxProcessCommandRunner: TmuxCommandRunning, @unchecked Sendable {
       return .failure(.missingExecutable)
     }
 
-    let deadline = Date().addingTimeInterval(request.timeout)
-    while process.isRunning && Date() < deadline {
-      Thread.sleep(forTimeInterval: 0.01)
-    }
-
-    if process.isRunning {
+    if terminationSignal.wait(timeout: .now() + request.timeout) == .timedOut {
       process.terminate()
+      _ = terminationSignal.wait(timeout: .now() + 0.25)
       return .failure(.timeout)
     }
 

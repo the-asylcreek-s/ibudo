@@ -59,14 +59,7 @@ extension TerminalToolRuntimeCoordinator {
     guard paneKind(for: paneID, in: context) == .terminal else {
       return .unavailableEndpoint
     }
-    let nvimProvider = terminalContextProviders.snapshot().nvimProvider(for: paneID)
-    guard
-      nvimNavigationMatchesVisibleTmuxPane(
-        paneID: paneID,
-        context: context,
-        nvimProvider: nvimProvider
-      )
-    else {
+    guard let nvimProvider = nvimNavigationProvider(paneID: paneID, context: context) else {
       return .unavailableEndpoint
     }
     if let resolvedInstanceID = nvimResolvedInstanceID(
@@ -82,7 +75,8 @@ extension TerminalToolRuntimeCoordinator {
     let target: NvimRuntimeTarget
     switch nvimTarget(
       paneID: paneID.rawValue,
-      context: context
+      context: context,
+      activeProvider: nvimProvider
     ) {
     case .success(let resolvedTarget):
       target = resolvedTarget
@@ -142,23 +136,22 @@ extension TerminalToolRuntimeCoordinator {
     }
   }
 
-  func nvimNavigationMatchesVisibleTmuxPane(
+  func nvimNavigationProvider(
     paneID: PaneContentID,
-    context: ActionContextSnapshot,
-    nvimProvider: NvimTerminalContextProviderSnapshot
-  ) -> Bool {
+    context: ActionContextSnapshot
+  ) -> NvimTerminalContextProviderSnapshot? {
     let contextTmux = Self.resolvedTmuxContext(for: paneID, context: context)
     let hasTmuxIdentity = usableTmuxIdentityHintExists(for: paneID)
     let hasTmuxContext = contextTmux.map(Self.isRegisteredTmuxContext) ?? false
     guard hasTmuxContext || hasTmuxIdentity else {
-      return true
+      return nvimTargetProvider(for: paneID)
     }
     if hasTmuxIdentity {
       let cachedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
       if cachedProvider.status == .available,
         tmuxProviderCanDecideNvimVisibility(cachedProvider)
       {
-        return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: cachedProvider)
+        return nvimNavigationProvider(for: paneID, tmuxProvider: cachedProvider)
       }
       guard
         let refreshedProvider = refreshTmuxProviderForNavigation(
@@ -169,14 +162,14 @@ extension TerminalToolRuntimeCoordinator {
           now: tmuxNow()
         )
       else {
-        return false
+        return nil
       }
-      return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: refreshedProvider)
+      return nvimNavigationProvider(for: paneID, tmuxProvider: refreshedProvider)
     }
     guard let contextTmux else {
-      return true
+      return nil
     }
-    return nvimProviderMatchesVisibleTmux(nvimProvider, tmuxProvider: contextTmux)
+    return nvimNavigationProvider(for: paneID, tmuxProvider: contextTmux)
   }
 
   func tmuxProviderCanDecideNvimVisibility(
@@ -186,21 +179,19 @@ extension TerminalToolRuntimeCoordinator {
       && tmuxProvider.activePaneCurrentCommand?.isEmpty == false
   }
 
-  func nvimProviderMatchesVisibleTmux(
-    _ nvimProvider: NvimTerminalContextProviderSnapshot,
+  func nvimNavigationProvider(
+    for paneID: PaneContentID,
     tmuxProvider: TmuxTerminalContextProviderSnapshot
-  ) -> Bool {
+  ) -> NvimTerminalContextProviderSnapshot? {
     guard tmuxProvider.status == .available,
-      let activeTmuxPaneID = tmuxProvider.navigationEffectiveActivePaneID,
-      let nvimTmuxPaneID = nvimProvider.tmuxPaneID,
-      !nvimTmuxPaneID.isEmpty,
-      activeTmuxPaneID == nvimTmuxPaneID,
+      tmuxProvider.navigationEffectiveActivePaneID != nil,
       let activeCommand = tmuxProvider.activePaneCurrentCommand,
       Self.isNvimCommand(activeCommand)
     else {
-      return false
+      return nil
     }
-    return true
+    let provider = nvimActiveProvider(for: paneID, tmuxProvider: tmuxProvider)
+    return provider.status == .available ? provider : nil
   }
 
   private func requiredNvimCapability(

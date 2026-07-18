@@ -4,16 +4,16 @@ import IbudoCore
 public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
   public let generation: UInt64
   private let tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
-  private let nvimProvidersByPaneID: [PaneContentID: NvimTerminalContextProviderSnapshot]
+  private let nvimProviderRegistry: NvimTerminalContextProviderRegistry
 
   init(
     generation: UInt64 = 0,
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
-    nvimProvidersByPaneID: [PaneContentID: NvimTerminalContextProviderSnapshot] = [:]
+    nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
-    self.nvimProvidersByPaneID = nvimProvidersByPaneID
+    self.nvimProviderRegistry = nvimProviderRegistry
   }
 
   public func tmuxProvider(for paneID: PaneContentID) -> TmuxTerminalContextProviderSnapshot {
@@ -21,36 +21,65 @@ public struct TerminalContextProviderStoreSnapshot: Equatable, Sendable {
   }
 
   public func nvimProvider(for paneID: PaneContentID) -> NvimTerminalContextProviderSnapshot {
-    nvimProvidersByPaneID[paneID] ?? NvimTerminalContextProviderSnapshot()
+    nvimProvider(
+      for: paneID,
+      tmuxProvider: tmuxProvidersByPaneID[paneID] ?? TmuxTerminalContextProviderSnapshot(),
+      now: Date()
+    )
+  }
+
+  @_spi(TerminalContextProviderWriters) public func nvimProvider(
+    for paneID: PaneContentID,
+    surfaceIdentity: NvimTerminalSurfaceIdentity
+  ) -> NvimTerminalContextProviderSnapshot {
+    nvimProviderRegistry.provider(for: paneID, surfaceIdentity: surfaceIdentity)
+  }
+
+  @_spi(TerminalContextProviderWriters) public func nvimSurfaceIdentities(
+    for paneID: PaneContentID
+  ) -> [NvimTerminalSurfaceIdentity] {
+    nvimProviderRegistry.surfaceIdentities(for: paneID)
+  }
+
+  @_spi(TerminalContextProviderWriters) public func nvimProvider(
+    for paneID: PaneContentID,
+    tmuxProvider: TmuxTerminalContextProviderSnapshot,
+    now: Date? = nil
+  ) -> NvimTerminalContextProviderSnapshot {
+    nvimProviderRegistry.provider(
+      for: paneID,
+      tmuxProvider: tmuxProvider,
+      now: now
+    )
   }
 }
 
 public struct TerminalContextProviderStore: Equatable, Sendable {
   public private(set) var generation: UInt64
   private var tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot]
-  private var nvimProvidersByPaneID: [PaneContentID: NvimTerminalContextProviderSnapshot]
+  private var nvimProviderRegistry: NvimTerminalContextProviderRegistry
 
   public init() {
     self.generation = 0
     self.tmuxProvidersByPaneID = [:]
-    self.nvimProvidersByPaneID = [:]
+    self.nvimProviderRegistry = .init()
   }
 
   init(
     generation: UInt64 = 0,
     tmuxProvidersByPaneID: [PaneContentID: TmuxTerminalContextProviderSnapshot] = [:],
-    nvimProvidersByPaneID: [PaneContentID: NvimTerminalContextProviderSnapshot] = [:]
+    nvimProviderRegistry: NvimTerminalContextProviderRegistry = .init()
   ) {
     self.generation = generation
     self.tmuxProvidersByPaneID = tmuxProvidersByPaneID
-    self.nvimProvidersByPaneID = nvimProvidersByPaneID
+    self.nvimProviderRegistry = nvimProviderRegistry
   }
 
   public func snapshot() -> TerminalContextProviderStoreSnapshot {
     TerminalContextProviderStoreSnapshot(
       generation: generation,
       tmuxProvidersByPaneID: tmuxProvidersByPaneID,
-      nvimProvidersByPaneID: nvimProvidersByPaneID
+      nvimProviderRegistry: nvimProviderRegistry
     )
   }
 
@@ -70,15 +99,16 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    nvimProvidersByPaneID[paneID] = provider
-    advanceGeneration()
+    recordNvimRegistration(provider, for: paneID)
   }
 
   @_spi(TerminalContextProviderWriters) public mutating func recordNvimRegistration(
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    nvimProvidersByPaneID[paneID] = provider
+    guard nvimProviderRegistry.register(provider, for: paneID) else {
+      return
+    }
     advanceGeneration()
   }
 
@@ -86,57 +116,46 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
     _ provider: NvimTerminalContextProviderSnapshot,
     for paneID: PaneContentID
   ) {
-    guard
-      let recordedProvider = nvimProvidersByPaneID[paneID],
-      let recordedInstanceID = recordedProvider.instanceID,
-      recordedInstanceID == provider.instanceID
-    else {
+    guard nvimProviderRegistry.update(provider, for: paneID) else {
       return
     }
-
-    nvimProvidersByPaneID[paneID] = provider
     advanceGeneration()
   }
 
   @_spi(TerminalContextProviderWriters) public mutating func recordNvimHeartbeat(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
     instanceID: String,
     lastSeenAt: Date,
     receivedAt: Date,
     staleAfter: TimeInterval,
     for paneID: PaneContentID
   ) {
-    guard
-      var recordedProvider = nvimProvidersByPaneID[paneID],
-      recordedProvider.instanceID == instanceID
-    else {
-      return
-    }
-
-    let didReviveProvider = recordedProvider.status == .stale
-      || recordedProvider.status == .unavailable
-      || recordedProvider.staleAfter == nil
-      || recordedProvider.staleAfter.map { receivedAt.timeIntervalSince1970 > $0 } == true
-
-    recordedProvider.status = .available
-    recordedProvider.lastSeenAt = lastSeenAt
-    recordedProvider.staleAfter = staleAfter
-    recordedProvider.unavailableReasons = []
-    nvimProvidersByPaneID[paneID] = recordedProvider
-
-    if didReviveProvider {
+    if nvimProviderRegistry.heartbeat(
+      surfaceIdentity: surfaceIdentity,
+      instanceID: instanceID,
+      lastSeenAt: lastSeenAt,
+      receivedAt: receivedAt,
+      staleAfter: staleAfter,
+      for: paneID
+    ) {
       advanceGeneration()
     }
   }
 
   @_spi(TerminalContextProviderWriters) public mutating func unregisterNvimProvider(
+    surfaceIdentity: NvimTerminalSurfaceIdentity,
     instanceID: String,
     for paneID: PaneContentID
   ) {
-    guard nvimProvidersByPaneID[paneID]?.instanceID == instanceID else {
+    guard
+      nvimProviderRegistry.unregister(
+        surfaceIdentity: surfaceIdentity,
+        instanceID: instanceID,
+        for: paneID
+      )
+    else {
       return
     }
-
-    nvimProvidersByPaneID[paneID] = nil
     advanceGeneration()
   }
 
@@ -172,14 +191,11 @@ public struct TerminalContextProviderStore: Equatable, Sendable {
   }
 
   mutating func removeProviders(for paneID: PaneContentID) {
-    let didRemoveProvider =
-      tmuxProvidersByPaneID[paneID] != nil || nvimProvidersByPaneID[paneID] != nil
-    guard didRemoveProvider else {
+    let didRemoveTmuxProvider = tmuxProvidersByPaneID.removeValue(forKey: paneID) != nil
+    let didRemoveNvimProvider = nvimProviderRegistry.removeProviders(for: paneID)
+    guard didRemoveTmuxProvider || didRemoveNvimProvider else {
       return
     }
-
-    tmuxProvidersByPaneID[paneID] = nil
-    nvimProvidersByPaneID[paneID] = nil
     advanceGeneration()
   }
 

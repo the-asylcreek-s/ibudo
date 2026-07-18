@@ -73,18 +73,43 @@ public struct LocalControlNvimRegistrationPayload: Equatable, Sendable {
   public let capabilities: [NvimTerminalContextCapability]
   public let lastSeenAt: Date?
   public let staleAfter: TimeInterval?
+  public let tmuxIdentity: LocalControlTmuxIdentityPayload?
+  public let recovery: LocalControlRecoveryTracePayload?
+}
+
+public enum LocalControlRecoveryReasonCode: String, CaseIterable, Decodable, Sendable {
+  case endpointUnavailable = "endpoint_unavailable"
+  case routeUnavailable = "route_unavailable"
+  case routeChanged = "route_changed"
+  case startup
+  case transport
+  case repeatedLifecycleFailure = "repeated_lifecycle_failure"
+  case nvimInstanceMismatch = "nvim_instance_mismatch"
+  case appBootIDMismatch = "app_boot_id_mismatch"
+  case paneNotFound = "pane_not_found"
+  case paneStale = "pane_stale"
+  case nvimInstanceStale = "nvim_instance_stale"
+  case nvimProviderUnavailable = "nvim_provider_unavailable"
+}
+
+public struct LocalControlRecoveryTracePayload: Equatable, Sendable {
+  public let reason: LocalControlRecoveryReasonCode
+  public let attempt: Int
+  public let bindingEpoch: String?
+  public let wasSuspended: Bool
 }
 
 public enum LocalControlNvimIntentPayload: Equatable, Sendable {
   case registration(LocalControlNvimRegistrationPayload)
   case update(LocalControlNvimRegistrationPayload)
   case heartbeat(LocalControlNvimFreshnessPayload)
-  case unregister
+  case unregister(LocalControlTmuxIdentityPayload?)
 }
 
 public struct LocalControlNvimFreshnessPayload: Equatable, Sendable {
   public let lastSeenAt: Date?
   public let staleAfter: TimeInterval?
+  public let tmuxIdentity: LocalControlTmuxIdentityPayload?
 }
 
 public struct LocalControlTmuxIdentityPayload: Equatable, Sendable {
@@ -97,6 +122,7 @@ public struct LocalControlTmuxIdentityPayload: Equatable, Sendable {
   public let clientTTY: String?
   public let proofSource: String
   public let proofValue: String
+  public let recovery: LocalControlRecoveryTracePayload?
 }
 
 public enum LocalControlTmuxIntentPayload: Equatable, Sendable {
