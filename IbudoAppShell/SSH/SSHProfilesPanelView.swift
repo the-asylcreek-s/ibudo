@@ -42,7 +42,6 @@ public struct SSHProfilesPanelView: View {
   public var body: some View {
     VStack(spacing: 0) {
       toolbar
-      filters
       if let failure = SSHProfilesPanelActionFailurePresentation(state: state) {
         SSHProfilesPanelActionFailure(
           presentation: failure,
@@ -65,7 +64,7 @@ public struct SSHProfilesPanelView: View {
         Text("SSH Profiles")
           .font(AppChromeStyle.titleFont(size: 13))
         Spacer(minLength: 0)
-        toolbarButton("terminal", label: "Manual Connect") {
+        toolbarButton("play.desktopcomputer", label: "Manual Connect") {
           perform(ActionRequest(id: "ssh.open_new_pane_modal"))
         }
         toolbarButton("square.and.arrow.down", label: "Import") {
@@ -76,13 +75,26 @@ public struct SSHProfilesPanelView: View {
         }
       }
 
-      TextField("Search profiles", text: $state.query)
-        .textFieldStyle(.plain)
-        .font(AppChromeStyle.bodyFont(size: 12))
-        .padding(.horizontal, 8)
-        .frame(height: AppChromeStyle.controlHeight)
-        .background(AppChromeStyle.disabledControlFill)
-        .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+      ZStack(alignment: .leading) {
+        if state.query.isEmpty {
+          Text("Search profiles")
+            .font(AppChromeStyle.bodyFont(size: 12))
+            .foregroundStyle(AppChromeStyle.tertiaryText)
+            .allowsHitTesting(false)
+        }
+
+        TextField("", text: $state.query)
+          .textFieldStyle(.plain)
+          .font(AppChromeStyle.bodyFont(size: 12))
+          .foregroundStyle(AppChromeStyle.primaryText)
+          .accessibilityLabel("Search profiles")
+      }
+      .padding(.horizontal, 8)
+      .frame(height: AppChromeStyle.controlHeight)
+      .background(AppChromeStyle.disabledControlFill)
+      .clipShape(RoundedRectangle(cornerRadius: AppChromeStyle.controlCornerRadius))
+
+      filters
     }
     .padding(.horizontal, AppChromeStyle.innerPadding)
     .padding(.vertical, 8)
@@ -91,49 +103,74 @@ public struct SSHProfilesPanelView: View {
 
   private var filters: some View {
     HStack(spacing: 8) {
-      Button {
-        state.favoritesOnly.toggle()
-      } label: {
-        Label("Favorites", systemImage: state.favoritesOnly ? "star.fill" : "star")
-      }
-      .buttonStyle(.borderless)
-      .foregroundStyle(state.favoritesOnly ? IbudoTheme.accent : AppChromeStyle.secondaryText)
+      HStack(spacing: 8) {
+        Button {
+          state.favoritesOnly.toggle()
+        } label: {
+          Image(systemName: state.favoritesOnly ? "star.fill" : "star")
+            .frame(width: 16, height: 16)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(
+          state.favoritesOnly ? IbudoTheme.accent : AppChromeStyle.secondaryText
+        )
+        .help("Favorites")
+        .accessibilityLabel("Favorites")
+        .accessibilityValue(state.favoritesOnly ? "On" : "Off")
 
-      if !model.availableTags.isEmpty {
-        Menu {
-          ForEach(model.availableTags, id: \.self) { tag in
-            Button {
-              if state.selectedTags.contains(tag) {
-                state.selectedTags.remove(tag)
-              } else {
-                state.selectedTags.insert(tag)
-              }
-            } label: {
-              if state.selectedTags.contains(tag) {
-                Label(tag, systemImage: "checkmark")
-              } else {
-                Text(tag)
+        if !model.availableTags.isEmpty {
+          ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+              ForEach(model.availableTags, id: \.self) { tag in
+                tagButton(tag)
               }
             }
           }
-        } label: {
-          Label(
-            state.selectedTags.isEmpty ? "Tags" : "Tags \(state.selectedTags.count)",
-            systemImage: "tag"
-          )
+          .scrollIndicators(.hidden)
+          .frame(maxWidth: .infinity)
         }
-        .menuStyle(.borderlessButton)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
 
-      Spacer(minLength: 0)
-      if !state.query.isEmpty || state.favoritesOnly || !state.selectedTags.isEmpty {
-        Button("Clear") { state.clearFilters() }
-          .buttonStyle(.borderless)
+      if hasActiveFilters {
+        Button(action: state.clearFilters) {
+          Image(systemName: "xmark")
+            .frame(width: 16, height: 16)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppChromeStyle.secondaryText)
+        .help("Clear filters")
+        .accessibilityLabel("Clear search and filters")
       }
     }
     .font(AppChromeStyle.bodyFont(size: 11))
-    .padding(.horizontal, AppChromeStyle.innerPadding)
-    .padding(.vertical, 6)
+  }
+
+  private var hasActiveFilters: Bool {
+    !state.query.isEmpty || state.favoritesOnly || !state.selectedTags.isEmpty
+  }
+
+  private func tagButton(_ tag: String) -> some View {
+    let selected = state.selectedTags.contains(tag)
+    return Button {
+      if selected {
+        state.selectedTags.remove(tag)
+      } else {
+        state.selectedTags.insert(tag)
+      }
+    } label: {
+      Text(tag)
+        .lineLimit(1)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .foregroundStyle(
+          selected ? AppChromeStyle.selectedText : AppChromeStyle.secondaryText
+        )
+        .background(selected ? AppChromeStyle.selectedTabFill : AppChromeStyle.disabledControlFill)
+        .clipShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityValue(selected ? "Selected" : "Not selected")
   }
 
   @ViewBuilder
@@ -235,12 +272,6 @@ private struct SSHProfilePanelRow: View {
         }
         .buttonStyle(.plain)
 
-        Button("Connect") {
-          connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-
         Menu {
           Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
           Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
@@ -261,13 +292,7 @@ private struct SSHProfilePanelRow: View {
         .lineLimit(1)
 
       if !row.profile.tags.isEmpty { tags }
-      if let lastLaunchAttemptAt = row.profile.lastLaunchAttemptAt {
-        Label(
-          "Last launch attempt: \(Self.relativeDate.localizedString(for: lastLaunchAttemptAt, relativeTo: Date()))",
-          systemImage: "clock"
-        )
-      }
-      processFacts
+      footer
     }
     .font(AppChromeStyle.bodyFont(size: 10))
     .foregroundStyle(AppChromeStyle.tertiaryText)
@@ -304,12 +329,28 @@ private struct SSHProfilePanelRow: View {
     }
   }
 
-  private var processFacts: some View {
+  private var footer: some View {
     HStack(spacing: 8) {
-      ForEach(Array(row.processCounts.presentationFacts.enumerated()), id: \.offset) { _, fact in
-        Text(fact.count == 0 ? fact.label : "\(fact.label) \(fact.count)")
-          .help(fact.label)
+      if let lastLaunchAttemptAt = row.profile.lastLaunchAttemptAt {
+        Label(
+          Self.relativeDate.localizedString(for: lastLaunchAttemptAt, relativeTo: Date()),
+          systemImage: "clock"
+        )
+        Text("|")
+          .accessibilityHidden(true)
       }
+
+      Label("\(row.processCounts.totalCount)", systemImage: "desktopcomputer")
+        .accessibilityLabel("Open panes")
+        .accessibilityValue("\(row.processCounts.totalCount)")
+
+      Spacer(minLength: 8)
+
+      Button("Connect") {
+        connect(SSHProfilesPanelActionRequests.connect(row.profile.id))
+      }
+      .buttonStyle(.borderedProminent)
+      .controlSize(.small)
     }
   }
 
