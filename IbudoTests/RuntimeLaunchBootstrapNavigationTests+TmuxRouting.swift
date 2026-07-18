@@ -28,10 +28,11 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
-    XCTAssertTrue(commands.isEmpty)
+    XCTAssertEqual(commands.count, 1)
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
   }
 
-  func testTmuxNavigationPreflightsFreshActivePaneBeforeSelectingDirection() async throws {
+  func testTmuxNavigationRefreshesStaleProviderBeforeNativeSelection() async throws {
     let tmux = NavigationRecordingTmuxCommandRunner(
       outputs: .available(extraActiveWindowPaneID: "%7")
     )
@@ -40,6 +41,10 @@ extension RuntimeLaunchBootstrapNavigationTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
     await tmux.setClientPaneID("%7")
+    var staleProvider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    staleProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    staleProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(staleProvider, for: paneID)
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
 
@@ -51,11 +56,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_left")))
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%3",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-L")
   }
 
   func testZoomedTmuxSourceMovementReportsEdgeWithoutSelectingPane() async throws {
@@ -81,9 +82,9 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertTrue(commands.isEmpty)
   }
 
-  func testExactTmuxSelectionDoesNotDependOnDirectionalMoveInference() async throws {
+  func testTmuxSourceMovementUsesOneNativeDirectionalTransaction() async throws {
     let tmux = NavigationRecordingTmuxCommandRunner(
-      outputs: .available(extraActiveWindowPaneID: "%7", movesOnSelectPane: false)
+      outputs: .available(extraActiveWindowPaneID: "%7")
     )
     let (runtime, _) = try makeRuntime(tmux: tmux)
     let paneID = try XCTUnwrap(
@@ -99,12 +100,37 @@ extension RuntimeLaunchBootstrapNavigationTests {
 
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
-    let commands = await tmux.selectPaneCommands()
+    let commands = await tmux.commandSnapshot()
+    XCTAssertEqual(commands.count, 1)
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
+    XCTAssertFalse(commands.first?.argv.contains("%7") ?? true)
+  }
+
+  func testTmuxSourceMovementAcceptsThePaneChosenByNativeTmuxNavigation() async throws {
+    let tmux = NavigationRecordingTmuxCommandRunner(
+      outputs: .available(
+        extraActiveWindowPaneID: "%7",
+        nativeDirectionalPaneID: "%8"
+      )
+    )
+    let (runtime, _) = try makeRuntime(tmux: tmux)
+    let paneID = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
+    try await registerTmux(runtime, tmux, paneID: paneID)
+    await runtime.waitForPendingTmuxWork()
+    await tmux.resetCommands()
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "pane.focus_right"),
+      context: runtime.currentActionContext(focusedWindowID: "window-1")
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
+    XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%7",
-      ])
+      runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID,
+      "%8"
+    )
   }
 
   func testNoProvenClientTmuxMovementUsesActiveWindowGeometryBeforeIbudoFallback() async throws {
@@ -127,11 +153,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "pane.focus_right")))
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%7",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertNil(provider.clientIdentity)
     XCTAssertEqual(provider.activePaneID, "%7")
@@ -347,7 +369,9 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, "pane-2")
     let commands = await tmux.selectPaneCommands()
-    XCTAssertTrue(commands.isEmpty)
+    XCTAssertEqual(commands.count, 1)
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
+    XCTAssertFalse(commands.contains { $0.argv.contains("%99") })
   }
 
   private func recordTargetTmuxProvider(

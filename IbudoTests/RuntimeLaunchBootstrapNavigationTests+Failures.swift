@@ -164,7 +164,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
       })
   }
 
-  func testTmuxPreflightRefreshTimeoutStopsBeforeSelectPaneAndIbudoPaneFocus() async throws {
+  func testStaleTmuxRefreshTimeoutStopsBeforeSelectPaneAndIbudoPaneFocus() async throws {
     let traces = RuntimeLaunchBootstrapTests.InMemoryTraceLineSink()
     let suspension = NavigationTmuxCommandSuspension(target: .refresh)
     let tmux = NavigationRecordingTmuxCommandRunner(
@@ -178,6 +178,10 @@ extension RuntimeLaunchBootstrapNavigationTests {
     let paneID = try XCTUnwrap(
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID)
     try await registerTmux(runtime, tmux, paneID: paneID)
+    var staleProvider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
+    staleProvider.lastSeenAt = Date(timeIntervalSince1970: 1)
+    staleProvider.staleAfter = Date(timeIntervalSince1970: 2).timeIntervalSince1970
+    runtime.recordTmuxTerminalContextProvider(staleProvider, for: paneID)
     await tmux.setSuspension(suspension)
     await runtime.waitForPendingTmuxWork()
     await tmux.resetCommands()
@@ -255,7 +259,6 @@ final class NavigationTmuxCommandSuspension: @unchecked Sendable {
   private let lock = NSLock()
   private var suspendedContinuation: CheckedContinuation<Void, Never>?
   private var shouldRelease = false
-  private var waitInvocationCount = 0
   private var waitFailure: String?
 
   var failure: String? {
@@ -285,17 +288,6 @@ final class NavigationTmuxCommandSuspension: @unchecked Sendable {
   }
 
   func timeoutWait(_ semaphore: DispatchSemaphore, _: TimeInterval) -> Bool {
-    let invocation = lock.withLock {
-      waitInvocationCount += 1
-      return waitInvocationCount
-    }
-    if target == .selectPane, invocation == 1 {
-      guard semaphore.wait(timeout: .now() + 10) == .success else {
-        recordWaitFailure("Timed out waiting for tmux navigation preflight")
-        return false
-      }
-      return true
-    }
     guard entered.wait(timeout: .now() + 10) == .success else {
       recordWaitFailure("Timed out waiting for suspended tmux navigation command")
       releaseSuspension()

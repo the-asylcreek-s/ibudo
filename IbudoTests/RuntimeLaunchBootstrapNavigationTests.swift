@@ -110,6 +110,28 @@ final class RuntimeLaunchBootstrapNavigationTests: XCTestCase {
     await tmux.resetCommands()
   }
 
+  func assertNativeTmuxMovement(
+    _ command: NavigationTmuxCommand?,
+    sourceTarget: String,
+    directionFlag: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    guard let command else {
+      XCTFail("Expected native tmux movement command", file: file, line: line)
+      return
+    }
+    XCTAssertTrue(command.argv.contains("if-shell"), file: file, line: line)
+    XCTAssertTrue(command.argv.contains(sourceTarget), file: file, line: line)
+    XCTAssertTrue(
+      command.argv.contains {
+        $0.contains("select-pane -t \(sourceTarget) \(directionFlag)")
+      },
+      file: file,
+      line: line
+    )
+  }
+
 }
 
 final class NavigationRecordingNvimRPCClient: NvimRPCClient, @unchecked Sendable {
@@ -155,7 +177,9 @@ actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
   }
 
   func selectPaneCommands() -> [NavigationTmuxCommand] {
-    commands.filter { $0.commandName == "select-pane" }
+    commands.filter { command in
+      command.argv.contains(where: { $0.contains("select-pane") })
+    }
   }
 
   func resetCommands() {
@@ -177,9 +201,15 @@ actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
       await suspension.enterAndWaitForRelease()
       return .failure(.timeout)
     }
-    if request.argv.contains("select-pane") {
+    if request.argv.contains(where: { $0.contains("select-pane") }) {
       if let selectPaneResult = outputs.selectPaneResult {
         return selectPaneResult
+      }
+      if request.argv.contains("if-shell"), let directionFlag = directionFlag(in: request.argv) {
+        let activePaneID = outputs.clientPaneID
+        outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
+        let outcome = outputs.clientPaneID == activePaneID ? "edge" : "moved"
+        return .success("\(outcome)|\(outputs.clientPaneID)\n")
       }
       if let directionFlag = directionFlag(in: request.argv) {
         outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
@@ -198,10 +228,13 @@ actor NavigationRecordingTmuxCommandRunner: TmuxCommandRunning {
   }
 
   private func directionFlag(in argv: [String]) -> String? {
-    guard let index = argv.firstIndex(of: "select-pane") else {
-      return nil
+    if let index = argv.firstIndex(of: "select-pane") {
+      return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
     }
-    return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
+    return argv.lazy
+      .filter { $0.contains("select-pane") }
+      .flatMap { $0.split(separator: " ").map(String.init) }
+      .first { ["-L", "-R", "-U", "-D"].contains($0) }
   }
 }
 
@@ -215,7 +248,9 @@ struct NavigationTmuxCommand: Equatable {
     commandName =
       ["display-message", "list-sessions", "list-windows", "list-panes", "list-clients"]
       .first { requestArgv.contains($0) }
-      ?? ["switch-client", "select-window", "select-pane"].first { requestArgv.contains($0) }
+      ?? ["switch-client", "select-window", "select-pane"].first { commandName in
+        requestArgv.contains(where: { $0.contains(commandName) })
+      }
   }
 }
 
@@ -231,6 +266,7 @@ struct NavigationTmuxOutputs {
   var movesOnSelectPane = true
   var exactSelectPaneUpdatesActivePane = true
   var staleDisplayPaneAfterMove = false
+  var nativeDirectionalPaneID: String?
   var activePaneCurrentCommand = "zsh"
   var isZoomed = false
   var selectPaneResult: TmuxCommandResult?
@@ -242,6 +278,7 @@ struct NavigationTmuxOutputs {
     movesOnSelectPane: Bool = true,
     exactSelectPaneUpdatesActivePane: Bool = true,
     staleDisplayPaneAfterMove: Bool = false,
+    nativeDirectionalPaneID: String? = nil,
     activePaneCurrentCommand: String = "zsh",
     isZoomed: Bool = false,
     selectPaneResult: TmuxCommandResult? = nil
@@ -253,6 +290,7 @@ struct NavigationTmuxOutputs {
       movesOnSelectPane: movesOnSelectPane,
       exactSelectPaneUpdatesActivePane: exactSelectPaneUpdatesActivePane,
       staleDisplayPaneAfterMove: staleDisplayPaneAfterMove,
+      nativeDirectionalPaneID: nativeDirectionalPaneID,
       activePaneCurrentCommand: activePaneCurrentCommand,
       isZoomed: isZoomed,
       selectPaneResult: selectPaneResult
@@ -346,10 +384,14 @@ struct NavigationTmuxOutputs {
     guard movesOnSelectPane else {
       return
     }
+    if let nativeDirectionalPaneID {
+      clientPaneID = nativeDirectionalPaneID
+      return
+    }
     guard let extraActiveWindowPaneID else {
       return
     }
-    let sourcePaneID = target ?? clientPaneID
+    let sourcePaneID = target?.hasPrefix("@") == true ? clientPaneID : target ?? clientPaneID
     switch directionFlag {
     case "-R" where sourcePaneID == "%3":
       clientPaneID = extraActiveWindowPaneID

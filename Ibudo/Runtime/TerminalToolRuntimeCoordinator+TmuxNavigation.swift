@@ -40,6 +40,31 @@ private final class TmuxNavigationRefreshResultBox: @unchecked Sendable {
   }
 }
 
+private enum TmuxDirectionalNavigationOutcome: Equatable {
+  case edge(String)
+  case moved(String)
+
+  init?(output: String) {
+    for line in output.split(whereSeparator: \.isNewline).reversed() {
+      let fields = line.split(separator: "|", maxSplits: 1).map(String.init)
+      guard fields.count == 2, fields[1].hasPrefix("%") else {
+        continue
+      }
+      switch fields[0] {
+      case "edge":
+        self = .edge(fields[1])
+        return
+      case "moved":
+        self = .moved(fields[1])
+        return
+      default:
+        continue
+      }
+    }
+    return nil
+  }
+}
+
 extension TerminalToolRuntimeCoordinator {
   func moveTmuxPaneForBroker(
     paneID: PaneContentID,
@@ -57,15 +82,18 @@ extension TerminalToolRuntimeCoordinator {
     guard cachedProvider.status == .available || cachedProvider.status == .stale else {
       return .unavailableEndpoint
     }
-    guard
-      let provider = refreshTmuxProviderForNavigation(
-        paneID: paneID,
-        paneKind: .terminal,
-        previousProvider: cachedProvider,
-        preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
-        now: tmuxNow()
-      )
-    else {
+    let provider: TmuxTerminalContextProviderSnapshot
+    if cachedProvider.status == .available {
+      provider = cachedProvider
+    } else if let refreshedProvider = refreshTmuxProviderForNavigation(
+      paneID: paneID,
+      paneKind: .terminal,
+      previousProvider: cachedProvider,
+      preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+      now: tmuxNow()
+    ) {
+      provider = refreshedProvider
+    } else {
       recordTmuxNavigationFailed(
         traceRecorder, paneID: paneID, provider: cachedProvider, direction: direction,
         context: context)
@@ -76,15 +104,10 @@ extension TerminalToolRuntimeCoordinator {
         traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
       return provider.status == .stale ? .failedToolAction : .unavailableEndpoint
     }
-    guard let activePaneID = provider.navigationEffectiveActivePaneID else {
+    guard let activeWindowID = provider.activeWindowID else {
       return .unavailableEndpoint
     }
     guard !provider.isNavigationWindowZoomed else {
-      recordTmuxNavigationEdge(
-        traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
-      return .toolEdge
-    }
-    guard let targetPaneID = provider.adjacentPaneID(to: activePaneID, direction: direction) else {
       recordTmuxNavigationEdge(
         traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
       return .toolEdge
@@ -98,63 +121,102 @@ extension TerminalToolRuntimeCoordinator {
 
     let commandResult = runTmuxCommandForNavigation(
       executableURL: executableURL,
-      argv: selector.argv + ["select-pane", "-t", targetPaneID]
+      argv: tmuxDirectionalNavigationArgv(
+        selector: selector,
+        sourceTarget: activeWindowID,
+        direction: direction
+      )
     )
-    guard case .success = commandResult else {
+    guard case .success(let output) = commandResult,
+      let outcome = TmuxDirectionalNavigationOutcome(output: output)
+    else {
       recordTmuxNavigationFailed(
         traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
       return .failedToolAction
     }
-    return completeTmuxBrokerNavigation(
+    return completeTmuxDirectionalNavigation(
       paneID: paneID,
       direction: direction,
       context: context,
       provider: provider,
-      targetPaneID: targetPaneID
+      outcome: outcome
     )
   }
 
-  private func completeTmuxBrokerNavigation(
+  private func completeTmuxDirectionalNavigation(
     paneID: PaneContentID,
     direction: ToolPaneNavigationDirection,
     context: ActionContextSnapshot,
     provider: TmuxTerminalContextProviderSnapshot,
-    targetPaneID: String
+    outcome: TmuxDirectionalNavigationOutcome
   ) -> ToolPaneNavigationResult {
     let traceRecorder = TmuxRuntimeTraceRecorder(runtimeTraceRecorder: runtimeTraceRecorder)
+    if case .edge(let activePaneID) = outcome {
+      if provider.activePaneID != activePaneID,
+        currentPaneKind(for: paneID) == .terminal,
+        usableTmuxIdentityHintExists(for: paneID)
+      {
+        let confirmedProvider = provider.confirmingNavigationActivePane(
+          activePaneID,
+          observedAt: tmuxNow()
+        )
+        recordTmuxTerminalContextProvider(confirmedProvider, for: paneID)
+        scheduleTmuxNavigationReconciliation(paneID: paneID, provider: confirmedProvider)
+      }
+      recordTmuxNavigationEdge(
+        traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
+      return .toolEdge
+    }
     guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
     else {
       return .unavailableEndpoint
     }
-    guard
-      let refreshedProvider = refreshTmuxProviderForNavigation(
-        paneID: paneID,
-        paneKind: .terminal,
-        previousProvider: provider,
-        preferredClientTarget: provider.clientIdentity?.clientTarget,
-        now: tmuxNow()
-      )
-    else {
-      recordTmuxNavigationFailed(
-        traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
+    guard case .moved(let activePaneID) = outcome else {
       return .failedToolAction
     }
-    guard refreshedProvider.status == .available else {
-      recordTmuxNavigationFailed(
-        traceRecorder, paneID: paneID, provider: refreshedProvider, direction: direction,
-        context: context)
-      return .failedToolAction
-    }
-    guard refreshedProvider.navigationEffectiveActivePaneID == targetPaneID else {
-      recordTmuxNavigationEdge(
-        traceRecorder, paneID: paneID, provider: refreshedProvider, direction: direction,
-        context: context)
-      return .toolEdge
-    }
+    let confirmedProvider = provider.confirmingNavigationActivePane(
+      activePaneID,
+      observedAt: tmuxNow()
+    )
+    recordTmuxTerminalContextProvider(confirmedProvider, for: paneID)
+    scheduleTmuxNavigationReconciliation(paneID: paneID, provider: confirmedProvider)
     recordTmuxNavigationHandled(
-      traceRecorder, paneID: paneID, provider: refreshedProvider, direction: direction,
+      traceRecorder, paneID: paneID, provider: confirmedProvider, direction: direction,
       context: context)
     return .handledMovement
+  }
+
+  private func tmuxDirectionalNavigationArgv(
+    selector: TmuxRuntimeServerSelector,
+    sourceTarget: String,
+    direction: ToolPaneNavigationDirection
+  ) -> [String] {
+    let edgeResult = "display-message -p -t \(sourceTarget) 'edge|#{pane_id}'"
+    let movedResult =
+      "select-pane -t \(sourceTarget) \(direction.tmuxSelectPaneFlag) ; "
+      + "display-message -p -t \(sourceTarget) 'moved|#{pane_id}'"
+    return selector.argv + [
+      "if-shell", "-F", "-t", sourceTarget, direction.tmuxPaneAtEdgeFormat,
+      edgeResult, movedResult,
+    ]
+  }
+
+  private func scheduleTmuxNavigationReconciliation(
+    paneID: PaneContentID,
+    provider: TmuxTerminalContextProviderSnapshot
+  ) {
+    pendingTmuxWork.scheduleRefresh(for: paneID) { [weak self] in
+      guard let self else {
+        return
+      }
+      await self.refreshTmuxTerminalContext(
+        for: paneID,
+        paneKind: .terminal,
+        now: self.tmuxNow(),
+        preferredClientTarget: provider.clientIdentity?.clientTarget,
+        normalizeActivePaneFromGeometry: true
+      )
+    }
   }
 
   func selectTmuxEdgePaneForBroker(
@@ -325,26 +387,26 @@ extension TerminalToolRuntimeCoordinator {
       return .unavailableEndpoint
     }
 
-    await refreshTmuxTerminalContext(
-      for: paneID,
-      paneKind: .terminal,
-      now: tmuxNow(),
-      preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
-      normalizeActivePaneFromGeometry: true
-    )
-    let provider = currentTmuxProvider(for: paneID, now: tmuxNow())
+    let provider: TmuxTerminalContextProviderSnapshot
+    if cachedProvider.status == .available {
+      provider = cachedProvider
+    } else {
+      await refreshTmuxTerminalContext(
+        for: paneID,
+        paneKind: .terminal,
+        now: tmuxNow(),
+        preferredClientTarget: cachedProvider.clientIdentity?.clientTarget,
+        normalizeActivePaneFromGeometry: true
+      )
+      provider = currentTmuxProvider(for: paneID, now: tmuxNow())
+    }
     guard provider.status == .available else {
       return provider.status == .stale ? .staleRequest : .unavailableEndpoint
     }
-    guard let activePaneID = provider.navigationEffectiveActivePaneID else {
+    guard let activeWindowID = provider.activeWindowID else {
       return .unavailableEndpoint
     }
     guard !provider.isNavigationWindowZoomed else {
-      recordTmuxNavigationEdge(
-        traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
-      return .toolEdge
-    }
-    guard let targetPaneID = provider.adjacentPaneID(to: activePaneID, direction: direction) else {
       recordTmuxNavigationEdge(
         traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
       return .toolEdge
@@ -358,41 +420,28 @@ extension TerminalToolRuntimeCoordinator {
 
     let request = TmuxCommandRequest(
       executableURL: executableURL,
-      argv: selector.argv + ["select-pane", "-t", targetPaneID],
+      argv: tmuxDirectionalNavigationArgv(
+        selector: selector,
+        sourceTarget: activeWindowID,
+        direction: direction
+      ),
       timeout: tmuxContextProvider.timeout
     )
     let result = await tmuxContextProvider.runner.run(request)
-    guard case .success = result else {
+    guard case .success(let output) = result,
+      let outcome = TmuxDirectionalNavigationOutcome(output: output)
+    else {
       recordTmuxNavigationFailed(
         traceRecorder, paneID: paneID, provider: provider, direction: direction, context: context)
       return .failedToolAction
     }
-
-    guard currentPaneKind(for: paneID) == .terminal, usableTmuxIdentityHintExists(for: paneID)
-    else {
-      return .unavailableEndpoint
-    }
-    await refreshTmuxTerminalContext(
-      for: paneID,
-      paneKind: .terminal,
-      now: tmuxNow(),
-      preferredClientTarget: provider.clientIdentity?.clientTarget,
-      normalizeActivePaneFromGeometry: true
+    return completeTmuxDirectionalNavigation(
+      paneID: paneID,
+      direction: direction,
+      context: context,
+      provider: provider,
+      outcome: outcome
     )
-    let refreshedProvider = currentTmuxProvider(for: paneID, now: tmuxNow())
-    guard refreshedProvider.status == .available else {
-      return refreshedProvider.status == .stale ? .staleRequest : .unavailableEndpoint
-    }
-    guard refreshedProvider.navigationEffectiveActivePaneID == targetPaneID else {
-      recordTmuxNavigationEdge(
-        traceRecorder, paneID: paneID, provider: refreshedProvider, direction: direction,
-        context: context)
-      return .toolEdge
-    }
-    recordTmuxNavigationHandled(
-      traceRecorder, paneID: paneID, provider: refreshedProvider, direction: direction,
-      context: context)
-    return .handledMovement
   }
 
   private func recordTmuxNavigationFailed(

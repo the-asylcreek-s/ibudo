@@ -42,21 +42,34 @@ extension TmuxTerminalContextProviderSnapshot {
     return provider
   }
 
-  func adjacentPaneID(
-    to paneID: String,
-    direction: ToolPaneNavigationDirection
-  ) -> String? {
-    guard let source = activeWindowPanes.first(where: { $0.id == paneID }) else {
-      return nil
+  func confirmingNavigationActivePane(
+    _ paneID: String,
+    observedAt: Date
+  ) -> TmuxTerminalContextProviderSnapshot {
+    var provider = self
+    provider.activePaneID = paneID
+    provider.lastSeenAt = observedAt
+    provider.clientIdentity?.paneID = paneID
+    provider.selectablePanes = provider.selectablePanes.map { pane in
+      var pane = pane
+      pane.isActive = pane.id == paneID
+      return pane
     }
-    return
-      activeWindowPanes
-      .filter { $0.id != paneID && source.isAdjacent(to: $0, direction: direction) }
-      .sorted {
-        source.adjacencySortKey(for: $0, direction: direction)
-          < source.adjacencySortKey(for: $1, direction: direction)
-      }
-      .first?.id
+    provider.activeWindowPanes = provider.activeWindowPanes.map { pane in
+      var pane = pane
+      pane.isActive = pane.id == paneID
+      return pane
+    }
+    if let pane = provider.selectablePanes.first(where: { $0.id == paneID }) {
+      provider.activePaneCWD = pane.cwd
+      provider.activePaneCurrentCommand = pane.currentCommand
+      provider.activePanePID = pane.pid
+    } else {
+      provider.activePaneCWD = nil
+      provider.activePaneCurrentCommand = nil
+      provider.activePanePID = nil
+    }
+    return provider
   }
 
   func edgePaneID(for edge: ToolPaneNavigationDirection) -> String? {
@@ -90,6 +103,26 @@ extension TmuxTerminalContextProviderSnapshot {
   }
 }
 
+extension ToolPaneNavigationDirection {
+  var tmuxSelectPaneFlag: String {
+    switch self {
+    case .left: "-L"
+    case .right: "-R"
+    case .up: "-U"
+    case .down: "-D"
+    }
+  }
+
+  var tmuxPaneAtEdgeFormat: String {
+    switch self {
+    case .left: "#{pane_at_left}"
+    case .right: "#{pane_at_right}"
+    case .up: "#{pane_at_top}"
+    case .down: "#{pane_at_bottom}"
+    }
+  }
+}
+
 extension TmuxActiveWindowPaneSnapshot {
   fileprivate var right: Int {
     left + width
@@ -99,68 +132,6 @@ extension TmuxActiveWindowPaneSnapshot {
     top + height
   }
 
-  fileprivate func isAdjacent(
-    to candidate: TmuxActiveWindowPaneSnapshot,
-    direction: ToolPaneNavigationDirection
-  ) -> Bool {
-    switch direction {
-    case .left:
-      candidate.right <= left && verticalRangeOverlaps(candidate)
-    case .right:
-      candidate.left >= right && verticalRangeOverlaps(candidate)
-    case .up:
-      candidate.bottom <= top && horizontalRangeOverlaps(candidate)
-    case .down:
-      candidate.top >= bottom && horizontalRangeOverlaps(candidate)
-    }
-  }
-
-  private func verticalRangeOverlaps(_ candidate: TmuxActiveWindowPaneSnapshot) -> Bool {
-    top < candidate.bottom && candidate.top < bottom
-  }
-
-  private func horizontalRangeOverlaps(_ candidate: TmuxActiveWindowPaneSnapshot) -> Bool {
-    left < candidate.right && candidate.left < right
-  }
-
-  fileprivate func adjacencySortKey(
-    for candidate: TmuxActiveWindowPaneSnapshot,
-    direction: ToolPaneNavigationDirection
-  ) -> TmuxPaneAdjacencySortKey {
-    let distance: Int
-    let overlap: Int
-    switch direction {
-    case .left:
-      distance = left - candidate.right
-      overlap = min(bottom, candidate.bottom) - max(top, candidate.top)
-    case .right:
-      distance = candidate.left - right
-      overlap = min(bottom, candidate.bottom) - max(top, candidate.top)
-    case .up:
-      distance = top - candidate.bottom
-      overlap = min(right, candidate.right) - max(left, candidate.left)
-    case .down:
-      distance = candidate.top - bottom
-      overlap = min(right, candidate.right) - max(left, candidate.left)
-    }
-    return TmuxPaneAdjacencySortKey(distance: distance, overlap: -overlap, id: candidate.id)
-  }
-}
-
-private struct TmuxPaneAdjacencySortKey: Comparable {
-  let distance: Int
-  let overlap: Int
-  let id: String
-
-  static func < (lhs: TmuxPaneAdjacencySortKey, rhs: TmuxPaneAdjacencySortKey) -> Bool {
-    if lhs.distance != rhs.distance {
-      return lhs.distance < rhs.distance
-    }
-    if lhs.overlap != rhs.overlap {
-      return lhs.overlap < rhs.overlap
-    }
-    return lhs.id < rhs.id
-  }
 }
 
 struct TmuxRuntimeServerSelector {

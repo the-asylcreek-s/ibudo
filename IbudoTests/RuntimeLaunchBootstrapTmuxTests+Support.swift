@@ -98,6 +98,28 @@ extension RuntimeLaunchBootstrapTmuxTests {
     )
   }
 
+  func assertNativeTmuxMovement(
+    _ command: RecordingTmuxCommand?,
+    sourceTarget: String,
+    directionFlag: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    guard let command else {
+      XCTFail("Expected native tmux movement command", file: file, line: line)
+      return
+    }
+    XCTAssertTrue(command.argv.contains("if-shell"), file: file, line: line)
+    XCTAssertTrue(command.argv.contains(sourceTarget), file: file, line: line)
+    XCTAssertTrue(
+      command.argv.contains {
+        $0.contains("select-pane -t \(sourceTarget) \(directionFlag)")
+      },
+      file: file,
+      line: line
+    )
+  }
+
 }
 
 extension ActionDispatchResult {
@@ -268,11 +290,17 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
     if let error {
       return .failure(error)
     }
-    if request.argv.contains("select-pane"), let selectPaneError {
+    if request.argv.contains(where: { $0.contains("select-pane") }), let selectPaneError {
       return .failure(selectPaneError)
     }
     if request.argv.contains("select-window"), let target = target(in: request.argv) {
       outputs.clientWindowID = target
+    }
+    if request.argv.contains("if-shell"), let directionFlag = directionFlag(in: request.argv) {
+      let activePaneID = outputs.clientPaneID
+      outputs.movePane(from: target(in: request.argv), directionFlag: directionFlag)
+      let outcome = outputs.clientPaneID == activePaneID ? "edge" : "moved"
+      return .success("\(outcome)|\(outputs.clientPaneID)\n")
     }
     if request.argv.contains("select-pane") {
       let directionFlag = directionFlag(in: request.argv)
@@ -345,10 +373,13 @@ actor RecordingTmuxCommandRunner: TmuxCommandRunning {
   }
 
   private func directionFlag(in argv: [String]) -> String? {
-    guard let index = argv.firstIndex(of: "select-pane") else {
-      return nil
+    if let index = argv.firstIndex(of: "select-pane") {
+      return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
     }
-    return argv.dropFirst(index + 1).first { ["-L", "-R", "-U", "-D"].contains($0) }
+    return argv.lazy
+      .filter { $0.contains("select-pane") }
+      .flatMap { $0.split(separator: " ").map(String.init) }
+      .first { ["-L", "-R", "-U", "-D"].contains($0) }
   }
 }
 
@@ -374,7 +405,9 @@ struct RecordingTmuxCommand: Equatable {
     commandName =
       ["display-message", "list-sessions", "list-windows", "list-panes", "list-clients"]
       .first { argv.contains($0) }
-      ?? ["switch-client", "select-window", "select-pane"].first { argv.contains($0) }
+      ?? ["switch-client", "select-window", "select-pane"].first { commandName in
+        argv.contains(where: { $0.contains(commandName) })
+      }
     if let index = argv.firstIndex(of: "-t"), argv.indices.contains(index + 1) {
       target = argv[index + 1]
     }
@@ -553,7 +586,7 @@ struct RecordingTmuxOutputs {
     guard let extraActiveWindowPaneID else {
       return
     }
-    let sourcePaneID = target ?? clientPaneID
+    let sourcePaneID = target?.hasPrefix("@") == true ? clientPaneID : target ?? clientPaneID
     switch directionFlag {
     case "-R" where sourcePaneID == helperPaneID:
       clientPaneID = extraActiveWindowPaneID

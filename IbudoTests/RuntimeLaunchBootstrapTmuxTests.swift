@@ -156,7 +156,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(provider.activeWindowPanes.first?.isZoomed, false)
   }
 
-  func testTmuxPaneMovementSelectsExactAdjacentPaneID() async throws {
+  func testTmuxPaneMovementUsesNativeDirectionalTransaction() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(
       .available(
@@ -186,8 +186,9 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(result, .handledMovement)
     let commands = await runner.commandSnapshot()
-    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
-    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    let command = commands.first
+    assertNativeTmuxMovement(command, sourceTarget: "@2", directionFlag: "-R")
+    XCTAssertFalse(command?.argv.contains("%7") ?? true)
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
   }
@@ -228,7 +229,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
   }
 
-  func testNoProvenClientTmuxPaneMovementUsesActiveWindowGeometry() async throws {
+  func testNoProvenClientTmuxPaneMovementUsesActiveWindowNativeMovement() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(
       .available(
@@ -260,15 +261,14 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(result, .handledMovement)
     let commands = await runner.commandSnapshot()
-    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
-    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
     let provider = runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID)
     XCTAssertNil(provider.clientIdentity)
     XCTAssertEqual(provider.activeWindowPanes.filter(\.isActive).map(\.id), ["%7"])
     XCTAssertEqual(provider.activePaneID, "%7")
   }
 
-  func testTmuxPaneMovementReturnsEdgeWithoutSelectingWhenNoAdjacentPaneExists() async throws {
+  func testTmuxPaneMovementReturnsEdgeWithoutWrappingWhenNoAdjacentPaneExists() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(.available(socketPath: "/private/tmp/tmux-501/default"))
     let runtime = try RuntimeLaunchBootstrapTests.runtime(tmuxCommandRunner: runner)
@@ -293,12 +293,12 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(result, .toolEdge)
     let commands = await runner.commandSnapshot()
-    XCTAssertFalse(commands.contains { $0.commandName == "select-pane" })
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-L")
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
   }
 
-  func testTmuxPaneMovementReturnsFailedWhenExactSelectionFails() async throws {
+  func testTmuxPaneMovementReturnsFailedWhenNativeSelectionFails() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(
       .available(
@@ -329,13 +329,12 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(result, .failedToolAction)
     let commands = await runner.commandSnapshot()
-    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
-    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%3")
   }
 
-  func testTmuxPaneMovementPreflightsBeforeSelectingAdjacentPane() async throws {
+  func testTmuxPaneMovementUsesCurrentWindowActivePaneAtExecution() async throws {
     let runner = RecordingTmuxCommandRunner()
     await runner.setOutputs(
       .available(
@@ -367,7 +366,7 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
 
     XCTAssertEqual(result, .toolEdge)
     let commands = await runner.commandSnapshot()
-    XCTAssertFalse(commands.contains { $0.commandName == "select-pane" })
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
   }
@@ -406,8 +405,11 @@ final class RuntimeLaunchBootstrapTmuxTests: XCTestCase {
     XCTAssertEqual(result, .handledMovement)
     let commands = await runner.commandSnapshot()
     XCTAssertEqual(commands.first?.commandName, "list-clients")
-    let selectPaneCommand = commands.first { $0.commandName == "select-pane" }
-    XCTAssertEqual(selectPaneCommand?.argv.suffix(3), ["select-pane", "-t", "%7"])
+    assertNativeTmuxMovement(
+      commands.first { $0.argv.contains("if-shell") },
+      sourceTarget: "@2",
+      directionFlag: "-R"
+    )
     XCTAssertEqual(
       runtime.terminalContextProviderSnapshot().tmuxProvider(for: paneID).activePaneID, "%7")
   }

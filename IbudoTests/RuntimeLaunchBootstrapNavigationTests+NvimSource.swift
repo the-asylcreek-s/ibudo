@@ -111,11 +111,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertEqual(rpc.navigationRequests.map(\.kind), [.tryMove])
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%7",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
   }
 
   func testNvimProviderIsIgnoredWhenVisibleTmuxPaneIsDifferentNvimPane() async throws {
@@ -144,11 +140,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%3",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-L")
   }
 
   func testNvimRoutingFollowsVisibleTmuxSurfaceWithoutCallingHiddenProvider() async throws {
@@ -455,11 +447,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%7",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
   }
 
   func testNvimProviderIsIgnoredWhenMatchingTmuxPaneCommandIsNotNvim() async throws {
@@ -484,11 +472,7 @@ extension RuntimeLaunchBootstrapNavigationTests {
     XCTAssertEqual(runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID, paneID)
     XCTAssertTrue(rpc.navigationRequests.isEmpty)
     let commands = await tmux.selectPaneCommands()
-    XCTAssertEqual(
-      commands.first?.argv.suffix(3),
-      [
-        "select-pane", "-t", "%7",
-      ])
+    assertNativeTmuxMovement(commands.first, sourceTarget: "@2", directionFlag: "-R")
   }
 
   func testLocalNvimProviderIsHiddenAfterTmuxIdentityBecomesActive() async throws {
