@@ -1,0 +1,143 @@
+import IbudoCore
+
+extension TerminalRuntimeRegistry {
+  internal func record(_ name: String, paneContentID: PaneContentID) {
+    guard let entry = entries[paneContentID] else {
+      return
+    }
+
+    record(name, entry: entry)
+  }
+
+  internal func record(
+    _ name: String,
+    paneContentID: PaneContentID,
+    state: TerminalRuntimeState,
+    metadataAttributes: [String: String] = [:]
+  ) {
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: entry?.requestedCWD,
+        reportedCWD: entry?.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry?.metadataSnapshot.effectiveCWD,
+        state: state,
+        failureCode: entry?.failureCode,
+        metadataAttributes: metadataAttributes
+      )
+    )
+  }
+
+  internal func record(
+    _ name: String,
+    entry: Entry,
+    metadataAttributes: [String: String] = [:]
+  ) {
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: name,
+        workspaceTabID: entry.workspaceTabID,
+        paneContentID: entry.paneContentID,
+        requestedCWD: entry.requestedCWD,
+        reportedCWD: entry.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry.metadataSnapshot.effectiveCWD,
+        state: entry.state,
+        failureCode: entry.failureCode,
+        metadataAttributes: metadataAttributes
+      )
+    )
+  }
+
+  internal func recordSSHProcessTransition(
+    _ paneContentID: PaneContentID,
+    snapshot: SSHProcessLifecycleSnapshot
+  ) {
+    var attributes = [
+      "pane_kind": PaneKind.sshTerminal.rawValue,
+      "ssh_process_state": snapshot.state.rawValue,
+    ]
+    if let launchFailureCode = snapshot.launchFailureCode {
+      attributes["diagnostic.code"] = launchFailureCode.rawValue
+    }
+    if let exitDisposition = snapshot.exitDisposition {
+      switch exitDisposition {
+      case .exitStatus(let code):
+        attributes["ssh_exit_disposition"] = "exited"
+        attributes["exit_code"] = String(code)
+      case .signal(let signal):
+        attributes["ssh_exit_disposition"] = "signaled"
+        attributes["signal"] = String(signal)
+      case .unknown:
+        attributes["ssh_exit_disposition"] = "unknown"
+      }
+    }
+    if let runtimeDurationNanos = snapshot.runtimeDurationNanos {
+      attributes["runtime_duration_ns"] = String(runtimeDurationNanos)
+    }
+
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.ssh.process_state",
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        state: entry?.state ?? .recorded,
+        metadataAttributes: attributes
+      )
+    )
+  }
+
+  internal func recordReload(
+    _ configuration: EffectiveTerminalConfiguration,
+    paneContentID: PaneContentID,
+    source: TerminalConfigReloadSource,
+    result: TerminalConfigReloadResult
+  ) {
+    guard let entry = entries[paneContentID] else {
+      return
+    }
+
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.config.reload",
+        workspaceTabID: entry.workspaceTabID,
+        paneContentID: paneContentID,
+        requestedCWD: entry.requestedCWD,
+        reportedCWD: entry.metadataSnapshot.reportedCWD,
+        effectiveCWD: entry.metadataSnapshot.effectiveCWD,
+        state: entry.state,
+        failureCode: entry.failureCode,
+        configFingerprint: configuration.fingerprint,
+        configLayerNames: configuration.layerNames,
+        reloadSource: source,
+        reloadFailureDiagnosticCode: result.failure?.diagnosticCode
+      )
+    )
+  }
+
+  internal func recordSurfaceLifecycle(for paneContentID: PaneContentID) {
+    guard let entry = entries[paneContentID],
+      let name = surfaceLifecycleTraceName(for: entry.state)
+    else {
+      return
+    }
+    record(name, entry: entry)
+  }
+
+  internal func surfaceLifecycleTraceName(for state: TerminalRuntimeState) -> String? {
+    switch state {
+    case .pendingSurface, .waitingForWindow, .waitingForSize:
+      "terminal.lifecycle.surface_pending"
+    case .running:
+      "terminal.lifecycle.surface_created"
+    case .failed:
+      "terminal.lifecycle.surface_failed"
+    case .recorded, .closing, .destroyed:
+      nil
+    }
+  }
+
+}

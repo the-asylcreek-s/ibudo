@@ -1,0 +1,202 @@
+import Foundation
+import GhosttyTerminal
+import IbudoCore
+
+enum GhosttyLaunchEnvironment {
+  static func sanitized(_ environment: [String: String]) -> [String: String] {
+    environment.reduce(into: [String: String]()) { result, pair in
+      guard canRenderKey(pair.key), canRenderValue(pair.value) else {
+        return
+      }
+      result[pair.key] = pair.value
+    }
+  }
+
+  static func terminalConfiguration(for environment: [String: String]) -> TerminalConfiguration {
+    let pairs = sanitized(environment).sorted { lhs, rhs in
+      lhs.key < rhs.key
+    }
+
+    return TerminalConfiguration { builder in
+      for pair in pairs {
+        builder.withCustom("env", "\(pair.key)=\(pair.value)")
+      }
+    }
+  }
+
+  static func renderedConfiguration(for environment: [String: String]) -> String {
+    terminalConfiguration(for: environment).rendered
+  }
+
+  private static func canRenderKey(_ key: String) -> Bool {
+    !key.isEmpty && !key.contains("=") && !containsConfigTerminator(key)
+  }
+
+  private static func canRenderValue(_ value: String) -> Bool {
+    !containsConfigTerminator(value)
+  }
+
+  private static func containsConfigTerminator(_ value: String) -> Bool {
+    value.unicodeScalars.contains { scalar in
+      scalar.value == 0 || scalar.value == 10 || scalar.value == 13
+    }
+  }
+}
+
+extension GhosttyTerminalRuntimeAdapter {
+  internal func launchConfiguration(
+    _ configuration: EffectiveTerminalConfiguration?,
+    baseEnvironment: [String: String],
+    launchEnvironment: [String: String]
+  ) -> EffectiveTerminalConfiguration {
+    guard let configuration else {
+      return EffectiveTerminalConfiguration(
+        contents: GhosttyLaunchEnvironment.terminalConfiguration(for: launchEnvironment).rendered,
+        fingerprint: "environment-only",
+        layerNames: ["runtime_overrides"]
+      )
+    }
+
+    return configRenderer.appendingRuntimeEnvironment(
+      adapterRuntimeEnvironment(
+        baseEnvironment: baseEnvironment, launchEnvironment: launchEnvironment),
+      to: configuration,
+      layerName: "runtime_shell_integration"
+    )
+  }
+
+  internal func shellIntegrationStatus(
+    for request: LocalTerminalLaunchRequest
+  ) -> TerminalShellIntegrationStatus {
+    if let configuredStatus = request.effectiveConfiguration.flatMap({
+      TerminalShellIntegrationConfigScanner.explicitStatus(in: $0)
+    }), configuredStatus == .disabled {
+      return .disabled
+    }
+
+    let launchEnvironment = Self.environmentWithGhosttyShellIntegration(
+      base: request.environment,
+      resourcesURL: shellIntegrationResourcesURL,
+      processEnvironment: shellIntegrationProcessEnvironment,
+      fileExists: shellIntegrationFileExists
+    )
+    return launchEnvironment == request.environment ? .unavailable : .injected
+  }
+
+  internal func configurationWithAdapterEnvironment(
+    _ configuration: EffectiveTerminalConfiguration,
+    handle: GhosttyTerminalHandle
+  ) -> EffectiveTerminalConfiguration {
+    configRenderer.appendingRuntimeEnvironment(
+      adapterRuntimeEnvironment(
+        baseEnvironment: handle.baseEnvironment,
+        launchEnvironment: handle.environment
+      ),
+      to: configuration,
+      layerName: "runtime_shell_integration"
+    )
+  }
+
+  internal func configSource(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> TerminalController.ConfigSource {
+    guard configuration.usesRecursiveConfigSandwich else {
+      return .generated(configuration.contents)
+    }
+    return .generatedSandwich(
+      preRecursive: configuration.preRecursiveContents,
+      postRecursive: configuration.postRecursiveContents
+    )
+  }
+
+  internal func adapterRuntimeEnvironment(
+    baseEnvironment: [String: String],
+    launchEnvironment: [String: String]
+  ) -> [String: String] {
+    launchEnvironment.filter { key, value in
+      baseEnvironment[key] != value
+    }
+  }
+
+  internal func acceptedInitialConfiguration(
+    _ configuration: EffectiveTerminalConfiguration,
+    viewState: TerminalViewState
+  ) -> EffectiveTerminalConfiguration {
+    let expectedContents = configuration.contents.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard viewState.renderedConfig.contains(expectedContents) else {
+      return configRenderer.replacingContents(
+        viewState.renderedConfig,
+        of: configuration,
+        layerName: "runtime_fallback",
+        diagnostics: [
+          TerminalConfigDiagnostic(
+            diagnosticCode: rejectionDiagnosticCode(for: configuration),
+            message: "Terminal runtime rejected generated configuration during launch."
+          )
+        ]
+      )
+    }
+
+    return configuration
+  }
+
+  internal func rejectionDiagnosticCode(
+    for configuration: EffectiveTerminalConfiguration
+  ) -> String {
+    configuration.layerNames.contains("imported_ghostty")
+      ? "terminal_config_import_invalid"
+      : "terminal_config_runtime_rejected"
+  }
+
+  internal static func ghosttyNeedsCloseConfirmation(
+    paneContentID _: PaneContentID,
+    view: TerminalView
+  ) -> Bool {
+    view.needsConfirmQuit
+  }
+
+  static func environmentWithGhosttyShellIntegration(
+    base: [String: String],
+    resourcesURL: URL? = Bundle.main.resourceURL,
+    processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+    fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> [String: String] {
+    guard let resourcesURL else {
+      return base
+    }
+
+    let zshDirectory =
+      resourcesURL
+      .appendingPathComponent("shell-integration", isDirectory: true)
+      .appendingPathComponent("zsh", isDirectory: true)
+    let bootstrapPath = zshDirectory.appendingPathComponent(".zshenv").path
+    guard fileExists(bootstrapPath) else {
+      return base
+    }
+
+    let shellPath = base["SHELL"] ?? processEnvironment["SHELL"] ?? "/bin/zsh"
+    guard URL(fileURLWithPath: shellPath).lastPathComponent == "zsh" else {
+      return base
+    }
+
+    var environment = base
+    environment["GHOSTTY_RESOURCES_DIR"] = resourcesURL.path
+    let originalZdotdir = base["ZDOTDIR"] ?? processEnvironment["ZDOTDIR"]
+    if let originalZdotdir, !originalZdotdir.isEmpty, originalZdotdir != zshDirectory.path {
+      environment["GHOSTTY_ZSH_ZDOTDIR"] = originalZdotdir
+    }
+    environment["ZDOTDIR"] = zshDirectory.path
+    return environment
+  }
+
+  internal static func closeConfirmationPrompt(
+    for paneContentID: PaneContentID
+  ) -> ActionConfirmationPrompt {
+    ActionConfirmationPrompt(
+      id: "terminal-close-\(paneContentID.rawValue)",
+      title: "Close Terminal?",
+      message: "This terminal is still running.",
+      destructive: true
+    )
+  }
+}

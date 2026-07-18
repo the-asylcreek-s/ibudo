@@ -1,0 +1,257 @@
+import AppKit
+import Foundation
+import GhosttyTerminal
+import IbudoCore
+
+@MainActor
+final class IbudoGhosttyTerminalView: TerminalView {
+  private let paneContentID: PaneContentID
+  private weak var adapter: GhosttyTerminalRuntimeAdapter?
+
+  init(
+    frame: NSRect,
+    paneContentID: PaneContentID,
+    adapter: GhosttyTerminalRuntimeAdapter
+  ) {
+    self.paneContentID = paneContentID
+    self.adapter = adapter
+    super.init(frame: frame)
+  }
+
+  @available(*, unavailable)
+  required init?(coder _: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidMoveToWindow() {
+    performSurfaceCreationOperation {
+      super.viewDidMoveToWindow()
+    }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    adapter?.scheduleDeferredResize(for: paneContentID)
+    retrySurfaceCreationIfReady()
+  }
+
+  override func layout() {
+    super.layout()
+    adapter?.scheduleDeferredResize(for: paneContentID)
+    retrySurfaceCreationIfReady()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    adapter?.scheduleDeferredResize(for: paneContentID)
+    retrySurfaceCreationIfReady()
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let result = super.becomeFirstResponder()
+    if result {
+      adapter?.terminalObservedFocusChanged(paneContentID, focused: true)
+    }
+    return result
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let result = super.resignFirstResponder()
+    if result {
+      adapter?.terminalObservedFocusChanged(paneContentID, focused: false)
+    }
+    return result
+  }
+
+  private func performSurfaceCreationOperation(_ operation: () -> Void) {
+    operation()
+    adapter?.surfaceCreationAttemptFinished(for: paneContentID)
+  }
+
+  private func retrySurfaceCreationIfReady() {
+    guard adapter?.shouldAttemptSurfaceCreation(for: paneContentID) == true else {
+      return
+    }
+
+    adapter?.scheduleSurfaceCreationRetryIfReady(for: paneContentID)
+  }
+
+  func retrySurfaceCreationFromAdapter() {
+    guard adapter?.shouldAttemptSurfaceCreation(for: paneContentID) == true else {
+      return
+    }
+
+    performSurfaceCreationOperation {
+      super.viewDidMoveToWindow()
+    }
+  }
+
+  func applyDeferredResizeFromAdapter() {
+    layoutSubtreeIfNeeded()
+    fitToSize()
+    retrySurfaceCreationIfReady()
+  }
+}
+
+extension TerminalProgressState {
+  var ibudoMetadataState: TerminalMetadataProgressState {
+    switch self {
+    case .remove:
+      .none
+    case .set:
+      .set
+    case .error:
+      .error
+    case .indeterminate:
+      .indeterminate
+    case .pause:
+      .paused
+    }
+  }
+}
+
+@MainActor
+final class GhosttyTerminalDelegate: TerminalSurfaceTitleDelegate,
+  TerminalSurfaceGridResizeDelegate,
+  TerminalSurfaceFocusDelegate,
+  TerminalSurfaceCloseDelegate,
+  TerminalSurfaceChildExitDelegate,
+  TerminalSurfaceBellDelegate,
+  TerminalSurfaceProgressReportDelegate,
+  TerminalSurfaceCommandFinishedDelegate,
+  TerminalSurfaceDesktopNotificationDelegate,
+  TerminalSurfacePwdDelegate,
+  TerminalSurfaceLifecycleDelegate
+{
+  private weak var adapter: GhosttyTerminalRuntimeAdapter?
+  private weak var handle: GhosttyTerminalHandle?
+  private weak var viewState: TerminalViewState?
+
+  init(
+    adapter: GhosttyTerminalRuntimeAdapter,
+    handle: GhosttyTerminalHandle,
+    viewState: TerminalViewState
+  ) {
+    self.adapter = adapter
+    self.handle = handle
+    self.viewState = viewState
+  }
+
+  func terminalDidChangeTitle(_ title: String) {
+    guard let handle, isCurrent else { return }
+    viewState?.terminalDidChangeTitle(title)
+    adapter?.terminalDidChangeTitle(handle.paneContentID, title: title)
+  }
+
+  func terminalDidResize(_ size: TerminalGridMetrics) {
+    guard isCurrent else { return }
+    viewState?.terminalDidResize(size)
+  }
+
+  func terminalDidChangeFocus(_ focused: Bool) {
+    guard isCurrent else { return }
+    viewState?.terminalDidChangeFocus(focused)
+  }
+
+  func terminalDidClose(processAlive: Bool) {
+    guard let handle, acceptsTerminalCloseCallback else {
+      return
+    }
+    viewState?.terminalDidClose(processAlive: processAlive)
+    adapter?.terminalDidClose(handle.paneContentID, processAlive: processAlive)
+  }
+
+  func terminalDidRingBell() {
+    guard isCurrent else { return }
+    viewState?.terminalDidRingBell()
+  }
+
+  func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
+    guard let handle, isCurrent else { return }
+    viewState?.terminalDidFinishCommand(exitCode: exitCode, durationNanos: durationNanos)
+    adapter?.terminalDidFinishCommand(
+      handle.paneContentID,
+      exitCode: exitCode,
+      durationNanos: durationNanos
+    )
+  }
+
+  func terminalDidReceiveChildExit(exitCode: UInt32, runtimeMilliseconds: UInt64) {
+    guard let handle, acceptsTerminalCloseCallback else {
+      return
+    }
+    viewState?.terminalDidReceiveChildExit(
+      exitCode: exitCode,
+      runtimeMilliseconds: runtimeMilliseconds
+    )
+    adapter?.terminalDidReceiveChildExit(
+      handle.paneContentID,
+      exitCode: Int32(clamping: exitCode),
+      runtimeMilliseconds: runtimeMilliseconds
+    )
+  }
+
+  func terminalDidRequestDesktopNotification(title: String, body: String) {
+    guard let handle, isCurrent else { return }
+    viewState?.terminalDidRequestDesktopNotification(title: title, body: body)
+    adapter?.terminalDidRequestDesktopNotification(
+      handle.paneContentID,
+      title: title,
+      body: body
+    )
+  }
+
+  func terminalDidReportProgress(state: TerminalProgressState, percent: Int?) {
+    guard let handle, isCurrent else { return }
+    adapter?.terminalDidReportProgress(handle.paneContentID, state: state, percent: percent)
+  }
+
+  func terminalDidChangeWorkingDirectory(_ path: String) {
+    guard let handle, isCurrent else { return }
+    viewState?.terminalDidChangeWorkingDirectory(path)
+    adapter?.terminalDidChangeWorkingDirectory(handle.paneContentID, path: path)
+  }
+
+  func terminalDidAttachSurface(_ surface: TerminalSurface) {
+    guard let handle, isCurrent else {
+      return
+    }
+    viewState?.terminalDidAttachSurface(surface)
+    adapter?.terminalDidAttachSurface(handle.paneContentID)
+  }
+
+  func terminalDidDetachSurface() {
+    guard let handle, isCurrent else {
+      return
+    }
+    viewState?.terminalDidDetachSurface()
+    adapter?.terminalDidDetachSurface(handle.paneContentID)
+  }
+
+  private var isCurrent: Bool {
+    handle?.isLive == true
+  }
+
+  private var acceptsTerminalCloseCallback: Bool {
+    handle?.acceptsTerminalCloseCallback == true
+  }
+}
+
+extension TerminalKeyInputModifiers {
+  var ghosttyModifiers: TerminalInputModifiers {
+    var modifiers = TerminalInputModifiers()
+    if contains(.shift) {
+      modifiers.insert(.shift)
+    }
+    if contains(.control) {
+      modifiers.insert(.ctrl)
+    }
+    if contains(.option) {
+      modifiers.insert(.alt)
+    }
+    if contains(.command) {
+      modifiers.insert(.super_)
+    }
+    return modifiers
+  }
+}
