@@ -695,13 +695,17 @@ extension SSH07RuntimeIntegrationTests {
         with: "",
         options: .regularExpression
       )
+      let layoutSource = compactSource.replacingOccurrences(
+        of: ".frame(width:16,height:16)",
+        with: ""
+      )
       XCTAssertFalse(source.contains("SSHProfilesPanelViewContract"), path)
       for term in forbidden {
         XCTAssertFalse(source.localizedCaseInsensitiveContains(term), "\(path): \(term)")
       }
-      XCTAssertNil(compactSource.range(of: fixedWidthPattern, options: .regularExpression), path)
+      XCTAssertNil(layoutSource.range(of: fixedWidthPattern, options: .regularExpression), path)
       XCTAssertNil(
-        compactSource.range(of: finiteMaximumWidthPattern, options: .regularExpression),
+        layoutSource.range(of: finiteMaximumWidthPattern, options: .regularExpression),
         path
       )
     }

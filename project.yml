@@ -477,6 +477,7 @@ targets:
           - SSH09RuntimeIntegrationTests.swift
           - SSH07RuntimeIntegrationTests.swift
           - SSH07RuntimeIntegrationTests+AppShell.swift
+          - SSH07RuntimeIntegrationTestSupport.swift
           - SSH07ConfirmationFailureRecoveryTests.swift
           - SSH07RuntimePublicationTests.swift
           - SSH07HostedAppShellPublicationTests.swift
@@ -647,6 +648,7 @@ targets:
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
       - IbudoTests/SSH07RuntimeIntegrationTests.swift
       - IbudoTests/SSH07RuntimeIntegrationTests+AppShell.swift
+      - IbudoTests/SSH07RuntimeIntegrationTestSupport.swift
       - IbudoTests/SSH07ConfirmationFailureRecoveryTests.swift
       - IbudoTests/SSH07RuntimePublicationTests.swift
       - IbudoTests/SSH07PrivacyAcceptanceTests.swift
