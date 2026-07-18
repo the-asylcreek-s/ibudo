@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct SSHProfileEditorView: View {
   @Bindable private var editor: SSHProfileEditorState
+  @State private var isAdvancedOptionsExpanded = false
   private let save: (ActionRequest) -> Void
   private let cancel: () -> Void
 
@@ -31,7 +32,8 @@ public struct SSHProfileEditorView: View {
         VStack(alignment: .leading, spacing: 16) {
           recoveryGuidance
           basicFields
-          DisclosureGroup("Advanced options") {
+          advancedOptionsButton
+          if isAdvancedOptionsExpanded {
             advancedFields
               .padding(.top, 10)
           }
@@ -70,11 +72,16 @@ public struct SSHProfileEditorView: View {
 
   private var basicFields: some View {
     VStack(alignment: .leading, spacing: 10) {
-      editorField("Display name", text: $editor.form.displayName, field: .displayName)
-      editorField("Address", text: $editor.form.address, field: .address)
+      editorField(
+        "Display name",
+        text: $editor.form.displayName,
+        field: .displayName,
+        required: true
+      )
+      editorField("Address", text: $editor.form.address, field: .address, required: true)
       HStack(alignment: .top, spacing: 10) {
-        editorField("Username", text: $editor.form.username, field: .username)
-        editorField("Port", text: $editor.form.port, field: .port)
+        editorField("Username", text: $editor.form.username, field: .username, required: true)
+        editorField("Port", text: $editor.form.port, field: .port, required: true)
       }
       Toggle("Favorite", isOn: $editor.form.isFavorite)
       orderedStrings(
@@ -98,13 +105,7 @@ public struct SSHProfileEditorView: View {
         field: .identityFilePaths
       )
       optionalYesNoPicker("IdentitiesOnly", selection: $editor.form.identitiesOnly)
-      Picker("AddKeysToAgent", selection: $editor.form.addKeysToAgent) {
-        Text("Default").tag(SSHAddKeysToAgentValue?.none)
-        Text("Yes").tag(SSHAddKeysToAgentValue?.some(.yes))
-        Text("No").tag(SSHAddKeysToAgentValue?.some(.no))
-        Text("Ask").tag(SSHAddKeysToAgentValue?.some(.ask))
-        Text("Confirm").tag(SSHAddKeysToAgentValue?.some(.confirm))
-      }
+      optionalAddKeysToAgentPicker
       environmentFields
       optionalYesNoPicker("PermitLocalCommand", selection: $editor.form.permitLocalCommand)
       editorField("LocalCommand", text: $editor.form.localCommand, field: .localCommand)
@@ -115,6 +116,32 @@ public struct SSHProfileEditorView: View {
         )
         .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(IbudoTheme.accent)
+      }
+    }
+  }
+
+  private var advancedOptionsButton: some View {
+    HStack(spacing: 10) {
+      if isAdvancedOptionsExpanded {
+        SeparatorLine(axis: .horizontal)
+          .frame(maxWidth: .infinity)
+      } else {
+        Spacer(minLength: 0)
+      }
+      Button {
+        isAdvancedOptionsExpanded.toggle()
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: isAdvancedOptionsExpanded ? "chevron.up" : "chevron.down")
+          Text("Advanced options")
+        }
+      }
+      .buttonStyle(.plain)
+      if isAdvancedOptionsExpanded {
+        SeparatorLine(axis: .horizontal)
+          .frame(maxWidth: .infinity)
+      } else {
+        Spacer(minLength: 0)
       }
     }
   }
@@ -191,14 +218,23 @@ public struct SSHProfileEditorView: View {
   private func editorField(
     _ title: String,
     text: Binding<String>,
-    field: SSHProfileEditableField
+    field: SSHProfileEditableField,
+    required: Bool = false
   ) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(title)
-        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      HStack(spacing: 2) {
+        Text(title)
+        if required {
+          Text("*")
+            .foregroundStyle(IbudoTheme.accent)
+        }
+      }
+      .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
       TextField(title, text: text)
         .textFieldStyle(.roundedBorder)
-      fieldError(field)
+      if !required || !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        fieldError(field)
+      }
     }
   }
 
@@ -239,10 +275,30 @@ public struct SSHProfileEditorView: View {
     _ title: String,
     selection: Binding<SSHYesNo?>
   ) -> some View {
-    Picker(title, selection: selection) {
-      Text("Default").tag(SSHYesNo?.none)
-      Text("Yes").tag(SSHYesNo?.some(.yes))
-      Text("No").tag(SSHYesNo?.some(.no))
+    VStack(alignment: .leading, spacing: 4) {
+      Text(title)
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      Picker("", selection: selection) {
+        Text("Default").tag(SSHYesNo?.none)
+        Text("Yes").tag(SSHYesNo?.some(.yes))
+        Text("No").tag(SSHYesNo?.some(.no))
+      }
+      .labelsHidden()
+    }
+  }
+
+  private var optionalAddKeysToAgentPicker: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("AddKeysToAgent")
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+      Picker("", selection: $editor.form.addKeysToAgent) {
+        Text("Default").tag(SSHAddKeysToAgentValue?.none)
+        Text("Yes").tag(SSHAddKeysToAgentValue?.some(.yes))
+        Text("No").tag(SSHAddKeysToAgentValue?.some(.no))
+        Text("Ask").tag(SSHAddKeysToAgentValue?.some(.ask))
+        Text("Confirm").tag(SSHAddKeysToAgentValue?.some(.confirm))
+      }
+      .labelsHidden()
     }
   }
 

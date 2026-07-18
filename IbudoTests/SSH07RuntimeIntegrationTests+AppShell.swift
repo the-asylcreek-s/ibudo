@@ -133,6 +133,7 @@ extension SSH07RuntimeIntegrationTests {
     let draft = try SSHProfileEditableDraft(
       displayName: "Edited",
       address: "edited.example.com",
+      username: "deploy",
       identityFilePaths: ["~/.ssh/id_ed25519"],
       tags: ["prod"],
       identitiesOnly: .yes,
@@ -176,6 +177,7 @@ extension SSH07RuntimeIntegrationTests {
     let draft = try SSHProfileEditableDraft(
       displayName: "Command",
       address: "command.example.com",
+      username: "deploy",
       permitLocalCommand: .yes,
       localCommand: "echo ready"
     )
@@ -214,6 +216,7 @@ extension SSH07RuntimeIntegrationTests {
     let draft = try SSHProfileEditableDraft(
       displayName: "Command",
       address: "command.example.com",
+      username: "deploy",
       permitLocalCommand: .yes,
       localCommand: "echo ready"
     )
@@ -393,8 +396,16 @@ extension SSH07RuntimeIntegrationTests {
     let profileID = UUID()
     let staleRevision = try SSHProfileRevision(1)
     let latestRevision = try SSHProfileRevision(2)
-    let staleDraft = try SSHProfileEditableDraft(displayName: "Draft", address: "draft.example")
-    let latestDraft = try SSHProfileEditableDraft(displayName: "Latest", address: "latest.example")
+    let staleDraft = try SSHProfileEditableDraft(
+      displayName: "Draft",
+      address: "draft.example",
+      username: "deploy"
+    )
+    let latestDraft = try SSHProfileEditableDraft(
+      displayName: "Latest",
+      address: "latest.example",
+      username: "deploy"
+    )
     let state = SSHProfilesPanelState()
     state.present(
       .edit(profileID: profileID, expectedRevision: staleRevision, draft: staleDraft),
@@ -442,6 +453,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Identity",
         address: "identity.example",
+        username: "deploy",
         identityFilePaths: Array(
           repeating: "~/.ssh/id", count: SSHProfileLimits.maxIdentityReferences + 1)
       )
@@ -451,6 +463,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Environment",
         address: "environment.example",
+        username: "deploy",
         setEnv: Array(
           repeating: SSHProfileEnvironmentForm(name: "TERM", value: "xterm"),
           count: SSHProfileLimits.maxSetEnvEntries + 1
@@ -462,6 +475,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Tags",
         address: "tags.example",
+        username: "deploy",
         tags: Array(repeating: "tag", count: SSHProfileLimits.maxTags + 1)
       )
     )
@@ -475,6 +489,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Identity value",
         address: "identity-value.example",
+        username: "deploy",
         identityFilePaths: [
           String(repeating: "i", count: SSHProfileLimits.maxIdentityPathLength + 1)
         ]
@@ -485,6 +500,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Environment value",
         address: "environment-value.example",
+        username: "deploy",
         setEnv: [
           SSHProfileEnvironmentForm(
             name: "TERM",
@@ -498,6 +514,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Tag value",
         address: "tag-value.example",
+        username: "deploy",
         tags: [String(repeating: "t", count: SSHProfileLimits.maxTagLength + 1)]
       )
     )
@@ -512,6 +529,7 @@ extension SSH07RuntimeIntegrationTests {
       form: SSHProfileEditorForm(
         displayName: "Ordered",
         address: "ordered.example",
+        username: "deploy",
         identityFilePaths: ["first", "second"],
         tags: ["blue", "green"],
         setEnv: [
@@ -731,7 +749,8 @@ extension SSH07RuntimeIntegrationTests {
     let revision = try SSHProfileRevision(profile.profileRevision)
     let draft = try SSHProfileEditableDraft(
       displayName: profile.displayName,
-      address: profile.address
+      address: profile.address,
+      username: "deploy"
     )
     state.present(
       .edit(profileID: profile.id, expectedRevision: revision, draft: draft),

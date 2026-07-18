@@ -53,7 +53,7 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     displayName: String = "",
     address: String = "",
     username: String = "",
-    port: String = "",
+    port: String = "22",
     identityFilePaths: [String] = [],
     tags: [String] = [],
     isFavorite: Bool = false,
@@ -81,7 +81,7 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     displayName = draft.displayName
     address = draft.address
     username = draft.username ?? ""
-    port = draft.port.map(String.init) ?? ""
+    port = draft.port.map(String.init) ?? "22"
     identityFilePaths = draft.identityFilePaths
     tags = draft.tags
     isFavorite = draft.isFavorite
@@ -97,7 +97,7 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
       displayName: values.displayName ?? "",
       address: values.address ?? "",
       username: values.username ?? "",
-      port: values.port.map(String.init) ?? "",
+      port: values.port.map(String.init) ?? "22",
       identityFilePaths: values.identityFilePaths ?? [],
       tags: values.tags ?? [],
       isFavorite: values.isFavorite ?? false,
@@ -112,18 +112,16 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
   }
 
   public func validatedDraft() throws -> SSHProfileEditableDraft {
-    let parsedPort: UInt16?
-    if port.isEmpty {
-      parsedPort = nil
-    } else if let value = UInt16(port), value > 0 {
-      parsedPort = value
-    } else {
+    guard !username.isEmpty else {
+      throw SSHProfileValidationError.invalidUsername
+    }
+    guard let parsedPort = UInt16(port), parsedPort > 0 else {
       throw SSHProfileValidationError.invalidPort
     }
     return try SSHProfileEditableDraft(
       displayName: displayName,
       address: address,
-      username: username.isEmpty ? nil : username,
+      username: username,
       port: parsedPort,
       identityFilePaths: identityFilePaths,
       tags: tags,
