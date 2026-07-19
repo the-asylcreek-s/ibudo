@@ -1,3 +1,4 @@
+- No premature optimisations
 - Do not write useless tests
 - Tests tend to take at least 2 minutes to run
 - When spawning subagents, never set `service_tier`; leave it unset.
