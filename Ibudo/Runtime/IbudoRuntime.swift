@@ -5,6 +5,7 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoDiffRuntime
 @_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
@@ -31,6 +32,7 @@ final class IbudoRuntime {
   let fileWatchRefreshCoordinator: FileWatchRefreshCoordinator
   let browserRuntimeStore: BrowserRuntimeStore
   let browserExternalURLOpener: BrowserExternalURLOpener
+  let diffRendererRuntimeStore: DiffRendererRuntimeStore
   let snippetStore: SnippetStore
   let snippetLoader: SnippetRuntimeLoader
   let actionDispatcher: ActionDispatcher
@@ -49,6 +51,7 @@ final class IbudoRuntime {
   private let filesRuntimeCoordinator: FilesRuntimeCoordinator
   let gitRuntimeCoordinator: GitRuntimeCoordinator
   let browserRuntimeCoordinator: BrowserRuntimeCoordinator
+  let diffRuntimeCoordinator: DiffRuntimeCoordinator
   let sessionLifecycleRuntimeCoordinator: SessionLifecycleRuntimeCoordinator
   private let terminalToolRuntimeReference: TerminalToolRuntimeReference
   let terminalToolRuntimeCoordinator: TerminalToolRuntimeCoordinator
@@ -78,6 +81,8 @@ final class IbudoRuntime {
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
+    diffRendererRuntimeStore: DiffRendererRuntimeStore,
+    diffDocumentProviderFactory: @escaping DiffRuntimeCoordinator.DocumentProviderFactory,
     snippetStore: SnippetStore,
     snippetLoader: @escaping SnippetRuntimeLoader,
     snippets: [Snippet],
@@ -127,6 +132,7 @@ final class IbudoRuntime {
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
+    self.diffRendererRuntimeStore = diffRendererRuntimeStore
     self.snippetStore = snippetStore
     self.snippetLoader = snippetLoader
     self.snippets = snippets
@@ -170,12 +176,18 @@ final class IbudoRuntime {
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator
     )
+    self.diffRuntimeCoordinator = DiffRuntimeCoordinator(
+      workspaceStore: workspaceStore,
+      runtimeStore: diffRendererRuntimeStore,
+      documentProviderFactory: diffDocumentProviderFactory
+    )
     self.sessionLifecycleRuntimeCoordinator = SessionLifecycleRuntimeCoordinator(
       localControlEndpoint: localControlEndpoint,
       fileWatchRefreshCoordinator: fileWatchRefreshCoordinator,
       fileSearchRuntimeStore: fileSearchRuntimeStore,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator,
-      localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore
+      localControlRuntimeIdentity: localControlRuntimeIdentity, workspaceStore: workspaceStore,
+      diffRuntimeCoordinator: diffRuntimeCoordinator
     )
     self.terminalToolRuntimeReference = terminalReference
     self.terminalToolRuntimeCoordinator = TerminalToolRuntimeCoordinator(

@@ -30,6 +30,8 @@ enum RuntimeLaunchComposition {
         ))
       let browser = BrowserRuntimeComposition.makeAssembly(
         inputs: inputs.browser, foundation: foundation)
+      let diff = DiffRuntimeComposition.makeAssembly(
+        inputs: inputs.diff, foundation: foundation)
       let actions = try CommandRoutingLaunchBootstrap.makeActions(
         inputs: inputs, foundation: foundation, terminal: terminal,
         filesRuntime: filesRuntime, browser: browser)
@@ -70,7 +72,8 @@ enum RuntimeLaunchComposition {
       return makeRuntime(
         RuntimeLaunchFinalDependencies(
           inputs: inputs, foundation: foundation, terminal: terminal,
-          filesRuntime: filesRuntime, git: git, browser: browser, persistence: persistence,
+          filesRuntime: filesRuntime, git: git, browser: browser, diff: diff,
+          persistence: persistence,
           commandRouting: commandRouting, localControlEndpoint: localControlEndpoint,
           focus: focus, controller: controller, coordinator: coordinator))
     } catch let cancellation as CancellationError {
@@ -89,6 +92,7 @@ enum RuntimeLaunchComposition {
     let filesRuntime = dependencies.filesRuntime
     let git = dependencies.git
     let browser = dependencies.browser
+    let diff = dependencies.diff
     let persistence = dependencies.persistence
     let commandRouting = dependencies.commandRouting
     let focus = dependencies.focus
@@ -115,6 +119,8 @@ enum RuntimeLaunchComposition {
       fileWatchRefreshCoordinator: filesRuntime.watchCoordinator,
       browserRuntimeStore: browser.runtimeStore,
       browserExternalURLOpener: browser.externalURLOpener,
+      diffRendererRuntimeStore: diff.runtimeStore,
+      diffDocumentProviderFactory: diff.documentProviderFactory,
       snippetStore: foundation.snippetStore,
       snippetLoader: foundation.snippetLoader,
       snippets: foundation.initialSnippets,
@@ -164,6 +170,7 @@ enum RuntimeLaunchComposition {
       runtime.scheduleFileTreeRuntimeReconcile()
     }
     runtime.scheduleGitFocusedRepoRuntimeReconcile()
+    runtime.scheduleDiffRuntimeReconcile()
     AppShellRestorer.finishStartupPreservation(
       ifRestored: persistence.workspaceLaunchState,
       coordinator: coordinator
@@ -179,6 +186,7 @@ private struct RuntimeLaunchFinalDependencies {
   let filesRuntime: FilesRuntimeAssembly
   let git: GitRuntimeAssembly
   let browser: BrowserRuntimeAssembly
+  let diff: DiffRuntimeAssembly
   let persistence: RuntimeLaunchPersistenceAssembly
   let commandRouting: CommandRoutingLaunchRuntimeAssembly
   let localControlEndpoint: LocalControlEndpointLifecycle?

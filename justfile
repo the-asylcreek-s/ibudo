@@ -7,6 +7,40 @@ derived_data := "~/Library/Developer/Xcode/DerivedData/ibudo-dev"
 default:
     @just --list
 
+diff-renderer-install:
+    #!/usr/bin/env sh
+    set -eu
+    if ! command -v mise >/dev/null 2>&1; then
+      echo "Diff renderer requires mise. Install mise and retry." >&2
+      exit 1
+    fi
+    if ! mise exec -- pnpm --version >/dev/null 2>&1; then
+      echo "Diff renderer requires the pinned pnpm toolchain from mise.toml." >&2
+      exit 1
+    fi
+    cd IbudoWebAssets/DiffRenderer/web
+    mise exec -- pnpm install --frozen-lockfile
+
+diff-renderer-check:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm check
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm check:format
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm lint
+
+diff-renderer-format:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm format
+
+diff-renderer-test:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm test
+
+diff-renderer-build:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- pnpm build
+
+diff-renderer-verify:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/verify-bundle.mjs
+
+diff-renderer-sync:
+    cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/sync-bundle.mjs
+
 generate:
     xcodegen generate --spec project.yml
 
@@ -22,6 +56,23 @@ build: generate
 
 build-debug-app: generate
     xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+
+diff-renderer-verify-app-bundles: build build-debug-app
+    #!/usr/bin/env sh
+    set -eu
+    product_path() {
+      scheme_name="$1"
+      settings="$(xcodebuild -project "{{project}}" -scheme "$scheme_name" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings)"
+      target_build_dir="$(printf '%s\n' "$settings" | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
+      full_product_name="$(printf '%s\n' "$settings" | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
+      test -n "$target_build_dir"
+      test -n "$full_product_name"
+      printf '%s/%s\n' "$target_build_dir" "$full_product_name"
+    }
+    app_path="$(product_path "{{scheme}}")"
+    debug_app_path="$(product_path "{{debug_scheme}}")"
+    cd IbudoWebAssets/DiffRenderer/web
+    mise exec -- node scripts/verify-bundle.mjs --app-bundle "$app_path" --app-bundle "$debug_app_path"
 
 open-app: generate
     #!/usr/bin/env sh

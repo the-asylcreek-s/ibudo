@@ -9,6 +9,8 @@ final class SessionLifecycleRuntimeCoordinator {
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   private let localControlRuntimeIdentity: LocalControlRuntimeIdentity
   private let workspaceStore: WorkspaceStore
+  private let diffRuntimeCoordinator: DiffRuntimeCoordinator
+  private let diffTerminationSequence: DiffRuntimeTerminationSequence
 
   init(
     localControlEndpoint: LocalControlEndpointLifecycle?,
@@ -16,7 +18,8 @@ final class SessionLifecycleRuntimeCoordinator {
     fileSearchRuntimeStore: FileSearchRuntimeStore,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?,
     localControlRuntimeIdentity: LocalControlRuntimeIdentity,
-    workspaceStore: WorkspaceStore
+    workspaceStore: WorkspaceStore,
+    diffRuntimeCoordinator: DiffRuntimeCoordinator
   ) {
     self.localControlEndpoint = localControlEndpoint
     self.fileWatchRefreshCoordinator = fileWatchRefreshCoordinator
@@ -24,13 +27,27 @@ final class SessionLifecycleRuntimeCoordinator {
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
     self.localControlRuntimeIdentity = localControlRuntimeIdentity
     self.workspaceStore = workspaceStore
+    self.diffRuntimeCoordinator = diffRuntimeCoordinator
+    self.diffTerminationSequence = DiffRuntimeTerminationSequence(
+      commitRestoreHints: {
+        diffRuntimeCoordinator.beginTermination()
+        await diffRuntimeCoordinator.commitRestoreHints()
+      },
+      flushPersistence: {
+        sessionPersistenceCoordinator?.flushForAppTermination()
+      },
+      releaseRuntimes: {
+        await diffRuntimeCoordinator.releaseAll()
+      }
+    )
   }
 
-  func applicationWillTerminate() {
+  @discardableResult
+  func applicationWillTerminate() -> Task<Void, Never> {
     localControlEndpoint?.stop()
     fileWatchRefreshCoordinator.stop()
     fileSearchRuntimeStore.stop()
-    sessionPersistenceCoordinator?.flushForAppTermination()
+    return diffTerminationSequence.run()
   }
 
   func recordObservedLayoutMutation(
@@ -61,7 +78,7 @@ final class SessionLifecycleRuntimeCoordinator {
 }
 
 extension IbudoRuntime {
-  func applicationWillTerminate() {
+  func applicationWillTerminate() -> Task<Void, Never> {
     sessionLifecycleRuntimeCoordinator.applicationWillTerminate()
   }
 

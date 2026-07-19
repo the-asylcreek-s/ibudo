@@ -7,7 +7,7 @@ struct ModuleBoundariesSwiftPMTests {
   func initialModulesAreSmallAndOrdered() {
     #expect(
       ModuleBoundaryDescriptor.initialModules.map(\.id)
-        == [.core, .appShell, .diagnostics, .app, .browserRuntime]
+        == [.core, .appShell, .diagnostics, .app, .browserRuntime, .webAssets, .diffRuntime]
     )
   }
 
@@ -18,7 +18,10 @@ struct ModuleBoundariesSwiftPMTests {
     #expect(core?.allowedDependencies == [])
     #expect(
       core?.forbiddenDependencies
-        == [.swiftUI, .appKit, .sqlite, .webKit, .libghostty, .externalProcess]
+        == [
+          .webAssets, .diffRuntime, .swiftUI, .appKit, .sqlite, .webKit, .libghostty,
+          .externalProcess,
+        ]
     )
   }
 
@@ -50,6 +53,8 @@ struct ModuleBoundariesSwiftPMTests {
           "IbudoTerminalRuntime",
           "IbudoBrowserRuntime",
           "IbudoServices",
+          "IbudoDiffRuntime",
+          "IbudoWebAssets",
           "SwiftUI",
           "AppKit",
         ]
@@ -66,7 +71,6 @@ struct ModuleBoundariesSwiftPMTests {
           .paneRuntime,
           .terminalRuntime,
           .services,
-          .webAssets,
         ]
     )
   }
@@ -166,5 +170,26 @@ struct ModuleBoundariesSwiftPMTests {
           .externalProcess,
         ]
     )
+  }
+
+  @Test
+  func diffRuntimeOwnsWebKitAndDependsOnlyOnCoreDiagnosticsAndWebAssets() {
+    let diffRuntime = ModuleBoundaryDescriptor.initialModules.first { $0.id == .diffRuntime }
+
+    #expect(
+      diffRuntime?.allowedDependencies
+        == [.core, .diagnostics, .webAssets, .appKit, .webKit]
+    )
+    #expect(diffRuntime?.forbiddenDependencies.contains(.appShell) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.commands) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.storage) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.paneRuntime) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.browserRuntime) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.terminalRuntime) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.services) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.swiftUI) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.sqlite) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.libghostty) == true)
+    #expect(diffRuntime?.forbiddenDependencies.contains(.externalProcess) == true)
   }
 }

@@ -1,0 +1,572 @@
+import {
+	CodeView,
+	type CodeViewItem,
+	type CodeViewOptions,
+	type CodeViewScrollTarget,
+	type SelectedLineRange,
+	parsePatchFiles,
+	setLanguageOverride
+} from '@pierre/diffs';
+import { WorkerPoolManager } from '@pierre/diffs/worker';
+import pierreWorkerURL from '@pierre/diffs/worker/worker.js?worker&url';
+
+import { ibudoCodeViewOptions } from './pierre-theme';
+import {
+	type DiffFile,
+	type DiffFocusedTargetAnchor,
+	type DiffRestoreHints,
+	type DiffSelectionAnchor,
+	isMonotonicDiffGrowth,
+	mergeDiffFiles,
+	validatesUniqueDiffIDs
+} from './renderer';
+
+export interface PierreViewPort {
+	setup(root: HTMLElement): void;
+	addItems(items: readonly CodeViewItem[]): void;
+	setItems(items: readonly CodeViewItem[]): void;
+	scrollTo(target: CodeViewScrollTarget): void;
+	setSelectedLines(selection: { id: string; range: SelectedLineRange } | null): void;
+	cleanUp(): void;
+}
+
+interface PoolPort {
+	terminate(): void;
+}
+
+interface HighlightInstance {
+	onHighlightSuccess(...arguments_: unknown[]): unknown;
+	onHighlightError(error: unknown): unknown;
+}
+
+export interface PoolConfiguration {
+	workerFactory: () => Worker;
+	poolSize: number;
+	totalASTLRUCacheSize: number;
+}
+
+export interface PierreRendererAdapterOptions {
+	poolSize: number;
+	totalASTLRUCacheSize: number;
+	highlightSourceBytes: number;
+	createPool?: (configuration: PoolConfiguration) => PoolPort;
+	createView?: (options: CodeViewOptions<undefined>, pool: PoolPort) => PierreViewPort;
+	emit?: (
+		type: 'renderProgress' | 'renderFailed' | 'selectionChanged' | 'focusedTargetChanged',
+		payload?: unknown
+	) => void;
+}
+
+export interface PierreRendererPort {
+	readonly selection: DiffSelectionAnchor | null;
+	readonly fallback: { text: string; code: 'workerFailed'; phase: 'degraded' } | null;
+	readonly findHasMore: boolean;
+	mount(host: HTMLElement): void;
+	append(files: readonly DiffFile[]): boolean;
+	update(files: readonly DiffFile[]): boolean;
+	replace(files: readonly DiffFile[]): boolean;
+	find(query: string): unknown[];
+	findNext(): unknown;
+	restore(hints: DiffRestoreHints): void;
+	release(): void;
+}
+
+export interface IndexedNativeLine {
+	fileID: string;
+	hunkID: string;
+	lineID: string;
+	content: string;
+	oldLineNumber: number | null;
+	newLineNumber: number | null;
+}
+
+export interface IndexedNativeMatch extends IndexedNativeLine {
+	offset: number;
+	sourceIndex: number;
+}
+
+export interface PierreFindResults {
+	results: IndexedNativeMatch[];
+	hasMore: boolean;
+}
+
+export const MAX_RETAINED_FIND_RESULTS = 10_000;
+
+const patchFor = (file: DiffFile) => {
+	const oldPath = file.oldDisplayPath ?? file.displayPath;
+	const lines = (file.hunks ?? []).flatMap((hunk) => [
+		hunk.header,
+		...hunk.lines.map(
+			(line) =>
+				`${line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '-' : line.kind === 'noNewline' ? '\\' : ' '}${line.content}`
+		)
+	]);
+	return [
+		`diff --git a/${oldPath} b/${file.displayPath}`,
+		`--- a/${oldPath}`,
+		`+++ b/${file.displayPath}`,
+		...lines
+	].join('\n');
+};
+
+const highlightErrorMessage = (error: unknown) => {
+	if (error instanceof Error) return error.message;
+	if (
+		typeof error === 'object' &&
+		error !== null &&
+		'type' in error &&
+		error.type === 'error' &&
+		'error' in error &&
+		typeof error.error === 'string'
+	)
+		return error.error;
+	return 'Highlighting failed';
+};
+
+const contentRevision = (file: DiffFile) => {
+	let digest = 2_166_136_261;
+	const add = (value: string) => {
+		for (const byte of new TextEncoder().encode(value)) {
+			digest ^= byte;
+			digest = Math.imul(digest, 16_777_619) >>> 0;
+		}
+		digest ^= 0xff;
+		digest = Math.imul(digest, 16_777_619) >>> 0;
+	};
+	add(file.displayPath);
+	add(file.oldDisplayPath ?? '');
+	add(file.status);
+	for (const hunk of file.hunks ?? []) {
+		add(hunk.hunkID);
+		add(hunk.header);
+		for (const line of hunk.lines) {
+			add(line.lineID);
+			add(line.kind);
+			add(String(line.oldLineNumber));
+			add(String(line.newLineNumber));
+			add(line.content);
+		}
+	}
+	return digest.toString(16).padStart(8, '0');
+};
+
+const observeHighlightErrors = (
+	pool: PoolPort,
+	onError: (error: unknown) => void,
+	onSuccess: () => void,
+	isCurrent: () => boolean
+): PoolPort => {
+	const observedInstances = new WeakMap<object, object>();
+	const observe = (instance: HighlightInstance) => {
+		const existing = observedInstances.get(instance);
+		if (existing) return existing;
+		const observed = new Proxy(instance, {
+			get(target, property, receiver) {
+				if (property === 'onHighlightError')
+					return (error: unknown) => {
+						if (isCurrent()) onError(error);
+					};
+				const value = Reflect.get(target, property, receiver);
+				if (property === 'onHighlightSuccess' && typeof value === 'function')
+					return (...arguments_: unknown[]) => {
+						if (isCurrent()) {
+							const result = Reflect.apply(value, target, arguments_);
+							onSuccess();
+							return result;
+						}
+					};
+				return value;
+			}
+		});
+		observedInstances.set(instance, observed);
+		return observed;
+	};
+	return new Proxy(pool, {
+		get(target, property, receiver) {
+			const value = Reflect.get(target, property, receiver);
+			if (typeof value !== 'function') return value;
+			if (property === 'highlightFileAST' || property === 'highlightDiffAST')
+				return (instance: HighlightInstance, ...arguments_: unknown[]) =>
+					Reflect.apply(value, target, [observe(instance), ...arguments_]);
+			if (property === 'cleanUpTasks')
+				return (instance: object) =>
+					Reflect.apply(value, target, [observedInstances.get(instance) ?? instance]);
+			return value.bind(target);
+		}
+	});
+};
+
+const itemFor = (file: DiffFile): CodeViewItem | null => {
+	if (file.hunks === null || file.sizeClass === 'unrenderable') return null;
+	const parsed = parsePatchFiles(patchFor(file))[0]?.files[0];
+	const renderable =
+		parsed && file.sizeClass === 'large' && file.sizeReasons.includes('sourceBytes')
+			? setLanguageOverride(parsed, 'text')
+			: parsed;
+	return renderable
+		? {
+				id: file.fileID,
+				type: 'diff',
+				fileDiff: { ...renderable, cacheKey: `${file.fileID}:${contentRevision(file)}` },
+				collapsed: true
+			}
+		: null;
+};
+
+export class PierreNativeSourceIndex {
+	private files = new Map<string, DiffFile>();
+	private lines: IndexedNativeLine[] = [];
+
+	append(files: readonly DiffFile[]) {
+		const merged = mergeDiffFiles([...this.files.values()], files);
+		if (!merged) return false;
+		this.files = new Map(merged.map((file) => [file.fileID, file]));
+		this.lines = [];
+		for (const file of merged) {
+			for (const hunk of file.hunks ?? [])
+				for (const line of hunk.lines)
+					this.lines.push({ ...line, fileID: file.fileID, hunkID: hunk.hunkID });
+		}
+		return true;
+	}
+
+	clear() {
+		this.files.clear();
+		this.lines = [];
+	}
+
+	find(query: string): PierreFindResults {
+		if (!query) return { results: [], hasMore: false };
+		const needle = query.toLocaleLowerCase();
+		const results: IndexedNativeMatch[] = [];
+		for (const [sourceIndex, line] of this.lines.entries()) {
+			const content = line.content.toLocaleLowerCase();
+			for (
+				let offset = content.indexOf(needle);
+				offset >= 0;
+				offset = content.indexOf(needle, offset + needle.length)
+			) {
+				if (results.length === MAX_RETAINED_FIND_RESULTS) return { results, hasMore: true };
+				results.push({ ...line, offset, sourceIndex });
+			}
+		}
+		return { results, hasMore: false };
+	}
+
+	next(query: string, after: IndexedNativeMatch | null): IndexedNativeMatch | null {
+		if (!query || this.lines.length === 0) return null;
+		const needle = query.toLocaleLowerCase();
+		const matchInLine = (sourceIndex: number, start: number, maximum = Infinity) => {
+			const line = this.lines[sourceIndex];
+			const offset = line.content.toLocaleLowerCase().indexOf(needle, start);
+			return offset >= 0 && offset <= maximum ? { ...line, offset, sourceIndex } : null;
+		};
+		if (!after) {
+			for (let sourceIndex = 0; sourceIndex < this.lines.length; sourceIndex += 1) {
+				const match = matchInLine(sourceIndex, 0);
+				if (match) return match;
+			}
+			return null;
+		}
+		const sameLineMatch = matchInLine(after.sourceIndex, after.offset + needle.length);
+		if (sameLineMatch) return sameLineMatch;
+		for (
+			let sourceIndex = after.sourceIndex + 1;
+			sourceIndex < this.lines.length;
+			sourceIndex += 1
+		) {
+			const match = matchInLine(sourceIndex, 0);
+			if (match) return match;
+		}
+		for (let sourceIndex = 0; sourceIndex < after.sourceIndex; sourceIndex += 1) {
+			const match = matchInLine(sourceIndex, 0);
+			if (match) return match;
+		}
+		return matchInLine(after.sourceIndex, 0, after.offset);
+	}
+
+	line(fileID: string, lineNumber: number, side: 'additions' | 'deletions') {
+		return this.lines.find(
+			(line) =>
+				line.fileID === fileID &&
+				(side === 'additions'
+					? line.newLineNumber === lineNumber
+					: line.oldLineNumber === lineNumber)
+		);
+	}
+
+	nativeSelection(fileID: string, range: SelectedLineRange): DiffSelectionAnchor | null {
+		const startSide = range.side ?? 'additions';
+		const endSide = range.endSide ?? startSide;
+		const start = this.line(fileID, range.start, startSide);
+		const end = this.line(fileID, range.end, endSide);
+		if (!start || !end) return null;
+		return {
+			start: {
+				fileID,
+				lineID: start.lineID,
+				side: startSide === 'additions' ? 'new' : 'old',
+				offset: 0
+			},
+			end: {
+				fileID,
+				lineID: end.lineID,
+				side: endSide === 'additions' ? 'new' : 'old',
+				offset: end.content.length
+			}
+		};
+	}
+
+	focusedTarget(fileID: string, lineNumber: number, side: 'additions' | 'deletions') {
+		const line = this.line(fileID, lineNumber, side);
+		return line ? { fileID, hunkID: line.hunkID, lineID: line.lineID } : null;
+	}
+
+	lineByID(fileID: string, lineID: string) {
+		return this.lines.find((line) => line.fileID === fileID && line.lineID === lineID);
+	}
+}
+
+export class PierreRendererAdapter {
+	readonly index = new PierreNativeSourceIndex();
+	selection: DiffSelectionAnchor | null = null;
+	fallback: { text: string; code: 'workerFailed'; phase: 'degraded' } | null = null;
+	findHasMore = false;
+	private view: PierreViewPort | null = null;
+	private pool: PoolPort | null = null;
+	private host: HTMLElement | null = null;
+	private files: DiffFile[] = [];
+	private findResults: IndexedNativeMatch[] = [];
+	private findQuery = '';
+	private findCursor: IndexedNativeMatch | null = null;
+	private epoch = 0;
+	private active = false;
+	private highlightCompleted = 0;
+
+	constructor(private readonly options: PierreRendererAdapterOptions) {}
+
+	mount(host: HTMLElement) {
+		this.host = host;
+		this.start();
+	}
+
+	append(files: readonly DiffFile[]) {
+		if (!this.active) return false;
+		if (!validatesUniqueDiffIDs(this.files, files)) return false;
+		this.files.push(...files);
+		this.index.append(files);
+		const items = files.flatMap((file) => {
+			const item = itemFor(file);
+			return item ? [item] : [];
+		});
+		try {
+			this.view?.addItems(items);
+			this.options.emit?.('renderProgress', { completedItems: this.files.length });
+			return true;
+		} catch (error) {
+			this.fail(error);
+			return false;
+		}
+	}
+
+	update(files: readonly DiffFile[]) {
+		if (!this.active || !isMonotonicDiffGrowth(this.files, files)) return false;
+		const cursor = this.findCursor;
+		this.files = structuredClone(files) as DiffFile[];
+		this.index.clear();
+		this.index.append(this.files);
+		if (this.findQuery) {
+			const matches = this.index.find(this.findQuery);
+			this.findResults = matches.results;
+			this.findHasMore = matches.hasMore;
+			this.findCursor = cursor
+				? (matches.results.find(
+						(match) =>
+							match.fileID === cursor.fileID &&
+							match.lineID === cursor.lineID &&
+							match.offset === cursor.offset
+					) ?? null)
+				: null;
+		}
+		const items = this.files.flatMap((file) => {
+			const item = itemFor(file);
+			return item ? [item] : [];
+		});
+		try {
+			this.view?.setItems(items);
+			this.options.emit?.('renderProgress', { completedItems: this.files.length });
+			return true;
+		} catch (error) {
+			this.fail(error);
+			return false;
+		}
+	}
+
+	replace(files: readonly DiffFile[]) {
+		this.stop();
+		this.files = [];
+		this.index.clear();
+		this.findResults = [];
+		this.findQuery = '';
+		this.findCursor = null;
+		this.findHasMore = false;
+		this.start();
+		return this.append(files);
+	}
+
+	focus(target: {
+		fileID: string;
+		lineNumber: number;
+		side: 'additions' | 'deletions';
+	}): DiffFocusedTargetAnchor | null {
+		const focused = this.index.focusedTarget(target.fileID, target.lineNumber, target.side);
+		if (focused) this.options.emit?.('focusedTargetChanged', focused);
+		return focused;
+	}
+
+	find(query: string) {
+		const matches = this.index.find(query);
+		this.findResults = matches.results;
+		this.findHasMore = matches.hasMore;
+		this.findQuery = query;
+		this.findCursor = null;
+		return this.findResults;
+	}
+
+	findNext() {
+		const result = this.index.next(this.findQuery, this.findCursor);
+		if (!result) return null;
+		this.findCursor = result;
+		const side = result.newLineNumber !== null ? 'additions' : 'deletions';
+		const lineNumber = result.newLineNumber ?? result.oldLineNumber;
+		if (lineNumber !== null) {
+			this.view?.scrollTo({ type: 'line', id: result.fileID, lineNumber, side, align: 'center' });
+			this.focus({ fileID: result.fileID, lineNumber, side });
+		}
+		return result;
+	}
+
+	restore(hints: DiffRestoreHints) {
+		if (hints.selection) {
+			const start = this.index.lineByID(hints.selection.start.fileID, hints.selection.start.lineID);
+			const end = this.index.lineByID(hints.selection.end.fileID, hints.selection.end.lineID);
+			if (start && end) {
+				const startSide = hints.selection.start.side === 'new' ? 'additions' : 'deletions';
+				const endSide = hints.selection.end.side === 'new' ? 'additions' : 'deletions';
+				const startNumber = startSide === 'additions' ? start.newLineNumber : start.oldLineNumber;
+				const endNumber = endSide === 'additions' ? end.newLineNumber : end.oldLineNumber;
+				if (startNumber !== null && endNumber !== null)
+					this.view?.setSelectedLines({
+						id: start.fileID,
+						range: { start: startNumber, side: startSide, end: endNumber, endSide }
+					});
+			}
+		}
+		if (hints.focusedTarget?.lineID) {
+			const line = this.index.lineByID(hints.focusedTarget.fileID, hints.focusedTarget.lineID);
+			const lineNumber = line?.newLineNumber ?? line?.oldLineNumber;
+			if (line && lineNumber !== null && lineNumber !== undefined)
+				this.view?.scrollTo({
+					type: 'line',
+					id: line.fileID,
+					lineNumber,
+					side: line.newLineNumber !== null ? 'additions' : 'deletions',
+					align: 'center'
+				});
+		}
+	}
+
+	fail(error: unknown) {
+		if (!this.active) return;
+		const message = highlightErrorMessage(error);
+		this.fallback = {
+			text: `${message}\n${this.files.map(patchFor).join('\n').slice(0, 65_536)}`,
+			code: 'workerFailed',
+			phase: 'degraded'
+		};
+		this.options.emit?.('renderFailed', { code: 'workerFailed', message });
+		this.stop();
+	}
+
+	release() {
+		this.stop();
+		this.files = [];
+		this.index.clear();
+		this.findResults = [];
+		this.findQuery = '';
+		this.findCursor = null;
+		this.findHasMore = false;
+	}
+
+	private start() {
+		if (!this.host) return;
+		const epoch = ++this.epoch;
+		this.active = true;
+		this.highlightCompleted = 0;
+		this.fallback = null;
+		try {
+			const configuration: PoolConfiguration = {
+				workerFactory: () => {
+					const worker = new Worker(pierreWorkerURL, { type: 'module' });
+					const rejectWorker = (event: ErrorEvent | MessageEvent) => {
+						if (this.active && epoch === this.epoch)
+							this.fail(event instanceof ErrorEvent ? (event.error ?? event.message) : event.data);
+					};
+					worker.addEventListener('error', rejectWorker);
+					worker.addEventListener('messageerror', rejectWorker);
+					return worker;
+				},
+				poolSize: this.options.poolSize,
+				totalASTLRUCacheSize: this.options.totalASTLRUCacheSize
+			};
+			const pool =
+				this.options.createPool?.(configuration) ?? new WorkerPoolManager(configuration, {});
+			this.pool = observeHighlightErrors(
+				pool,
+				(error) => this.fail(error),
+				() => {
+					this.highlightCompleted = Math.min(this.highlightCompleted + 1, this.files.length);
+					this.options.emit?.('renderProgress', {
+						phase: 'rendering',
+						completedItems: this.highlightCompleted
+					});
+				},
+				() => this.active && epoch === this.epoch
+			);
+			const codeViewOptions: CodeViewOptions<undefined> = {
+				...ibudoCodeViewOptions,
+				disableErrorHandling: true,
+				enableLineSelection: true,
+				controlledSelection: true,
+				onSelectedLinesChange: (value) => {
+					if (!this.active || epoch !== this.epoch) return;
+					this.selection = value ? this.index.nativeSelection(value.id, value.range) : null;
+					this.options.emit?.('selectionChanged', this.selection);
+				},
+				onLineClick: (props, context) => {
+					if (!this.active || epoch !== this.epoch || props.type !== 'diff-line') return;
+					this.focus({
+						fileID: context.item.id,
+						lineNumber: props.lineNumber,
+						side: props.annotationSide
+					});
+				}
+			};
+			this.view =
+				this.options.createView?.(codeViewOptions, this.pool) ??
+				new CodeView(codeViewOptions, this.pool as WorkerPoolManager);
+			this.view.setup(this.host);
+		} catch (error) {
+			this.fail(error);
+		}
+	}
+
+	private stop() {
+		this.active = false;
+		this.epoch += 1;
+		this.view?.cleanUp();
+		this.pool?.terminate();
+		this.view = null;
+		this.pool = null;
+	}
+}

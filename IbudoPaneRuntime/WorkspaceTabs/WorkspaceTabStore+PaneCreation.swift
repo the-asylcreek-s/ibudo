@@ -192,7 +192,8 @@ extension WorkspaceTabStore {
     }
 
     if let existingPane = tab.paneContents.first(where: {
-      $0.kind == .changes && $0.changesContext == context
+      $0.kind == .changes
+        && $0.changesContext?.hasSameStableIdentity(as: context) == true
     }) {
       switch selectPaneContent(existingPane.id, in: targetTabID, now: now) {
       case .focused, .unchanged:

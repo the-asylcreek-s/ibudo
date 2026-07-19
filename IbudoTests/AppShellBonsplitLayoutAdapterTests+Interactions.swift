@@ -19,6 +19,19 @@ extension AppShellBonsplitLayoutAdapterTests {
     XCTAssertEqual(surface.controller.selectedTab(inPane: focusedPaneID)?.kind, "terminal")
   }
 
+  func testRenderRequestsExposeOnlyTheSelectedKeptAliveTabAsVisible() throws {
+    let harness = BonsplitSurfaceHarness()
+    let surface = harness.makeSurface()
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+    let initialTabID = try XCTUnwrap(surface.controller.selectedTab(inPane: paneID)?.id)
+    _ = try XCTUnwrap(harness.appendPaneContent(to: surface, slotID: "slot-1"))
+    let addedTabID = try XCTUnwrap(surface.controller.selectedTab(inPane: paneID)?.id)
+    surface.controller.selectTab(initialTabID)
+
+    XCTAssertTrue(try XCTUnwrap(surface.renderRequest(for: initialTabID, in: paneID)).isVisible)
+    XCTAssertFalse(try XCTUnwrap(surface.renderRequest(for: addedTabID, in: paneID)).isVisible)
+  }
+
   func testSurfaceUsesClearBonsplitLocalBackdrops() {
     let harness = BonsplitSurfaceHarness()
     let surface = harness.makeSurface()

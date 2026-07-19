@@ -1,0 +1,395 @@
+import type { CodeViewItem } from '@pierre/diffs';
+import { describe, expect, it, vi } from 'vitest';
+
+import { fixtureMetadata, fixtureRequest, normalFixture } from './fixtures';
+import {
+	MAX_RETAINED_FIND_RESULTS,
+	PierreRendererAdapter,
+	type PierreViewPort
+} from './pierre-adapter';
+import { RendererController } from './renderer';
+
+const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}) => {
+	const calls: Array<{ kind: string; value?: unknown }> = [];
+	const view: PierreViewPort = {
+		setup: vi.fn(),
+		addItems: vi.fn((items: readonly CodeViewItem[]) =>
+			calls.push({ kind: 'add', value: items.map((item) => item.id) })
+		),
+		setItems: vi.fn((items: readonly CodeViewItem[]) =>
+			calls.push({ kind: 'set', value: items.map((item) => item.id) })
+		),
+		scrollTo: vi.fn((target) => calls.push({ kind: 'scroll', value: target })),
+		setSelectedLines: vi.fn(),
+		cleanUp: vi.fn()
+	};
+	const terminate = vi.fn();
+	const events: Array<{ type: string; payload?: unknown }> = [];
+	let options: Record<string, unknown> = {};
+	const adapter = new PierreRendererAdapter({
+		poolSize: limits.poolSize ?? 2,
+		totalASTLRUCacheSize: limits.totalASTLRUCacheSize ?? 32,
+		highlightSourceBytes: 524_288,
+		createPool: (configuration) => {
+			calls.push({ kind: 'pool', value: configuration });
+			return { terminate };
+		},
+		createView: (value) => {
+			options = value as Record<string, unknown>;
+			return view;
+		},
+		emit: (type, payload) => events.push({ type, payload })
+	});
+	adapter.mount(document.createElement('div'));
+	return { adapter, calls, events, options, terminate, view };
+};
+
+describe('production Pierre adapter', () => {
+	it('incrementally adds ordered items while preserving native file, hunk, and line mappings', () => {
+		const { adapter, calls, events, options } = setup();
+		const first = normalFixture();
+		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
+		adapter.append([first]);
+		adapter.append([second]);
+		expect(calls.filter((call) => call.kind === 'add').map((call) => call.value)).toEqual([
+			['normal-file'],
+			['second-file']
+		]);
+		(options.onSelectedLinesChange as (selection: unknown) => void)({
+			id: 'normal-file',
+			range: { start: 1, side: 'deletions', end: 2, endSide: 'additions' }
+		});
+		expect(adapter.selection).toEqual({
+			start: { fileID: 'normal-file', lineID: 'deleted-line', side: 'old', offset: 0 },
+			end: { fileID: 'normal-file', lineID: 'context-line', side: 'new', offset: 6 }
+		});
+		expect(events.at(-1)).toEqual({
+			type: 'selectionChanged',
+			payload: adapter.selection
+		});
+		expect(adapter.focus({ fileID: 'normal-file', lineNumber: 1, side: 'additions' })).toEqual({
+			fileID: 'normal-file',
+			hunkID: 'normal-hunk',
+			lineID: 'added-line'
+		});
+	});
+
+	it('updates a growing file through setItems without recreating its view or worker pool', () => {
+		const { adapter, options, terminate, view } = setup();
+		const first = normalFixture();
+		adapter.append([first]);
+		(options.onSelectedLinesChange as (selection: unknown) => void)({
+			id: first.fileID,
+			range: { start: 1, side: 'deletions', end: 1, endSide: 'additions' }
+		});
+		const selection = adapter.selection;
+		const hunk = first.hunks?.[0];
+		if (!hunk) throw new Error('Expected a structured fixture hunk');
+		const grown = {
+			...first,
+			hunks: [
+				{
+					...hunk,
+					lines: [
+						...hunk.lines,
+						{
+							lineID: 'later-fragment-line',
+							kind: 'addition' as const,
+							oldLineNumber: null,
+							newLineNumber: 3,
+							content: 'later fragment'
+						}
+					]
+				}
+			]
+		};
+
+		const initialItem = vi.mocked(view.addItems).mock.calls[0][0][0];
+		adapter.update([grown]);
+		const updatedItem = vi.mocked(view.setItems).mock.calls[0][0][0];
+
+		expect(view.setItems).toHaveBeenCalledOnce();
+		if (initialItem.type !== 'diff' || updatedItem.type !== 'diff')
+			throw new Error('Expected diff items');
+		expect(updatedItem.fileDiff.cacheKey).not.toBe(initialItem.fileDiff.cacheKey);
+		expect(view.cleanUp).not.toHaveBeenCalled();
+		expect(terminate).not.toHaveBeenCalled();
+		expect(adapter.selection).toEqual(selection);
+		expect(adapter.index.lineByID(first.fileID, 'later-fragment-line')).toBeDefined();
+		expect(adapter.find('later fragment')).toHaveLength(1);
+	});
+
+	it('reports failed layout commits and bounded current highlight progress', () => {
+		const failed = setup();
+		vi.mocked(failed.view.addItems).mockImplementation(() => {
+			throw new Error('layout failed');
+		});
+		expect(failed.adapter.append([normalFixture()])).toBe(false);
+
+		let observedInstance: { onHighlightSuccess(): void } | undefined;
+		const events: Array<{ type: string; payload?: unknown }> = [];
+		const current = new PierreRendererAdapter({
+			poolSize: 2,
+			totalASTLRUCacheSize: 32,
+			highlightSourceBytes: 524_288,
+			createPool: () => ({
+				terminate: vi.fn(),
+				highlightDiffAST(instance: { onHighlightSuccess(): void }) {
+					observedInstance = instance;
+				}
+			}),
+			createView: (_options, pool) => ({
+				setup: vi.fn(),
+				addItems: () =>
+					(
+						pool as unknown as { highlightDiffAST(instance: { onHighlightSuccess(): void }): void }
+					).highlightDiffAST({ onHighlightSuccess: vi.fn() }),
+				setItems: vi.fn(),
+				scrollTo: vi.fn(),
+				setSelectedLines: vi.fn(),
+				cleanUp: vi.fn()
+			}),
+			emit: (type, payload) => events.push({ type, payload })
+		});
+		current.mount(document.createElement('div'));
+		current.append([normalFixture()]);
+		observedInstance?.onHighlightSuccess();
+		observedInstance?.onHighlightSuccess();
+		expect(events.filter((event) => event.type === 'renderProgress')).toEqual([
+			{ type: 'renderProgress', payload: { completedItems: 1 } },
+			{ type: 'renderProgress', payload: { phase: 'rendering', completedItems: 1 } },
+			{ type: 'renderProgress', payload: { phase: 'rendering', completedItems: 1 } }
+		]);
+	});
+
+	it('rejects an invalid append batch before mutating Pierre or its native index', () => {
+		const { adapter, calls, events } = setup();
+		adapter.append([normalFixture()]);
+		const addCalls = calls.filter((call) => call.kind === 'add').length;
+		const eventCount = events.length;
+
+		adapter.append([
+			normalFixture({ fileID: 'candidate-file' }),
+			normalFixture({ fileID: 'candidate-file', displayPath: 'Duplicate.swift' })
+		]);
+
+		expect(calls.filter((call) => call.kind === 'add')).toHaveLength(addCalls);
+		expect(events).toHaveLength(eventCount);
+		expect(adapter.index.lineByID('candidate-file', 'added-line')).toBeUndefined();
+		expect(adapter.index.lineByID('normal-file', 'added-line')).toBeDefined();
+	});
+
+	it('uses bounded real pool settings and terminates on replacement, failure, and release', () => {
+		const first = setup();
+		expect(first.calls.find((call) => call.kind === 'pool')?.value).toMatchObject({
+			poolSize: 2,
+			totalASTLRUCacheSize: 32
+		});
+		expect(first.options.disableErrorHandling).toBe(true);
+		first.adapter.replace([normalFixture()]);
+		expect(first.terminate).toHaveBeenCalledOnce();
+		first.adapter.fail(new Error('highlight failed'));
+		expect(first.events.at(-1)).toMatchObject({ type: 'renderFailed' });
+		expect(first.adapter.fallback).toMatchObject({ code: 'workerFailed', phase: 'degraded' });
+		first.adapter.release();
+		expect(first.view.cleanUp).toHaveBeenCalled();
+	});
+
+	it('routes Pierre onHighlightError through exact native failure and suppresses late success', () => {
+		const nativeEvents: Array<{ event: string; payload?: Record<string, unknown> }> = [];
+		const controller = new RendererController((event) => nativeEvents.push(event));
+		controller.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }));
+		const terminate = vi.fn();
+		const lateSuccess = vi.fn();
+		let observedInstance: { onHighlightSuccess(...arguments_: unknown[]): unknown } | undefined;
+		const pool = {
+			terminate,
+			highlightDiffAST(instance: {
+				onHighlightSuccess(...arguments_: unknown[]): unknown;
+				onHighlightError(error: unknown): unknown;
+			}) {
+				observedInstance = instance;
+				instance.onHighlightError({
+					type: 'error',
+					id: 'worker-request-1',
+					error: 'Shiki grammar failed'
+				});
+			}
+		};
+		const adapter = new PierreRendererAdapter({
+			poolSize: 2,
+			totalASTLRUCacheSize: 32,
+			highlightSourceBytes: 524_288,
+			createPool: () => pool,
+			createView: (_options, observedPool) => ({
+				setup: () => undefined,
+				addItems: () => {
+					(
+						observedPool as unknown as {
+							highlightDiffAST(instance: {
+								onHighlightSuccess(...arguments_: unknown[]): unknown;
+								onHighlightError(error: unknown): unknown;
+							}): void;
+						}
+					).highlightDiffAST({ onHighlightSuccess: lateSuccess, onHighlightError: vi.fn() });
+				},
+				setItems: () => undefined,
+				scrollTo: () => undefined,
+				setSelectedLines: () => undefined,
+				cleanUp: () => undefined
+			}),
+			emit: (type, payload) => {
+				if (type === 'renderFailed')
+					controller.markRenderFailed((payload as { message: string }).message);
+			}
+		});
+		adapter.mount(document.createElement('div'));
+		adapter.append([normalFixture()]);
+		expect(nativeEvents.at(-1)).toMatchObject({
+			event: 'renderFailed',
+			payload: { failure: { code: 'workerFailed', message: 'Shiki grammar failed' } }
+		});
+		expect(adapter.fallback?.text).toContain('Shiki grammar failed');
+		expect(adapter.fallback?.text).toContain('diff --git');
+		expect(terminate).toHaveBeenCalledOnce();
+		observedInstance?.onHighlightSuccess('late');
+		expect(lateSuccess).not.toHaveBeenCalled();
+	});
+
+	it('passes injected pool and cache limits to the WorkerPoolManager factory seam', () => {
+		const configured = setup({ poolSize: 4, totalASTLRUCacheSize: 11 });
+		expect(configured.calls.find((call) => call.kind === 'pool')?.value).toMatchObject({
+			poolSize: 4,
+			totalASTLRUCacheSize: 11
+		});
+	});
+
+	it('keeps structured large hunks and forces plain text above the highlight budget', () => {
+		const { adapter, view } = setup();
+		adapter.append([
+			normalFixture({ sizeClass: 'large', sizeReasons: ['sourceBytes'], fallback: null })
+		]);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		expect(item).toMatchObject({ type: 'diff', fileDiff: { lang: 'text' } });
+	});
+
+	it('restores and finds through the sidecar without scraping shadow DOM', () => {
+		const { adapter, calls, events, view } = setup();
+		adapter.append([normalFixture()]);
+		expect(adapter.find('shared')).toHaveLength(1);
+		expect(adapter.findNext()).toMatchObject({ fileID: 'normal-file', lineID: 'context-line' });
+		expect(calls.at(-1)).toMatchObject({ kind: 'scroll' });
+		expect(events.at(-1)).toEqual({
+			type: 'focusedTargetChanged',
+			payload: { fileID: 'normal-file', hunkID: 'normal-hunk', lineID: 'context-line' }
+		});
+		adapter.restore({
+			focusedTarget: { fileID: 'normal-file', hunkID: 'normal-hunk', lineID: 'added-line' },
+			selection: {
+				start: { fileID: 'normal-file', lineID: 'added-line', side: 'new', offset: 0 },
+				end: { fileID: 'normal-file', lineID: 'added-line', side: 'new', offset: 3 }
+			}
+		});
+		expect(view.setSelectedLines).toHaveBeenCalled();
+		expect(view.scrollTo).toHaveBeenCalled();
+	});
+
+	it('finds every occurrence and wraps next traversal in stable order', () => {
+		const { adapter, calls } = setup();
+		adapter.append([
+			normalFixture({
+				hunks: [
+					{
+						hunkID: 'repeated',
+						header: '@@ -1,2 +1,2 @@',
+						oldRange: { start: 1, count: 2 },
+						newRange: { start: 1, count: 2 },
+						lines: [
+							{
+								lineID: 'first',
+								kind: 'context',
+								oldLineNumber: 1,
+								newLineNumber: 1,
+								content: 'same same same'
+							},
+							{
+								lineID: 'second',
+								kind: 'context',
+								oldLineNumber: 2,
+								newLineNumber: 2,
+								content: 'same'
+							}
+						]
+					}
+				]
+			})
+		]);
+		expect(adapter.find('same').map(({ lineID, offset }) => [lineID, offset])).toEqual([
+			['first', 0],
+			['first', 5],
+			['first', 10],
+			['second', 0]
+		]);
+		for (let index = 0; index < 5; index += 1) adapter.findNext();
+		expect(calls.filter((call) => call.kind === 'scroll')).toHaveLength(5);
+		expect(adapter.findNext()).toMatchObject({ lineID: 'first', offset: 5 });
+		expect(adapter.find('')).toEqual([]);
+	});
+
+	it('bounds retained full-document matches and reports additional results', () => {
+		const { adapter } = setup();
+		adapter.append([
+			normalFixture({
+				hunks: [
+					{
+						hunkID: 'dense',
+						header: '@@ -1 +1 @@',
+						oldRange: { start: 1, count: 1 },
+						newRange: { start: 1, count: 1 },
+						lines: [
+							{
+								lineID: 'dense-line',
+								kind: 'context',
+								oldLineNumber: 1,
+								newLineNumber: 1,
+								content: 'x'.repeat(MAX_RETAINED_FIND_RESULTS + 1)
+							}
+						]
+					}
+				]
+			})
+		]);
+
+		const matches = adapter.find('x');
+
+		expect(matches).toHaveLength(MAX_RETAINED_FIND_RESULTS);
+		expect(matches[0]).toMatchObject({ lineID: 'dense-line', offset: 0 });
+		expect(matches.at(-1)).toMatchObject({
+			lineID: 'dense-line',
+			offset: MAX_RETAINED_FIND_RESULTS - 1
+		});
+		expect(adapter.findHasMore).toBe(true);
+		let target = adapter.findNext();
+		for (let index = 0; index < MAX_RETAINED_FIND_RESULTS; index += 1) target = adapter.findNext();
+		expect(target).toMatchObject({
+			lineID: 'dense-line',
+			offset: MAX_RETAINED_FIND_RESULTS
+		});
+		expect(adapter.findNext()).toMatchObject({ lineID: 'dense-line', offset: 0 });
+	});
+
+	it('suppresses late selection and focus events after release', () => {
+		const { adapter, events, options } = setup();
+		adapter.append([normalFixture()]);
+		const selectionCallback = options.onSelectedLinesChange as (selection: unknown) => void;
+		const lineCallback = options.onLineClick as (props: unknown, context: unknown) => void;
+		adapter.release();
+		selectionCallback({ id: 'normal-file', range: { start: 1, end: 1 } });
+		lineCallback(
+			{ type: 'diff-line', lineNumber: 1, annotationSide: 'additions' },
+			{ item: { id: 'normal-file' } }
+		);
+		expect(events.filter((event) => event.type === 'selectionChanged')).toHaveLength(0);
+		expect(events.filter((event) => event.type === 'focusedTargetChanged')).toHaveLength(0);
+	});
+});

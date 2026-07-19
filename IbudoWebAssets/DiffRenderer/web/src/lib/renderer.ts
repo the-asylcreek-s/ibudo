@@ -1,0 +1,1225 @@
+export type DiffLineSide = 'old' | 'new';
+
+export interface DiffLineAnchor {
+	fileID: string;
+	lineID: string;
+	side: DiffLineSide;
+	offset: number;
+}
+
+export interface DiffSelectionAnchor {
+	start: DiffLineAnchor;
+	end: DiffLineAnchor;
+}
+
+export interface DiffFocusedTargetAnchor {
+	fileID: string;
+	hunkID: string | null;
+	lineID: string | null;
+}
+
+export interface DiffRestoreHints {
+	focusedTarget: DiffFocusedTargetAnchor | null;
+	selection: DiffSelectionAnchor | null;
+}
+
+export interface DiffLine {
+	lineID: string;
+	kind: 'context' | 'addition' | 'deletion' | 'noNewline';
+	oldLineNumber: number | null;
+	newLineNumber: number | null;
+	content: string;
+}
+
+export interface DiffHunk {
+	hunkID: string;
+	header: string;
+	oldRange: { start: number; count: number };
+	newRange: { start: number; count: number };
+	lines: DiffLine[];
+}
+
+export type DiffFallback =
+	| { type: 'metadataOnly'; reason: string }
+	| {
+			type: 'boundedRawPatch';
+			content: string;
+			availableBytes: number;
+			totalBytes: number;
+			isTruncated: boolean;
+	  }
+	| { type: 'unavailable'; reason: string };
+
+export interface DiffFile {
+	fileID: string;
+	displayPath: string;
+	oldDisplayPath: string | null;
+	status:
+		| 'added'
+		| 'modified'
+		| 'deleted'
+		| 'renamed'
+		| 'copied'
+		| 'typeChanged'
+		| 'unmerged'
+		| 'unknown';
+	stats: { additions: number; deletions: number };
+	language: string | null;
+	isBinary: boolean;
+	isGenerated: boolean;
+	sizeClass: 'normal' | 'large' | 'unrenderable';
+	sizeReasons: Array<
+		| 'sourceBytes'
+		| 'fileCount'
+		| 'lineCount'
+		| 'maximumLineBytes'
+		| 'binary'
+		| 'generated'
+		| 'deletionHeavy'
+	>;
+	hunks: DiffHunk[] | null;
+	fallback: DiffFallback | null;
+}
+
+export interface DiffRendererCapabilities {
+	navigation: boolean;
+	copy: boolean;
+	stageHunk: boolean;
+	unstageHunk: boolean;
+	discardHunk: boolean;
+	commentChip: boolean;
+}
+
+export interface RenderBudget {
+	normalSourceBytes: number;
+	normalFileCount: number;
+	normalLineCount: number;
+	normalMaximumLineBytes: number;
+	highlightSourceBytes: number;
+	hardSourceBytes: number;
+	hardFileCount: number;
+	hardLineCount: number;
+	hardMaximumLineBytes: number;
+}
+
+interface DocumentMetadata {
+	documentID: string;
+	sourceKey: string;
+	generation: number;
+	summary: { filesChanged: number; additions: number; deletions: number };
+	options: DiffRendererOptions;
+	fallback: DiffFallback | null;
+}
+
+export interface DiffRenderPolicy {
+	budget: RenderBudget;
+	boundedFallbackBytes: number;
+}
+
+interface DiffRendererOptions {
+	renderPolicy: DiffRenderPolicy;
+	capabilities: DiffRendererCapabilities;
+	contentState: 'current' | 'stale';
+}
+
+export interface RendererRuntimeConfiguration {
+	identity: {
+		requestID: string;
+		paneID: string;
+		documentID: string;
+		generation: number;
+	};
+	workerPoolSize: number;
+	highlightCacheEntries: number;
+	renderPolicy: DiffRenderPolicy;
+}
+
+interface RendererRequest {
+	protocolVersion: number;
+	requestID: string;
+	paneID: string;
+	documentID: string;
+	generation: number;
+	sequence: number;
+	operation:
+		| 'beginDocument'
+		| 'appendItems'
+		| 'completeDocument'
+		| 'updateOptions'
+		| 'restoreHints'
+		| 'cancelRequest'
+		| 'release';
+	payload: Record<string, unknown> | null;
+}
+
+export type DiffRendererIntent =
+	| { type: 'navigate'; target: 'previousFile' | 'nextFile' | 'previousHunk' | 'nextHunk' }
+	| { type: 'copy'; range?: DiffSelectionAnchor | null }
+	| { type: 'stageHunk' | 'unstageHunk' | 'discardHunk'; fileID: string; hunkID: string }
+	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide };
+
+export interface RendererEvent {
+	protocolVersion: 1;
+	requestID: string;
+	paneID: string;
+	documentID: string;
+	generation: number;
+	eventID: string;
+	event:
+		| 'ready'
+		| 'renderProgress'
+		| 'renderCompleted'
+		| 'renderFailed'
+		| 'restoreHintsChanged'
+		| 'selectionChanged'
+		| 'focusedTargetChanged'
+		| 'actionRequested';
+	payload?: Record<string, unknown>;
+}
+
+type ParseResult = { ok: true; value: RendererRequest } | { ok: false; error: string };
+type EventParseResult = { ok: true; value: RendererEvent } | { ok: false; error: string };
+
+const object = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const exactKeys = (value: Record<string, unknown>, required: string[], optional: string[] = []) => {
+	const keys = Object.keys(value);
+	return (
+		required.every((key) => keys.includes(key)) &&
+		keys.every((key) => required.includes(key) || optional.includes(key))
+	);
+};
+
+const identifier = (value: unknown): value is string =>
+	typeof value === 'string' && value.trim().length > 0;
+const integer = (value: unknown): value is number =>
+	Number.isInteger(value) && (value as number) >= 0;
+const nullableInteger = (value: unknown) => value === null || integer(value);
+const nullableText = (value: unknown) => value === null || typeof value === 'string';
+const optionalInteger = (value: unknown) => value === undefined || nullableInteger(value);
+const optionalText = (value: unknown) => value === undefined || nullableText(value);
+const nullableIdentifier = (value: unknown) => value === null || identifier(value);
+const optionalIdentifier = (value: unknown) => value === undefined || nullableIdentifier(value);
+
+const parseFallback = (value: unknown): value is DiffFallback => {
+	if (!object(value) || typeof value.type !== 'string') return false;
+	switch (value.type) {
+		case 'metadataOnly':
+		case 'unavailable':
+			return exactKeys(value, ['type', 'reason']) && typeof value.reason === 'string';
+		case 'boundedRawPatch':
+			return (
+				exactKeys(value, ['type', 'content', 'availableBytes', 'totalBytes', 'isTruncated']) &&
+				typeof value.content === 'string' &&
+				integer(value.availableBytes) &&
+				integer(value.totalBytes) &&
+				typeof value.isTruncated === 'boolean'
+			);
+		default:
+			return false;
+	}
+};
+
+const enumValue = <T extends string>(value: unknown, values: readonly T[]): value is T =>
+	typeof value === 'string' && values.includes(value as T);
+
+const parseRange = (value: unknown) =>
+	object(value) &&
+	exactKeys(value, ['start', 'count']) &&
+	integer(value.start) &&
+	integer(value.count);
+
+const parseLine = (value: unknown): value is DiffLine =>
+	object(value) &&
+	exactKeys(value, ['lineID', 'kind', 'content'], ['oldLineNumber', 'newLineNumber']) &&
+	typeof value.lineID === 'string' &&
+	enumValue(value.kind, ['context', 'addition', 'deletion', 'noNewline']) &&
+	optionalInteger(value.oldLineNumber) &&
+	optionalInteger(value.newLineNumber) &&
+	typeof value.content === 'string';
+
+const parseHunk = (value: unknown): value is DiffHunk =>
+	object(value) &&
+	exactKeys(value, ['hunkID', 'header', 'oldRange', 'newRange', 'lines']) &&
+	typeof value.hunkID === 'string' &&
+	typeof value.header === 'string' &&
+	parseRange(value.oldRange) &&
+	parseRange(value.newRange) &&
+	Array.isArray(value.lines) &&
+	value.lines.every(parseLine);
+
+const parseFile = (value: unknown): value is DiffFile =>
+	object(value) &&
+	exactKeys(
+		value,
+		[
+			'fileID',
+			'displayPath',
+			'status',
+			'stats',
+			'isBinary',
+			'isGenerated',
+			'sizeClass',
+			'sizeReasons'
+		],
+		['oldDisplayPath', 'language', 'hunks', 'fallback']
+	) &&
+	typeof value.fileID === 'string' &&
+	typeof value.displayPath === 'string' &&
+	optionalText(value.oldDisplayPath) &&
+	enumValue(value.status, [
+		'added',
+		'modified',
+		'deleted',
+		'renamed',
+		'copied',
+		'typeChanged',
+		'unmerged',
+		'unknown'
+	]) &&
+	object(value.stats) &&
+	exactKeys(value.stats, ['additions', 'deletions']) &&
+	integer(value.stats.additions) &&
+	integer(value.stats.deletions) &&
+	optionalText(value.language) &&
+	typeof value.isBinary === 'boolean' &&
+	typeof value.isGenerated === 'boolean' &&
+	enumValue(value.sizeClass, ['normal', 'large', 'unrenderable']) &&
+	Array.isArray(value.sizeReasons) &&
+	value.sizeReasons.every((reason) =>
+		enumValue(reason, [
+			'sourceBytes',
+			'fileCount',
+			'lineCount',
+			'maximumLineBytes',
+			'binary',
+			'generated',
+			'deletionHeavy'
+		])
+	) &&
+	(value.hunks === undefined ||
+		value.hunks === null ||
+		(Array.isArray(value.hunks) && value.hunks.every(parseHunk))) &&
+	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback));
+
+const parseCapabilities = (value: unknown): value is DiffRendererCapabilities =>
+	object(value) &&
+	exactKeys(value, [
+		'navigation',
+		'copy',
+		'stageHunk',
+		'unstageHunk',
+		'discardHunk',
+		'commentChip'
+	]) &&
+	Object.values(value).every((item) => typeof item === 'boolean');
+
+const parseBudget = (value: unknown): value is RenderBudget => {
+	const keys = [
+		'normalSourceBytes',
+		'normalFileCount',
+		'normalLineCount',
+		'normalMaximumLineBytes',
+		'highlightSourceBytes',
+		'hardSourceBytes',
+		'hardFileCount',
+		'hardLineCount',
+		'hardMaximumLineBytes'
+	];
+	return object(value) && exactKeys(value, keys) && keys.every((key) => integer(value[key]));
+};
+
+const parseMetadata = (value: unknown): value is DocumentMetadata =>
+	object(value) &&
+	exactKeys(value, ['documentID', 'sourceKey', 'generation', 'summary', 'options'], ['fallback']) &&
+	identifier(value.documentID) &&
+	typeof value.sourceKey === 'string' &&
+	integer(value.generation) &&
+	object(value.summary) &&
+	exactKeys(value.summary, ['filesChanged', 'additions', 'deletions']) &&
+	Object.values(value.summary).every(integer) &&
+	parseOptions(value.options) &&
+	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback));
+
+const parseFocusedTarget = (value: unknown): value is DiffFocusedTargetAnchor =>
+	object(value) &&
+	exactKeys(value, ['fileID'], ['hunkID', 'lineID']) &&
+	identifier(value.fileID) &&
+	optionalIdentifier(value.hunkID) &&
+	optionalIdentifier(value.lineID);
+
+const parseLineAnchor = (value: unknown): value is DiffLineAnchor =>
+	object(value) &&
+	exactKeys(value, ['fileID', 'lineID', 'side', 'offset']) &&
+	identifier(value.fileID) &&
+	identifier(value.lineID) &&
+	enumValue(value.side, ['old', 'new']) &&
+	integer(value.offset);
+
+const parseSelection = (value: unknown): value is DiffSelectionAnchor =>
+	object(value) &&
+	exactKeys(value, ['start', 'end']) &&
+	parseLineAnchor(value.start) &&
+	parseLineAnchor(value.end);
+
+const parseRestoreHints = (value: unknown): value is DiffRestoreHints =>
+	object(value) &&
+	exactKeys(value, [], ['focusedTarget', 'selection']) &&
+	(value.focusedTarget === undefined ||
+		value.focusedTarget === null ||
+		parseFocusedTarget(value.focusedTarget)) &&
+	(value.selection === undefined || value.selection === null || parseSelection(value.selection));
+
+const parseProgress = (value: unknown) =>
+	object(value) &&
+	exactKeys(value, ['phase', 'completedItems'], ['totalItems']) &&
+	enumValue(value.phase, ['loading', 'receiving', 'rendering', 'ready', 'degraded', 'failed']) &&
+	integer(value.completedItems) &&
+	optionalInteger(value.totalItems);
+
+const parseFailure = (value: unknown) =>
+	object(value) &&
+	exactKeys(value, ['code', 'message']) &&
+	enumValue(value.code, [
+		'incompatibleProtocol',
+		'malformedMessage',
+		'resourceUnavailable',
+		'renderFailed',
+		'workerFailed',
+		'contentUnavailable',
+		'recoveryExhausted'
+	]) &&
+	typeof value.message === 'string';
+
+const parseSelectionChange = (value: unknown) =>
+	object(value) &&
+	enumValue(value.state, ['set', 'cleared']) &&
+	(value.state === 'set'
+		? exactKeys(value, ['state', 'selection']) && parseSelection(value.selection)
+		: exactKeys(value, ['state']));
+
+const parseFocusedTargetChange = (value: unknown) =>
+	object(value) &&
+	enumValue(value.state, ['set', 'cleared']) &&
+	(value.state === 'set'
+		? exactKeys(value, ['state', 'focusedTarget']) && parseFocusedTarget(value.focusedTarget)
+		: exactKeys(value, ['state']));
+
+const parseIntent = (value: unknown) => {
+	if (!object(value) || typeof value.type !== 'string') return false;
+	switch (value.type) {
+		case 'navigate':
+			return (
+				exactKeys(value, ['type', 'target']) &&
+				enumValue(value.target, ['previousFile', 'nextFile', 'previousHunk', 'nextHunk'])
+			);
+		case 'copy':
+			return (
+				exactKeys(value, ['type'], ['range']) &&
+				(value.range === undefined || value.range === null || parseSelection(value.range))
+			);
+		case 'stageHunk':
+		case 'unstageHunk':
+		case 'discardHunk':
+			return (
+				exactKeys(value, ['type', 'fileID', 'hunkID']) &&
+				identifier(value.fileID) &&
+				identifier(value.hunkID)
+			);
+		case 'requestCommentChip':
+			return (
+				exactKeys(value, ['type', 'fileID', 'lineID', 'side']) &&
+				identifier(value.fileID) &&
+				identifier(value.lineID) &&
+				enumValue(value.side, ['old', 'new'])
+			);
+		default:
+			return false;
+	}
+};
+
+const parseEventPayload = (event: RendererEvent['event'], value: unknown) => {
+	if (event === 'ready' || event === 'renderCompleted')
+		return value === undefined || value === null;
+	if (!object(value)) return false;
+	switch (event) {
+		case 'renderProgress':
+			return (
+				exactKeys(value, ['progress'], ['degradedCode']) &&
+				parseProgress(value.progress) &&
+				(value.degradedCode === undefined ||
+					enumValue(value.degradedCode, [
+						'boundedFallback',
+						'highlightingUnavailable',
+						'staleContent'
+					]))
+			);
+		case 'renderFailed':
+			return exactKeys(value, ['failure']) && parseFailure(value.failure);
+		case 'restoreHintsChanged':
+			return exactKeys(value, ['restoreHints']) && parseRestoreHints(value.restoreHints);
+		case 'selectionChanged':
+			return exactKeys(value, ['selectionChange']) && parseSelectionChange(value.selectionChange);
+		case 'focusedTargetChanged':
+			return (
+				exactKeys(value, ['focusedTargetChange']) &&
+				parseFocusedTargetChange(value.focusedTargetChange)
+			);
+		case 'actionRequested':
+			return exactKeys(value, ['intent']) && parseIntent(value.intent);
+		default:
+			return false;
+	}
+};
+
+const parseRenderPolicy = (value: unknown) =>
+	object(value) &&
+	exactKeys(value, ['budget', 'boundedFallbackBytes']) &&
+	parseBudget(value.budget) &&
+	integer(value.boundedFallbackBytes);
+
+const parseOptions = (value: unknown): value is DiffRendererOptions =>
+	object(value) &&
+	exactKeys(value, ['renderPolicy', 'capabilities', 'contentState']) &&
+	parseRenderPolicy(value.renderPolicy) &&
+	parseCapabilities(value.capabilities) &&
+	enumValue(value.contentState, ['current', 'stale']);
+
+const parseRuntimeConfiguration = (value: unknown): value is RendererRuntimeConfiguration =>
+	object(value) &&
+	exactKeys(value, ['identity', 'workerPoolSize', 'highlightCacheEntries', 'renderPolicy']) &&
+	object(value.identity) &&
+	exactKeys(value.identity, ['requestID', 'paneID', 'documentID', 'generation']) &&
+	identifier(value.identity.requestID) &&
+	identifier(value.identity.paneID) &&
+	identifier(value.identity.documentID) &&
+	integer(value.identity.generation) &&
+	integer(value.workerPoolSize) &&
+	value.workerPoolSize > 0 &&
+	integer(value.highlightCacheEntries) &&
+	value.highlightCacheEntries > 0 &&
+	parseRenderPolicy(value.renderPolicy);
+
+const parsePayload = (
+	operation: RendererRequest['operation'],
+	value: unknown
+): value is Record<string, unknown> | null => {
+	if (['completeDocument', 'cancelRequest', 'release'].includes(operation))
+		return value === null || value === undefined;
+	if (!object(value)) return false;
+	switch (operation) {
+		case 'beginDocument':
+			return exactKeys(value, ['documentMetadata']) && parseMetadata(value.documentMetadata);
+		case 'appendItems':
+			return (
+				exactKeys(value, ['items']) && Array.isArray(value.items) && value.items.every(parseFile)
+			);
+		case 'updateOptions':
+			return exactKeys(value, ['options']) && parseOptions(value.options);
+		case 'restoreHints':
+			return exactKeys(value, ['restoreHints']) && parseRestoreHints(value.restoreHints);
+		default:
+			return false;
+	}
+};
+
+export const StrictRendererSchema = {
+	parseRequest(value: unknown): ParseResult {
+		if (
+			!object(value) ||
+			!exactKeys(
+				value,
+				[
+					'protocolVersion',
+					'requestID',
+					'paneID',
+					'documentID',
+					'generation',
+					'sequence',
+					'operation'
+				],
+				['payload']
+			)
+		)
+			return { ok: false, error: 'malformed envelope' };
+		if (
+			value.protocolVersion !== 1 ||
+			!identifier(value.requestID) ||
+			!identifier(value.paneID) ||
+			!identifier(value.documentID) ||
+			!integer(value.generation) ||
+			!integer(value.sequence) ||
+			!enumValue(value.operation, [
+				'beginDocument',
+				'appendItems',
+				'completeDocument',
+				'updateOptions',
+				'restoreHints',
+				'cancelRequest',
+				'release'
+			])
+		)
+			return { ok: false, error: 'invalid envelope' };
+		if (!parsePayload(value.operation, value.payload))
+			return { ok: false, error: 'malformed payload' };
+		return { ok: true, value: value as unknown as RendererRequest };
+	},
+	parseEvent(value: unknown): EventParseResult {
+		if (
+			!object(value) ||
+			!exactKeys(
+				value,
+				['protocolVersion', 'requestID', 'paneID', 'documentID', 'generation', 'eventID', 'event'],
+				['payload']
+			) ||
+			value.protocolVersion !== 1 ||
+			!identifier(value.requestID) ||
+			!identifier(value.paneID) ||
+			!identifier(value.documentID) ||
+			!integer(value.generation) ||
+			!identifier(value.eventID) ||
+			!enumValue(value.event, [
+				'ready',
+				'renderProgress',
+				'renderCompleted',
+				'renderFailed',
+				'restoreHintsChanged',
+				'selectionChanged',
+				'focusedTargetChanged',
+				'actionRequested'
+			]) ||
+			!parseEventPayload(value.event, value.payload)
+		)
+			return { ok: false, error: 'malformed event' };
+		return { ok: true, value: value as unknown as RendererEvent };
+	}
+};
+
+interface IndexedLine extends DiffLine {
+	fileID: string;
+	hunkID: string;
+}
+
+export const validatesUniqueDiffIDs = (
+	existingFiles: readonly DiffFile[],
+	candidateFiles: readonly DiffFile[]
+) => mergeDiffFiles(existingFiles, candidateFiles) !== null;
+
+const fallbackEqual = (left: DiffFallback | null, right: DiffFallback | null) => {
+	if (left === null || right === null) return left === right;
+	if (left.type !== right.type) return false;
+	if (left.type === 'boundedRawPatch' && right.type === 'boundedRawPatch')
+		return (
+			left.content === right.content &&
+			left.availableBytes === right.availableBytes &&
+			left.totalBytes === right.totalBytes &&
+			left.isTruncated === right.isTruncated
+		);
+	if (left.type === 'metadataOnly' && right.type === 'metadataOnly')
+		return left.reason === right.reason;
+	return (
+		left.type === 'unavailable' && right.type === 'unavailable' && left.reason === right.reason
+	);
+};
+
+const fileMetadataEqual = (left: DiffFile, right: DiffFile) =>
+	left.fileID === right.fileID &&
+	left.displayPath === right.displayPath &&
+	(left.oldDisplayPath ?? null) === (right.oldDisplayPath ?? null) &&
+	left.status === right.status &&
+	left.stats.additions === right.stats.additions &&
+	left.stats.deletions === right.stats.deletions &&
+	(left.language ?? null) === (right.language ?? null) &&
+	left.isBinary === right.isBinary &&
+	left.isGenerated === right.isGenerated &&
+	left.sizeClass === right.sizeClass &&
+	left.sizeReasons.length === right.sizeReasons.length &&
+	left.sizeReasons.every((reason, index) => reason === right.sizeReasons[index]) &&
+	fallbackEqual(left.fallback ?? null, right.fallback ?? null);
+
+const hunkMetadataEqual = (left: DiffHunk, right: DiffHunk) =>
+	left.hunkID === right.hunkID &&
+	left.header === right.header &&
+	left.oldRange.start === right.oldRange.start &&
+	left.oldRange.count === right.oldRange.count &&
+	left.newRange.start === right.newRange.start &&
+	left.newRange.count === right.newRange.count;
+
+const lineEqual = (left: DiffLine, right: DiffLine) =>
+	left.lineID === right.lineID &&
+	left.kind === right.kind &&
+	left.oldLineNumber === right.oldLineNumber &&
+	left.newLineNumber === right.newLineNumber &&
+	left.content === right.content;
+
+export const mergeDiffFiles = (
+	existingFiles: readonly DiffFile[],
+	candidateFiles: readonly DiffFile[]
+): DiffFile[] | null => {
+	const merged = structuredClone(existingFiles) as DiffFile[];
+	for (const candidate of candidateFiles) {
+		const existingIndex = merged.findIndex((file) => file.fileID === candidate.fileID);
+		if (existingIndex < 0) {
+			const hunkIDs = new Set<string>();
+			const lineIDs = new Set<string>();
+			for (const hunk of candidate.hunks ?? []) {
+				if (hunkIDs.has(hunk.hunkID)) return null;
+				hunkIDs.add(hunk.hunkID);
+				for (const line of hunk.lines) {
+					if (lineIDs.has(line.lineID)) return null;
+					lineIDs.add(line.lineID);
+				}
+			}
+			merged.push(structuredClone(candidate));
+			continue;
+		}
+		const existing = merged[existingIndex];
+		if (!fileMetadataEqual(existing, candidate)) return null;
+		if (existing.hunks === null || candidate.hunks === null) return null;
+		const hunks = structuredClone(existing.hunks);
+		for (const candidateHunk of candidate.hunks) {
+			const existingHunkIndex = hunks.findIndex((hunk) => hunk.hunkID === candidateHunk.hunkID);
+			if (existingHunkIndex < 0) {
+				const knownLineIDs = new Set(
+					hunks.flatMap((hunk) => hunk.lines.map((line) => line.lineID))
+				);
+				if (candidateHunk.lines.some((line) => knownLineIDs.has(line.lineID))) return null;
+				hunks.push(structuredClone(candidateHunk));
+				continue;
+			}
+			if (existingHunkIndex !== hunks.length - 1) return null;
+			const existingHunk = hunks[existingHunkIndex];
+			if (!hunkMetadataEqual(existingHunk, candidateHunk)) return null;
+			const lineIDs = new Set(hunks.flatMap((hunk) => hunk.lines.map((line) => line.lineID)));
+			if (candidateHunk.lines.some((line) => lineIDs.has(line.lineID))) return null;
+			existingHunk.lines.push(...structuredClone(candidateHunk.lines));
+		}
+		merged[existingIndex] = { ...existing, hunks };
+	}
+	return merged;
+};
+
+export const isMonotonicDiffGrowth = (
+	existingFiles: readonly DiffFile[],
+	currentFiles: readonly DiffFile[]
+) => {
+	if (currentFiles.length < existingFiles.length || mergeDiffFiles([], currentFiles) === null)
+		return false;
+	return existingFiles.every((existing, fileIndex) => {
+		const current = currentFiles[fileIndex];
+		if (!current || !fileMetadataEqual(existing, current)) return false;
+		if (existing.hunks === null || current.hunks === null) return existing.hunks === current.hunks;
+		if (current.hunks.length < existing.hunks.length) return false;
+		return existing.hunks.every((hunk, hunkIndex) => {
+			const currentHunk = current.hunks?.[hunkIndex];
+			if (
+				!currentHunk ||
+				!hunkMetadataEqual(hunk, currentHunk) ||
+				currentHunk.lines.length < hunk.lines.length
+			)
+				return false;
+			return hunk.lines.every((line, lineIndex) => lineEqual(line, currentHunk.lines[lineIndex]));
+		});
+	});
+};
+
+export class NormalizedDiffModel {
+	private files: DiffFile[] = [];
+	private lines: IndexedLine[] = [];
+
+	append(files: DiffFile[]) {
+		const merged = mergeDiffFiles(this.files, files);
+		if (!merged) return false;
+		this.files = merged;
+		this.lines = [];
+		for (const file of this.files)
+			for (const hunk of file.hunks ?? [])
+				for (const item of hunk.lines)
+					this.lines.push({ ...item, fileID: file.fileID, hunkID: hunk.hunkID });
+		return true;
+	}
+
+	clear() {
+		this.files = [];
+		this.lines = [];
+	}
+
+	find(query: string) {
+		if (!query) return [];
+		const needle = query.toLocaleLowerCase();
+		return this.lines.flatMap((line) => {
+			const content = line.content.toLocaleLowerCase();
+			const matches = [];
+			for (
+				let start = content.indexOf(needle);
+				start >= 0;
+				start = content.indexOf(needle, start + needle.length)
+			)
+				matches.push({
+					fileID: line.fileID,
+					lineID: line.lineID,
+					start,
+					end: start + query.length
+				});
+			return matches;
+		});
+	}
+
+	copy(selection: DiffSelectionAnchor) {
+		const start = this.lines.findIndex(
+			(line) => line.fileID === selection.start.fileID && line.lineID === selection.start.lineID
+		);
+		const end = this.lines.findIndex(
+			(line) => line.fileID === selection.end.fileID && line.lineID === selection.end.lineID
+		);
+		if (start < 0 || end < start) return '';
+		return this.lines
+			.slice(start, end + 1)
+			.map((line, index, lines) =>
+				line.content.slice(
+					index === 0 ? selection.start.offset : 0,
+					index === lines.length - 1 ? selection.end.offset : undefined
+				)
+			)
+			.join('\n');
+	}
+
+	restore(hints: DiffRestoreHints) {
+		const focused =
+			hints.focusedTarget !== null &&
+			this.lines.some(
+				(line) =>
+					line.fileID === hints.focusedTarget?.fileID &&
+					(!hints.focusedTarget.lineID || line.lineID === hints.focusedTarget.lineID)
+			);
+		const selected = hints.selection !== null && this.copy(hints.selection).length > 0;
+		return { focused, selected };
+	}
+}
+
+export interface RendererFileSnapshot extends DiffFile {
+	collapsed: boolean;
+	fallbackReason: string | null;
+}
+
+export interface RendererSnapshot {
+	requestID: string | null;
+	documentID: string | null;
+	generation: number;
+	phase: 'loading' | 'receiving' | 'rendering' | 'ready' | 'degraded' | 'failed';
+	announcement: string;
+	files: RendererFileSnapshot[];
+	capabilities: DiffRendererCapabilities;
+	stale: boolean;
+	restoreHints: DiffRestoreHints | null;
+	runtimeConfiguration: RendererRuntimeConfiguration | null;
+	renderRevision: number;
+}
+
+export interface RendererCommitRevision {
+	requestID: string;
+	documentID: string;
+	generation: number;
+	revision: number;
+}
+
+const disabledCapabilities: DiffRendererCapabilities = {
+	navigation: false,
+	copy: false,
+	stageHunk: false,
+	unstageHunk: false,
+	discardHunk: false,
+	commentChip: false
+};
+
+export class RendererController {
+	readonly model = new NormalizedDiffModel();
+	readonly snapshot: RendererSnapshot = {
+		requestID: null,
+		documentID: null,
+		generation: 0,
+		phase: 'loading',
+		announcement: 'Loading diff',
+		files: [],
+		capabilities: disabledCapabilities,
+		stale: false,
+		restoreHints: null,
+		runtimeConfiguration: null,
+		renderRevision: 0
+	};
+	private identity = { requestID: '', paneID: '', documentID: '', generation: 0 };
+	private eventSequence = 0;
+	private requestSequence = -1;
+	private lifecycle: 'idle' | 'active' | 'cancelled' | 'released' = 'idle';
+	private retiredRequestIDs = new Set<string>();
+	private committedRevision = -1;
+	private completedDeliveryRevision: number | null = null;
+	private didEmitCompletion = false;
+
+	constructor(private readonly emit: (event: RendererEvent) => void) {}
+
+	configure(runtimeConfiguration: unknown) {
+		if (!parseRuntimeConfiguration(runtimeConfiguration)) return false;
+		if (
+			this.identity.requestID &&
+			this.identity.requestID !== runtimeConfiguration.identity.requestID
+		)
+			this.retire(this.identity.requestID);
+		this.model.clear();
+		this.identity = { ...runtimeConfiguration.identity };
+		this.requestSequence = -1;
+		this.eventSequence = 0;
+		this.lifecycle = 'idle';
+		this.snapshot.requestID = runtimeConfiguration.identity.requestID;
+		this.snapshot.documentID = runtimeConfiguration.identity.documentID;
+		this.snapshot.generation = runtimeConfiguration.identity.generation;
+		this.snapshot.phase = 'loading';
+		this.snapshot.announcement = 'Renderer configured';
+		this.snapshot.files = [];
+		this.snapshot.capabilities = disabledCapabilities;
+		this.snapshot.stale = false;
+		this.snapshot.restoreHints = null;
+		this.snapshot.runtimeConfiguration = structuredClone(runtimeConfiguration);
+		this.snapshot.renderRevision = 0;
+		this.resetRenderHandshake();
+		this.emitEvent('ready');
+		return true;
+	}
+
+	receive(raw: unknown) {
+		if (this.lifecycle === 'released') return false;
+		const parsed = StrictRendererSchema.parseRequest(raw);
+		if (!parsed.ok) {
+			this.snapshot.phase = 'failed';
+			this.snapshot.announcement = 'Diff data was rejected';
+			return false;
+		}
+		const request = parsed.value;
+		if (!this.accepts(request)) return false;
+		if (
+			request.operation === 'appendItems' &&
+			!mergeDiffFiles(this.snapshot.files, request.payload?.items as unknown as DiffFile[])
+		)
+			return false;
+		if (
+			request.operation === 'beginDocument' &&
+			this.lifecycle === 'active' &&
+			request.requestID !== this.identity.requestID
+		)
+			this.retire(this.identity.requestID);
+		this.identity = {
+			requestID: request.requestID,
+			paneID: request.paneID,
+			documentID: request.documentID,
+			generation: request.generation
+		};
+		this.requestSequence = request.sequence;
+		switch (request.operation) {
+			case 'beginDocument': {
+				const metadata = request.payload?.documentMetadata as DocumentMetadata;
+				this.model.clear();
+				this.snapshot.requestID = request.requestID;
+				this.snapshot.documentID = metadata.documentID;
+				this.snapshot.generation = metadata.generation;
+				this.snapshot.files = [];
+				this.snapshot.restoreHints = null;
+				this.snapshot.renderRevision = 0;
+				this.resetRenderHandshake();
+				this.lifecycle = 'active';
+				this.applyOptions(metadata.options);
+				if (!this.snapshot.stale) {
+					this.snapshot.phase = 'receiving';
+					this.snapshot.announcement = 'Receiving diff';
+					this.emitProgress('receiving', 0, metadata.summary.filesChanged);
+				}
+				break;
+			}
+			case 'appendItems': {
+				const files = request.payload?.items as DiffFile[];
+				this.model.append(files);
+				const merged = mergeDiffFiles(this.snapshot.files, files) ?? [];
+				this.snapshot.files = merged.map((file) => {
+					const normalized = {
+						...file,
+						oldDisplayPath: file.oldDisplayPath ?? null,
+						language: file.language ?? null,
+						hunks: file.hunks ?? null,
+						fallback: file.fallback ?? null
+					};
+					return {
+						...normalized,
+						collapsed: true,
+						fallbackReason: this.fallbackReason(normalized)
+					};
+				});
+				this.snapshot.renderRevision += 1;
+				if (this.snapshot.stale) this.emitStaleProgress();
+				else {
+					this.snapshot.phase = 'rendering';
+					this.snapshot.announcement = `Rendering ${this.snapshot.files.length} files`;
+					this.emitProgress('rendering', this.snapshot.files.length, null);
+				}
+				break;
+			}
+			case 'completeDocument':
+				this.completedDeliveryRevision = this.snapshot.renderRevision;
+				if (this.snapshot.files.length === 0)
+					this.committedRevision = this.completedDeliveryRevision;
+				this.finishCurrentRender();
+				break;
+			case 'restoreHints':
+				this.snapshot.restoreHints = request.payload?.restoreHints as unknown as DiffRestoreHints;
+				this.restore(this.snapshot.restoreHints);
+				break;
+			case 'updateOptions':
+				this.applyOptions(request.payload?.options as unknown as DiffRendererOptions);
+				break;
+			case 'cancelRequest':
+				this.retire(this.identity.requestID);
+				this.model.clear();
+				this.snapshot.files = [];
+				this.snapshot.phase = 'loading';
+				this.snapshot.announcement = 'Loading diff';
+				this.lifecycle = 'cancelled';
+				this.resetRenderHandshake();
+				break;
+			case 'release':
+				this.model.clear();
+				this.snapshot.requestID = null;
+				this.snapshot.documentID = null;
+				this.snapshot.files = [];
+				this.snapshot.phase = 'loading';
+				this.snapshot.announcement = 'Loading diff';
+				this.snapshot.stale = false;
+				this.snapshot.capabilities = disabledCapabilities;
+				this.snapshot.runtimeConfiguration = null;
+				this.lifecycle = 'released';
+				this.requestSequence = -1;
+				this.retiredRequestIDs.clear();
+				this.resetRenderHandshake();
+				break;
+		}
+		return true;
+	}
+
+	rendererDidCommit(commit: RendererCommitRevision) {
+		if (!this.acceptsRenderCallback(commit)) return false;
+		this.committedRevision = commit.revision;
+		this.finishCurrentRender();
+		return true;
+	}
+
+	rendererDidProgress(commit: RendererCommitRevision, completedItems: number) {
+		if (!this.acceptsRenderCallback(commit) || !Number.isInteger(completedItems)) return false;
+		this.emitProgress(
+			'rendering',
+			Math.min(Math.max(0, completedItems), this.snapshot.files.length),
+			this.snapshot.files.length
+		);
+		return true;
+	}
+
+	markRenderFailed(message: string) {
+		if (this.lifecycle !== 'active') return false;
+		this.snapshot.phase = 'degraded';
+		this.snapshot.announcement = `Highlighting failed: ${message}`;
+		this.emitEvent('renderFailed', { failure: { code: 'workerFailed', message } });
+		return true;
+	}
+
+	expandAll() {
+		for (const file of this.snapshot.files)
+			if (file.sizeClass === 'normal' && !file.isGenerated && !file.isBinary && file.hunks !== null)
+				file.collapsed = false;
+	}
+
+	toggleFallback(fileID: string) {
+		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
+		if (!file || file.fallbackReason === null) return false;
+		file.collapsed = !file.collapsed;
+		return true;
+	}
+
+	requestAction(intent: DiffRendererIntent) {
+		if (this.lifecycle !== 'active') return false;
+		const capability: keyof DiffRendererCapabilities =
+			intent.type === 'navigate'
+				? 'navigation'
+				: intent.type === 'requestCommentChip'
+					? 'commentChip'
+					: intent.type;
+		if (
+			!this.snapshot.capabilities[capability] ||
+			(this.snapshot.stale &&
+				['stageHunk', 'unstageHunk', 'discardHunk', 'commentChip'].includes(capability))
+		)
+			return false;
+		this.emitEvent('actionRequested', { intent });
+		return true;
+	}
+
+	setSelection(selection: DiffSelectionAnchor | null) {
+		if (this.lifecycle !== 'active') return false;
+		this.emitEvent('selectionChanged', {
+			selectionChange: selection ? { state: 'set', selection } : { state: 'cleared' }
+		});
+		return true;
+	}
+
+	setFocusedTarget(focusedTarget: DiffFocusedTargetAnchor | null) {
+		if (this.lifecycle !== 'active') return false;
+		this.emitEvent('focusedTargetChanged', {
+			focusedTargetChange: focusedTarget ? { state: 'set', focusedTarget } : { state: 'cleared' }
+		});
+		return true;
+	}
+
+	restore(hints: DiffRestoreHints) {
+		if (this.lifecycle !== 'active') return { focused: false, selected: false };
+		const result = this.model.restore(hints);
+		if (result.selected) this.setSelection(hints.selection);
+		if (result.focused) this.setFocusedTarget(hints.focusedTarget);
+		this.emitEvent('restoreHintsChanged', { restoreHints: hints });
+		return result;
+	}
+
+	private fallbackReason(file: DiffFile) {
+		if (file.fallback?.type === 'metadataOnly' || file.fallback?.type === 'unavailable')
+			return file.fallback.reason;
+		if (file.fallback?.type === 'boundedRawPatch')
+			return file.fallback.isTruncated ? 'Showing bounded plain text' : 'Showing plain text';
+		return file.sizeReasons.length > 0 ? file.sizeReasons.join(', ') : null;
+	}
+
+	private accepts(request: RendererRequest) {
+		if (this.lifecycle === 'released') return false;
+		if (request.operation === 'release' && this.lifecycle === 'cancelled')
+			return (
+				request.requestID === this.identity.requestID &&
+				request.paneID === this.identity.paneID &&
+				request.documentID === this.identity.documentID &&
+				request.generation === this.identity.generation &&
+				request.sequence > this.requestSequence
+			);
+		if (request.operation === 'beginDocument') {
+			const metadata = request.payload?.documentMetadata as DocumentMetadata;
+			if (metadata.documentID !== request.documentID || metadata.generation !== request.generation)
+				return false;
+			if (this.retiredRequestIDs.has(request.requestID)) return false;
+			if (this.lifecycle === 'idle') return true;
+			if (this.lifecycle === 'cancelled') return request.generation >= this.identity.generation;
+			const currentIdentity =
+				request.requestID === this.identity.requestID &&
+				request.paneID === this.identity.paneID &&
+				request.documentID === this.identity.documentID &&
+				request.generation === this.identity.generation;
+			if (currentIdentity) return request.sequence > this.requestSequence;
+			return (
+				request.requestID !== this.identity.requestID &&
+				request.generation > this.identity.generation
+			);
+		}
+		return (
+			this.lifecycle === 'active' &&
+			request.requestID === this.identity.requestID &&
+			request.paneID === this.identity.paneID &&
+			request.documentID === this.identity.documentID &&
+			request.generation === this.identity.generation &&
+			request.sequence > this.requestSequence
+		);
+	}
+
+	private retire(requestID: string) {
+		this.retiredRequestIDs.add(requestID);
+		while (this.retiredRequestIDs.size > 32) {
+			const oldest = this.retiredRequestIDs.values().next().value;
+			if (typeof oldest !== 'string') break;
+			this.retiredRequestIDs.delete(oldest);
+		}
+	}
+
+	private applyOptions(options: DiffRendererOptions) {
+		const wasStale = this.snapshot.stale;
+		this.snapshot.capabilities = options.capabilities;
+		this.snapshot.stale = options.contentState === 'stale';
+		if (this.snapshot.stale) this.emitStaleProgress();
+		else if (wasStale) {
+			this.snapshot.phase = this.snapshot.files.length > 0 ? 'rendering' : 'receiving';
+			this.snapshot.announcement =
+				this.snapshot.files.length > 0
+					? `Rendering ${this.snapshot.files.length} files`
+					: 'Receiving diff';
+		}
+	}
+
+	private emitStaleProgress() {
+		this.snapshot.phase = 'degraded';
+		this.snapshot.announcement = 'Stale content; changes are disabled';
+		this.emitEvent('renderProgress', {
+			progress: {
+				phase: 'degraded',
+				completedItems: this.snapshot.files.length,
+				totalItems: this.snapshot.files.length
+			},
+			degradedCode: 'staleContent'
+		});
+	}
+
+	private emitProgress(
+		phase: RendererSnapshot['phase'],
+		completedItems: number,
+		totalItems: number | null
+	) {
+		this.emitEvent('renderProgress', { progress: { phase, completedItems, totalItems } });
+	}
+
+	private acceptsRenderCallback(commit: RendererCommitRevision) {
+		return (
+			this.lifecycle === 'active' &&
+			commit.requestID === this.identity.requestID &&
+			commit.documentID === this.identity.documentID &&
+			commit.generation === this.identity.generation &&
+			commit.revision === this.snapshot.renderRevision
+		);
+	}
+
+	private resetRenderHandshake() {
+		this.committedRevision = -1;
+		this.completedDeliveryRevision = null;
+		this.didEmitCompletion = false;
+	}
+
+	private finishCurrentRender() {
+		if (
+			this.didEmitCompletion ||
+			this.completedDeliveryRevision === null ||
+			this.committedRevision !== this.completedDeliveryRevision
+		)
+			return;
+		if (this.snapshot.stale) this.emitStaleProgress();
+		else {
+			this.snapshot.phase = this.snapshot.files.some((file) => file.fallback !== null)
+				? 'degraded'
+				: 'ready';
+			this.snapshot.announcement = `Ready: ${this.snapshot.files.length} files`;
+			this.emitProgress(
+				this.snapshot.phase,
+				this.snapshot.files.length,
+				this.snapshot.files.length
+			);
+		}
+		this.didEmitCompletion = true;
+		this.emitEvent('renderCompleted');
+	}
+
+	private emitEvent(event: RendererEvent['event'], payload?: Record<string, unknown>) {
+		this.emit({
+			protocolVersion: 1,
+			...this.identity,
+			eventID: `renderer-${++this.eventSequence}`,
+			event,
+			...(payload ? { payload } : {})
+		});
+	}
+}

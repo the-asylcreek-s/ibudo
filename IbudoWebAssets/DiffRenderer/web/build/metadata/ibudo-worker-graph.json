@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "file": "_app/immutable/workers/chunks/S0UXjx1m.js",
+      "entry": false,
+      "imports": [],
+      "assets": [],
+      "packages": [
+        "@shikijs/engine-oniguruma",
+        "shiki"
+      ]
+    },
+    {
+      "file": "_app/immutable/workers/worker-BZ8jz5AE.js",
+      "entry": true,
+      "imports": [
+        "_app/immutable/workers/chunks/S0UXjx1m.js"
+      ],
+      "assets": [],
+      "packages": [
+        "@pierre/diffs",
+        "@pierre/theming",
+        "@shikijs/core",
+        "@shikijs/engine-javascript",
+        "@shikijs/engine-oniguruma",
+        "@shikijs/primitive",
+        "@shikijs/transformers",
+        "@shikijs/types",
+        "@shikijs/vscode-textmate",
+        "ccount",
+        "character-entities-html4",
+        "character-entities-legacy",
+        "comma-separated-tokens",
+        "diff",
+        "hast-util-to-html",
+        "hast-util-whitespace",
+        "html-void-elements",
+        "oniguruma-parser",
+        "oniguruma-to-es",
+        "property-information",
+        "regex",
+        "regex-recursion",
+        "regex-utilities",
+        "space-separated-tokens",
+        "stringify-entities",
+        "zwitch"
+      ]
+    }
+  ],
+  "packages": [
+    "@pierre/diffs",
+    "@pierre/theming",
+    "@shikijs/core",
+    "@shikijs/engine-javascript",
+    "@shikijs/engine-oniguruma",
+    "@shikijs/primitive",
+    "@shikijs/transformers",
+    "@shikijs/types",
+    "@shikijs/vscode-textmate",
+    "ccount",
+    "character-entities-html4",
+    "character-entities-legacy",
+    "comma-separated-tokens",
+    "diff",
+    "hast-util-to-html",
+    "hast-util-whitespace",
+    "html-void-elements",
+    "oniguruma-parser",
+    "oniguruma-to-es",
+    "property-information",
+    "regex",
+    "regex-recursion",
+    "regex-utilities",
+    "shiki",
+    "space-separated-tokens",
+    "stringify-entities",
+    "zwitch"
+  ]
+}

@@ -5,10 +5,12 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoDiffRuntime
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import IbudoWebAssets
 
 struct RuntimeLaunchInputs {
   let core: Core
@@ -18,6 +20,7 @@ struct RuntimeLaunchInputs {
   let files: Files
   let git: Git
   let browser: Browser
+  let diff: Diff
   let tools: Tools
   let ssh: SSH
 
@@ -87,6 +90,14 @@ struct RuntimeLaunchInputs {
     let webViewFactory: any BrowserWebViewFactory
     let runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?
     let focusRetryScheduler: any BrowserFocusRetryScheduling
+  }
+
+  struct Diff {
+    let assetCatalog: @MainActor () throws -> DiffRendererAssetCatalog
+    let webViewFactory: any DiffRendererWebViewFactory
+    let budgets: DiffRendererBridgeBudgets
+    let documentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory
+    let intentConsumer: any DiffRendererIntentConsuming
   }
 
   struct Tools {

@@ -9,6 +9,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
   public var title: String
   public var kind: PaneKind
   public var paneContent: PaneContentRecord
+  public var isVisible: Bool
   public var isKeyboardFocused: Bool
 
   public init(
@@ -17,6 +18,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     title: String,
     kind: PaneKind,
     paneContent: PaneContentRecord,
+    isVisible: Bool = true,
     isKeyboardFocused: Bool
   ) {
     self.paneContentID = paneContentID
@@ -24,6 +26,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     self.title = title
     self.kind = kind
     self.paneContent = paneContent
+    self.isVisible = isVisible
     self.isKeyboardFocused = isKeyboardFocused
   }
 }
@@ -33,7 +36,22 @@ public struct PaneContentRenderer {
   public var render: (PaneContentRenderRequest) -> AnyView
   public var renderFilePreview: (PaneContentRenderRequest) -> AnyView
   public var renderBrowser: (PaneContentRenderRequest) -> AnyView
+  public var renderChanges: (PaneContentRenderRequest) -> AnyView
   public var repairVisibleContent: ([PaneContentRenderRequest]) -> Void
+
+  public init(
+    render: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderFilePreview: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderBrowser: @escaping (PaneContentRenderRequest) -> AnyView,
+    renderChanges: @escaping (PaneContentRenderRequest) -> AnyView,
+    repairVisibleContent: @escaping ([PaneContentRenderRequest]) -> Void = { _ in }
+  ) {
+    self.render = render
+    self.renderFilePreview = renderFilePreview
+    self.renderBrowser = renderBrowser
+    self.renderChanges = renderChanges
+    self.repairVisibleContent = repairVisibleContent
+  }
 
   public init(
     render: @escaping (PaneContentRenderRequest) -> AnyView,
@@ -41,10 +59,13 @@ public struct PaneContentRenderer {
     renderBrowser: @escaping (PaneContentRenderRequest) -> AnyView,
     repairVisibleContent: @escaping ([PaneContentRenderRequest]) -> Void = { _ in }
   ) {
-    self.render = render
-    self.renderFilePreview = renderFilePreview
-    self.renderBrowser = renderBrowser
-    self.repairVisibleContent = repairVisibleContent
+    self.init(
+      render: render,
+      renderFilePreview: renderFilePreview,
+      renderBrowser: renderBrowser,
+      renderChanges: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
+      repairVisibleContent: repairVisibleContent
+    )
   }
 
   public init(
@@ -56,6 +77,7 @@ public struct PaneContentRenderer {
       render: render,
       renderFilePreview: renderFilePreview,
       renderBrowser: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
+      renderChanges: Self.placeholderRenderer(splitRight: { _ in }, splitDown: { _ in }),
       repairVisibleContent: repairVisibleContent
     )
   }
@@ -95,6 +117,20 @@ public struct PaneContentRenderer {
           )
         )
       },
+      renderChanges: { request in
+        AnyView(
+          PanePlaceholderContentView(
+            pane: PanePlaceholderItem(
+              id: request.paneContentID,
+              displayIndex: request.displayIndex,
+              title: request.title,
+              kind: request.kind
+            ),
+            splitRight: { _ in },
+            splitDown: { _ in }
+          )
+        )
+      },
       repairVisibleContent: repairVisibleContent
     )
   }
@@ -107,7 +143,8 @@ public struct PaneContentRenderer {
     return PaneContentRenderer(
       render: renderPlaceholder,
       renderFilePreview: renderPlaceholder,
-      renderBrowser: renderPlaceholder
+      renderBrowser: renderPlaceholder,
+      renderChanges: renderPlaceholder
     )
   }
 

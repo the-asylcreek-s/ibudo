@@ -1,0 +1,34 @@
+import Foundation
+
+@MainActor
+final class DiffRuntimeTerminationSequence {
+  typealias Operation = @MainActor () async throws -> Void
+
+  private let commitRestoreHints: Operation
+  private let flushPersistence: Operation
+  private let releaseRuntimes: @MainActor () async -> Void
+  private(set) var operationID: UUID?
+  private var task: Task<Void, Never>?
+
+  init(
+    commitRestoreHints: @escaping Operation,
+    flushPersistence: @escaping Operation,
+    releaseRuntimes: @escaping @MainActor () async -> Void
+  ) {
+    self.commitRestoreHints = commitRestoreHints
+    self.flushPersistence = flushPersistence
+    self.releaseRuntimes = releaseRuntimes
+  }
+
+  func run() -> Task<Void, Never> {
+    if let task { return task }
+    operationID = UUID()
+    let task = Task { @MainActor in
+      do { try await commitRestoreHints() } catch {}
+      do { try await flushPersistence() } catch {}
+      await releaseRuntimes()
+    }
+    self.task = task
+    return task
+  }
+}

@@ -222,4 +222,16 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     self.displayMode = displayMode
     self.rendererRestoreState = rendererRestoreState
   }
+
+  public func hasSameStableIdentity(as other: ChangesPaneContext) -> Bool {
+    repoRoot == other.repoRoot
+      && repositoryID == other.repositoryID
+      && sourceWorkspaceID == other.sourceWorkspaceID
+      && sourceWorkspaceTabID == other.sourceWorkspaceTabID
+      && sourcePaneContentID == other.sourcePaneContentID
+      && openedFromPanelMode == other.openedFromPanelMode
+      && selectedFile == other.selectedFile
+      && diffMode == other.diffMode
+      && displayMode == other.displayMode
+  }
 }
