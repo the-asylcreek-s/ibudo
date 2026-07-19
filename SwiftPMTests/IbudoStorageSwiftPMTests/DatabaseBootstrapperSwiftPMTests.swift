@@ -29,8 +29,8 @@ struct DatabaseBootstrapperSwiftPMTests {
 
     let result = try bootstrapper.bootstrap()
 
-    #expect(result.schemaVersion == 8)
-    #expect(result.appliedMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7, 8])
+    #expect(result.schemaVersion == 10)
+    #expect(result.appliedMigrations.map(\.version) == Array(1...10))
     #expect(try result.database.tableExists("command_usage"))
     #expect(try result.database.tableExists("session_workspaces"))
   }
@@ -46,8 +46,8 @@ struct DatabaseBootstrapperSwiftPMTests {
     let bootstrapper = DatabaseBootstrapper(pathResolver: .testing(databaseURL: databaseURL))
     let result = try bootstrapper.bootstrap()
 
-    #expect(result.schemaVersion == 8)
-    #expect(result.appliedMigrations.map(\.version) == [2, 3, 4, 5, 6, 7, 8])
+    #expect(result.schemaVersion == 10)
+    #expect(result.appliedMigrations.map(\.version) == Array(2...10))
     #expect(try result.database.tableExists("command_usage"))
     #expect(try result.database.tableExists("session_workspaces"))
   }

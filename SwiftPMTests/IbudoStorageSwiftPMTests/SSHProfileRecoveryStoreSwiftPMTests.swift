@@ -222,7 +222,7 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
       ("ssh_profile_tags", "tag", "'tag-' || value", false),
       ("ssh_profile_set_env", "name, value", "'NAME_' || value, 'safe-value'", false),
       (
-        "ssh_profile_credential_links", "credential_id",
+        "ssh_profile_credential_links_legacy_invalid", "credential_id",
         "'00000000-0000-0000-0000-000000000001'", true
       ),
       (
@@ -296,7 +296,10 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
     try insertRawProfile(id: invalidCredentialID, displayName: "", in: database)
     try database.queue.write { db in
       try db.execute(
-        sql: "INSERT INTO ssh_profile_credential_links VALUES (?, 0, 'UNSAFE_CREDENTIAL_SENTINEL')",
+        sql: """
+          INSERT INTO ssh_profile_credential_links_legacy_invalid
+          VALUES (?, 0, 'UNSAFE_CREDENTIAL_SENTINEL')
+          """,
         arguments: [invalidCredentialID.uuidString])
     }
     let store = SSHProfileStore(database: database)
@@ -340,7 +343,7 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
   @Test
   func wrongChildMetadataStorageClassesRefuseRecoveryWithoutTrapping() throws {
     for tableAndColumn in [
-      ("ssh_profile_credential_links", "credential_id"),
+      ("ssh_profile_credential_links_legacy_invalid", "credential_id"),
       ("ssh_profile_provenance_spans", "source_id"),
     ] {
       let database = try StorageTestFixture.migratedDatabase()
@@ -351,9 +354,18 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
         try db.execute(
           sql: "UPDATE ssh_profiles SET display_name = '' WHERE id = ?",
           arguments: [profile.id.uuidString])
-        try db.execute(
-          sql: "UPDATE \(tableAndColumn.0) SET \(tableAndColumn.1) = ? WHERE profile_id = ?",
-          arguments: [Data("WRONG_CHILD_CLASS_SENTINEL".utf8), profile.id.uuidString])
+        if tableAndColumn.0 == "ssh_profile_credential_links_legacy_invalid" {
+          try db.execute(
+            sql: """
+              INSERT INTO ssh_profile_credential_links_legacy_invalid
+              (profile_id, position, credential_id) VALUES (?, 0, ?)
+              """,
+            arguments: [profile.id.uuidString, Data("WRONG_CHILD_CLASS_SENTINEL".utf8)])
+        } else {
+          try db.execute(
+            sql: "UPDATE \(tableAndColumn.0) SET \(tableAndColumn.1) = ? WHERE profile_id = ?",
+            arguments: [Data("WRONG_CHILD_CLASS_SENTINEL".utf8), profile.id.uuidString])
+        }
       }
 
       guard case .invalid = try store.profile(id: profile.id) else {
@@ -422,6 +434,38 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
   }
 
   @Test
+  func malformedCredentialMetadataRefusesRecovery() throws {
+    let corruptions: [(String, DatabaseValueConvertible)] = [
+      ("created_at", Data("wrong-type".utf8)),
+      ("updated_at", Double.infinity),
+      ("created_at", 2.0),
+    ]
+    for (column, value) in corruptions {
+      let database = try StorageTestFixture.migratedDatabase()
+      let profileID = UUID()
+      let credentialID = UUID()
+      try insertRawProfile(id: profileID, displayName: "", in: database)
+      try database.queue.writeWithoutTransaction { db in
+        try db.execute(sql: "PRAGMA ignore_check_constraints = ON")
+        try db.execute(
+          sql: "INSERT INTO ssh_credentials VALUES (?, 1, 1)",
+          arguments: [credentialID.uuidString])
+        try db.execute(
+          sql: "INSERT INTO ssh_profile_credential_links VALUES (?, 'login_password', ?)",
+          arguments: [profileID.uuidString, credentialID.uuidString])
+        try db.execute(
+          sql: "UPDATE ssh_credentials SET \(column) = ? WHERE id = ?",
+          arguments: [value, credentialID.uuidString])
+        try db.execute(sql: "PRAGMA ignore_check_constraints = OFF")
+      }
+
+      #expect(
+        try SSHProfileStore(database: database).recoveryIntent(id: profileID) == .unavailable,
+        Comment(rawValue: column))
+    }
+  }
+
+  @Test
   func recoveryTokenConflictReturnsStaleWithoutMutation() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let profileID = UUID()
@@ -455,7 +499,7 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
       ("tag", "UPDATE ssh_profile_tags SET tag = 'changed-tag' WHERE profile_id = ?"),
       (
         "credential",
-        "UPDATE ssh_profile_credential_links SET credential_id = '00000000-0000-0000-0000-000000000001' WHERE profile_id = ?"
+        "UPDATE ssh_profile_credential_links_legacy_invalid SET credential_id = '00000000-0000-0000-0000-000000000001' WHERE profile_id = ?"
       ),
       (
         "environment",
@@ -476,20 +520,32 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
         try db.execute(
           sql: "UPDATE ssh_profiles SET display_name = '' WHERE id = ?",
           arguments: [profile.id.uuidString])
+        if name == "credential" {
+          try db.execute(
+            sql: """
+              INSERT INTO ssh_profile_credential_links_legacy_invalid
+              VALUES (?, 0, '00000000-0000-0000-0000-000000000000')
+              """,
+            arguments: [profile.id.uuidString])
+        }
       }
-      let recovery = try recoveryIntent(try store.recoveryIntent(id: profile.id))
+      let recovery = name == "credential"
+        ? nil
+        : try recoveryIntent(try store.recoveryIntent(id: profile.id))
       let deletion = try deletionToken(try store.invalidDeletionToken(id: profile.id))
 
       try database.queue.write { db in
         try db.execute(sql: sql, arguments: [profile.id.uuidString])
       }
 
-      #expect(
-        try store.recoverProfile(
-          id: profile.id,
-          token: recovery.token,
-          draft: correctedDraft()) == .stale,
-        Comment(rawValue: name))
+      if let recovery {
+        #expect(
+          try store.recoverProfile(
+            id: profile.id,
+            token: recovery.token,
+            draft: correctedDraft()) == .stale,
+          Comment(rawValue: name))
+      }
       #expect(
         try store.deleteInvalidProfile(id: profile.id, token: deletion) == .stale,
         Comment(rawValue: name))
@@ -723,7 +779,7 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
         setEnv: [SSHEnvironmentAssignment(name: "VALID_SECRET", value: "valid-value")],
         permitLocalCommand: .yes,
         localCommand: "echo valid-command"),
-      credentialLinks: [SSHProfileCredentialLink(credentialID: SSHCredentialID(UUID()))],
+      credentialLinks: [],
       tags: ["valid-sensitive-tag"],
       isFavorite: true,
       sourceProvenance: SSHProfileSourceProvenance(
@@ -801,14 +857,18 @@ struct SSHProfileRecoveryStoreSwiftPMTests {
           db,
           sql: "SELECT * FROM ssh_profiles WHERE id = ?",
           arguments: [id.uuidString]))]
-      for table in [
-        "ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_credential_links",
-        "ssh_profile_set_env", "ssh_profile_provenance_spans",
+      for (table, ordering) in [
+        ("ssh_profile_identity_files", "position"),
+        ("ssh_profile_tags", "position"),
+        ("ssh_profile_credential_links", "purpose"),
+        ("ssh_profile_credential_links_legacy_invalid", "position"),
+        ("ssh_profile_set_env", "position"),
+        ("ssh_profile_provenance_spans", "position"),
       ] {
         rows.append(
           contentsOf: try Row.fetchAll(
             db,
-            sql: "SELECT * FROM \(table) WHERE profile_id = ? ORDER BY position",
+            sql: "SELECT * FROM \(table) WHERE profile_id = ? ORDER BY \(ordering)",
             arguments: [id.uuidString]))
       }
       return rows

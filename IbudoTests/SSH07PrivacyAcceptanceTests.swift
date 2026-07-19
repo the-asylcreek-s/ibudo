@@ -315,7 +315,24 @@ private final class SSH07DisposableAcceptanceHarness {
   }
 
   private func seed(store: SSHProfileStore) throws {
-    try store.insert(profile: SSH07PrivacySentinels.profile)
+    try store.insert(profile: SSH07PrivacySentinels.unlinkedProfile)
+    let credentialID = SSHCredentialID(SSH07PrivacySentinels.credentialID)
+    let credentialStore = SSHCredentialStore(
+      database: database,
+      commitTimestamp: { _ in SSH07PrivacySentinels.profile.updatedAt })
+    try credentialStore.recordPendingDeletion(credentialID: credentialID)
+    let linked = try credentialStore.replaceProfileCredentialLinks(
+      profileID: SSH07PrivacySentinels.profileID,
+      expectedRevision: SSHProfileRevision(
+        SSH07PrivacySentinels.unlinkedProfile.profileRevision),
+      links: [
+        SSHCredentialLinkWrite(
+          purpose: .loginPassword,
+          credentialID: credentialID)
+      ])
+    guard linked.success?.profile == SSH07PrivacySentinels.profile else {
+      throw SSH07AcceptanceFailure.fixture
+    }
     try insertRawProfile(
       id: SSH07PrivacySentinels.eligibleInvalidID,
       revision: 1,
@@ -877,6 +894,7 @@ private enum SSH07FileSnapshot: Equatable {
 }
 
 private enum SSH07AcceptanceFailure: Error {
+  case fixture
   case loader
   case render
   case invalidDeletion

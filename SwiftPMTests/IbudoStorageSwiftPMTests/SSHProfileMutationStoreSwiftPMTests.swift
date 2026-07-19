@@ -514,7 +514,7 @@ struct SSHProfileMutationStoreSwiftPMTests {
         setEnv: [SSHEnvironmentAssignment(name: "ORIGINAL_SECRET", value: "original-value")],
         permitLocalCommand: .yes,
         localCommand: "echo original-command"),
-      credentialLinks: [SSHProfileCredentialLink(credentialID: SSHCredentialID(UUID()))],
+      credentialLinks: [],
       tags: ["original-tag"],
       isFavorite: false,
       sourceProvenance: SSHProfileSourceProvenance(
@@ -597,14 +597,18 @@ struct SSHProfileMutationStoreSwiftPMTests {
     try database.queue.read { db in
       var rows = [try #require(
         try Row.fetchOne(db, sql: "SELECT * FROM ssh_profiles WHERE id = ?", arguments: [id.uuidString]))]
-      for table in [
-        "ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_credential_links",
-        "ssh_profile_set_env", "ssh_profile_provenance_spans",
+      for (table, ordering) in [
+        ("ssh_profile_identity_files", "position"),
+        ("ssh_profile_tags", "position"),
+        ("ssh_profile_credential_links", "purpose"),
+        ("ssh_profile_credential_links_legacy_invalid", "position"),
+        ("ssh_profile_set_env", "position"),
+        ("ssh_profile_provenance_spans", "position"),
       ] {
         rows.append(
           contentsOf: try Row.fetchAll(
             db,
-            sql: "SELECT * FROM \(table) WHERE profile_id = ? ORDER BY position",
+            sql: "SELECT * FROM \(table) WHERE profile_id = ? ORDER BY \(ordering)",
             arguments: [id.uuidString]))
       }
       return rows

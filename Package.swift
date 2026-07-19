@@ -83,7 +83,8 @@ let package = Package(
       dependencies: ["IbudoCore", "IbudoDiagnostics"],
       path: "IbudoServices",
       linkerSettings: [
-        .linkedFramework("CoreServices")
+        .linkedFramework("CoreServices"),
+        .linkedFramework("Security"),
       ]),
     .testTarget(
       name: "IbudoCoreSwiftPMTests",

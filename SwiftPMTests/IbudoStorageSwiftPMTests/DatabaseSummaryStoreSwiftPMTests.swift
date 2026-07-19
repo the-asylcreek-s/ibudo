@@ -99,6 +99,6 @@ struct DatabaseSummaryStoreSwiftPMTests {
 
     #expect(summary.rowCounts["file_tree_index"] == 1)
     #expect(summary.rowCounts["search_records"] == 1)
-    #expect(summary.schemaVersion == 8)
+    #expect(summary.schemaVersion == 10)
   }
 }

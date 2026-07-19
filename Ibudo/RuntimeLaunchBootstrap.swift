@@ -189,6 +189,14 @@ enum RuntimeLaunchBootstrap {
       )? = nil,
     sshLaunchAttemptDiagnosticRecorder:
       (@Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void)? = nil,
+    sshCoordinateProfileDeletion:
+      (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)? =
+      nil,
+    sshCoordinateCredentialDeletion:
+      (
+        @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
+          SSHCredentialCoordinationResult
+      )? = nil,
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -378,6 +386,8 @@ enum RuntimeLaunchBootstrap {
         deleteProfile: sshProfileStore.deleteProfile(id:expectedRevision:),
         deleteInvalidProfile: sshProfileStore.deleteInvalidProfile(id:token:),
         setFavorite: sshProfileStore.setFavorite(id:expectedRevision:isFavorite:),
+        coordinateProfileDeletion: sshCoordinateProfileDeletion,
+        coordinateCredentialDeletion: sshCoordinateCredentialDeletion,
         presentProfileAction: sshProfileActionPresentation,
         refreshProfileAction: refreshProfileAction,
         refreshProfiles: profileSearchRuntime.refresh,

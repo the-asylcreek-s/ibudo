@@ -34,7 +34,10 @@ enum SSH07PrivacySentinels {
       permitLocalCommand: .yes,
       localCommand: "printf SSH07_PROFILE_COMMAND_SENTINEL"
     ),
-    credentialLinks: [SSHProfileCredentialLink(credentialID: SSHCredentialID(credentialID))],
+    credentialLinks: [
+      SSHProfileCredentialLink(
+        purpose: .loginPassword, credentialID: SSHCredentialID(credentialID))
+    ],
     tags: ["SSH07_PROFILE_TAG_SENTINEL"],
     isFavorite: true,
     sourceProvenance: SSHProfileSourceProvenance(
@@ -58,6 +61,24 @@ enum SSH07PrivacySentinels {
     updatedAt: Date(timeIntervalSince1970: 1_872_070_002),
     lastSuccessfulConnectionAt: Date(timeIntervalSince1970: 1_872_070_003),
     lastLaunchAttemptAt: Date(timeIntervalSince1970: 1_872_070_004)
+  )
+  static let unlinkedProfile = try! SSHProfile(
+    id: profile.id,
+    profileRevision: profile.profileRevision - 1,
+    displayName: profile.displayName,
+    address: profile.address,
+    username: profile.username,
+    port: profile.port,
+    authenticationMode: profile.authenticationMode,
+    identityFileReferences: profile.identityFileReferences,
+    supportedOptions: profile.supportedOptions,
+    tags: profile.tags,
+    isFavorite: profile.isFavorite,
+    sourceProvenance: profile.sourceProvenance,
+    createdAt: profile.createdAt,
+    updatedAt: Date(timeIntervalSince1970: profile.updatedAt.timeIntervalSince1970 - 1),
+    lastSuccessfulConnectionAt: profile.lastSuccessfulConnectionAt,
+    lastLaunchAttemptAt: profile.lastLaunchAttemptAt
   )
   static let draft = try! SSHProfileEditableDraft(
     displayName: "SSH07_DRAFT_NAME_SENTINEL",

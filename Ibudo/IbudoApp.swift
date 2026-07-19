@@ -9,8 +9,17 @@ import IbudoServices
 import IbudoStorage
 import SwiftUI
 
+struct SSHCredentialProductionCompositionInstallation {
+  let runtime: SSHCredentialRuntimeComposition
+  let saveAuthorizationBridge:
+    SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>
+  let startupRepairTask: Task<SSHCredentialCoordinationResult, Never>
+}
+
 @main
 struct IbudoApp: App {
+  @MainActor static private(set) var sshCredentialProductionComposition:
+    SSHCredentialProductionCompositionInstallation?
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
@@ -22,6 +31,10 @@ struct IbudoApp: App {
   @MainActor private let sshProfileSearchRuntime: SSHProfileRuntimeStore?
   @MainActor private let sshProfilesInvalidationState: SSHProfilesRuntimeInvalidationState
   @MainActor private let sshProfileRuntimeViewObservation: SSHProfileRuntimeViewObservation?
+  @MainActor let sshCredentialRuntime: SSHCredentialRuntimeComposition?
+  @MainActor let sshCredentialSaveAuthorizationBridge:
+    SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>?
+  @MainActor let sshCredentialStartupRepairTask: Task<SSHCredentialCoordinationResult, Never>?
   @MainActor let runtime: IbudoRuntime?
   @MainActor let lifecycleRecorder: DiagnosticLifecycleRecorder
   @State var workspaceTabActionContextProjection: WorkspaceTabActionContextProjection?
@@ -66,6 +79,19 @@ struct IbudoApp: App {
         store: sshProfileSearchRuntime,
         invalidationState: sshProfilesInvalidationState
       )
+      let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
+        database: storage.database,
+        refreshProfiles: {
+          Task { @MainActor in sshProfileSearchRuntime.refresh() }
+        },
+        diagnostics: AppDiagnosticsBootstrap.sshCredentialDiagnosticsSink(
+          runtimeTraceRecorder: runtimeTraceRecorder))
+      let sshCredentialSaveAuthorizationBridge =
+        SSHCredentialSaveAuthorizationBridge<SSHProfileEditorCredentialSaveRequest>(
+          snapshot: \.authorizationSnapshot)
+      let sshCredentialStartupRepairTask = Task {
+        await sshCredentialRuntime.repairPendingDeletions()
+      }
       let sshImportCoordinator = SSHImportCoordinator(
         state: sshImportPreviewState,
         chooseConfig: RuntimeLaunchBootstrap.defaultSSHImportConfigChooser,
@@ -143,6 +169,24 @@ struct IbudoApp: App {
             _ = sshProfileActionPresentationState.present(request)
           }
           return .succeeded
+        },
+        sshCoordinateProfileDeletion: { target in
+          switch target {
+          case .valid(let profileID, let revision):
+            return await sshCredentialRuntime.deleteProfile(
+              profileID: profileID,
+              expectedRevision: revision)
+          case .invalid(let profileID, let token):
+            return await sshCredentialRuntime.deleteInvalidProfile(
+              profileID: profileID,
+              token: token)
+          }
+        },
+        sshCoordinateCredentialDeletion: { profileID, revision, purpose in
+          await sshCredentialRuntime.deletePurpose(
+            profileID: profileID,
+            expectedRevision: revision,
+            purpose: purpose)
         },
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
@@ -267,6 +311,13 @@ struct IbudoApp: App {
       self.sshImportCoordinator = sshImportCoordinator
       self.sshProfileSearchRuntime = sshProfileSearchRuntime
       self.sshProfileRuntimeViewObservation = sshProfileRuntimeViewObservation
+      self.sshCredentialRuntime = sshCredentialRuntime
+      self.sshCredentialSaveAuthorizationBridge = sshCredentialSaveAuthorizationBridge
+      self.sshCredentialStartupRepairTask = sshCredentialStartupRepairTask
+      Self.sshCredentialProductionComposition = SSHCredentialProductionCompositionInstallation(
+        runtime: sshCredentialRuntime,
+        saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
+        startupRepairTask: sshCredentialStartupRepairTask)
       appDelegate.onApplicationWillTerminate = {
         sshProfileRuntimeViewObservation.cancel()
         initializedRuntime.applicationWillTerminate()
@@ -288,6 +339,10 @@ struct IbudoApp: App {
       sshImportCoordinator = nil
       sshProfileSearchRuntime = nil
       sshProfileRuntimeViewObservation = nil
+      sshCredentialRuntime = nil
+      sshCredentialSaveAuthorizationBridge = nil
+      sshCredentialStartupRepairTask = nil
+      Self.sshCredentialProductionComposition = nil
       _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }
@@ -680,6 +735,41 @@ struct IbudoApp: App {
         dispatchSnippetAction: dispatchSnippetAction,
         dispatchSSHAction: dispatchSSHAction,
         dispatchAsyncSSHAction: dispatchAsyncSSHAction,
+        authorizeSSHCredentialSave: { request, currentDraft in
+          guard let sshCredentialSaveAuthorizationBridge else { return .rejected }
+          return sshCredentialSaveAuthorizationBridge.begin(
+            request: request,
+            currentDraft: currentDraft)
+        },
+        confirmSSHCredentialSave: { snapshot, confirmationID in
+          sshCredentialSaveAuthorizationBridge?.confirm(
+            snapshot: snapshot,
+            confirmationID: confirmationID)
+        },
+        coordinateSSHCredentialSave: { request in
+          guard let sshCredentialRuntime else {
+            return SSHProfileEditorCredentialSaveResult(
+              coordinationResult: failedSSHCredentialResult(),
+              authoritativeProfile: nil)
+          }
+          do {
+            let result = await sshCredentialRuntime.saveWithAuthoritativeProfile(
+              try request.coordinationRequest())
+            return SSHProfileEditorCredentialSaveResult(
+              coordinationResult: result.coordinationResult,
+              authoritativeProfile: result.authoritativeProfile)
+          } catch {
+            return SSHProfileEditorCredentialSaveResult(
+              coordinationResult: failedSSHCredentialResult(),
+              authoritativeProfile: nil)
+          }
+        },
+        cancelSSHCredentialSaveAuthorization: {
+          sshCredentialSaveAuthorizationBridge?.invalidate()
+        },
+        loadConfiguredSSHCredentials: { profileID in
+          try sshCredentialRuntime?.configuredCredentials(profileID: profileID) ?? [:]
+        },
         focusTransitionCoordinator: runtime?.focusTransitionCoordinator,
         snippetEditIntentState: snippetEditIntentState,
         sshPickerIntentState: sshPickerIntentState,
@@ -708,4 +798,31 @@ struct IbudoApp: App {
       InspectorCommands()
     }
   }
+}
+
+extension SSHProfileEditorCredentialSaveRequest {
+  func coordinationRequest() throws -> SSHCredentialProfileSaveRequest {
+    let operation: SSHCredentialProfileOperation
+    switch self.operation {
+    case .create(let draft):
+      operation = .create(draft)
+    case .update(let profileID, let expectedRevision, let draft):
+      operation = .update(
+        profileID: profileID,
+        expectedRevision: expectedRevision,
+        draft: draft)
+    }
+    return try SSHCredentialProfileSaveRequest(
+      operation: operation,
+      credentials: credentials,
+      administratorUsesLogin: administratorUsesLogin)
+  }
+}
+
+private func failedSSHCredentialResult() -> SSHCredentialCoordinationResult {
+  try! SSHCredentialCoordinationResult(
+    outcome: .failed,
+    profileLinksCommitted: false,
+    touchedPurposes: [],
+    purposeOutcomes: [])
 }

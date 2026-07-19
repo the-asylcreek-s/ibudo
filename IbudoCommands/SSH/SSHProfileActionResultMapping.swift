@@ -1,6 +1,36 @@
 import IbudoCore
 
 extension SSHProfileActionHandlers {
+  static func coordinationResult(
+    _ actionID: ActionID,
+    _ result: SSHCredentialCoordinationResult
+  ) -> ActionDispatchResult {
+    switch result.outcome {
+    case .saved, .preserved:
+      return succeeded(actionID)
+    case .staleProfile:
+      return failure(actionID, "SSH profile changed.", "ssh_profile_conflict")
+    case .keychainCleanupFailed:
+      return failure(
+        actionID,
+        "The profile changed, but saved credential cleanup could not finish.",
+        "keychain_cleanup_failed")
+    case .cancelled:
+      return failure(actionID, "Saved credential deletion was cancelled.", "credential_cancelled")
+    case .authenticationDenied:
+      return failure(
+        actionID,
+        "System authentication was denied.",
+        "credential_authentication_denied")
+    case .keychainLocked:
+      return failure(actionID, "The Keychain is unavailable.", "credential_keychain_locked")
+    case .itemMissing:
+      return failure(actionID, "The saved credential is missing.", "credential_item_missing")
+    case .profileSaveFailed, .failed:
+      return failure(actionID, "SSH credential operation failed.", "ssh_credential_failed")
+    }
+  }
+
   static func presentationEffectResult(
     _ actionID: ActionID,
     _ effect: SSHProfileActionEffectResult,

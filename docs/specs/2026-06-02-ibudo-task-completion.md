@@ -70,7 +70,7 @@ Status values:
 | `ssh.02` | SSH Terminal Pane | SSH | Complete | `docs/specs/2026-06-30-ibudo-ssh-02-design.md`; `docs/plans/2026-06-30-ibudo-ssh-02.md`; `docs/specs/2026-06-30-ibudo-ssh-02-completion.md` |
 | `ssh.05` | SSH Profile And OpenSSH Ownership Architecture Boundary | SSH | Complete | `docs/architecture-decisions/29-ssh-profile-storage-and-import.md`; `docs/architecture-decisions/34-openssh-owns-interactive-ssh-protocol-behavior.md`; `docs/architecture-decisions/35-keychain-backed-ssh-profile-credentials.md`; `docs/architecture-decisions/36-user-initiated-ssh-profile-secret-insertion.md` |
 | `ssh.06` | SSH Profile Store And OpenSSH Config Import | SSH | Complete | `docs/specs/2026-07-11-ibudo-ssh-06-design.md`; `docs/plans/2026-07-11-ibudo-ssh-06.md`; `docs/specs/2026-07-11-ibudo-ssh-06-completion.md` |
-| `ssh.08` | SSH Keychain Credential Store | SSH | Not started |  |
+| `ssh.08` | SSH Keychain Credential Store | SSH | Complete | `docs/specs/2026-07-18-ibudo-ssh-08-design.md`; `docs/plans/2026-07-18-ibudo-ssh-08.md`; `docs/specs/2026-07-19-ibudo-ssh-08-completion.md` |
 | `ssh.09` | OpenSSH-Owned Trust And Evidence-Backed Lifecycle | SSH | Complete | `docs/specs/2026-07-16-ibudo-ssh-09-design.md`; `docs/plans/2026-07-16-ibudo-ssh-09.md`; `docs/specs/2026-07-16-ibudo-ssh-09-completion.md` |
 | `ssh.10` | SSH Profile Login And Key-Passphrase Insertion | SSH | Not started |  |
 | `ssh.07` | SSH Profiles Panel And Profile Editing | SSH | Complete | `docs/specs/2026-07-16-ibudo-ssh-07-design.md`; `docs/plans/2026-07-16-ibudo-ssh-07.md`; `docs/specs/2026-07-16-ibudo-ssh-07-completion.md` |

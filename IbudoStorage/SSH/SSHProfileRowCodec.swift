@@ -18,10 +18,16 @@ struct SSHProfileStoredRow {
 struct SSHProfileStoredChildren {
   var identityFiles: [SSHProfilePositionedString] = []
   var tags: [SSHProfilePositionedString] = []
-  var credentialLinks: [SSHProfilePositionedString] = []
+  var credentialLinks: [SSHProfileStoredCredentialLink] = []
   var environment: [SSHProfileStoredEnvironment] = []
   var provenanceSpans: [SSHProfileStoredSpan] = []
   var invalidReason: SSHProfileFieldReasonCode?
+}
+
+struct SSHProfileStoredCredentialLink {
+  let purpose: String
+  let credentialID: String
+  let ownsMetadata: Bool
 }
 
 struct SSHProfilePositionedString {
@@ -152,10 +158,12 @@ enum SSHProfileRowCodec {
       },
       supportedOptions: options,
       credentialLinks: try stored.children.credentialLinks.map {
-        guard let id = UUID(uuidString: $0.value) else {
+        guard let purpose = SSHCredentialPurpose(rawValue: $0.purpose),
+          let id = UUID(uuidString: $0.credentialID), $0.ownsMetadata
+        else {
           throw SSHProfileValidationError.invalidCredentialLink
         }
-        return SSHProfileCredentialLink(credentialID: SSHCredentialID(id))
+        return SSHProfileCredentialLink(purpose: purpose, credentialID: SSHCredentialID(id))
       },
       tags: stored.children.tags.map(\.value),
       isFavorite: row["is_favorite"],
@@ -270,12 +278,16 @@ enum SSHProfileRowCodec {
         profile.lastLaunchAttemptAt?.timeIntervalSince1970,
       ])
     try insertEditableChildren(profile, in: db)
-    try insertValues(
-      profile.credentialLinks.map { $0.credentialID.rawValue.uuidString },
-      table: "ssh_profile_credential_links",
-      column: "credential_id",
-      profileID: profile.id,
-      in: db)
+    for link in profile.credentialLinks {
+      try db.execute(
+        sql: """
+          INSERT INTO ssh_profile_credential_links (profile_id, purpose, credential_id)
+          VALUES (?, ?, ?)
+          """,
+        arguments: [
+          profile.id.uuidString, link.purpose.rawValue, link.credentialID.rawValue.uuidString,
+        ])
+    }
     for (position, span) in (provenance?.contributingSpans ?? []).enumerated() {
       try db.execute(
         sql: """
@@ -531,14 +543,12 @@ enum SSHProfileRowCodec {
       in: db)
     children.tags = tags.values
     children.invalidReason = children.invalidReason ?? tags.invalidReason
-    let credentials = try positionedStrings(
-      table: "ssh_profile_credential_links",
-      column: "credential_id",
-      maxCount: SSHProfileLimits.maxCredentialLinks,
-      profileID: profileID,
-      in: db)
+    let credentials = try credentialLinks(profileID: profileID, in: db)
     children.credentialLinks = credentials.values
     children.invalidReason = children.invalidReason ?? credentials.invalidReason
+    if try legacyCredentialLinkExists(profileID: profileID, in: db) {
+      children.invalidReason = children.invalidReason ?? .invalidCredentialLink
+    }
     let environmentRows = try Row.fetchAll(
       db,
       sql: """
@@ -603,7 +613,6 @@ enum SSHProfileRowCodec {
     let reason: SSHProfileFieldReasonCode =
       switch table {
       case "ssh_profile_identity_files": .invalidIdentityFilePath
-      case "ssh_profile_credential_links": .invalidCredentialLink
       default: .valueTooLong
       }
     var values: [SSHProfilePositionedString] = []
@@ -631,9 +640,139 @@ enum SSHProfileRowCodec {
     switch table {
     case "ssh_profile_identity_files": SSHProfileLimits.maxIdentityPathUTF8ByteCount
     case "ssh_profile_tags": SSHProfileLimits.maxTagUTF8ByteCount
-    case "ssh_profile_credential_links": SSHProfileLimits.maxCredentialIDUTF8ByteCount
     default: 0
     }
+  }
+
+  private static func credentialLinks(
+    profileID: String,
+    in db: Database
+  ) throws -> (values: [SSHProfileStoredCredentialLink], invalidReason: SSHProfileFieldReasonCode?)
+  {
+    let rows = try Row.fetchAll(
+      db,
+      sql: """
+        SELECT
+          \(boundedTextProjection("purpose", maxBytes: 64)),
+          \(boundedTextProjection(
+            "credential_id", maxBytes: SSHProfileLimits.maxCredentialIDUTF8ByteCount)),
+          EXISTS(
+            SELECT 1 FROM ssh_credentials c
+            WHERE c.id = l.credential_id AND \(validCredentialMetadataSQL(alias: "c"))
+          ) AS owns_metadata
+        FROM ssh_profile_credential_links l
+        WHERE profile_id = ? ORDER BY CASE purpose
+          WHEN 'login_password' THEN 0
+          WHEN 'private_key_passphrase' THEN 1
+          WHEN 'administrator_password' THEN 2
+          ELSE 3 END
+        LIMIT ?
+        """,
+      arguments: [profileID, SSHProfileLimits.maxCredentialLinks + 1])
+    var invalidReason: SSHProfileFieldReasonCode?
+    if rows.count > SSHProfileLimits.maxCredentialLinks { invalidReason = .tooManyValues }
+    var values: [SSHProfileStoredCredentialLink] = []
+    for row in rows.prefix(SSHProfileLimits.maxCredentialLinks) {
+      guard let purpose = stringValue(row, "purpose"),
+        let credentialID = stringValue(row, "credential_id"),
+        integerValue(row, "owns_metadata") == 1
+      else {
+        invalidReason = .invalidCredentialLink
+        continue
+      }
+      values.append(
+        SSHProfileStoredCredentialLink(
+          purpose: purpose, credentialID: credentialID, ownsMetadata: true))
+    }
+    return (values, invalidReason)
+  }
+
+  private static func legacyCredentialLinkExists(profileID: String, in db: Database) throws -> Bool
+  {
+    try Bool.fetchOne(
+      db,
+      sql: """
+        SELECT EXISTS(
+          SELECT 1 FROM ssh_profile_credential_links_legacy_invalid WHERE profile_id = ?
+        )
+        """,
+      arguments: [profileID]) == true
+  }
+
+  private static func loadAllCredentialLinks(
+    in db: Database,
+    children: inout [String: SSHProfileStoredChildren],
+    observe: (SSHProfileRecoveryReadObservation) -> Void
+  ) throws {
+    let cursor = try Row.fetchCursor(
+      db,
+      sql: """
+        SELECT
+          \(boundedTextProjection(
+            "profile_id", maxBytes: SSHProfileLimits.maxProfileIDUTF8ByteCount)),
+          \(boundedTextProjection("purpose", maxBytes: 64)),
+          \(boundedTextProjection(
+            "credential_id", maxBytes: SSHProfileLimits.maxCredentialIDUTF8ByteCount)),
+          EXISTS(
+            SELECT 1 FROM ssh_credentials c
+            WHERE c.id = l.credential_id AND \(validCredentialMetadataSQL(alias: "c"))
+          ) AS owns_metadata
+        FROM ssh_profile_credential_links l ORDER BY profile_id, CASE purpose
+          WHEN 'login_password' THEN 0
+          WHEN 'private_key_passphrase' THEN 1
+          WHEN 'administrator_password' THEN 2
+          ELSE 3 END
+        """)
+    var retained: [String: Int] = [:]
+    var maximum = 0
+    while let row = try cursor.next() {
+      guard let profileID = stringValue(row, "profile_id") else { continue }
+      let count = retained[profileID, default: 0]
+      guard count < SSHProfileLimits.maxCredentialLinks + 1 else {
+        children[profileID, default: SSHProfileStoredChildren()].invalidReason = .tooManyValues
+        continue
+      }
+      retained[profileID] = count + 1
+      maximum = max(maximum, count + 1)
+      guard let purpose = stringValue(row, "purpose"),
+        let credentialID = stringValue(row, "credential_id"),
+        integerValue(row, "owns_metadata") == 1
+      else {
+        children[profileID, default: SSHProfileStoredChildren()].invalidReason =
+          children[profileID]?.invalidReason ?? .invalidCredentialLink
+        continue
+      }
+      children[profileID, default: SSHProfileStoredChildren()].credentialLinks.append(
+        SSHProfileStoredCredentialLink(
+          purpose: purpose, credentialID: credentialID, ownsMetadata: true))
+    }
+    observe(
+      .listChildMetadata(
+        table: "ssh_profile_credential_links",
+        maximumRetainedRowCount: maximum,
+        limit: SSHProfileLimits.maxCredentialLinks + 1))
+    let legacyCursor = try Row.fetchCursor(
+      db,
+      sql: """
+        SELECT \(boundedTextProjection(
+          "profile_id", maxBytes: SSHProfileLimits.maxProfileIDUTF8ByteCount))
+        FROM ssh_profile_credential_links_legacy_invalid ORDER BY profile_id, position, rowid
+        """)
+    var legacyMaximum = 0
+    var legacyRetained: [String: Int] = [:]
+    while let row = try legacyCursor.next() {
+      guard let profileID = stringValue(row, "profile_id") else { continue }
+      let count = legacyRetained[profileID, default: 0]
+      legacyRetained[profileID] = min(count + 1, SSHProfileLimits.maxCredentialLinks + 1)
+      legacyMaximum = max(legacyMaximum, min(count + 1, SSHProfileLimits.maxCredentialLinks + 1))
+      children[profileID, default: SSHProfileStoredChildren()].invalidReason =
+        children[profileID]?.invalidReason ?? .invalidCredentialLink
+    }
+    observe(
+      .listChildMetadata(
+        table: "ssh_profile_credential_links_legacy_invalid",
+        maximumRetainedRowCount: legacyMaximum,
+        limit: SSHProfileLimits.maxCredentialLinks + 1))
   }
 
   private static func loadAllChildren(
@@ -651,10 +790,6 @@ enum SSHProfileRowCodec {
       "position, "
       + boundedTextProjection(
         "tag", maxBytes: SSHProfileLimits.maxTagUTF8ByteCount)
-    let credentialColumns =
-      "position, "
-      + boundedTextProjection(
-        "credential_id", maxBytes: SSHProfileLimits.maxCredentialIDUTF8ByteCount)
     let environmentColumns =
       "position, "
       + boundedTextProjection(
@@ -697,22 +832,7 @@ enum SSHProfileRowCodec {
       values.tags.append(SSHProfilePositionedString(position: position, value: value))
       return true
     }
-    try loadBoundedChildren(
-      table: "ssh_profile_credential_links",
-      columns: credentialColumns,
-      limit: SSHProfileLimits.maxCredentialLinks + 1,
-      malformedReason: .invalidCredentialLink,
-      overflowReason: .tooManyValues,
-      in: db,
-      children: &children,
-      observe: observe
-    ) { row, values in
-      guard let position = integerValue(row, "position"),
-        let value = stringValue(row, "credential_id")
-      else { return false }
-      values.credentialLinks.append(SSHProfilePositionedString(position: position, value: value))
-      return true
-    }
+    try loadAllCredentialLinks(in: db, children: &children, observe: observe)
     try loadBoundedChildren(
       table: "ssh_profile_set_env",
       columns: environmentColumns,
@@ -795,6 +915,20 @@ enum SSHProfileRowCodec {
         maximumRetainedRowCount: maximumRetainedRowCount,
         limit: limit
       ))
+  }
+
+  private static func validCredentialMetadataSQL(alias: String) -> String {
+    """
+    typeof(\(alias).id) = 'text'
+      AND length(CAST(\(alias).id AS BLOB)) <= \(SSHProfileLimits.maxCredentialIDUTF8ByteCount)
+      AND typeof(\(alias).created_at) IN ('integer', 'real')
+      AND typeof(\(alias).updated_at) IN ('integer', 'real')
+      AND CAST(\(alias).created_at AS REAL)
+        BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308
+      AND CAST(\(alias).updated_at AS REAL)
+        BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308
+      AND CAST(\(alias).created_at AS REAL) <= CAST(\(alias).updated_at AS REAL)
+    """
   }
 }
 

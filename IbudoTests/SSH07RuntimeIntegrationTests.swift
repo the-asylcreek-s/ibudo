@@ -206,7 +206,8 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   func testProductionActionsUseStorageAndRefreshImmediateAndAcknowledgedConflicts() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let profile = try Self.profile(id: UUID(), name: "Action Target")
     let storage = SSHProfileStore(database: database)
@@ -397,7 +398,8 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   func testMutationAndSuccessfulImportPublishPanelAndOpenRootSearchObservers() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let storage = SSHProfileStore(database: database)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)

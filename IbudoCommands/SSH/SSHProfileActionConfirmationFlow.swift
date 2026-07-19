@@ -27,12 +27,25 @@ extension SSHProfileActionHandlers {
       >
     let setFavorite:
       @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<SSHProfile>
+    let requestCredentialDeletion:
+      @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) -> SSHProfileActionEffectResult
+    let coordinateProfileDeletion:
+      (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)?
+    let coordinateCredentialDeletion:
+      (
+        @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
+          SSHCredentialCoordinationResult
+      )?
     let refresh: @Sendable () -> SSHProfileActionEffectResult
     let present: @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
     let promptState: SSHProfileActionPromptState
   }
 
-  enum ConfirmationKind { case command, delete }
+  enum ConfirmationKind {
+    case command
+    case delete
+    case credentialDelete(SSHCredentialPurpose)
+  }
   enum MissingOperationConfirmation {
     case pending(ActionDispatchConfirmation)
     case consumed
@@ -188,7 +201,17 @@ extension SSHProfileActionHandlers {
         ActionConfirmationPrompt(
           id: id,
           title: "Delete SSH profile",
-          message: "Delete this exact profile version?",
+          message:
+            "Delete this exact profile version and its associated saved credentials from this Mac?",
+          destructive: true
+        )
+      )
+    case .credentialDelete(let purpose):
+      return .requiresConfirmation(
+        ActionConfirmationPrompt(
+          id: id,
+          title: "Delete saved credential",
+          message: "Delete the saved \(purpose.confirmationLabel) from this Mac?",
           destructive: true
         )
       )
@@ -210,5 +233,15 @@ extension SSHProfileActionHandlers {
         destructive: false
       )
     )
+  }
+}
+
+extension SSHCredentialPurpose {
+  fileprivate var confirmationLabel: String {
+    switch self {
+    case .loginPassword: "login password"
+    case .privateKeyPassphrase: "key passphrase"
+    case .administratorPassword: "administrator password"
+    }
   }
 }

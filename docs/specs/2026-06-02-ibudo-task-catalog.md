@@ -1010,9 +1010,15 @@ Secrets use generic-password Keychain items keyed by credential UUID in one vers
 Profile links assign login-password, private-key-passphrase, or administrator-password purpose.
 One credential may serve multiple purposes without duplicating its Keychain item.
 SQLite contains credential metadata and purpose-bearing references but never secret values.
-Keychain synchronization is disabled and local-device-only accessibility is explicit.
-Available-while-unlocked and require-system-authentication policies are supported per credential.
+Keychain synchronization is disabled and every credential embeds
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` in `SecAccessControl` with
+`.userPresence`: system authentication is required when used.
+Keychain items add no label, comment, description, profile, or purpose presentation
+metadata; SQLite also stores no credential label.
 Keychain item attributes, not SQLite metadata or separate app verification, authorize retrieval.
+Validated SQLite metadata and purpose links project only Configured; profile, form,
+panel, Root Search, and startup loading make zero Keychain calls or presence claims.
+Exact Keychain truth is discovered only when retrieve/use, replace/restore, or delete executes.
 Create, update, rotation, sharing, deletion, denial, lock, cancellation, and orphan states are covered.
 Real signed-host Keychain evidence supplements unit-test fakes.
 Backups, exports, diagnostics, and crash metadata exclude secrets.
@@ -1022,6 +1028,8 @@ Unblocks: ssh.10, ssh.11
 
 Reference notes: ADR 35 makes Keychain the storage and retrieval-enforcement boundary.
 Credential purpose remains profile-owned and does not form Keychain identity.
+The approved `ssh.08` design supersedes the earlier per-credential unlocked/authenticated
+policy choice: there is no protection selection or later policy change.
 
 ### ssh.09: OpenSSH-Owned Trust And Evidence-Backed Lifecycle
 
@@ -1154,7 +1162,10 @@ Exit criteria / evidence:
 ssh_profile.insert_administrator_password is a separately registered action.
 The administrator-purpose link may reuse the login credential or reference a different credential.
 The action never observes terminal output, detects sudo or su, or surfaces prompt-derived offers.
-Keychain enforces the credential's saved policy; administrator purpose does not force a second policy.
+Keychain enforces the credential's fixed
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` embedded in `SecAccessControl` with
+`.userPresence` construction;
+administrator purpose does not alter it.
 Execution reuses the same focus, pane, profile, generation, purpose, and direct-delivery safeguards as ssh.10.
 Delivery never mutates the pasteboard or sends Enter.
 Manual SSH panes and plain ssh commands inside local terminals remain ineligible.

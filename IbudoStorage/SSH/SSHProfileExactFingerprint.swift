@@ -26,7 +26,8 @@ enum SSHProfileExactFingerprint {
       try builder.appendChildren(
         table: child.table,
         profileID: id.uuidString,
-        columns: child.columns)
+        columns: child.columns,
+        orderBy: child.orderBy)
     }
     return builder.finalize()
   }
@@ -40,14 +41,24 @@ enum SSHProfileExactFingerprint {
     "last_successful_connection_at", "last_launch_attempt_at",
   ]
 
-  private static let childColumns: [(table: String, columns: [String])] = [
-    ("ssh_profile_identity_files", ["profile_id", "position", "path"]),
-    ("ssh_profile_tags", ["profile_id", "position", "tag"]),
-    ("ssh_profile_credential_links", ["profile_id", "position", "credential_id"]),
-    ("ssh_profile_set_env", ["profile_id", "position", "name", "value"]),
+  private static let childColumns: [(table: String, columns: [String], orderBy: String)] = [
+    ("ssh_profile_identity_files", ["profile_id", "position", "path"], "position, rowid"),
+    ("ssh_profile_tags", ["profile_id", "position", "tag"], "position, rowid"),
+    (
+      "ssh_profile_credential_links",
+      ["profile_id", "purpose", "credential_id"],
+      "purpose, rowid"
+    ),
+    (
+      "ssh_profile_credential_links_legacy_invalid",
+      ["profile_id", "position", "credential_id"],
+      "position, rowid"
+    ),
+    ("ssh_profile_set_env", ["profile_id", "position", "name", "value"], "position, rowid"),
     (
       "ssh_profile_provenance_spans",
-      ["profile_id", "position", "source_id", "start_line", "end_line"]
+      ["profile_id", "position", "source_id", "start_line", "end_line"],
+      "position, rowid"
     ),
   ]
 
@@ -64,12 +75,13 @@ enum SSHProfileExactFingerprint {
     mutating func appendChildren(
       table: String,
       profileID: String,
-      columns: [String]
+      columns: [String],
+      orderBy: String
     ) throws {
       append(table)
       let cursor = try Int64.fetchCursor(
         database,
-        sql: "SELECT rowid FROM \(table) WHERE profile_id = ? ORDER BY position, rowid",
+        sql: "SELECT rowid FROM \(table) WHERE profile_id = ? ORDER BY \(orderBy)",
         arguments: [profileID])
       var count = 0
       while let rowID = try cursor.next() {

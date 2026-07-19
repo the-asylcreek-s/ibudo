@@ -190,6 +190,12 @@ public enum BuiltInActions {
     "is_favorite": ActionPayloadField(.bool),
   ])
 
+  private static let sshCredentialDeletePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "purpose": ActionPayloadField(.string),
+  ])
+
   private static let browserOpenURLPayloadSchema = ActionPayloadSchema(fields: [
     "url": ActionPayloadField(.string, required: false),
     "workspace_tab_id": ActionPayloadField(.string, required: false),
@@ -451,7 +457,20 @@ public enum BuiltInActions {
         sideEffects: [.mutatesExternalState],
         recordsActivity: true,
         availability: actions.profileActions.availability,
+        asyncHandler: actions.profileActions.deleteProfileAsync,
         handler: actions.profileActions.deleteProfile
+      ),
+      descriptor(
+        id: "ssh.delete_profile_credential",
+        title: "Delete Saved SSH Credential",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshCredentialDeletePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        asyncHandler: actions.profileActions.deleteCredentialAsync,
+        handler: actions.profileActions.deleteCredential
       ),
       descriptor(
         id: "ssh.set_profile_favorite",
