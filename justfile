@@ -80,6 +80,32 @@ file-watch-smoke-test: generate
 integration-test: generate
     xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 
+ssh-credential-keychain-protected-add: generate
+    #!/usr/bin/env sh
+    set -eu
+    development_team="${IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM:-}"
+    if [ -z "$development_team" ]; then
+      echo "IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM is required" >&2
+      exit 1
+    fi
+    acceptance_parent="${TMPDIR:-/private/tmp}"
+    acceptance_root="$(mktemp -d "${acceptance_parent%/}/ibudo-ssh-credential-acceptance.XXXXXX")"
+    case "$acceptance_root" in
+      "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) ;;
+      *) echo "Refusing unsafe acceptance root" >&2; exit 1 ;;
+    esac
+    cleanup() {
+      case "$acceptance_root" in
+        "${acceptance_parent%/}/ibudo-ssh-credential-acceptance."*) rm -rf -- "$acceptance_root" ;;
+        *) echo "Refusing unsafe acceptance cleanup" >&2; exit 1 ;;
+      esac
+    }
+    trap cleanup EXIT HUP INT TERM
+    IBUDO_SSH_CREDENTIAL_PROTECTED_ADD=1 IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT="$acceptance_root" IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM="$development_team" xcodebuild test -project {{project}} -scheme IbudoIntegrationTests -destination '{{destination}}' -allowProvisioningUpdates DEVELOPMENT_TEAM="$development_team" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoIntegrationTests/SSHCredentialKeychainProtectedAddTests/testProtectedAddAndExactCleanupInSignedPrivateGroup
+    cleanup
+    trap - EXIT HUP INT TERM
+    test ! -e "$acceptance_root"
+
 build-for-testing test_scheme="IbudoUnitTests": generate
     xcodebuild build-for-testing -project {{project}} -scheme {{test_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
 

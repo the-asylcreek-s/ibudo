@@ -100,6 +100,7 @@ targets:
       groups:
         - app_settings
       base:
+        CODE_SIGN_ENTITLEMENTS: Ibudo/Ibudo.entitlements
         IBUDO_STORAGE_NAMESPACE: Ibudo
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app
         PRODUCT_DISPLAY_NAME: Ibudo
@@ -168,6 +169,7 @@ targets:
       groups:
         - app_settings
       base:
+        CODE_SIGN_ENTITLEMENTS: Ibudo/IbudoDebug.entitlements
         IBUDO_STORAGE_NAMESPACE: IbudoDebug
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.debug
         PRODUCT_DISPLAY_NAME: Ibudo Debug
@@ -363,6 +365,7 @@ targets:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
     dependencies:
       - sdk: CoreServices.framework
+      - sdk: Security.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
   IbudoUnitTests:
@@ -390,6 +393,14 @@ targets:
           - Commands/WorkspaceTabActionTests.swift
           - ConfigurationLaunchBootstrapTests.swift
           - Diagnostics/DiagnosticLifecycleRecorderTests.swift
+          - SSHCredentialKeychainProtectedAddTests.swift
+          - SSHCredentialPrivacyAcceptanceSentinels.swift
+          - SSHCredentialPrivacyAcceptanceHarness.swift
+          - SSHCredentialPrivacyHostedViewEvidence.swift
+          - SSHCredentialPrivacySourceAnalyzer.swift
+          - SSHCredentialPrivacyAcceptanceTests.swift
+          - SSHCredentialProductionCompositionIntegrationTests.swift
+          - SSHCredentialRuntimeCompositionTests.swift
           - FileWatchProductionSmokeTests.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
@@ -657,6 +668,7 @@ targets:
       - IbudoTests/SSH07RuntimePublicationTests.swift
       - IbudoTests/SSH07PrivacyAcceptanceTests.swift
       - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/TerminalConfigReloadCoordinatorTests.swift
@@ -798,6 +810,13 @@ targets:
       - IbudoTests/SSH07PrivacyAcceptanceTests.swift
       - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
       - IbudoTests/SSH07HostedAppShellPublicationTests.swift
+      - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
+      - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
+      - IbudoTests/SSHCredentialPrivacyHostedViewEvidence.swift
+      - IbudoTests/SSHCredentialPrivacySourceAnalyzer.swift
+      - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift
+      - IbudoTests/SSHCredentialProductionCompositionIntegrationTests.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
@@ -830,6 +849,8 @@ targets:
       - target: IbudoDiagnostics
         link: false
       - target: IbudoPaneRuntime
+        link: false
+      - target: IbudoServices
         link: false
       - target: IbudoTerminalRuntime
         link: false
@@ -935,6 +956,10 @@ schemes:
           - test
     test:
       config: Debug
+      environmentVariables:
+        IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM: "$(IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM)"
+        IBUDO_SSH_CREDENTIAL_PROTECTED_ADD: "$(IBUDO_SSH_CREDENTIAL_PROTECTED_ADD)"
+        IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT: "$(IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT)"
       targets:
         - name: IbudoIntegrationTests
           parallelizable: false

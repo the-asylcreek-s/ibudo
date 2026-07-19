@@ -117,7 +117,9 @@ extension SSHProfileStore {
     try mutation { db in
       guard let stored = try SSHProfileRowCodec.fetch(id: id, in: db) else { return .missing }
       guard stored.revision == Int64(expectedRevision.rawValue) else { return .stale }
-      guard try validProfile(stored) != nil else { return .unavailable }
+      guard let profile = try validProfile(stored), profile.credentialLinks.isEmpty else {
+        return .unavailable
+      }
       try db.execute(sql: "DELETE FROM ssh_profiles WHERE id = ?", arguments: [id.uuidString])
       return .succeeded(SSHProfileMutationAcknowledgement())
     }

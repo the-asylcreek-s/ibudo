@@ -1,6 +1,41 @@
 import Foundation
 import IbudoCore
 
+public enum SSHCredentialCoordinationDispatchCapture {
+  @TaskLocal private static var recordResult: (@Sendable (SSHCredentialCoordinationResult) -> Void)?
+
+  @MainActor
+  public static func capture<Value: Sendable>(
+    _ operation: @MainActor @Sendable () async throws -> Value
+  ) async rethrows -> (value: Value, coordinationResult: SSHCredentialCoordinationResult?) {
+    let capture = SSHCredentialCoordinationResultCapture()
+    let value = try await $recordResult.withValue(capture.record) {
+      try await operation()
+    }
+    return (value, capture.result)
+  }
+
+  static func record(_ result: SSHCredentialCoordinationResult) {
+    recordResult?(result)
+  }
+}
+
+private final class SSHCredentialCoordinationResultCapture: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storedResult: SSHCredentialCoordinationResult?
+
+  var result: SSHCredentialCoordinationResult? {
+    lock.withLock { storedResult }
+  }
+
+  func record(_ result: SSHCredentialCoordinationResult) {
+    lock.withLock {
+      precondition(storedResult == nil)
+      storedResult = result
+    }
+  }
+}
+
 public enum SSHProfileActionPresentationRequest: Sendable, Equatable {
   case create
   case edit(
@@ -15,6 +50,11 @@ public enum SSHProfileActionPresentationRequest: Sendable, Equatable {
   )
 }
 
+public enum SSHProfileCredentialDeletionTarget: Sendable, Equatable {
+  case valid(profileID: UUID, expectedRevision: SSHProfileRevision)
+  case invalid(profileID: UUID, token: SSHInvalidProfileDeletionToken)
+}
+
 public struct SSHProfileActionHandlers: Sendable {
   public let availability: ActionAvailabilityEvaluator
   public let openCreateProfile: ActionHandler
@@ -24,6 +64,9 @@ public struct SSHProfileActionHandlers: Sendable {
   public let recoverProfile: ActionHandler
   public let duplicateProfile: ActionHandler
   public let deleteProfile: ActionHandler
+  public let deleteCredential: ActionHandler
+  public let deleteProfileAsync: AsyncActionHandler?
+  public let deleteCredentialAsync: AsyncActionHandler?
   public let setProfileFavorite: ActionHandler
 
   public init(
@@ -60,6 +103,17 @@ public struct SSHProfileActionHandlers: Sendable {
       @escaping @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<
         SSHProfile
       >,
+    requestCredentialDeletion:
+      @escaping @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) ->
+      SSHProfileActionEffectResult = { _, _, _ in .unavailable },
+    coordinateProfileDeletion:
+      (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)? =
+      nil,
+    coordinateCredentialDeletion:
+      (
+        @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
+          SSHCredentialCoordinationResult
+      )? = nil,
     refresh: @escaping @Sendable () -> SSHProfileActionEffectResult,
     present:
       @escaping @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
@@ -76,6 +130,9 @@ public struct SSHProfileActionHandlers: Sendable {
       deleteProfile: deleteProfile,
       deleteInvalidProfile: deleteInvalidProfile,
       setFavorite: setFavorite,
+      requestCredentialDeletion: requestCredentialDeletion,
+      coordinateProfileDeletion: coordinateProfileDeletion,
+      coordinateCredentialDeletion: coordinateCredentialDeletion,
       refresh: refresh,
       present: present,
       promptState: promptState
@@ -102,6 +159,15 @@ public struct SSHProfileActionHandlers: Sendable {
     self.deleteProfile = { request, _, confirmation in
       Self.delete(request, confirmation: confirmation, dependencies: dependencies)
     }
+    self.deleteCredential = { request, _, confirmation in
+      Self.deleteCredential(request, confirmation: confirmation, dependencies: dependencies)
+    }
+    self.deleteProfileAsync = coordinateProfileDeletion.map {
+      Self.makeDeleteProfileAsync(dependencies: dependencies, coordinate: $0)
+    }
+    self.deleteCredentialAsync = coordinateCredentialDeletion.map {
+      Self.makeDeleteCredentialAsync(dependencies: dependencies, coordinate: $0)
+    }
     self.setProfileFavorite = { request, _, confirmation in
       Self.setFavorite(request, confirmation: confirmation, dependencies: dependencies)
     }
@@ -125,7 +191,58 @@ public struct SSHProfileActionHandlers: Sendable {
 }
 
 extension SSHProfileActionHandlers {
-  fileprivate enum DeleteTarget {
+  private static func makeDeleteProfileAsync(
+    dependencies: Dependencies,
+    coordinate:
+      @escaping @Sendable (SSHProfileCredentialDeletionTarget) async ->
+      SSHCredentialCoordinationResult
+  ) -> AsyncActionHandler {
+    { request, _, confirmation, execute in
+      let authorized = execute {
+        delete(request, confirmation: confirmation, dependencies: dependencies)
+      }
+      guard case .succeeded = authorized, case .confirmed = confirmation else {
+        return authorized
+      }
+      let profileID = try actionProfileID(from: request)
+      let coordinationTarget: SSHProfileCredentialDeletionTarget
+      switch try deleteTarget(from: request) {
+      case .valid(let revision):
+        coordinationTarget = .valid(profileID: profileID, expectedRevision: revision)
+      case .invalid(let token):
+        coordinationTarget = .invalid(profileID: profileID, token: token)
+      }
+      let result = await coordinate(coordinationTarget)
+      SSHCredentialCoordinationDispatchCapture.record(result)
+      return coordinationResult(request.id, result)
+    }
+  }
+
+  private static func makeDeleteCredentialAsync(
+    dependencies: Dependencies,
+    coordinate:
+      @escaping @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
+      SSHCredentialCoordinationResult
+  ) -> AsyncActionHandler {
+    { request, _, confirmation, execute in
+      let authorized = execute {
+        deleteCredential(request, confirmation: confirmation, dependencies: dependencies)
+      }
+      guard case .succeeded = authorized, case .confirmed = confirmation else {
+        return authorized
+      }
+      let result = await coordinate(
+        try actionProfileID(from: request),
+        try actionRevision(from: request),
+        try actionCredentialPurpose(from: request))
+      SSHCredentialCoordinationDispatchCapture.record(result)
+      return coordinationResult(request.id, result)
+    }
+  }
+}
+
+extension SSHProfileActionHandlers {
+  enum DeleteTarget {
     case valid(SSHProfileRevision)
     case invalid(SSHInvalidProfileDeletionToken)
   }
@@ -644,6 +761,9 @@ extension SSHProfileActionHandlers {
           state: dependencies.promptState
         )
       }
+      if dependencies.coordinateProfileDeletion != nil {
+        return succeeded(actionID)
+      }
       outcome = try dependencies.deleteProfile(profileID, revision)
     case (.invalid(let token), .invalid(let invalid)):
       guard invalid.profileID == profileID else { return unavailableMutation() }
@@ -676,6 +796,9 @@ extension SSHProfileActionHandlers {
       case .failed(let code):
         return mutationFailure(actionID, code)
       }
+      if dependencies.coordinateProfileDeletion != nil {
+        return succeeded(actionID)
+      }
       outcome = try dependencies.deleteInvalidProfile(profileID, token)
     case (.valid, .invalid(let invalid)):
       guard invalid.profileID == profileID else { return unavailableMutation() }
@@ -702,6 +825,44 @@ extension SSHProfileActionHandlers {
       state: dependencies.promptState,
       refresh: dependencies.refresh
     )
+  }
+
+  fileprivate static func deleteCredential(
+    _ request: ActionRequest,
+    confirmation: ActionDispatchConfirmation,
+    dependencies: Dependencies
+  ) -> ActionDispatchResult {
+    do {
+      let profileID = try actionProfileID(from: request)
+      let revision = try actionRevision(from: request)
+      let purpose = try actionCredentialPurpose(from: request)
+      let confirmationID = SSHProfileActionConfirmation.deleteID(
+        actionID: request.id,
+        profileID: profileID,
+        revision: revision,
+        token: purpose.rawValue)
+      if let result = confirmationGate(
+        request.id,
+        confirmation: confirmation,
+        expectedID: confirmationID,
+        kind: .credentialDelete(purpose),
+        requestKey: confirmationID,
+        state: dependencies.promptState
+      ) {
+        return result
+      }
+      guard case .valid(let profile) = try dependencies.readProfile(profileID),
+        profile.id == profileID,
+        profile.profileRevision == revision.rawValue,
+        profile.credentialLinks.contains(where: { $0.purpose == purpose })
+      else { return conflictFailure(request.id) }
+      return presentationEffectResult(
+        request.id,
+        dependencies.requestCredentialDeletion(profileID, revision, purpose),
+        success: succeeded(request.id))
+    } catch {
+      return actionFailure(request.id, error)
+    }
   }
 
   fileprivate static func setFavorite(
@@ -824,92 +985,4 @@ extension SSHProfileActionHandlers {
     }
   }
 
-}
-
-extension SSHProfileActionHandlers {
-  fileprivate static func actionProfileID(from request: ActionRequest) throws -> UUID {
-    guard case .string(let raw) = request.payload["profile_id"], let id = UUID(uuidString: raw)
-    else { throw SSHProfileActionPayloadError.invalidProfileID }
-    return id
-  }
-
-  fileprivate static func actionRevision(from request: ActionRequest) throws -> SSHProfileRevision {
-    guard case .string(let raw) = request.payload["expected_revision"],
-      !raw.isEmpty,
-      raw.utf8.allSatisfy({ (48...57).contains($0) }),
-      let value = UInt64(raw),
-      value > 0,
-      value <= UInt64(Int64.max),
-      String(value) == raw
-    else { throw SSHProfileActionPayloadError.invalidRevision }
-    return try SSHProfileRevision(value)
-  }
-
-  fileprivate static func actionRecoveryToken(from request: ActionRequest) throws
-    -> SSHProfileRecoveryToken
-  {
-    guard case .string(let raw) = request.payload["recovery_token"] else {
-      throw SSHProfileActionPayloadError.invalidRecoveryToken
-    }
-    do {
-      return try SSHProfileRecoveryToken(encodedValue: raw)
-    } catch {
-      throw SSHProfileActionPayloadError.invalidRecoveryToken
-    }
-  }
-
-  fileprivate static func actionDraft(from request: ActionRequest) throws -> SSHProfileEditableDraft
-  {
-    guard case .string(let raw) = request.payload["draft"] else {
-      throw SSHProfileActionDraftCodecError.malformed
-    }
-    return try SSHProfileActionDraftCodec.decode(raw)
-  }
-
-  fileprivate static func actionFavorite(from request: ActionRequest) throws -> Bool {
-    guard case .bool(let value) = request.payload["is_favorite"] else {
-      throw SSHProfileActionPayloadError.invalidFavorite
-    }
-    return value
-  }
-
-  fileprivate static func deleteTarget(from request: ActionRequest) throws -> DeleteTarget {
-    switch (request.payload["expected_revision"], request.payload["invalid_row_token"]) {
-    case (.some, nil):
-      return .valid(try actionRevision(from: request))
-    case (nil, .string(let raw)):
-      do {
-        return .invalid(try SSHInvalidProfileDeletionToken(encodedValue: raw))
-      } catch {
-        throw SSHProfileActionPayloadError.invalidDeleteTarget
-      }
-    case (nil, .some), (.some, .some), (nil, nil):
-      throw SSHProfileActionPayloadError.invalidDeleteTarget
-    }
-  }
-
-  fileprivate static func draft(from profile: SSHProfile) throws -> SSHProfileEditableDraft {
-    try SSHProfileEditableDraft(
-      displayName: profile.displayName,
-      address: profile.address,
-      username: profile.username,
-      port: profile.port,
-      identityFilePaths: profile.identityFileReferences.map(\.path),
-      tags: profile.tags,
-      isFavorite: profile.isFavorite,
-      identitiesOnly: profile.supportedOptions.identitiesOnly,
-      addKeysToAgent: profile.supportedOptions.addKeysToAgent,
-      setEnv: profile.supportedOptions.setEnv,
-      permitLocalCommand: profile.supportedOptions.permitLocalCommand,
-      localCommand: profile.supportedOptions.localCommand
-    )
-  }
-}
-
-enum SSHProfileActionPayloadError: Error {
-  case invalidProfileID
-  case invalidRevision
-  case invalidRecoveryToken
-  case invalidDeleteTarget
-  case invalidFavorite
 }

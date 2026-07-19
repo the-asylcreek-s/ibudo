@@ -407,36 +407,71 @@ enum SSHProfileRecoveryReader {
 
     func credentials() throws -> [SSHProfileCredentialLink] {
       let table = "ssh_profile_credential_links"
+      let legacyTable = "ssh_profile_credential_links_legacy_invalid"
+      let legacyRows = try Row.fetchAll(
+        database,
+        sql: """
+          SELECT typeof(position) AS position_type,
+                 typeof(credential_id) AS credential_type,
+                 length(CAST(credential_id AS BLOB)) AS credential_bytes
+          FROM \(legacyTable) WHERE profile_id = ? ORDER BY position, rowid LIMIT ?
+          """,
+        arguments: [id.uuidString, SSHProfileLimits.maxCredentialLinks + 1])
+      observe(
+        .recoveryChildMetadata(
+          table: legacyTable,
+          rowCount: legacyRows.count,
+          limit: SSHProfileLimits.maxCredentialLinks + 1))
+      guard legacyRows.isEmpty else { throw UnsafeStoredValue() }
       let rows = try Row.fetchAll(
         database,
         sql: """
-            SELECT rowid, typeof(position) AS position_type,
+            SELECT rowid, typeof(purpose) AS purpose_type,
+                   length(CAST(purpose AS BLOB)) AS purpose_byte_count,
                    typeof(credential_id) AS value_type,
-                   length(CAST(credential_id AS BLOB)) AS byte_count
-            FROM \(table) WHERE profile_id = ? ORDER BY position, rowid LIMIT ?
+                   length(CAST(credential_id AS BLOB)) AS byte_count,
+                   EXISTS(
+                     SELECT 1 FROM ssh_credentials c
+                     WHERE c.id = l.credential_id AND \(validCredentialMetadataSQL(alias: "c"))
+                   )
+                     AS owns_metadata
+            FROM \(table) l WHERE profile_id = ? ORDER BY CASE purpose
+              WHEN 'login_password' THEN 0
+              WHEN 'private_key_passphrase' THEN 1
+              WHEN 'administrator_password' THEN 2
+              ELSE 3 END, rowid LIMIT ?
           """,
         arguments: [id.uuidString, SSHProfileLimits.maxCredentialLinks + 1])
       let limit = SSHProfileLimits.maxCredentialLinks + 1
       observe(.recoveryChildMetadata(table: table, rowCount: rows.count, limit: limit))
       guard rows.count <= SSHProfileLimits.maxCredentialLinks,
         rows.allSatisfy({
-          ($0["position_type"] as String) == "integer"
+          ($0["purpose_type"] as String) == "text"
+            && (($0["purpose_byte_count"] as Int64?) ?? Int64.max) <= 64
             && ($0["value_type"] as String) == "text"
             && (($0["byte_count"] as Int64?) ?? Int64.max)
               <= SSHProfileLimits.maxCredentialIDUTF8ByteCount
+            && ($0["owns_metadata"] as Int64) == 1
         })
       else { throw UnsafeStoredValue() }
-      return try rows.map { row in
+      let links = try rows.map { row in
         guard
-          let raw = try String.fetchOne(
+          let value = try Row.fetchOne(
             database,
-            sql: "SELECT credential_id FROM \(table) WHERE rowid = ?",
+            sql: "SELECT purpose, credential_id FROM \(table) WHERE rowid = ?",
             arguments: [row["rowid"] as Int64]),
-          let id = UUID(uuidString: raw)
+          let purpose = SSHCredentialPurpose(rawValue: value["purpose"]),
+          let id = UUID(uuidString: value["credential_id"])
         else { throw UnsafeStoredValue() }
-        observe(.recoveryChild(table: table, byteCount: Int(row["byte_count"] as Int64)))
-        return SSHProfileCredentialLink(credentialID: SSHCredentialID(id))
+        observe(
+          .recoveryChild(
+            table: table,
+            byteCount: Int(row["purpose_byte_count"] as Int64)
+              + Int(row["byte_count"] as Int64)))
+        return SSHProfileCredentialLink(purpose: purpose, credentialID: SSHCredentialID(id))
       }
+      guard SSHProfileCredentialLink.hasValidSharing(links) else { throw UnsafeStoredValue() }
+      return links
     }
 
     func provenance() throws -> SSHProfileSourceProvenance? {
@@ -563,6 +598,20 @@ enum SSHProfileRecoveryReader {
       else { throw UnsafeStoredValue() }
       return ScalarMetadata(
         storageClass: row["storage_class"], byteCount: row["byte_count"])
+    }
+
+    private func validCredentialMetadataSQL(alias: String) -> String {
+      """
+      typeof(\(alias).id) = 'text'
+        AND length(CAST(\(alias).id AS BLOB)) <= \(SSHProfileLimits.maxCredentialIDUTF8ByteCount)
+        AND typeof(\(alias).created_at) IN ('integer', 'real')
+        AND typeof(\(alias).updated_at) IN ('integer', 'real')
+        AND CAST(\(alias).created_at AS REAL)
+          BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308
+        AND CAST(\(alias).updated_at AS REAL)
+          BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308
+        AND CAST(\(alias).created_at AS REAL) <= CAST(\(alias).updated_at AS REAL)
+      """
     }
 
     func fetchText(_ column: String, byteCount: Int64) throws -> String {

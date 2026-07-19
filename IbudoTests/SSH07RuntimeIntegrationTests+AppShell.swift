@@ -683,11 +683,22 @@ extension SSH07RuntimeIntegrationTests {
     )
     let sources = try Self.productionSSHPresentationSources()
     let forbidden = [
-      "Keychain", "credential", "Test Connection", "Authenticated", "Trusted", "Online",
+      "Keychain", "Test Connection", "Authenticated", "Trusted", "Online",
       "Ready", "stale-import", "Connected",
     ]
+    let viewSources = sources.filter { $0.0.contains("View") }
+    let modelSources = sources.filter { $0.0.contains("Models") }
     let fixedWidthPattern = #"\.frame\([^)]*(?:width|minWidth|idealWidth):"#
     let finiteMaximumWidthPattern = #"\.frame\([^)]*maxWidth:(?!\.infinity)"#
+
+    XCTAssertTrue(
+      modelSources.contains { $0.1.contains("SSHProfileEditorCredentialSaveRequest") }
+    )
+    for (path, source) in viewSources {
+      for term in forbidden {
+        XCTAssertFalse(source.localizedCaseInsensitiveContains(term), "\(path): \(term)")
+      }
+    }
 
     for (path, source) in sources {
       let compactSource = source.replacingOccurrences(
@@ -700,9 +711,6 @@ extension SSH07RuntimeIntegrationTests {
         with: ""
       )
       XCTAssertFalse(source.contains("SSHProfilesPanelViewContract"), path)
-      for term in forbidden {
-        XCTAssertFalse(source.localizedCaseInsensitiveContains(term), "\(path): \(term)")
-      }
       XCTAssertNil(layoutSource.range(of: fixedWidthPattern, options: .regularExpression), path)
       XCTAssertNil(
         layoutSource.range(of: finiteMaximumWidthPattern, options: .regularExpression),

@@ -75,6 +75,46 @@ struct SSHProfileStoreSwiftPMTests {
   }
 
   @Test
+  func genericInsertRejectsCredentialBearingProfilesWithoutCreatingCrossProfileLinks() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = SSHProfileStore(database: database)
+    let owner = try completeProfile(id: UUID(), displayName: "owner")
+    let candidate = try completeProfile(
+      id: UUID(), displayName: "candidate", includeCredentialLinks: true)
+    try store.insert(profile: owner)
+    try seedCredentialMetadata(for: candidate, in: database)
+    try database.queue.write { db in
+      try db.execute(
+        sql: "INSERT INTO ssh_profile_credential_links VALUES (?, ?, ?)",
+        arguments: [
+          owner.id.uuidString,
+          SSHCredentialPurpose.loginPassword.rawValue,
+          candidate.credentialLinks[0].credentialID.rawValue.uuidString,
+        ])
+    }
+
+    #expect(throws: SSHProfileValidationError.invalidCredentialLink) {
+      try store.insert(profile: candidate)
+    }
+    #expect(try store.profile(id: candidate.id) == nil)
+    #expect(
+      try SSHCredentialStore(database: database).referenceCount(
+        credentialID: candidate.credentialLinks[0].credentialID) == 1)
+  }
+
+  @Test
+  func importedCandidatesRejectCredentialBearingProfiles() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let store = SSHProfileStore(database: database)
+    let candidate = try completeProfile(id: UUID(), includeCredentialLinks: true)
+
+    #expect(throws: SSHProfileValidationError.invalidCredentialLink) {
+      _ = try store.insertImportedCandidates([candidate])
+    }
+    #expect(try store.listProfiles().isEmpty)
+  }
+
+  @Test
   func listProfilesUsesConstantQueryCountAsProfileCountGrows() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = SSHProfileStore(database: database)
@@ -101,7 +141,7 @@ struct SSHProfileStoreSwiftPMTests {
 
     #expect(results.count == 6)
     #expect(statements.values.count == oneProfileQueryCount)
-    #expect(oneProfileQueryCount == 6)
+    #expect(oneProfileQueryCount == 7)
   }
 
   @Test
@@ -153,7 +193,7 @@ struct SSHProfileStoreSwiftPMTests {
           WITH RECURSIVE positions(position) AS (
             VALUES(2) UNION ALL SELECT position + 1 FROM positions WHERE position < ?
           )
-          INSERT INTO ssh_profile_credential_links(profile_id, position, credential_id)
+          INSERT INTO ssh_profile_credential_links_legacy_invalid(profile_id, position, credential_id)
           SELECT ?, position, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' FROM positions
           """,
         arguments: [lastPosition, excessProfile.id.uuidString]
@@ -195,7 +235,7 @@ struct SSHProfileStoreSwiftPMTests {
     let results = try store.listProfiles()
 
     #expect(results.count == expectedOtherIDs.count + 1)
-    #expect(statements.values.count == 6)
+    #expect(statements.values.count == 7)
     #expect(
       results.first
         == .invalid(
@@ -218,9 +258,9 @@ struct SSHProfileStoreSwiftPMTests {
       else { return nil }
       return (table, maximumRetainedRowCount, limit)
     }
-    #expect(metadata.count == 5)
-    #expect(Set(metadata.map { $0.0 }).count == 5)
-    #expect(metadata.allSatisfy { $0.1 == 257 && $0.2 == 257 })
+    #expect(metadata.count == 6)
+    #expect(Set(metadata.map { $0.0 }).count == 6)
+    #expect(metadata.filter { $0.1 > 0 }.allSatisfy { $0.1 == 257 && $0.2 == 257 })
   }
 
   @Test
@@ -245,8 +285,8 @@ struct SSHProfileStoreSwiftPMTests {
 
     #expect(try store.profile(id: target.id) == .valid(target))
     let childStatements = statements.values.filter { $0.contains("ssh_profile_") }
-    #expect(statements.values.count == 6)
-    #expect(childStatements.count == 5)
+    #expect(statements.values.count == 7)
+    #expect(childStatements.count == 6)
     #expect(childStatements.allSatisfy { $0.contains("WHERE profile_id = ?") })
   }
 
@@ -255,9 +295,12 @@ struct SSHProfileStoreSwiftPMTests {
     let url = StorageTestFixture.temporaryDatabaseURL()
     let database = try AppDatabase.open(at: url)
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
-    let profile = try completeProfile(id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!)
+    let profile = try completeProfile(
+      id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
+      includeCredentialLinks: true)
+    try seedCredentialMetadata(for: profile, in: database)
 
-    try SSHProfileStore(database: database).insert(profile: profile)
+    try insertRawProfile(profile, in: database)
     try database.close()
     let reopened = try AppDatabase.open(at: url)
 
@@ -347,6 +390,38 @@ struct SSHProfileStoreSwiftPMTests {
   }
 
   @Test
+  func malformedCredentialMetadataInvalidatesProfileWithoutMaterializingRawValues() throws {
+    let corruptions: [(String, DatabaseValueConvertible)] = [
+      ("created_at", Data("wrong-type".utf8)),
+      ("updated_at", Double.infinity),
+      ("created_at", 2.0),
+    ]
+    for (column, value) in corruptions {
+      let database = try StorageTestFixture.migratedDatabase()
+      let profile = try completeProfile(
+        id: UUID(), displayName: "profile", includeCredentialLinks: true)
+      let store = SSHProfileStore(database: database)
+      try seedCredentialMetadata(for: profile, in: database)
+      try insertRawProfile(profile, in: database)
+      try database.queue.writeWithoutTransaction { db in
+        try db.execute(sql: "PRAGMA ignore_check_constraints = ON")
+        try db.execute(
+          sql: "UPDATE ssh_credentials SET \(column) = ? WHERE id = ?",
+          arguments: [value, profile.credentialLinks[0].credentialID.rawValue.uuidString])
+        try db.execute(sql: "PRAGMA ignore_check_constraints = OFF")
+      }
+
+      let result = try store.profile(id: profile.id)
+      #expect(
+        result == .invalid(
+          try SSHProfileInvalidResult(
+            profileID: profile.id, reasonCodes: [.invalidCredentialLink])),
+        Comment(rawValue: column))
+      #expect(!String(describing: result).contains(String(describing: value)))
+    }
+  }
+
+  @Test
   func malformedStoredIdentityDoesNotAbortValidProfileSnapshot() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let store = SSHProfileStore(database: database)
@@ -407,7 +482,10 @@ struct SSHProfileStoreSwiftPMTests {
         if kind == "bad-credential" {
           try db.execute(
             sql:
-              "INSERT INTO ssh_profile_credential_links VALUES (?, 0, 'raw-secret-invalid-uuid')",
+              """
+              INSERT INTO ssh_profile_credential_links_legacy_invalid
+              VALUES (?, 0, 'raw-secret-invalid-uuid')
+              """,
             arguments: [id.uuidString])
         }
         if kind == "bad-span" {
@@ -498,7 +576,10 @@ struct SSHProfileStoreSwiftPMTests {
   }
 
   private func completeProfile(
-    id: UUID, displayName: String = "Production", address: String = "prod.example"
+    id: UUID,
+    displayName: String = "Production",
+    address: String = "prod.example",
+    includeCredentialLinks: Bool = false
   ) throws -> SSHProfile {
     let sourceID = "~/.ssh/config"
     let provenance = try SSHProfileSourceProvenance(
@@ -532,12 +613,14 @@ struct SSHProfileStoreSwiftPMTests {
         permitLocalCommand: .yes,
         localCommand: "echo ready"
       ),
-      credentialLinks: [
+      credentialLinks: includeCredentialLinks ? [
         SSHProfileCredentialLink(
+          purpose: .loginPassword,
           credentialID: SSHCredentialID(UUID(uuidString: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")!)),
         SSHProfileCredentialLink(
+          purpose: .administratorPassword,
           credentialID: SSHCredentialID(UUID(uuidString: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")!)),
-      ],
+      ] : [],
       tags: ["second", "first"],
       isFavorite: true,
       sourceProvenance: provenance,
@@ -546,6 +629,22 @@ struct SSHProfileStoreSwiftPMTests {
       lastSuccessfulConnectionAt: Date(timeIntervalSince1970: 1_700_000_002.75),
       lastLaunchAttemptAt: Date(timeIntervalSince1970: 1_700_000_003.875)
     )
+  }
+
+  private func seedCredentialMetadata(for profile: SSHProfile, in database: AppDatabase) throws {
+    try database.queue.write { db in
+      for link in profile.credentialLinks {
+        try db.execute(
+          sql: "INSERT INTO ssh_credentials VALUES (?, 1, 1)",
+          arguments: [link.credentialID.rawValue.uuidString])
+      }
+    }
+  }
+
+  private func insertRawProfile(_ profile: SSHProfile, in database: AppDatabase) throws {
+    try database.queue.write { db in
+      try SSHProfileRowCodec.insert(profile, in: db)
+    }
   }
 }
 

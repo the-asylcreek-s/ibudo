@@ -2,6 +2,7 @@ import Foundation
 import IbudoAppShell
 import IbudoCore
 import IbudoDiagnostics
+import IbudoServices
 import IbudoStorage
 
 enum AppDiagnosticsBootstrap {
@@ -48,6 +49,29 @@ enum AppDiagnosticsBootstrap {
     writer: RuntimeTraceFileWriter? = nil
   ) -> RuntimeTraceRecorder {
     runtime(environment: environment, writer: writer).traceRecorder
+  }
+
+  static func sshCredentialDiagnosticsSink(
+    runtimeTraceRecorder: RuntimeTraceRecorder
+  ) -> SSHCredentialDiagnostics.Sink {
+    { metadata in
+      let operation = boundedCredentialOperation(metadata["operation"])
+      let outcome = boundedCredentialOutcome(metadata["outcome"])
+      let span = runtimeTraceRecorder.startSpan(
+        name: "ssh.credential.operation",
+        category: .diagnostics,
+        attributes: [
+          "operation": .string(operation),
+          "outcome": .string(outcome),
+          "duration_ms": .number(boundedNumber(metadata["duration_ms"], maximum: 86_400_000)),
+          "purpose_count": .number(boundedNumber(metadata["purpose_count"], maximum: 3)),
+          "cleanup_count": .number(boundedNumber(metadata["cleanup_count"], maximum: 3)),
+        ])
+      let boundedOutcome = SSHCredentialOutcome(rawValue: outcome)
+      span.finish(
+        status: boundedOutcome == .saved || boundedOutcome == .preserved
+          ? .succeeded : .failed)
+    }
   }
 
   static func bootstrapConfiguration(
@@ -127,11 +151,51 @@ enum AppDiagnosticsBootstrap {
     DiagnosticsPathResolver(storageNamespace: storageNamespace(bundle: bundle)).runtimeTraceURL
   }
 
-  static func databasePathResolver(bundle: Bundle = .main) -> DatabasePathResolver {
-    .production(storageNamespace: storageNamespace(bundle: bundle))
+  static func databasePathResolver(
+    bundle: Bundle = .main,
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> DatabasePathResolver {
+    if environment["IBUDO_SSH_CREDENTIAL_PROTECTED_ADD"] == "1" {
+      guard
+        let rootPath = environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"],
+        !rootPath.isEmpty
+      else {
+        preconditionFailure("SSH credential acceptance storage root is required")
+      }
+      let rootURL = URL(fileURLWithPath: rootPath, isDirectory: true)
+        .standardizedFileURL.resolvingSymlinksInPath()
+      let temporaryURL = FileManager.default.temporaryDirectory
+        .standardizedFileURL.resolvingSymlinksInPath()
+      guard
+        rootURL.deletingLastPathComponent() == temporaryURL,
+        rootURL.lastPathComponent.hasPrefix("ibudo-ssh-credential-acceptance.")
+      else {
+        preconditionFailure("SSH credential acceptance storage root is invalid")
+      }
+      return .testing(
+        databaseURL:
+          rootURL
+          .appendingPathComponent("ibudo.sqlite", isDirectory: false))
+    }
+    return .production(storageNamespace: storageNamespace(bundle: bundle))
   }
 
   private static func storageNamespace(bundle: Bundle = .main) -> String {
     AppStorageNamespace.resolve(from: bundle.infoDictionary)
+  }
+
+  private static func boundedCredentialOperation(_ value: String?) -> String {
+    let allowed = Set([
+      "save", "delete_purpose", "delete_profile", "repair_pending_deletions",
+    ])
+    return value.flatMap { allowed.contains($0) ? $0 : nil } ?? "unknown"
+  }
+
+  private static func boundedCredentialOutcome(_ value: String?) -> String {
+    value.flatMap(SSHCredentialOutcome.init(rawValue:))?.rawValue ?? "failed"
+  }
+
+  private static func boundedNumber(_ value: String?, maximum: Int) -> Double {
+    Double(min(max(Int(value ?? "") ?? 0, 0), maximum))
   }
 }

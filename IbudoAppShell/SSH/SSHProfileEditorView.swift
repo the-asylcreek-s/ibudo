@@ -7,15 +7,18 @@ public struct SSHProfileEditorView: View {
   @State private var isAdvancedOptionsExpanded = false
   private let save: (ActionRequest) -> Void
   private let cancel: () -> Void
+  private let saveDisabled: Bool
 
   public init(
     editor: SSHProfileEditorState,
     save: @escaping (ActionRequest) -> Void,
-    cancel: @escaping () -> Void
+    cancel: @escaping () -> Void,
+    saveDisabled: Bool = false
   ) {
     self.editor = editor
     self.save = save
     self.cancel = cancel
+    self.saveDisabled = saveDisabled
   }
 
   public var body: some View {
@@ -32,6 +35,9 @@ public struct SSHProfileEditorView: View {
         VStack(alignment: .leading, spacing: 16) {
           recoveryGuidance
           basicFields
+          if let credentials = editor.credentials {
+            SSHCredentialProfileEditorView(state: credentials)
+          }
           advancedOptionsButton
           if isAdvancedOptionsExpanded {
             advancedFields
@@ -46,20 +52,22 @@ public struct SSHProfileEditorView: View {
         }
         .padding(AppChromeStyle.innerPadding)
       }
+      .disabled(saveDisabled)
 
       HStack(spacing: 8) {
         Spacer(minLength: 0)
         Button("Cancel", action: cancel)
           .keyboardShortcut(.cancelAction)
+          .disabled(saveDisabled)
         Button("Save") { submit() }
           .buttonStyle(.borderedProminent)
           .keyboardShortcut(.defaultAction)
-          .disabled(!editor.isValid)
+          .disabled(!editor.isValid || saveDisabled)
       }
       .padding(AppChromeStyle.innerPadding)
       .overlay(alignment: .top) { SeparatorLine(axis: .horizontal) }
     }
-    .interactiveDismissDisabled(editor.failureMessage != nil)
+    .interactiveDismissDisabled(Self.interactiveDismissDisabled(saveDisabled: saveDisabled))
   }
 
   private var title: String {
@@ -70,6 +78,10 @@ public struct SSHProfileEditorView: View {
     }
   }
 
+  static func interactiveDismissDisabled(saveDisabled: Bool) -> Bool {
+    saveDisabled
+  }
+
   private var basicFields: some View {
     VStack(alignment: .leading, spacing: 10) {
       editorField(
@@ -78,10 +90,19 @@ public struct SSHProfileEditorView: View {
         field: .displayName,
         required: true
       )
-      editorField("Address", text: $editor.form.address, field: .address, required: true)
+      editorField(
+        "Address",
+        text: $editor.form.address,
+        field: .address,
+        required: true)
       HStack(alignment: .top, spacing: 10) {
-        editorField("Username", text: $editor.form.username, field: .username, required: true)
-        editorField("Port", text: $editor.form.port, field: .port, required: true)
+        editorField(
+          "Username",
+          text: $editor.form.username,
+          field: .username,
+          required: true)
+        editorField(
+          "Port", text: $editor.form.port, field: .port, required: true)
       }
       Toggle("Favorite", isOn: $editor.form.isFavorite)
       orderedStrings(
@@ -104,11 +125,14 @@ public struct SSHProfileEditorView: View {
         addLabel: "Add identity file",
         field: .identityFilePaths
       )
-      optionalYesNoPicker("IdentitiesOnly", selection: $editor.form.identitiesOnly)
+      optionalYesNoPicker(
+        "IdentitiesOnly", selection: $editor.form.identitiesOnly)
       optionalAddKeysToAgentPicker
       environmentFields
-      optionalYesNoPicker("PermitLocalCommand", selection: $editor.form.permitLocalCommand)
-      editorField("LocalCommand", text: $editor.form.localCommand, field: .localCommand)
+      optionalYesNoPicker(
+        "PermitLocalCommand", selection: $editor.form.permitLocalCommand)
+      editorField(
+        "LocalCommand", text: $editor.form.localCommand, field: .localCommand)
       if editor.form.permitLocalCommand == .yes && !editor.form.localCommand.isEmpty {
         Label(
           "OpenSSH can run this command locally after connection. Saving requires confirmation.",

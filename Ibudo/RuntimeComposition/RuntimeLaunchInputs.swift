@@ -122,6 +122,13 @@ struct RuntimeLaunchInputs {
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let setFavorite:
       @Sendable (UUID, SSHProfileRevision, Bool) throws -> SSHProfileMutationOutcome<SSHProfile>
+    let coordinateProfileDeletion:
+      (@Sendable (SSHProfileCredentialDeletionTarget) async -> SSHCredentialCoordinationResult)?
+    let coordinateCredentialDeletion:
+      (
+        @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
+          SSHCredentialCoordinationResult
+      )?
     let presentProfileAction:
       @Sendable (SSHProfileActionPresentationRequest) -> SSHProfileActionEffectResult
     let refreshProfileAction: @Sendable () -> SSHProfileActionEffectResult

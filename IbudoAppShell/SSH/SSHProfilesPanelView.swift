@@ -51,6 +51,9 @@ public struct SSHProfilesPanelView: View {
           dismiss: state.dismissFailure
         )
       }
+      if let message = state.credentialResultMessage, state.failureMessage == nil {
+        SSHCredentialResultBanner(message: message)
+      }
       content
     }
     .background(AppChromeStyle.regionSunkenFill)
@@ -250,6 +253,7 @@ private struct SSHProfilePanelRow: View {
   let perform: (ActionRequest) -> Void
 
   var body: some View {
+    let credentialPresentation = SSHCredentialProfileRowPresentation(profile: row.profile)
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 7) {
         Button {
@@ -275,6 +279,9 @@ private struct SSHProfilePanelRow: View {
         Menu {
           Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
           Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
+          ForEach(credentialPresentation.deleteActions, id: \.title) { action in
+            Button(action.title, role: .destructive) { perform(action.request) }
+          }
           Divider()
           Button("Delete", role: .destructive) {
             perform(SSHProfilesPanelActionRequests.delete(row.profile))
@@ -290,6 +297,12 @@ private struct SSHProfilePanelRow: View {
         .font(AppChromeStyle.bodyFont(size: 11))
         .foregroundStyle(AppChromeStyle.secondaryText)
         .lineLimit(1)
+
+      if let status = credentialPresentation.configuredStatus {
+        Text(status)
+          .font(AppChromeStyle.bodyFont(size: 10))
+          .foregroundStyle(AppChromeStyle.secondaryText)
+      }
 
       if !row.profile.tags.isEmpty { tags }
       footer
@@ -359,6 +372,18 @@ private struct SSHProfilePanelRow: View {
     formatter.unitsStyle = .abbreviated
     return formatter
   }()
+}
+
+private struct SSHCredentialResultBanner: View {
+  let message: String
+
+  var body: some View {
+    Text(message)
+      .font(AppChromeStyle.bodyFont(size: 11))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(AppChromeStyle.innerPadding)
+      .background(AppChromeStyle.disabledControlFill)
+  }
 }
 
 private struct SSHInvalidProfilesSection: View {
@@ -529,14 +554,16 @@ extension View {
         ActionRequest,
         ActionContextSnapshot,
         ActionDispatchConfirmation
-      ) -> ActionDispatchResult
+      ) -> ActionDispatchResult,
+    dispatchAsync: SSHProfilesPanelAsyncActionDispatch? = nil
   ) -> some View {
     modifier(
       SSHProfileConfirmationDialogModifier(
         state: state,
         presentsForEditor: presentsForEditor,
         context: context,
-        dispatch: dispatch
+        dispatch: dispatch,
+        dispatchAsync: dispatchAsync
       ))
   }
 }
@@ -547,6 +574,7 @@ private struct SSHProfileConfirmationDialogModifier: ViewModifier {
   let context: () -> ActionContextSnapshot
   let dispatch:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
+  let dispatchAsync: SSHProfilesPanelAsyncActionDispatch?
 
   func body(content: Content) -> some View {
     content.confirmationDialog(
@@ -559,8 +587,15 @@ private struct SSHProfileConfirmationDialogModifier: ViewModifier {
         state.confirmationActionTitle,
         role: prompt.destructive ? .destructive : nil
       ) {
-        state.confirmPending(context: context(), using: dispatch)
+        if let dispatchAsync, !presentsForEditor {
+          Task { @MainActor in
+            try? await state.confirmPendingAsync(context: context(), using: dispatchAsync)
+          }
+        } else {
+          state.confirmPending(context: context(), using: dispatch)
+        }
       }
+      .disabled(state.mutationPending)
       Button("Cancel", role: .cancel) {
         state.cancelConfirmation()
       }

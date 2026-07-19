@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import IbudoCore
 
 extension SSHProfileStore {
@@ -91,6 +92,16 @@ extension SSHProfileStore {
           id: id, in: db, observe: recoveryObservation)
       else { return .missing }
       guard case .valid = candidate else {
+        guard
+          try Bool.fetchOne(
+            db,
+            sql: """
+              SELECT NOT EXISTS(
+                SELECT 1 FROM ssh_profile_credential_links WHERE profile_id = ?
+              )
+              """,
+            arguments: [id.uuidString]) == true
+        else { return .unavailable }
         try db.execute(sql: "DELETE FROM ssh_profiles WHERE id = ?", arguments: [id.uuidString])
         return .succeeded(SSHProfileMutationAcknowledgement())
       }

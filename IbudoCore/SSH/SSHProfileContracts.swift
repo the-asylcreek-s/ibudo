@@ -129,10 +129,20 @@ public struct SSHCredentialID: Sendable, Codable, Equatable, Hashable {
 }
 
 public struct SSHProfileCredentialLink: Sendable, Codable, Equatable {
+  public let purpose: SSHCredentialPurpose
   public let credentialID: SSHCredentialID
 
-  public init(credentialID: SSHCredentialID) {
+  public init(purpose: SSHCredentialPurpose, credentialID: SSHCredentialID) {
+    self.purpose = purpose
     self.credentialID = credentialID
+  }
+
+  public static func hasValidSharing(_ links: [Self]) -> Bool {
+    Dictionary(grouping: links, by: \.credentialID).values.allSatisfy { shared in
+      shared.count == 1
+        || (shared.count == 2
+          && Set(shared.map(\.purpose)) == [.loginPassword, .administratorPassword])
+    }
   }
 }
 
@@ -419,6 +429,12 @@ public struct SSHProfile: Sendable, Codable, Equatable {
       tags.count <= SSHProfileLimits.maxTags
     else {
       throw SSHProfileValidationError.tooManyValues
+    }
+    guard Set(credentialLinks.map(\.purpose)).count == credentialLinks.count else {
+      throw SSHProfileValidationError.invalidCredentialLink
+    }
+    guard SSHProfileCredentialLink.hasValidSharing(credentialLinks) else {
+      throw SSHProfileValidationError.invalidCredentialLink
     }
     guard
       tags.allSatisfy({

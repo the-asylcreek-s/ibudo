@@ -65,6 +65,9 @@ public struct SSHProfileStore: Sendable {
   }
 
   public func insert(profile: SSHProfile) throws {
+    guard profile.credentialLinks.isEmpty else {
+      throw SSHProfileValidationError.invalidCredentialLink
+    }
     _ = try SSHProfileRowCodec.validatedCopy(of: profile)
     try database.queue.write { db in
       try SSHProfileRowCodec.insert(profile, in: db)
@@ -73,6 +76,9 @@ public struct SSHProfileStore: Sendable {
 
   public func insertImportedCandidates(_ selectedCandidates: [SSHProfile]) throws -> [SSHProfile] {
     guard !selectedCandidates.isEmpty else { return [] }
+    guard selectedCandidates.allSatisfy({ $0.credentialLinks.isEmpty }) else {
+      throw SSHProfileValidationError.invalidCredentialLink
+    }
     return try database.queue.write { db in
       try Task.checkCancellation()
       let committedAt = commitTimestamp(db)

@@ -188,7 +188,8 @@ final class SSH07RuntimePublicationTests: XCTestCase {
   func testDeletingProfileRemovesRowButRetainsImmutableProfilePane() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let profile = try Self.profile()
     let storage = SSHProfileStore(database: database)
@@ -246,7 +247,8 @@ final class SSH07RuntimePublicationTests: XCTestCase {
   func testAcceptedRecencyPersistsAfterLaunchFailureExit() async throws {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let profile = try Self.profile()
     let storage = SSHProfileStore(database: database)
@@ -286,7 +288,8 @@ final class SSH07RuntimePublicationTests: XCTestCase {
   {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let profile = try SSH07RuntimeIntegrationTests.profile(name: "Existing")
     let storage = SSHProfileStore(database: database)
@@ -406,7 +409,8 @@ final class SSH07RuntimePublicationTests: XCTestCase {
   {
     let database = try StorageTestFixture.migratedDatabase()
     _ = try MigrationRunner(migrations: [
-      .sshProfileSchema, .sshProfileLaunchAttemptSchema,
+      .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
+      .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
     let profile = try SSH07RuntimeIntegrationTests.profile(name: "Lifecycle")
     let storage = SSHProfileStore(database: database)

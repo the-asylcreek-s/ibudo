@@ -42,6 +42,24 @@ public struct MainWindowView: View {
   private let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
+  private let authorizeSSHCredentialSave:
+    @MainActor (
+      SSHProfileEditorCredentialSaveRequest,
+      SSHProfileEditableDraft?
+    ) -> SSHCredentialSaveAuthorizationResult<SSHProfileEditorCredentialSaveRequest>
+  private let confirmSSHCredentialSave:
+    @MainActor (
+      SSHCredentialSaveAuthorizationSnapshot,
+      ActionConfirmationID
+    ) -> SSHProfileEditorCredentialSaveRequest?
+  private let coordinateSSHCredentialSave:
+    @MainActor @Sendable (
+      SSHProfileEditorCredentialSaveRequest
+    ) async -> SSHProfileEditorCredentialSaveResult
+  private let cancelSSHCredentialSaveAuthorization: @MainActor () -> Void
+  private let loadConfiguredSSHCredentials:
+    (UUID) throws ->
+      [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
@@ -136,6 +154,28 @@ public struct MainWindowView: View {
         )
       )
     },
+    authorizeSSHCredentialSave:
+      @escaping @MainActor (
+        SSHProfileEditorCredentialSaveRequest,
+        SSHProfileEditableDraft?
+      ) -> SSHCredentialSaveAuthorizationResult<SSHProfileEditorCredentialSaveRequest> = {
+        _, _ in .rejected
+      },
+    confirmSSHCredentialSave:
+      @escaping @MainActor (
+        SSHCredentialSaveAuthorizationSnapshot,
+        ActionConfirmationID
+      ) -> SSHProfileEditorCredentialSaveRequest? = { _, _ in nil },
+    coordinateSSHCredentialSave:
+      @escaping @MainActor @Sendable (
+        SSHProfileEditorCredentialSaveRequest
+      ) async -> SSHProfileEditorCredentialSaveResult = { _ in
+        .failedWithoutProfileMutation()
+      },
+    cancelSSHCredentialSaveAuthorization: @escaping @MainActor () -> Void = {},
+    loadConfiguredSSHCredentials:
+      @escaping (UUID) throws ->
+      [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
@@ -174,6 +214,11 @@ public struct MainWindowView: View {
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
+    self.authorizeSSHCredentialSave = authorizeSSHCredentialSave
+    self.confirmSSHCredentialSave = confirmSSHCredentialSave
+    self.coordinateSSHCredentialSave = coordinateSSHCredentialSave
+    self.cancelSSHCredentialSaveAuthorization = cancelSSHCredentialSaveAuthorization
+    self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
@@ -219,6 +264,11 @@ public struct MainWindowView: View {
           dispatchSnippetAction: dispatchSnippetAction,
           dispatchSSHAction: dispatchSSHAction,
           dispatchAsyncSSHAction: dispatchAsyncSSHAction,
+          authorizeSSHCredentialSave: authorizeSSHCredentialSave,
+          confirmSSHCredentialSave: confirmSSHCredentialSave,
+          coordinateSSHCredentialSave: coordinateSSHCredentialSave,
+          cancelSSHCredentialSaveAuthorization: cancelSSHCredentialSaveAuthorization,
+          loadConfiguredSSHCredentials: loadConfiguredSSHCredentials,
           focusTransitionCoordinator: focusTransitionCoordinator,
           snippetEditIntentState: snippetEditIntentState,
           sshPickerIntentState: sshPickerIntentState,

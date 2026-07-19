@@ -188,7 +188,10 @@ final class AppShellSSHImportTests: XCTestCase {
       supportedOptions: try SSHProfileOptions(
         setEnv: [try SSHEnvironmentAssignment(name: "TOKEN", value: sentinels[9])],
         permitLocalCommand: .yes, localCommand: sentinels[10]),
-      credentialLinks: [SSHProfileCredentialLink(credentialID: SSHCredentialID(credentialID))],
+      credentialLinks: [
+        SSHProfileCredentialLink(
+          purpose: .loginPassword, credentialID: SSHCredentialID(credentialID))
+      ],
       tags: [sentinels[3]],
       sourceProvenance: SSHProfileSourceProvenance(
         sourceID: sentinels[7], hostSelector: sentinels[8],

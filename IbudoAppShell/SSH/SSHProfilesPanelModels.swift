@@ -66,6 +66,43 @@ public struct SSHProfilesPendingConfirmation: Equatable, Sendable {
   }
 }
 
+public struct SSHCredentialSavePendingConfirmation: Equatable, Sendable {
+  public let snapshot: SSHCredentialSaveAuthorizationSnapshot
+  public let prompt: ActionConfirmationPrompt
+  public let submission: SSHProfileEditorState.Submission
+
+  public init(
+    snapshot: SSHCredentialSaveAuthorizationSnapshot,
+    prompt: ActionConfirmationPrompt,
+    submission: SSHProfileEditorState.Submission
+  ) {
+    self.snapshot = snapshot
+    self.prompt = prompt
+    self.submission = submission
+  }
+}
+
+public struct SSHCredentialProfileRowDeleteAction: Equatable, Sendable {
+  public let title: String
+  public let request: ActionRequest
+}
+
+public struct SSHCredentialProfileRowPresentation: Equatable, Sendable {
+  public let configuredStatus: String?
+  public let deleteActions: [SSHCredentialProfileRowDeleteAction]
+
+  public init(profile: SSHProfile) {
+    let purposes = Set(profile.credentialLinks.map(\.purpose))
+    configuredStatus = purposes.isEmpty ? nil : "Configured"
+    deleteActions = SSHCredentialPurpose.allCases.compactMap { purpose in
+      guard purposes.contains(purpose) else { return nil }
+      return SSHCredentialProfileRowDeleteAction(
+        title: purpose.deleteActionTitle,
+        request: SSHProfilesPanelActionRequests.deleteCredential(profile, purpose: purpose))
+    }
+  }
+}
+
 public struct SSHInvalidProfileReview: Equatable, Sendable {
   public let profileID: UUID
   public let deletionToken: SSHInvalidProfileDeletionToken
@@ -102,12 +139,26 @@ public final class SSHProfilesPanelState {
   public var favoritesOnly: Bool
   public var selectedTags: Set<String>
   public var selectedProfileID: UUID?
-  public var editor: SSHProfileEditorState?
+  public var editor: SSHProfileEditorState? {
+    didSet {
+      guard oldValue !== editor else { return }
+      presentationGeneration &+= 1
+      oldValue?.configureFormChangeInvalidation({})
+      invalidateCredentialSaveAuthorization()
+      bindEditorFormInvalidation()
+    }
+  }
   public var pendingConfirmation: SSHProfilesPendingConfirmation?
+  public var pendingCredentialSaveConfirmation: SSHCredentialSavePendingConfirmation?
+  public private(set) var credentialCoordinationResult: SSHCredentialCoordinationResult?
+  public private(set) var credentialResultMessage: String?
   public var failureMessage: String?
   public var failedRequest: ActionRequest?
   public private(set) var failedRequestNeedsConfirmation: Bool
   public var invalidProfileReview: SSHInvalidProfileReview?
+  public private(set) var mutationPending = false
+  @ObservationIgnored private var credentialSaveAuthorizationInvalidation: @MainActor () -> Void
+  @ObservationIgnored private var presentationGeneration = 0
 
   public init(
     query: String = "",
@@ -126,10 +177,21 @@ public final class SSHProfilesPanelState {
     self.selectedProfileID = selectedProfileID
     self.editor = editor
     self.pendingConfirmation = pendingConfirmation
+    pendingCredentialSaveConfirmation = nil
+    credentialCoordinationResult = nil
+    credentialResultMessage = nil
     self.failureMessage = failureMessage
     self.failedRequest = failedRequest
     failedRequestNeedsConfirmation = false
     self.invalidProfileReview = invalidProfileReview
+    credentialSaveAuthorizationInvalidation = {}
+    bindEditorFormInvalidation()
+  }
+
+  public func configureCredentialSaveAuthorizationInvalidation(
+    _ invalidate: @escaping @MainActor () -> Void
+  ) {
+    credentialSaveAuthorizationInvalidation = invalidate
   }
 
   public func clearFilters() {
@@ -144,6 +206,8 @@ public final class SSHProfilesPanelState {
     using dispatch:
       (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   ) {
+    presentationGeneration &+= 1
+    clearCredentialResultPresentation()
     finish(
       dispatch(request, context, .none),
       request: request,
@@ -156,13 +220,20 @@ public final class SSHProfilesPanelState {
     context: ActionContextSnapshot,
     using dispatch: SSHProfilesPanelAsyncActionDispatch
   ) async throws {
-    let result = try await dispatch(request, context, .none)
+    presentationGeneration &+= 1
+    let initiatingGeneration = presentationGeneration
+    clearCredentialResultPresentation()
+    let captured = try await SSHCredentialCoordinationDispatchCapture.capture {
+      try await dispatch(request, context, .none)
+    }
     try Task.checkCancellation()
+    guard initiatingGeneration == presentationGeneration else { return }
     finish(
-      result,
+      captured.value,
       request: request,
       closesEditorOnSuccess: Self.isEditorSave(request.id)
     )
+    presentCapturedCoordination(captured.coordinationResult)
   }
 
   public func confirmPending(
@@ -199,6 +270,38 @@ public final class SSHProfilesPanelState {
     }
   }
 
+  public func confirmPendingAsync(
+    context: ActionContextSnapshot,
+    using dispatch: SSHProfilesPanelAsyncActionDispatch
+  ) async throws {
+    guard !mutationPending, let pendingConfirmation else { return }
+    self.pendingConfirmation = nil
+    let initiatingGeneration = presentationGeneration
+    mutationPending = true
+    defer { mutationPending = false }
+    let captured = try await SSHCredentialCoordinationDispatchCapture.capture {
+      try await dispatch(
+        pendingConfirmation.request,
+        context,
+        .confirmed(pendingConfirmation.prompt.id))
+    }
+    try Task.checkCancellation()
+    guard initiatingGeneration == presentationGeneration else { return }
+    finish(
+      captured.value,
+      request: pendingConfirmation.request,
+      closesEditorOnSuccess: pendingConfirmation.closesEditorOnSuccess)
+    if case .failed = captured.value,
+      editor == nil,
+      captured.coordinationResult?.profileLinksCommitted != true,
+      Self.isRetriableConfirmedMutation(pendingConfirmation)
+    {
+      failedRequest = pendingConfirmation.request
+      failedRequestNeedsConfirmation = true
+    }
+    presentCapturedCoordination(captured.coordinationResult)
+  }
+
   public var confirmationActionTitle: String {
     guard let prompt = pendingConfirmation?.prompt else { return "Confirm" }
     if Self.isConflict(prompt) { return "Reload latest" }
@@ -232,10 +335,34 @@ public final class SSHProfilesPanelState {
 
   public func cancelConfirmation() {
     pendingConfirmation = nil
+    presentationGeneration &+= 1
   }
 
   public func cancelEditor() {
+    guard canCancelEditor else { return }
+    closeEditor()
+  }
+
+  public func dismissEditor() {
+    guard !isEditorInteractiveDismissDisabled else { return }
+    closeEditor()
+  }
+
+  public var canCancelEditor: Bool { !mutationPending }
+
+  public var isEditorInteractiveDismissDisabled: Bool { mutationPending }
+
+  public func cancelCredentialSaveConfirmation() {
+    invalidateCredentialSaveAuthorization()
+  }
+
+  private func closeEditor() {
+    let invalidatesThroughEditorChange = editor != nil
+    editor?.clearCredentialDrafts()
     editor = nil
+    if !invalidatesThroughEditorChange {
+      invalidateCredentialSaveAuthorization()
+    }
     pendingConfirmation = nil
     failureMessage = nil
     failedRequest = nil
@@ -244,8 +371,10 @@ public final class SSHProfilesPanelState {
 
   public func present(
     _ request: SSHProfileActionPresentationRequest,
-    matching profile: SSHProfile?
+    matching profile: SSHProfile?,
+    configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:]
   ) {
+    clearCredentialResultPresentation()
     pendingConfirmation = nil
     failureMessage = nil
     failedRequest = nil
@@ -262,7 +391,9 @@ public final class SSHProfilesPanelState {
           expectedRevision: expectedRevision,
           sourceProvenance: provenance
         ),
-        draft: draft
+        draft: draft,
+        configuredCredentials: configuredCredentials,
+        administratorUsesLogin: profile?.credentialLinks.administratorUsesLogin ?? false
       )
       invalidProfileReview = nil
     case .recovery(let intent):
@@ -282,6 +413,137 @@ public final class SSHProfilesPanelState {
         profileID: profileID,
         deletionToken: invalidRowToken
       )
+    }
+  }
+
+  @discardableResult
+  public func presentLoadingConfiguredCredentials(
+    _ request: SSHProfileActionPresentationRequest,
+    matching profile: SSHProfile?,
+    load: (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
+  ) -> Bool {
+    switch request {
+    case .edit(let profileID, let expectedRevision, _):
+      guard profile?.id == profileID,
+        profile?.profileRevision == expectedRevision.rawValue
+      else {
+        failureMessage = "The SSH profile changed. Try editing it again."
+        failedRequest = nil
+        failedRequestNeedsConfirmation = false
+        return false
+      }
+      do {
+        present(
+          request,
+          matching: profile,
+          configuredCredentials: try load(profileID))
+        return true
+      } catch {
+        failureMessage = "Saved credential status could not be loaded."
+        failedRequest = nil
+        failedRequestNeedsConfirmation = false
+        return false
+      }
+    case .create, .recovery, .deleteOrReimport:
+      present(request, matching: profile)
+      return true
+    }
+  }
+
+  public func requireCredentialSaveConfirmation(
+    snapshot: SSHCredentialSaveAuthorizationSnapshot,
+    prompt: ActionConfirmationPrompt,
+    submission: SSHProfileEditorState.Submission
+  ) {
+    guard editor?.submission == submission, !mutationPending else { return }
+    pendingCredentialSaveConfirmation = SSHCredentialSavePendingConfirmation(
+      snapshot: snapshot,
+      prompt: prompt,
+      submission: submission)
+  }
+
+  public func presentCredentialCoordination(_ result: SSHCredentialCoordinationResult) {
+    editor?.consumeCredentialResult(result)
+    recordCredentialCoordinationPresentation(result)
+  }
+
+  private func recordCredentialCoordinationPresentation(_ result: SSHCredentialCoordinationResult) {
+    credentialCoordinationResult = result
+    credentialResultMessage = Self.credentialResultMessage(result)
+    guard result.outcome != .saved, result.outcome != .preserved else { return }
+    let message = Self.credentialMessage(result)
+    failureMessage = message
+    editor?.failureMessage = message
+  }
+
+  private func presentCapturedCoordination(_ result: SSHCredentialCoordinationResult?) {
+    guard let result else { return }
+    presentCredentialCoordination(result)
+    guard result.profileLinksCommitted else { return }
+    failedRequest = nil
+    failedRequestNeedsConfirmation = false
+  }
+
+  public func performCredentialSave(
+    _ request: SSHProfileEditorCredentialSaveRequest,
+    submission: SSHProfileEditorState.Submission,
+    using coordinate:
+      @escaping @MainActor @Sendable (
+        SSHProfileEditorCredentialSaveRequest
+      ) async -> SSHProfileEditorCredentialSaveResult
+  ) async {
+    guard !mutationPending, let initiatingEditor = editor,
+      initiatingEditor.submission == submission
+    else { return }
+    let submittedDraft = initiatingEditor.saveDraftSnapshot()
+    clearCredentialResultPresentation()
+    mutationPending = true
+    defer { mutationPending = false }
+    let saveResult = await coordinate(request)
+    guard !Task.isCancelled else { return }
+    guard editor === initiatingEditor else { return }
+    let result = saveResult.coordinationResult
+    if result.profileLinksCommitted {
+      guard let authoritativeProfile = saveResult.authoritativeProfile else {
+        editor?.rejectCommittedCredentialSaveRetry(result)
+        recordCredentialCoordinationPresentation(result)
+        let message = "The saved profile could not be reloaded safely."
+        failureMessage = message
+        editor?.failureMessage = message
+        return
+      }
+      do {
+        try initiatingEditor.rebaseCommittedCredentialSave(
+          result,
+          profile: authoritativeProfile,
+          submitted: submittedDraft)
+      } catch {
+        editor?.rejectCommittedCredentialSaveRetry(result)
+        let message = "The saved profile could not be reloaded safely."
+        failureMessage = message
+        editor?.failureMessage = message
+      }
+      recordCredentialCoordinationPresentation(result)
+      return
+    }
+    presentCredentialCoordination(result)
+  }
+
+  private func invalidateCredentialSaveAuthorization() {
+    pendingCredentialSaveConfirmation = nil
+    credentialSaveAuthorizationInvalidation()
+  }
+
+  private func clearCredentialResultPresentation() {
+    credentialCoordinationResult = nil
+    credentialResultMessage = nil
+  }
+
+  private func bindEditorFormInvalidation() {
+    guard let editor else { return }
+    editor.configureFormChangeInvalidation { [weak self, weak editor] in
+      guard let self, self.editor === editor else { return }
+      self.invalidateCredentialSaveAuthorization()
     }
   }
 
@@ -345,6 +607,89 @@ public final class SSHProfilesPanelState {
   ) -> Bool {
     !isConflict(pending.prompt)
       && ["ssh.delete_profile", "ssh.duplicate_profile"].contains(pending.request.id.rawValue)
+  }
+
+  private static func credentialMessage(_ result: SSHCredentialCoordinationResult) -> String {
+    if let message = committedPurposeCleanupFailureMessage(result) { return message }
+    return switch result.outcome {
+    case .staleProfile: "SSH profile changed."
+    case .keychainCleanupFailed:
+      "The profile changed, but saved credential cleanup could not finish."
+    case .cancelled: "Saved credential operation was cancelled."
+    case .authenticationDenied: "System authentication was denied."
+    case .keychainLocked: "The Keychain is unavailable."
+    case .itemMissing: "The saved credential is missing."
+    case .profileSaveFailed, .failed: "SSH credential operation failed."
+    case .saved, .preserved: ""
+    }
+  }
+
+  private static func credentialResultMessage(
+    _ result: SSHCredentialCoordinationResult
+  ) -> String? {
+    if let message = committedPurposeCleanupFailureMessage(result) { return message }
+    switch result.outcome {
+    case .saved, .preserved:
+      return "Saved credential changes applied"
+    case .keychainCleanupFailed where result.profileLinksCommitted:
+      return "Saved credential changes applied, but cleanup could not finish"
+    case .cancelled: return "Saved credential operation cancelled"
+    case .authenticationDenied: return "System authentication denied"
+    case .keychainLocked: return "Keychain unavailable"
+    case .itemMissing: return "Saved credential missing"
+    case .staleProfile: return "SSH profile changed"
+    case .profileSaveFailed: return "SSH profile save failed"
+    case .keychainCleanupFailed, .failed: return "SSH credential operation failed"
+    }
+  }
+
+  private static func committedPurposeCleanupFailureMessage(
+    _ result: SSHCredentialCoordinationResult
+  ) -> String? {
+    guard result.outcome == .keychainCleanupFailed,
+      result.profileLinksCommitted,
+      result.cleanupOutcome == .keychainCleanupFailed,
+      result.touchedPurposes.count == 1,
+      result.purposeOutcomes.count == 1,
+      let purpose = result.touchedPurposes.first,
+      let purposeOutcome = result.purposeOutcomes.first,
+      purposeOutcome.purpose == purpose
+    else { return nil }
+    let field = credentialFieldName(purpose)
+    switch purposeOutcome.outcome {
+    case .cancelled:
+      return
+        "The \(field) was removed from the profile, but Keychain cleanup was cancelled and remains unfinished."
+    case .authenticationDenied:
+      return
+        "The \(field) was removed from the profile, but system authentication was denied and Keychain cleanup remains unfinished."
+    case .keychainLocked:
+      return
+        "The \(field) was removed from the profile, but the Keychain is locked or unavailable and cleanup remains unfinished."
+    case .keychainCleanupFailed, .failed:
+      return
+        "The \(field) was removed from the profile, but Keychain cleanup failed and remains unfinished."
+    case .saved, .preserved, .itemMissing, .staleProfile, .profileSaveFailed:
+      return nil
+    }
+  }
+
+  private static func credentialFieldName(_ purpose: SSHCredentialPurpose) -> String {
+    switch purpose {
+    case .loginPassword: "login password"
+    case .privateKeyPassphrase: "key passphrase"
+    case .administratorPassword: "administrator password"
+    }
+  }
+}
+
+extension Array where Element == SSHProfileCredentialLink {
+  fileprivate var administratorUsesLogin: Bool {
+    guard
+      let login = first(where: { $0.purpose == .loginPassword }),
+      let administrator = first(where: { $0.purpose == .administratorPassword })
+    else { return false }
+    return login.credentialID == administrator.credentialID
   }
 }
 
@@ -420,5 +765,23 @@ public struct SSHSidebarEntrypoint: Equatable, Sendable {
 
   public func toggle(dispatch: (ActionRequest) -> ActionDispatchResult) {
     _ = dispatch(ActionRequest(id: "workspace_tab.toggle_ssh_sidebar"))
+  }
+}
+
+extension SSHCredentialCoordinationResult {
+  public static func failedWithoutProfileMutation() -> Self {
+    try! Self(
+      outcome: .failed,
+      profileLinksCommitted: false,
+      touchedPurposes: [],
+      purposeOutcomes: [])
+  }
+}
+
+extension SSHProfileEditorCredentialSaveResult {
+  public static func failedWithoutProfileMutation() -> Self {
+    Self(
+      coordinationResult: .failedWithoutProfileMutation(),
+      authoritativeProfile: nil)
   }
 }

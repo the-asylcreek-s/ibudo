@@ -106,7 +106,8 @@ extension SessionSnapshotProjectionTests {
       identityFileReferences: [try SSHIdentityFileReference(path: "~/.ssh/prod")],
       supportedOptions: try SSHProfileOptions(identitiesOnly: .yes),
       credentialLinks: [
-        SSHProfileCredentialLink(credentialID: SSHCredentialID(credentialID))
+        SSHProfileCredentialLink(
+          purpose: .loginPassword, credentialID: SSHCredentialID(credentialID))
       ],
       tags: ["critical"],
       isFavorite: true,

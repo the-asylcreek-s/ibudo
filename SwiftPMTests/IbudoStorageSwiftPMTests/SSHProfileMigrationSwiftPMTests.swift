@@ -7,19 +7,20 @@ import Testing
 @Suite("SSHProfileMigration")
 struct SSHProfileMigrationSwiftPMTests {
   @Test
-  func defaultMigrationsAppendLaunchAttemptRecencyAtVersionEight() throws {
+  func defaultMigrationsRetainLaunchAttemptRecencyBeforeCredentials() throws {
     let database = try StorageTestFixture.migratedDatabase()
 
-    #expect(DatabaseMigration.defaultMigrations.map(\.version) == [1, 2, 3, 4, 5, 6, 7, 8])
-    #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 8)
-    #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 8)
-    #expect(DatabaseMigration.defaultMigrations.map(\.identifier).last == "008_ssh_profile_launch_attempt")
+    #expect(DatabaseMigration.defaultMigrations.map(\.version) == Array(1...10))
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.version)).count == 10)
+    #expect(Set(DatabaseMigration.defaultMigrations.map(\.identifier)).count == 10)
+    #expect(DatabaseMigration.defaultMigrations.map(\.identifier)[7] == "008_ssh_profile_launch_attempt")
     #expect(
       DatabaseMigration.sshProfileLaunchAttemptSchema.statements
         == ["ALTER TABLE ssh_profiles ADD COLUMN last_launch_attempt_at REAL"])
     for table in [
       "ssh_profiles", "ssh_profile_identity_files", "ssh_profile_tags",
-      "ssh_profile_credential_links", "ssh_profile_set_env", "ssh_profile_provenance_spans",
+      "ssh_profile_credential_links", "ssh_profile_credential_links_legacy_invalid",
+      "ssh_profile_set_env", "ssh_profile_provenance_spans",
     ] {
       #expect(try database.tableExists(table))
     }
@@ -120,8 +121,8 @@ struct SSHProfileMigrationSwiftPMTests {
   func orderedChildTablesEnforceCompositeKeysAndCascadeForeignKeys() throws {
     let database = try StorageTestFixture.migratedDatabase()
     for table in [
-      "ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_credential_links",
-      "ssh_profile_set_env", "ssh_profile_provenance_spans",
+      "ssh_profile_identity_files", "ssh_profile_tags", "ssh_profile_set_env",
+      "ssh_profile_provenance_spans",
     ] {
       try database.queue.read { db in
         let columns = try Row.fetchAll(db, sql: "PRAGMA table_info(\(table))")

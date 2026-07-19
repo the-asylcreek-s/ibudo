@@ -18,9 +18,81 @@ public enum SSHProfileEditorOperation: Equatable, Sendable {
   )
 }
 
+extension SSHProfileEditorOperation {
+  fileprivate var supportsCredentials: Bool {
+    if case .recovery = self { return false }
+    return true
+  }
+}
+
+extension Array where Element == SSHProfileCredentialLink {
+  fileprivate var administratorUsesLogin: Bool {
+    guard
+      let login = first(where: { $0.purpose == .loginPassword }),
+      let administrator = first(where: { $0.purpose == .administratorPassword })
+    else { return false }
+    return login.credentialID == administrator.credentialID
+  }
+}
+
 public enum SSHProfileEditorMoveDirection: Equatable, Sendable {
   case up
   case down
+}
+
+public enum SSHProfileEditorCredentialSaveOperation: Sendable, Equatable {
+  case create(draft: SSHProfileEditableDraft)
+  case update(
+    profileID: UUID,
+    expectedRevision: SSHProfileRevision,
+    draft: SSHProfileEditableDraft)
+}
+
+public struct SSHProfileEditorCredentialSaveRequest: Sendable, Equatable {
+  public let operation: SSHProfileEditorCredentialSaveOperation
+  public let credentials: SSHCredentialCoordinationRequest
+  public let administratorUsesLogin: Bool
+
+  public init(
+    operation: SSHProfileEditorCredentialSaveOperation,
+    credentials: SSHCredentialCoordinationRequest,
+    administratorUsesLogin: Bool = false
+  ) {
+    self.operation = operation
+    self.credentials = credentials
+    self.administratorUsesLogin = administratorUsesLogin
+  }
+
+  public var authorizationSnapshot: SSHCredentialSaveAuthorizationSnapshot {
+    switch operation {
+    case .create(let draft):
+      .create(actionID: "ssh.create_profile", draft: draft)
+    case .update(let profileID, let expectedRevision, let draft):
+      .update(
+        actionID: "ssh.update_profile",
+        profileID: profileID,
+        expectedRevision: expectedRevision,
+        draft: draft)
+    }
+  }
+}
+
+public struct SSHProfileEditorCredentialSaveResult: Sendable, Equatable {
+  public let coordinationResult: SSHCredentialCoordinationResult
+  public let authoritativeProfile: SSHProfile?
+
+  public init(
+    coordinationResult: SSHCredentialCoordinationResult,
+    authoritativeProfile: SSHProfile?
+  ) {
+    self.coordinationResult = coordinationResult
+    self.authoritativeProfile = authoritativeProfile
+  }
+}
+
+struct SSHProfileEditorSaveDraftSnapshot {
+  let form: SSHProfileEditorForm
+  let credentials: SSHCredentialProfileEditorSaveSnapshot?
 }
 
 public struct SSHProfileEnvironmentForm: Equatable, Sendable, Identifiable {
@@ -112,6 +184,25 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
     localCommand = draft.localCommand ?? ""
   }
 
+  public init(profile: SSHProfile) {
+    displayName = profile.displayName
+    address = profile.address
+    username = profile.username ?? ""
+    port = profile.port.map(String.init) ?? "22"
+    identityFileRows = profile.identityFileReferences.map {
+      SSHProfileStringForm(value: $0.path)
+    }
+    tagRows = profile.tags.map { SSHProfileStringForm(value: $0) }
+    isFavorite = profile.isFavorite
+    identitiesOnly = profile.supportedOptions.identitiesOnly
+    addKeysToAgent = profile.supportedOptions.addKeysToAgent
+    setEnv = profile.supportedOptions.setEnv.map {
+      SSHProfileEnvironmentForm(name: $0.name, value: $0.value)
+    }
+    permitLocalCommand = profile.supportedOptions.permitLocalCommand
+    localCommand = profile.supportedOptions.localCommand ?? ""
+  }
+
   public init(recoveryValues values: SSHProfileRecoveryEditorValues) {
     self.init(
       displayName: values.displayName ?? "",
@@ -158,18 +249,74 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
 @MainActor
 @Observable
 public final class SSHProfileEditorState {
-  public let operation: SSHProfileEditorOperation
-  public var form: SSHProfileEditorForm
-  public var failureMessage: String?
-
-  public init(operation: SSHProfileEditorOperation, draft: SSHProfileEditableDraft) {
-    self.operation = operation
-    self.form = SSHProfileEditorForm(draft: draft)
+  public struct Submission: Equatable, Sendable {
+    public let editorID: UUID
+    public let generation: Int
   }
 
-  public init(operation: SSHProfileEditorOperation, form: SSHProfileEditorForm) {
+  public let editorID = UUID()
+  public private(set) var operation: SSHProfileEditorOperation
+  public private(set) var authorizationCurrentDraft: SSHProfileEditableDraft?
+  public let configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation]
+  public let credentials: SSHCredentialProfileEditorState?
+  public var form: SSHProfileEditorForm {
+    didSet {
+      registerFormChange()
+    }
+  }
+  public var failureMessage: String?
+  public private(set) var generation = 0
+  public private(set) var credentialSaveRebaseUnavailable = false
+  @ObservationIgnored private var formChangeInvalidation: @MainActor () -> Void
+
+  public init(
+    operation: SSHProfileEditorOperation,
+    draft: SSHProfileEditableDraft,
+    configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:],
+    administratorUsesLogin: Bool = false
+  ) {
     self.operation = operation
+    authorizationCurrentDraft = draft
+    self.configuredCredentials = configuredCredentials
+    credentials =
+      operation.supportsCredentials
+      ? SSHCredentialProfileEditorState(
+        configuredCredentials: configuredCredentials,
+        administratorUsesLogin: administratorUsesLogin)
+      : nil
+    formChangeInvalidation = {}
+    self.form = SSHProfileEditorForm(draft: draft)
+    bindCredentialChanges()
+  }
+
+  public init(
+    operation: SSHProfileEditorOperation,
+    form: SSHProfileEditorForm,
+    configuredCredentials: [SSHCredentialPurpose: SSHCredentialPresentation] = [:],
+    administratorUsesLogin: Bool = false
+  ) {
+    self.operation = operation
+    authorizationCurrentDraft = nil
+    self.configuredCredentials = configuredCredentials
+    credentials =
+      operation.supportsCredentials
+      ? SSHCredentialProfileEditorState(
+        configuredCredentials: configuredCredentials,
+        administratorUsesLogin: administratorUsesLogin)
+      : nil
+    formChangeInvalidation = {}
     self.form = form
+    bindCredentialChanges()
+  }
+
+  public func configureFormChangeInvalidation(
+    _ invalidate: @escaping @MainActor () -> Void
+  ) {
+    formChangeInvalidation = invalidate
+  }
+
+  public var submission: Submission {
+    Submission(editorID: editorID, generation: generation)
   }
 
   public var fieldErrors: [SSHProfileEditableField: String] {
@@ -187,7 +334,8 @@ public final class SSHProfileEditorState {
   }
 
   public var isValid: Bool {
-    (try? form.validatedDraft()) != nil
+    !credentialSaveRebaseUnavailable
+      && (try? form.validatedDraft()) != nil && credentials?.isValid != false
   }
 
   public func actionRequest() throws -> ActionRequest {
@@ -214,6 +362,88 @@ public final class SSHProfileEditorState {
         ]
       )
     }
+  }
+
+  public func credentialSaveRequest() throws -> SSHProfileEditorCredentialSaveRequest? {
+    guard !credentialSaveRebaseUnavailable else { return nil }
+    let draft = try form.validatedDraft()
+    let credentialRequest =
+      try credentials?.coordinationRequest()
+      ?? SSHCredentialCoordinationRequest(mutations: [])
+    switch operation {
+    case .create:
+      return SSHProfileEditorCredentialSaveRequest(
+        operation: .create(draft: draft),
+        credentials: credentialRequest,
+        administratorUsesLogin: credentials?.administratorUsesLogin ?? false)
+    case .edit(let profileID, let expectedRevision, _):
+      return SSHProfileEditorCredentialSaveRequest(
+        operation: .update(
+          profileID: profileID,
+          expectedRevision: expectedRevision,
+          draft: draft),
+        credentials: credentialRequest,
+        administratorUsesLogin: credentials?.administratorUsesLogin ?? false)
+    case .recovery:
+      return nil
+    }
+  }
+
+  public func consumeCredentialResult(_ result: SSHCredentialCoordinationResult) {
+    credentials?.consume(result)
+  }
+
+  func saveDraftSnapshot() -> SSHProfileEditorSaveDraftSnapshot {
+    SSHProfileEditorSaveDraftSnapshot(
+      form: form,
+      credentials: credentials?.saveSnapshot())
+  }
+
+  func rebaseCommittedCredentialSave(
+    _ result: SSHCredentialCoordinationResult,
+    profile: SSHProfile,
+    submitted: SSHProfileEditorSaveDraftSnapshot
+  ) throws {
+    let revision = try SSHProfileRevision(profile.profileRevision)
+    if let submittedCredentials = submitted.credentials {
+      credentials?.rebase(
+        configuredPurposes: Set(profile.credentialLinks.map(\.purpose)),
+        administratorUsesLogin: profile.credentialLinks.administratorUsesLogin,
+        result: result,
+        submitted: submittedCredentials)
+    }
+    operation = .edit(
+      profileID: profile.id,
+      expectedRevision: revision,
+      sourceProvenance: profile.sourceProvenance)
+    let authoritativeForm = SSHProfileEditorForm(profile: profile)
+    authorizationCurrentDraft = try authoritativeForm.validatedDraft()
+    if form == submitted.form { form = authoritativeForm }
+    credentialSaveRebaseUnavailable = false
+  }
+
+  public func rejectCommittedCredentialSaveRetry(
+    _ result: SSHCredentialCoordinationResult
+  ) {
+    credentials?.consume(result)
+    credentialSaveRebaseUnavailable = true
+    generation &+= 1
+    formChangeInvalidation()
+  }
+
+  public func clearCredentialDrafts() {
+    credentials?.clearDrafts()
+  }
+
+  private func bindCredentialChanges() {
+    credentials?.configureChange { [weak self] in
+      self?.registerFormChange()
+    }
+  }
+
+  private func registerFormChange() {
+    generation &+= 1
+    formChangeInvalidation()
   }
 
   public func moveIdentityFilePath(
@@ -319,6 +549,15 @@ public enum SSHProfilesPanelActionRequests {
 
   public static func delete(_ profile: SSHProfile) -> ActionRequest {
     revisionRequest(id: "ssh.delete_profile", profile: profile)
+  }
+
+  public static func deleteCredential(
+    _ profile: SSHProfile,
+    purpose: SSHCredentialPurpose
+  ) -> ActionRequest {
+    var payload = revisionPayload(profile)
+    payload["purpose"] = .string(purpose.rawValue)
+    return ActionRequest(id: "ssh.delete_profile_credential", payload: payload)
   }
 
   public static func favorite(_ profile: SSHProfile, isFavorite: Bool) -> ActionRequest {

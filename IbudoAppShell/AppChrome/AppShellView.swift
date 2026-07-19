@@ -33,6 +33,21 @@ struct AppShellView: View {
   private let dispatchSSHAction:
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   private let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
+  private let authorizeSSHCredentialSave:
+    @MainActor (
+      SSHProfileEditorCredentialSaveRequest, SSHProfileEditableDraft?
+    ) -> SSHCredentialSaveAuthorizationResult<SSHProfileEditorCredentialSaveRequest>
+  private let confirmSSHCredentialSave:
+    @MainActor (
+      SSHCredentialSaveAuthorizationSnapshot, ActionConfirmationID
+    ) -> SSHProfileEditorCredentialSaveRequest?
+  private let coordinateSSHCredentialSave:
+    @MainActor @Sendable (
+      SSHProfileEditorCredentialSaveRequest
+    ) async -> SSHProfileEditorCredentialSaveResult
+  private let cancelSSHCredentialSaveAuthorization: @MainActor () -> Void
+  private let loadConfiguredSSHCredentials:
+    (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation]
   private let focusTransitionCoordinator: FocusTransitionCoordinator?
   private let snippetEditIntentState: SnippetsPanelEditIntentState?
   private let sshPickerIntentState: SSHPickerIntentState?
@@ -121,6 +136,11 @@ struct AppShellView: View {
         )
       )
     }
+    self.authorizeSSHCredentialSave = { _, _ in .rejected }
+    self.confirmSSHCredentialSave = { _, _ in nil }
+    self.coordinateSSHCredentialSave = { _ in .failedWithoutProfileMutation() }
+    self.cancelSSHCredentialSaveAuthorization = {}
+    self.loadConfiguredSSHCredentials = { _ in [:] }
     self.focusTransitionCoordinator = nil
     self.snippetEditIntentState = nil
     self.sshPickerIntentState = nil
@@ -216,6 +236,23 @@ struct AppShellView: View {
         )
       )
     },
+    authorizeSSHCredentialSave:
+      @escaping @MainActor (
+        SSHProfileEditorCredentialSaveRequest, SSHProfileEditableDraft?
+      ) -> SSHCredentialSaveAuthorizationResult<SSHProfileEditorCredentialSaveRequest> = {
+        _, _ in .rejected
+      },
+    confirmSSHCredentialSave:
+      @escaping @MainActor (
+        SSHCredentialSaveAuthorizationSnapshot, ActionConfirmationID
+      ) -> SSHProfileEditorCredentialSaveRequest? = { _, _ in nil },
+    coordinateSSHCredentialSave:
+      @escaping @MainActor @Sendable (
+        SSHProfileEditorCredentialSaveRequest
+      ) async -> SSHProfileEditorCredentialSaveResult = { _ in .failedWithoutProfileMutation() },
+    cancelSSHCredentialSaveAuthorization: @escaping @MainActor () -> Void = {},
+    loadConfiguredSSHCredentials:
+      @escaping (UUID) throws -> [SSHCredentialPurpose: SSHCredentialPresentation] = { _ in [:] },
     focusTransitionCoordinator: FocusTransitionCoordinator? = nil,
     snippetEditIntentState: SnippetsPanelEditIntentState? = nil,
     sshPickerIntentState: SSHPickerIntentState? = nil,
@@ -259,6 +296,11 @@ struct AppShellView: View {
     self.dispatchSnippetAction = dispatchSnippetAction
     self.dispatchSSHAction = dispatchSSHAction
     self.dispatchAsyncSSHAction = dispatchAsyncSSHAction
+    self.authorizeSSHCredentialSave = authorizeSSHCredentialSave
+    self.confirmSSHCredentialSave = confirmSSHCredentialSave
+    self.coordinateSSHCredentialSave = coordinateSSHCredentialSave
+    self.cancelSSHCredentialSaveAuthorization = cancelSSHCredentialSaveAuthorization
+    self.loadConfiguredSSHCredentials = loadConfiguredSSHCredentials
     self.focusTransitionCoordinator = focusTransitionCoordinator
     self.snippetEditIntentState = snippetEditIntentState
     self.sshPickerIntentState = sshPickerIntentState
@@ -276,6 +318,8 @@ struct AppShellView: View {
     self.rightSidebarMaximumWidthBudget = rightSidebarMaximumWidthBudget
     self.composerFocusRequests = composerFocusRequests
     self.commandPaletteController = commandPaletteController
+    sshProfilesPanelState.configureCredentialSaveAuthorizationInvalidation(
+      cancelSSHCredentialSaveAuthorization)
   }
 
   var body: some View {
@@ -329,7 +373,8 @@ struct AppShellView: View {
       state: sshProfilesPanelState,
       presentsForEditor: false,
       context: currentActionContext,
-      dispatch: dispatchSSHAction
+      dispatch: dispatchSSHAction,
+      dispatchAsync: dispatchAsyncSSHAction
     )
     .alert("Invalid SSH profile", isPresented: sshInvalidProfileReviewPresented) {
       Button("Delete", role: .destructive, action: deleteInvalidSSHProfile)
@@ -397,7 +442,10 @@ struct AppShellView: View {
     }
     .onChange(of: sshProfileActionPresentationState?.request) { _, request in
       guard let request else { return }
-      sshProfilesPanelState.present(request, matching: matchingSSHProfile(for: request))
+      sshProfilesPanelState.presentLoadingConfiguredCredentials(
+        request,
+        matching: matchingSSHProfile(for: request),
+        load: loadConfiguredSSHCredentials)
       sshProfileActionPresentationState?.clear()
     }
   }
@@ -500,7 +548,7 @@ struct AppShellView: View {
     Binding {
       sshProfilesPanelState.editor != nil
     } set: { isPresented in
-      if !isPresented { sshProfilesPanelState.cancelEditor() }
+      if !isPresented { sshProfilesPanelState.dismissEditor() }
     }
   }
 
@@ -518,14 +566,37 @@ struct AppShellView: View {
       SSHProfileEditorView(
         editor: editor,
         save: { request in
+          if let credentialRequest = try? editor.credentialSaveRequest() {
+            beginSSHCredentialSave(
+              credentialRequest,
+              currentDraft: editor.authorizationCurrentDraft,
+              submission: editor.submission)
+            return
+          }
           sshProfilesPanelState.dispatch(
             request,
             context: currentActionContext(),
             using: dispatchSSHAction
           )
         },
-        cancel: { sshProfilesPanelState.cancelEditor() }
+        cancel: {
+          sshProfilesPanelState.cancelEditor()
+        },
+        saveDisabled: sshProfilesPanelState.mutationPending
       )
+      .confirmationDialog(
+        sshProfilesPanelState.pendingCredentialSaveConfirmation?.prompt.title ?? "",
+        isPresented: sshCredentialSaveConfirmationPresented,
+        titleVisibility: .visible,
+        presenting: sshProfilesPanelState.pendingCredentialSaveConfirmation
+      ) { pending in
+        Button("Confirm") { confirmPendingSSHCredentialSave(pending) }
+        Button("Cancel", role: .cancel) {
+          sshProfilesPanelState.cancelCredentialSaveConfirmation()
+        }
+      } message: { pending in
+        Text(pending.prompt.message)
+      }
       .id(ObjectIdentifier(editor))
       .sshProfileConfirmationDialog(
         state: sshProfilesPanelState,
@@ -535,7 +606,53 @@ struct AppShellView: View {
       )
     }
   }
-
+  private var sshCredentialSaveConfirmationPresented: Binding<Bool> {
+    Binding {
+      sshProfilesPanelState.pendingCredentialSaveConfirmation != nil
+    } set: { isPresented in
+      if !isPresented {
+        sshProfilesPanelState.cancelCredentialSaveConfirmation()
+      }
+    }
+  }
+  private func beginSSHCredentialSave(
+    _ request: SSHProfileEditorCredentialSaveRequest,
+    currentDraft: SSHProfileEditableDraft?,
+    submission: SSHProfileEditorState.Submission
+  ) {
+    guard !sshProfilesPanelState.mutationPending else { return }
+    switch authorizeSSHCredentialSave(request, currentDraft) {
+    case .authorized(let authorized):
+      Task {
+        await sshProfilesPanelState.performCredentialSave(
+          authorized,
+          submission: submission,
+          using: coordinateSSHCredentialSave)
+      }
+    case .requiresConfirmation(let prompt):
+      sshProfilesPanelState.requireCredentialSaveConfirmation(
+        snapshot: request.authorizationSnapshot,
+        prompt: prompt,
+        submission: submission)
+    case .rejected:
+      sshProfilesPanelState.editor?.failureMessage = "SSH profile save authorization failed."
+    }
+  }
+  private func confirmPendingSSHCredentialSave(
+    _ pending: SSHCredentialSavePendingConfirmation
+  ) {
+    sshProfilesPanelState.pendingCredentialSaveConfirmation = nil
+    guard let request = confirmSSHCredentialSave(pending.snapshot, pending.prompt.id) else {
+      sshProfilesPanelState.editor?.failureMessage = "SSH profile save authorization failed."
+      return
+    }
+    Task {
+      await sshProfilesPanelState.performCredentialSave(
+        request,
+        submission: pending.submission,
+        using: coordinateSSHCredentialSave)
+    }
+  }
   private func deleteInvalidSSHProfile() {
     guard let review = sshProfilesPanelState.invalidProfileReview else { return }
     sshProfilesPanelState.invalidProfileReview = nil

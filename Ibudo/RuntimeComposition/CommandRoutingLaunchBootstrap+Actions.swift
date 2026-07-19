@@ -125,6 +125,9 @@ extension CommandRoutingLaunchBootstrap {
       deleteProfile: inputs.ssh.deleteProfile,
       deleteInvalidProfile: inputs.ssh.deleteInvalidProfile,
       setFavorite: inputs.ssh.setFavorite,
+      requestCredentialDeletion: { _, _, _ in .succeeded },
+      coordinateProfileDeletion: inputs.ssh.coordinateProfileDeletion,
+      coordinateCredentialDeletion: inputs.ssh.coordinateCredentialDeletion,
       refresh: inputs.ssh.refreshProfileAction,
       present: inputs.ssh.presentProfileAction
     )

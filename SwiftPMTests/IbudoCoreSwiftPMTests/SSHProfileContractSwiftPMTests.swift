@@ -5,6 +5,46 @@ import Testing
 @Suite("SSHProfileContractSwiftPMTests")
 struct SSHProfileContractSwiftPMTests {
   @Test
+  func credentialSharingAllowsOnlyLoginAndAdministrator() throws {
+    let sharedID = SSHCredentialID(UUID())
+    let distinctID = SSHCredentialID(UUID())
+    let allowed = try SSHProfile(
+      id: UUID(), displayName: "Profile", address: "host.example", credentialLinks: [
+      SSHProfileCredentialLink(purpose: .loginPassword, credentialID: sharedID),
+      SSHProfileCredentialLink(purpose: .administratorPassword, credentialID: sharedID),
+      SSHProfileCredentialLink(purpose: .privateKeyPassphrase, credentialID: distinctID),
+      ], createdAt: timestamp, updatedAt: timestamp)
+    #expect(allowed.credentialLinks.count == 3)
+
+    for purposes in [
+      [SSHCredentialPurpose.loginPassword, .privateKeyPassphrase],
+      [.privateKeyPassphrase, .administratorPassword],
+      [.loginPassword, .privateKeyPassphrase, .administratorPassword],
+    ] {
+      #expect(throws: SSHProfileValidationError.invalidCredentialLink) {
+        _ = try SSHProfile(
+          id: UUID(), displayName: "Profile", address: "host.example",
+          credentialLinks: purposes.map {
+            SSHProfileCredentialLink(purpose: $0, credentialID: sharedID)
+          }, createdAt: timestamp, updatedAt: timestamp)
+      }
+    }
+
+    let encoded = try JSONEncoder().encode(allowed)
+    #expect(try JSONDecoder().decode(SSHProfile.self, from: encoded) == allowed)
+    let object = try #require(
+      try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    var malformed = object
+    var links = try #require(malformed["credentialLinks"] as? [[String: Any]])
+    links[2]["credentialID"] = links[0]["credentialID"]
+    malformed["credentialLinks"] = links
+    #expect(throws: SSHProfileValidationError.invalidCredentialLink) {
+      try JSONDecoder().decode(
+        SSHProfile.self,
+        from: JSONSerialization.data(withJSONObject: malformed))
+    }
+  }
+  @Test
   func profileRejectsRevisionOutsideSQLiteRangeAndNonFiniteTimestamps() throws {
     let timestamp = Date(timeIntervalSince1970: 1)
 
@@ -49,7 +89,9 @@ struct SSHProfileContractSwiftPMTests {
         permitLocalCommand: .yes,
         localCommand: "notify-send connected"
       ),
-      credentialLinks: [SSHProfileCredentialLink(credentialID: SSHCredentialID(UUID()))],
+      credentialLinks: [
+        SSHProfileCredentialLink(purpose: .loginPassword, credentialID: SSHCredentialID(UUID()))
+      ],
       tags: ["production"],
       isFavorite: true,
       createdAt: timestamp,
@@ -556,7 +598,8 @@ struct SSHProfileContractSwiftPMTests {
           repeating: identity, count: SSHProfileLimits.maxIdentityReferences + 1),
         createdAt: timestamp, updatedAt: timestamp)
     }
-    let link = SSHProfileCredentialLink(credentialID: SSHCredentialID(UUID()))
+    let link = SSHProfileCredentialLink(
+      purpose: .loginPassword, credentialID: SSHCredentialID(UUID()))
     #expect(throws: SSHProfileValidationError.self) {
       try SSHProfile(
         displayName: "Host", address: "host",
