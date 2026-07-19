@@ -220,6 +220,7 @@ struct IbudoApp: App {
         paneContentRenderer: initializedRuntime.terminalRuntimeBootstrap.paneContentRenderer(
           renderFilePreview: initializedRuntime.filePreviewPaneContentRenderer(),
           renderBrowser: initializedRuntime.browserPaneContentRenderer(),
+          renderChanges: initializedRuntime.diffPaneContentRenderer(),
           onObservedFocus: { paneContentID in
             guard let owner = initializedRuntime.paneOwner(for: paneContentID),
               let tabID = owner.workspaceTabID
@@ -266,10 +267,12 @@ struct IbudoApp: App {
         onPaneContentClosed: { paneID in
           initializedRuntime.removeTerminalContextProviders(for: paneID)
           initializedRuntime.releaseBrowserRuntime(for: paneID)
+          initializedRuntime.releaseDiffRuntime(for: paneID)
           Task { @MainActor in
             await initializedRuntime.reconcileFilePreviewRuntimes()
             await initializedRuntime.reconcileFileTreeRuntimes()
             initializedRuntime.reconcileBrowserRuntimes()
+            initializedRuntime.scheduleDiffRuntimeReconcile()
           }
         },
         selectedWorkspaceContext: {
@@ -318,9 +321,9 @@ struct IbudoApp: App {
         runtime: sshCredentialRuntime,
         saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
         startupRepairTask: sshCredentialStartupRepairTask)
-      appDelegate.onApplicationWillTerminate = {
+      appDelegate.onApplicationShouldTerminate = {
         sshProfileRuntimeViewObservation.cancel()
-        initializedRuntime.applicationWillTerminate()
+        return initializedRuntime.applicationWillTerminate()
       }
       appDelegate.onMainWindowMetadataChanged = { window in
         windowMetadataCache.recordObservedWindow(window)

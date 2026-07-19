@@ -32,6 +32,12 @@ let package = Package(
     .library(
       name: "IbudoServices",
       targets: ["IbudoServices"]),
+    .library(
+      name: "IbudoWebAssets",
+      targets: ["IbudoWebAssets"]),
+    .library(
+      name: "IbudoDiffRuntime",
+      targets: ["IbudoDiffRuntime"]),
   ],
   dependencies: [
     .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
@@ -86,6 +92,41 @@ let package = Package(
         .linkedFramework("CoreServices"),
         .linkedFramework("Security"),
       ]),
+    .target(
+      name: "IbudoWebAssets",
+      dependencies: ["IbudoCore"],
+      path: "IbudoWebAssets",
+      exclude: [
+        "DiffRenderer/web/.gitignore",
+        "DiffRenderer/web/.npmrc",
+        "DiffRenderer/web/.prettierignore",
+        "DiffRenderer/web/.prettierrc",
+        "DiffRenderer/web/.svelte-kit",
+        "DiffRenderer/web/README.md",
+        "DiffRenderer/web/eslint.config.js",
+        "DiffRenderer/web/node_modules",
+        "DiffRenderer/web/package.json",
+        "DiffRenderer/web/pnpm-lock.yaml",
+        "DiffRenderer/web/pnpm-workspace.yaml",
+        "DiffRenderer/web/scripts",
+        "DiffRenderer/web/src",
+        "DiffRenderer/web/static",
+        "DiffRenderer/web/tsconfig.json",
+        "DiffRenderer/web/vite.config.ts",
+        "DiffRenderer/web/vitest.config.ts",
+        "DiffRenderer/web/vitest.setup.ts"
+      ],
+      resources: [
+        .copy("DiffRenderer/web/build")
+      ]),
+    .target(
+      name: "IbudoDiffRuntime",
+      dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoWebAssets"],
+      path: "IbudoDiffRuntime",
+      linkerSettings: [
+        .linkedFramework("AppKit"),
+        .linkedFramework("WebKit"),
+      ]),
     .testTarget(
       name: "IbudoCoreSwiftPMTests",
       dependencies: ["IbudoCore"],
@@ -126,5 +167,13 @@ let package = Package(
       name: "IbudoServicesSwiftPMTests",
       dependencies: ["IbudoCore", "IbudoDiagnostics", "IbudoServices"],
       path: "SwiftPMTests/IbudoServicesSwiftPMTests"),
+    .testTarget(
+      name: "IbudoWebAssetsSwiftPMTests",
+      dependencies: ["IbudoWebAssets"],
+      path: "SwiftPMTests/IbudoWebAssetsSwiftPMTests"),
+    .testTarget(
+      name: "IbudoDiffRuntimeSwiftPMTests",
+      dependencies: ["IbudoDiffRuntime", "IbudoWebAssets"],
+      path: "SwiftPMTests/IbudoDiffRuntimeSwiftPMTests"),
   ]
 )

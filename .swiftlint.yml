@@ -6,11 +6,13 @@ included:
   - IbudoCommands
   - IbudoCore
   - IbudoDiagnostics
+  - IbudoDiffRuntime
   - IbudoPaneRuntime
   - IbudoServices
   - IbudoStorage
   - IbudoTerminalRuntime
   - IbudoTests
+  - IbudoWebAssets
   - SwiftPMTests
 
 disabled_rules:

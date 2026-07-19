@@ -122,6 +122,8 @@ targets:
       - target: IbudoTerminalRuntime
       - target: IbudoBrowserRuntime
       - target: IbudoServices
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -130,6 +132,18 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+    postBuildScripts:
+      - name: Copy diff renderer bundle
+        script: |
+          set -euo pipefail
+          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
+          mkdir -p "$destination"
+          rsync --archive --delete "$source" "$destination"
+        inputFiles:
+          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
   IbudoDebug:
     type: application
     platform: macOS
@@ -191,6 +205,8 @@ targets:
       - target: IbudoTerminalRuntime
       - target: IbudoBrowserRuntime
       - target: IbudoServices
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -199,6 +215,18 @@ targets:
         product: Bonsplit
       - package: GhosttyKit
         product: GhosttyTerminal
+    postBuildScripts:
+      - name: Copy diff renderer bundle
+        script: |
+          set -euo pipefail
+          source="$SRCROOT/IbudoWebAssets/DiffRenderer/web/build/"
+          destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/DiffRenderer/"
+          mkdir -p "$destination"
+          rsync --archive --delete "$source" "$destination"
+        inputFiles:
+          - $(SRCROOT)/IbudoWebAssets/DiffRenderer/web/build
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/DiffRenderer/ibudo-diff-renderer-manifest.json
   IbudoCore:
     type: library.static
     platform: macOS
@@ -368,6 +396,44 @@ targets:
       - sdk: Security.framework
       - target: IbudoCore
       - target: IbudoDiagnostics
+  IbudoWebAssets:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: IbudoWebAssets
+        excludes:
+          - DiffRenderer/web
+    settings:
+      groups:
+        - static_library_settings
+      base:
+        PRODUCT_NAME: IbudoWebAssets
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - target: IbudoCore
+  IbudoDiffRuntime:
+    type: library.static
+    platform: macOS
+    sources:
+      - IbudoDiffRuntime
+    settings:
+      groups:
+        - static_library_settings
+      base:
+        PRODUCT_NAME: IbudoDiffRuntime
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    dependencies:
+      - sdk: AppKit.framework
+      - sdk: WebKit.framework
+      - target: IbudoCore
+      - target: IbudoDiagnostics
+      - target: IbudoWebAssets
   IbudoUnitTests:
     type: bundle.unit-test
     platform: macOS
@@ -401,6 +467,9 @@ targets:
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
+          - DiffRendererBundleWebKitTests.swift
+          - DiffRendererBridgeWebKitTests.swift
+          - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - FileWatchProductionSmokeTests.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
@@ -449,6 +518,8 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
+          - RuntimeLaunchBootstrapDiffRendererTests.swift
+          - DiffRendererHostedAppTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+Navigation.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
@@ -623,6 +694,8 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+RefreshAndPanel.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
+      - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+Navigation.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenFile.swift
@@ -682,6 +755,12 @@ targets:
       - IbudoTests/TerminalRuntimeBootstrapTests+SSHProfileDispatch.swift
       - IbudoTests/TerminalRuntimeBootstrapTests+RestoreAndHostRepair.swift
       - IbudoTests/WindowAppearancePlanComponentTests.swift
+      - IbudoTests/DiffRendererBundleWebKitTests.swift
+      - IbudoTests/DiffRendererBridgeWebKitTests.swift
+      - path: IbudoWebAssets/DiffRenderer/web/build
+        name: DiffRenderer
+        type: folder
+        buildPhase: resources
     postBuildScripts:
       - name: Copy SSH presentation source contracts
         script: |
@@ -707,6 +786,8 @@ targets:
         - unit_test_settings
         - grdb_consumer_settings
       base:
+        INFOPLIST_FILE: ""
+        INFOPLIST_KEY_NSPrincipalClass: ""
         OTHER_SWIFT_FLAGS: "$(inherited) -D IBUDO_COMPONENT_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: com.ibudo.app.component-tests
         PRODUCT_NAME: IbudoComponentTests
@@ -728,6 +809,8 @@ targets:
       - target: IbudoServices
       - target: IbudoTerminalRuntime
       - target: IbudoBrowserRuntime
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
       - package: GRDB
         product: GRDB
       - package: GRDB
@@ -803,6 +886,7 @@ targets:
       - IbudoTests/ConfigurationLaunchBootstrapTests.swift
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/AppBundleExportTests.swift
+      - IbudoTests/DiffRendererHostedAppTests.swift
       - IbudoTests/FilePreviewPaneViewTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
@@ -855,6 +939,10 @@ targets:
       - target: IbudoTerminalRuntime
         link: false
       - target: IbudoBrowserRuntime
+        link: false
+      - target: IbudoDiffRuntime
+        link: false
+      - target: IbudoWebAssets
         link: false
       - package: GRDB
         product: GRDB

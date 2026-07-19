@@ -486,6 +486,12 @@ public final class TerminalRuntimeBootstrap {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       )
     },
+    renderChanges: @escaping (PaneContentRenderRequest) -> AnyView = { request in
+      AnyView(
+        Text("\(request.title) is unavailable.")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      )
+    },
     onRenderTerminal: (@MainActor (PaneContentRenderRequest) -> Void)? = nil,
     onObservedFocus: (@MainActor (PaneContentID) -> Void)? = nil
   ) -> PaneContentRenderer {
@@ -505,6 +511,7 @@ public final class TerminalRuntimeBootstrap {
       },
       renderFilePreview: renderFilePreview,
       renderBrowser: renderBrowser,
+      renderChanges: renderChanges,
       repairVisibleContent: { [hostRepairCoordinator] requests in
         hostRepairCoordinator.schedulePostLayoutRepair(for: requests)
       }

@@ -6,8 +6,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
   private let shouldActivateApplication: () -> Bool
   private let activateApplication: () -> Void
   private let configureMainMenu: @MainActor () -> Void
+  private let replyToApplicationShouldTerminate: @MainActor (Bool) -> Void
   private var mainWindowObservationTokens: [NSObjectProtocol] = []
-  public var onApplicationWillTerminate: (() -> Void)?
+  private var terminationWaitTask: Task<Void, Never>?
+  private var didReplyToTermination = false
+  public var onApplicationShouldTerminate: (() -> Task<Void, Never>)?
   public var onMainWindowMetadataChanged: ((NSWindow) -> Void)?
 
   public override convenience init() {
@@ -18,12 +21,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     recorder: AppLifecycleRecording,
     shouldActivateApplication: @escaping () -> Bool = { !AppRuntimeEnvironment.isRunningTests },
     activateApplication: @escaping () -> Void = { NSApp.setActivationPolicy(.regular) },
-    configureMainMenu: @MainActor @escaping () -> Void = { NativeMainMenuPolicy.removeFileMenu() }
+    configureMainMenu: @MainActor @escaping () -> Void = { NativeMainMenuPolicy.removeFileMenu() },
+    replyToApplicationShouldTerminate: @MainActor @escaping (Bool) -> Void = {
+      NSApp.reply(toApplicationShouldTerminate: $0)
+    }
   ) {
     self.recorder = recorder
     self.shouldActivateApplication = shouldActivateApplication
     self.activateApplication = activateApplication
     self.configureMainMenu = configureMainMenu
+    self.replyToApplicationShouldTerminate = replyToApplicationShouldTerminate
     super.init()
   }
 
@@ -40,7 +47,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
   public func applicationWillTerminate(_ notification: Notification) {
     recorder.record(.appWillTerminate)
-    onApplicationWillTerminate?()
+  }
+
+  public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let onApplicationShouldTerminate else { return .terminateNow }
+    guard terminationWaitTask == nil else { return .terminateLater }
+    let operation = onApplicationShouldTerminate()
+    terminationWaitTask = Task { @MainActor [weak self] in
+      await operation.value
+      guard let self, !didReplyToTermination else { return }
+      didReplyToTermination = true
+      replyToApplicationShouldTerminate(true)
+    }
+    return .terminateLater
   }
 
   public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

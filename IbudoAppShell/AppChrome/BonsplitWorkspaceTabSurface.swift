@@ -251,6 +251,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       title: content.effectiveTitle,
       kind: content.kind,
       paneContent: content,
+      isVisible: selectedTabID == tabID,
       isKeyboardFocused: isKeyboardFocused
     )
   }
@@ -270,6 +271,10 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
 
     if request.kind == .browser {
       return paneContentRenderer.renderBrowser(request)
+    }
+
+    if request.kind == .changes {
+      return paneContentRenderer.renderChanges(request)
     }
 
     return placeholderContentRenderer().render(request)

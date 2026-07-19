@@ -185,7 +185,8 @@ final class GitRuntimeCoordinator {
       return .tabNotFound(workspaceTabID)
     }
     if let existingPane = tab.paneContents.first(where: {
-      $0.kind == .changes && $0.changesContext == changesContext
+      $0.kind == .changes
+        && $0.changesContext?.hasSameStableIdentity(as: changesContext) == true
     }) {
       switch surface.performFocus(paneContentID: existingPane.id) {
       case .succeeded:

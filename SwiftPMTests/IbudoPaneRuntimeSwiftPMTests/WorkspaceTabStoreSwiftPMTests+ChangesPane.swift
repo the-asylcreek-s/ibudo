@@ -68,6 +68,18 @@ extension WorkspaceTabStoreSwiftPMTests {
     #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
     #expect(store.selectedTab?.focusState.selectedPaneContentID == firstPaneID)
 
+    let restoredContext = ChangesPaneContext(
+      repoRoot: "/workspace/project",
+      sourceWorkspaceID: "workspace-1",
+      sourceWorkspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1",
+      rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "file-1"])
+    )
+    let restored = store.createOrFocusChangesPane(context: restoredContext)
+
+    #expect(restored == .focusedExisting(firstPaneID))
+    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
+
     let fileScopedContext = ChangesPaneContext(
       repoRoot: "/workspace/project",
       sourceWorkspaceID: "workspace-1",

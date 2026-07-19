@@ -137,6 +137,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
           runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
         }
       )
     }
@@ -166,7 +167,9 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
           runtimeReference.runtime?.releaseBrowserRuntime(for: paneID)
+          runtimeReference.runtime?.releaseDiffRuntime(for: paneID)
           runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
         },
         onTabClosed: { _, terminalPaneIDs in
           runtimeReference.runtime?.removeTerminalContextProviders(for: terminalPaneIDs)
@@ -175,6 +178,7 @@ extension CommandRoutingLaunchBootstrap {
           runtimeReference.runtime?.scheduleFileTreeRuntimeReconcile()
           runtimeReference.runtime?.scheduleGitFocusedRepoRuntimeReconcile()
           runtimeReference.runtime?.scheduleBrowserRuntimeReconcile()
+          runtimeReference.runtime?.scheduleDiffRuntimeReconcile()
         },
         navigationBroker: {
           runtimeReference.runtime?.toolPaneNavigationBroker()

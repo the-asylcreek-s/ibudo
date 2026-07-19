@@ -10,6 +10,42 @@ import XCTest
 
 @MainActor
 final class PaneContentRendererTests: XCTestCase {
+  func testChangesPaneUsesOnlyDedicatedRenderer() throws {
+    var terminalRequests: [PaneContentRenderRequest] = []
+    var fileRequests: [PaneContentRenderRequest] = []
+    var browserRequests: [PaneContentRenderRequest] = []
+    var changesRequests: [PaneContentRenderRequest] = []
+    let renderer = PaneContentRenderer(
+      render: { request in
+        terminalRequests.append(request)
+        return AnyView(EmptyView())
+      },
+      renderFilePreview: { request in
+        fileRequests.append(request)
+        return AnyView(EmptyView())
+      },
+      renderBrowser: { request in
+        browserRequests.append(request)
+        return AnyView(EmptyView())
+      },
+      renderChanges: { request in
+        changesRequests.append(request)
+        return AnyView(EmptyView())
+      }
+    )
+    let surface = PaneContentRendererHarness(kind: .changes).makeSurface(
+      paneContentRenderer: renderer)
+    let tabID = try XCTUnwrap(surface.controller.allTabIds.first)
+    let paneID = try XCTUnwrap(surface.controller.focusedPaneId)
+
+    _ = surface.renderContent(for: tabID, in: paneID)
+
+    XCTAssertEqual(changesRequests.map(\.paneContentID), ["pane-1"])
+    XCTAssertTrue(terminalRequests.isEmpty)
+    XCTAssertTrue(fileRequests.isEmpty)
+    XCTAssertTrue(browserRequests.isEmpty)
+  }
+
   func testBonsplitTabIconNamesPreserveTerminalBehaviorAndUsePaneSpecificIcons() {
     XCTAssertEqual(
       BonsplitWorkspaceTabSurface.tabIconName(

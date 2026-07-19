@@ -1,0 +1,634 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+	fixtureCapabilities,
+	fixtureMetadata,
+	fixtureOptions,
+	fixtureRequest,
+	fixtureRuntimeConfiguration,
+	nativeWireJSON,
+	normalFixture,
+	rendererFixtures
+} from './fixtures';
+import {
+	NormalizedDiffModel,
+	RendererController,
+	type RendererEvent,
+	StrictRendererSchema
+} from './renderer';
+
+const begin = (
+	state: 'current' | 'stale' = 'current',
+	overrides: Record<string, unknown> = {},
+	sequence = 0
+) => {
+	const generation = (overrides.generation as number | undefined) ?? 1;
+	const documentID = (overrides.documentID as string | undefined) ?? 'document-1';
+	return fixtureRequest(
+		'beginDocument',
+		{ documentMetadata: fixtureMetadata(state, { generation, documentID }) },
+		sequence,
+		overrides
+	);
+};
+
+describe('strict native renderer wire', () => {
+	it('accepts Swift-locked current and stale begin/update fixtures', () => {
+		for (const fixture of Object.values(nativeWireJSON))
+			expect(StrictRendererSchema.parseRequest(JSON.parse(fixture)).ok).toBe(true);
+	});
+
+	it('rejects missing, unknown, and nested future content state authority', () => {
+		for (const fixture of [nativeWireJSON.beginCurrent, nativeWireJSON.updateCurrent]) {
+			const missing = JSON.parse(fixture);
+			const options =
+				missing.operation === 'beginDocument'
+					? missing.payload.documentMetadata.options
+					: missing.payload.options;
+			delete options.contentState;
+			expect(StrictRendererSchema.parseRequest(missing).ok).toBe(false);
+			options.contentState = 'future';
+			expect(StrictRendererSchema.parseRequest(missing).ok).toBe(false);
+			options.contentState = 'current';
+			options.futureAuthority = true;
+			expect(StrictRendererSchema.parseRequest(missing).ok).toBe(false);
+		}
+	});
+
+	it('rejects malformed named fixture and unknown envelope fields', () => {
+		expect(
+			StrictRendererSchema.parseRequest(
+				fixtureRequest('appendItems', { items: [rendererFixtures.malformed] }, 1)
+			).ok
+		).toBe(false);
+		expect(
+			StrictRendererSchema.parseRequest({
+				...fixtureRequest('completeDocument', null),
+				extra: true
+			}).ok
+		).toBe(false);
+	});
+
+	it('rejects whitespace-only envelope, nested anchor, and intent identifiers without mutation', () => {
+		for (const malformed of [
+			{ ...begin(), requestID: ' \t ' },
+			fixtureRequest('restoreHints', {
+				restoreHints: {
+					focusedTarget: { fileID: '  ', hunkID: null, lineID: null },
+					selection: null
+				}
+			}),
+			{
+				protocolVersion: 1,
+				requestID: 'request-1',
+				paneID: 'pane-1',
+				documentID: 'document-1',
+				generation: 1,
+				eventID: 'event-1',
+				event: 'actionRequested',
+				payload: { intent: { type: 'stageHunk', fileID: '\n', hunkID: 'hunk-1' } }
+			}
+		]) {
+			const result =
+				'operation' in malformed
+					? StrictRendererSchema.parseRequest(malformed)
+					: StrictRendererSchema.parseEvent(malformed);
+			expect(result.ok).toBe(false);
+		}
+		const controller = new RendererController(() => {});
+		expect(controller.receive({ ...begin(), documentID: '   ' })).toBe(false);
+		expect(controller.snapshot.documentID).toBeNull();
+	});
+
+	it('accepts whitespace-only wire text that Swift does not validate as identity', () => {
+		const whitespaceFile = normalFixture({
+			fileID: ' ',
+			displayPath: '\t',
+			oldDisplayPath: '  ',
+			language: '\n',
+			hunks: [
+				{
+					hunkID: '  ',
+					header: '\t',
+					oldRange: { start: 1, count: 1 },
+					newRange: { start: 1, count: 1 },
+					lines: [
+						{
+							lineID: '\n',
+							kind: 'context',
+							oldLineNumber: 1,
+							newLineNumber: 1,
+							content: '   '
+						}
+					]
+				}
+			],
+			fallback: { type: 'metadataOnly', reason: '   ' }
+		});
+		const request = fixtureRequest('beginDocument', {
+			documentMetadata: fixtureMetadata('current', { sourceKey: '   ' })
+		});
+		expect(StrictRendererSchema.parseRequest(request).ok).toBe(true);
+		expect(
+			StrictRendererSchema.parseRequest(
+				fixtureRequest('appendItems', { items: [whitespaceFile] }, 1)
+			).ok
+		).toBe(true);
+		expect(
+			StrictRendererSchema.parseEvent({
+				protocolVersion: 1,
+				requestID: 'request-1',
+				paneID: 'pane-1',
+				documentID: 'document-1',
+				generation: 1,
+				eventID: 'event-1',
+				event: 'renderFailed',
+				payload: { failure: { code: 'workerFailed', message: '   ' } }
+			}).ok
+		).toBe(true);
+	});
+});
+
+describe('normalized source model', () => {
+	it('finds, copies, and restores native anchors from the normal fixture', () => {
+		const model = new NormalizedDiffModel();
+		model.append([rendererFixtures.normal]);
+		expect(model.find('new')).toEqual([
+			{ fileID: 'normal-file', lineID: 'added-line', start: 0, end: 3 }
+		]);
+		const selection = {
+			start: { fileID: 'normal-file', lineID: 'deleted-line', side: 'old' as const, offset: 1 },
+			end: { fileID: 'normal-file', lineID: 'added-line', side: 'new' as const, offset: 2 }
+		};
+		expect(model.copy(selection)).toBe('ld\nne');
+		expect(
+			model.restore({
+				focusedTarget: {
+					fileID: 'normal-file',
+					hunkID: 'normal-hunk',
+					lineID: 'added-line'
+				},
+				selection
+			})
+		).toEqual({ focused: true, selected: true });
+	});
+
+	it('enumerates every non-overlapping occurrence in document order', () => {
+		const model = new NormalizedDiffModel();
+		model.append([
+			normalFixture({
+				hunks: [
+					{
+						hunkID: 'repeated-hunk',
+						header: '@@ -1,2 +1,2 @@',
+						oldRange: { start: 1, count: 2 },
+						newRange: { start: 1, count: 2 },
+						lines: [
+							{
+								lineID: 'first',
+								kind: 'context',
+								oldLineNumber: 1,
+								newLineNumber: 1,
+								content: 'same same same'
+							},
+							{
+								lineID: 'second',
+								kind: 'context',
+								oldLineNumber: 2,
+								newLineNumber: 2,
+								content: 'same'
+							}
+						]
+					}
+				]
+			})
+		]);
+		expect(model.find('same').map(({ lineID, start }) => [lineID, start])).toEqual([
+			['first', 0],
+			['first', 5],
+			['first', 10],
+			['second', 0]
+		]);
+		expect(model.find('')).toEqual([]);
+	});
+});
+
+describe('renderer request lifecycle', () => {
+	it('reconfigures one renderer lifetime with exact injected runtime values and a fresh ready', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		const first = fixtureRuntimeConfiguration({ workerPoolSize: 5, highlightCacheEntries: 7 });
+		expect(controller.configure(first)).toBe(true);
+		expect(controller.snapshot.runtimeConfiguration).toEqual(first);
+		expect(emitted.at(-1)).toMatchObject({
+			requestID: 'request-1',
+			documentID: 'document-1',
+			generation: 1,
+			event: 'ready'
+		});
+		expect(controller.receive(begin())).toBe(true);
+		expect(
+			controller.configure(
+				fixtureRuntimeConfiguration({
+					identity: {
+						requestID: 'request-2',
+						paneID: 'pane-1',
+						documentID: 'document-2',
+						generation: 2
+					}
+				})
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toEqual([]);
+		expect(controller.receive(begin())).toBe(false);
+	});
+	it('rejects unsolicited same-generation replacement while allowing current-request recovery', () => {
+		const controller = new RendererController(() => {});
+		expect(controller.receive(begin())).toBe(true);
+		expect(
+			controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1))
+		).toBe(true);
+		expect(controller.snapshot.files).toHaveLength(1);
+		expect(controller.receive(begin('current', { requestID: 'request-2' }))).toBe(false);
+		expect(controller.snapshot.requestID).toBe('request-1');
+		expect(controller.snapshot.files).toHaveLength(1);
+		expect(controller.receive(begin('current', {}, 2))).toBe(true);
+		expect(controller.snapshot.files).toHaveLength(0);
+	});
+
+	it('tombstones a cancelled request and permits one unseen same-generation successor', () => {
+		const emitted: unknown[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		expect(controller.receive(fixtureRequest('cancelRequest', null, 1))).toBe(true);
+		const eventCount = emitted.length;
+		expect(
+			controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 2))
+		).toBe(false);
+		expect(controller.markRenderFailed('late worker')).toBe(false);
+		expect(controller.setSelection(null)).toBe(false);
+		expect(emitted).toHaveLength(eventCount);
+		expect(controller.receive(begin())).toBe(false);
+		expect(controller.receive(begin('current', { requestID: 'request-2' }))).toBe(true);
+		expect(controller.receive(begin('current', {}, 2))).toBe(false);
+		expect(
+			controller.receive(
+				fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1, {
+					requestID: 'request-2'
+				})
+			)
+		).toBe(true);
+	});
+
+	it('tombstones superseded requests across generations and after successor cancellation', () => {
+		const controller = new RendererController(() => {});
+		expect(controller.receive(begin())).toBe(true);
+		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 2 }))).toBe(
+			true
+		);
+		expect(controller.receive(begin('current', {}, 2))).toBe(false);
+		expect(
+			controller.receive(
+				fixtureRequest('cancelRequest', null, 1, { requestID: 'request-2', generation: 2 })
+			)
+		).toBe(true);
+		expect(controller.receive(begin('current', {}, 3))).toBe(false);
+		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 3 }, 2))).toBe(
+			false
+		);
+		expect(controller.receive(begin('current', { requestID: 'request-3', generation: 2 }))).toBe(
+			true
+		);
+	});
+
+	it('makes release terminal while a new controller instance can bootstrap', () => {
+		const released = new RendererController(() => {});
+		released.receive(begin());
+		expect(released.receive(fixtureRequest('release', null, 1))).toBe(true);
+		for (const request of [
+			begin(),
+			begin('current', { requestID: 'request-2', generation: 2 }),
+			fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 2)
+		])
+			expect(released.receive(request)).toBe(false);
+		const bootstrapped = new RendererController(() => {});
+		expect(bootstrapped.receive(begin())).toBe(true);
+		const cancelled = new RendererController(() => {});
+		expect(cancelled.receive(begin())).toBe(true);
+		expect(cancelled.receive(fixtureRequest('cancelRequest', null, 1))).toBe(true);
+		expect(cancelled.receive(fixtureRequest('release', null, 2))).toBe(true);
+	});
+
+	it('rejects lower generations, duplicate sequence, and mismatched identity before mutation', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1));
+		expect(controller.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1))).toBe(
+			false
+		);
+		expect(controller.receive(begin('current', { generation: 0 }))).toBe(false);
+		expect(
+			controller.receive(fixtureRequest('completeDocument', null, 2, { paneID: 'other-pane' }))
+		).toBe(false);
+		expect(controller.snapshot.files.map((file) => file.fileID)).toEqual(['normal-file']);
+	});
+
+	it('emits event envelopes without request-only fields', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		expect(controller.receive(begin())).toBe(true);
+		expect(Object.keys(emitted[0]).sort()).toEqual([
+			'documentID',
+			'event',
+			'eventID',
+			'generation',
+			'paneID',
+			'payload',
+			'protocolVersion',
+			'requestID'
+		]);
+	});
+
+	it.each([
+		['file', [normalFixture(), normalFixture({ displayPath: 'Duplicate.swift' })]],
+		[
+			'hunk',
+			[
+				normalFixture({
+					hunks: [...normalFixture().hunks!, { ...normalFixture().hunks![0], lines: [] }]
+				})
+			]
+		],
+		[
+			'line',
+			[
+				normalFixture({
+					hunks: [
+						...normalFixture().hunks!,
+						{
+							...normalFixture().hunks![0],
+							hunkID: 'second-hunk',
+							lines: [{ ...normalFixture().hunks![0].lines[0] }]
+						}
+					]
+				})
+			]
+		]
+	])('rejects duplicate %s IDs atomically before consuming the sequence', (_kind, items) => {
+		const emitted: unknown[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		const snapshot = structuredClone(controller.snapshot);
+		const eventCount = emitted.length;
+		expect(controller.receive(fixtureRequest('appendItems', { items }, 1))).toBe(false);
+		expect(controller.snapshot).toEqual(snapshot);
+		expect(controller.model.find('old')).toEqual([]);
+		expect(emitted).toHaveLength(eventCount);
+		expect(
+			controller.receive(
+				fixtureRequest('appendItems', { items: [normalFixture({ fileID: 'valid-file' })] }, 1)
+			)
+		).toBe(true);
+	});
+
+	it('merges ordered fragments for one file and hunk without losing lines', () => {
+		const emitted: unknown[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		const file = normalFixture();
+		const [first, ...remaining] = file.hunks![0].lines;
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'appendItems',
+					{ items: [{ ...file, hunks: [{ ...file.hunks![0], lines: [first] }] }] },
+					1
+				)
+			)
+		).toBe(true);
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'appendItems',
+					{ items: [{ ...file, hunks: [{ ...file.hunks![0], lines: remaining }] }] },
+					2
+				)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toHaveLength(1);
+		expect(controller.snapshot.files[0].hunks?.[0].lines).toEqual(file.hunks![0].lines);
+		expect(controller.model.find('old')).toHaveLength(1);
+	});
+
+	it('merges fragments when equivalent range keys arrive in a different order', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		const file = normalFixture({ oldDisplayPath: undefined, fallback: undefined });
+		const hunk = file.hunks![0];
+		const [first, ...remaining] = hunk.lines;
+		const reorderedHunk = {
+			...hunk,
+			oldRange: { count: hunk.oldRange.count, start: hunk.oldRange.start },
+			newRange: { count: hunk.newRange.count, start: hunk.newRange.start },
+			lines: remaining
+		};
+
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'appendItems',
+					{ items: [{ ...file, hunks: [{ ...hunk, lines: [first] }] }] },
+					1
+				)
+			)
+		).toBe(true);
+		expect(
+			controller.receive(
+				fixtureRequest('appendItems', { items: [{ ...file, hunks: [reorderedHunk] }] }, 2)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files[0].hunks?.[0].lines).toEqual(hunk.lines);
+	});
+});
+
+describe('renderer presentation and event parity', () => {
+	it('completes an empty delivered revision exactly once without a renderer commit', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+
+		controller.receive(fixtureRequest('completeDocument', null, 1));
+		controller.receive(fixtureRequest('completeDocument', null, 1));
+
+		expect(controller.snapshot.phase).toBe('ready');
+		expect(controller.snapshot.announcement).toBe('Ready: 0 files');
+		expect(emitted.filter((event) => event.event === 'renderCompleted')).toHaveLength(1);
+	});
+
+	it('waits for the current render revision before completing exactly once', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1));
+		const revision = controller.snapshot.renderRevision;
+
+		expect(
+			controller.rendererDidCommit({
+				requestID: 'request-1',
+				documentID: 'document-1',
+				generation: 1,
+				revision
+			})
+		).toBe(true);
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+		expect(emitted.filter((event) => event.event === 'renderCompleted')).toHaveLength(1);
+		expect(controller.snapshot.phase).toBe('ready');
+
+		expect(
+			controller.rendererDidCommit({
+				requestID: 'request-1',
+				documentID: 'document-1',
+				generation: 1,
+				revision
+			})
+		).toBe(true);
+		expect(emitted.filter((event) => event.event === 'renderCompleted')).toHaveLength(1);
+	});
+
+	it('does not complete before a current commit and rejects stale commit callbacks', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1));
+		const revision = controller.snapshot.renderRevision;
+		controller.receive(fixtureRequest('completeDocument', null, 2));
+
+		expect(controller.snapshot.phase).toBe('rendering');
+		expect(emitted.some((event) => event.event === 'renderCompleted')).toBe(false);
+		expect(
+			controller.rendererDidCommit({
+				requestID: 'stale-request',
+				documentID: 'document-1',
+				generation: 1,
+				revision
+			})
+		).toBe(false);
+		expect(
+			controller.rendererDidCommit({
+				requestID: 'request-1',
+				documentID: 'document-1',
+				generation: 1,
+				revision
+			})
+		).toBe(true);
+		expect(emitted.filter((event) => event.event === 'renderCompleted')).toHaveLength(1);
+	});
+
+	it('accepts every exact native renderer event payload and rejects cross-kind payloads', () => {
+		const envelope = (event: string, payload?: unknown) => ({
+			protocolVersion: 1,
+			requestID: 'request-1',
+			paneID: 'pane-1',
+			documentID: 'document-1',
+			generation: 1,
+			eventID: `event-${event}`,
+			event,
+			...(payload === undefined ? {} : { payload })
+		});
+		const anchor = { fileID: 'normal-file', lineID: 'added-line', side: 'new', offset: 0 };
+		const events = [
+			envelope('ready'),
+			envelope('renderProgress', {
+				progress: { phase: 'degraded', completedItems: 1, totalItems: 1 },
+				degradedCode: 'staleContent'
+			}),
+			envelope('renderCompleted'),
+			envelope('renderFailed', {
+				failure: { code: 'workerFailed', message: 'Worker failed' }
+			}),
+			envelope('restoreHintsChanged', {
+				restoreHints: { focusedTarget: null, selection: null }
+			}),
+			envelope('selectionChanged', {
+				selectionChange: { state: 'set', selection: { start: anchor, end: anchor } }
+			}),
+			envelope('focusedTargetChanged', {
+				focusedTargetChange: {
+					state: 'set',
+					focusedTarget: { fileID: 'normal-file', hunkID: null, lineID: null }
+				}
+			}),
+			envelope('actionRequested', { intent: { type: 'navigate', target: 'nextFile' } })
+		];
+		for (const event of events) expect(StrictRendererSchema.parseEvent(event).ok).toBe(true);
+		expect(
+			StrictRendererSchema.parseEvent(
+				envelope('renderFailed', { code: 'workerFailed', message: 'Worker failed' })
+			).ok
+		).toBe(false);
+	});
+
+	it('consumes production stale state visibly while preserving identity and read-only actions', () => {
+		const emitted: Array<{ event: string; payload?: Record<string, unknown> }> = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin(rendererFixtures.stale.contentState));
+		expect(controller.snapshot).toMatchObject({
+			requestID: 'request-1',
+			documentID: 'document-1',
+			stale: true,
+			phase: 'degraded',
+			announcement: 'Stale content; changes are disabled'
+		});
+		expect(controller.requestAction({ type: 'navigate', target: 'nextFile' })).toBe(true);
+		expect(controller.requestAction({ type: 'copy', range: null })).toBe(true);
+		for (const intent of [
+			{ type: 'stageHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
+			{ type: 'unstageHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
+			{ type: 'discardHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
+			{ type: 'requestCommentChip', fileID: 'normal-file', lineID: 'added-line', side: 'new' }
+		] as const)
+			expect(controller.requestAction(intent)).toBe(false);
+		expect(emitted).toContainEqual(
+			expect.objectContaining({
+				event: 'renderProgress',
+				payload: expect.objectContaining({ degradedCode: 'staleContent' })
+			})
+		);
+		expect(
+			emitted
+				.filter((event) => event.event === 'renderProgress')
+				.map((event) => (event.payload?.progress as { phase: string }).phase)
+		).toEqual(['degraded']);
+	});
+
+	it('updates current/stale options without inferring stale from capabilities', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(
+			fixtureRequest(
+				'updateOptions',
+				{ options: { ...fixtureOptions('current'), capabilities: { ...fixtureCapabilities } } },
+				1
+			)
+		);
+		expect(controller.snapshot.stale).toBe(false);
+		controller.receive(fixtureRequest('updateOptions', { options: fixtureOptions('stale') }, 2));
+		expect(controller.snapshot.stale).toBe(true);
+	});
+
+	it('emits the exact strict render failure payload', () => {
+		const emitted: Array<{ event: string; payload?: Record<string, unknown> }> = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		controller.markRenderFailed('Worker failed');
+		expect(emitted.at(-1)).toMatchObject({
+			event: 'renderFailed',
+			payload: { failure: { code: 'workerFailed', message: 'Worker failed' } }
+		});
+		expect(Object.keys(emitted.at(-1)?.payload ?? {})).toEqual(['failure']);
+		expect(Object.keys((emitted.at(-1)?.payload?.failure as object) ?? {})).toEqual([
+			'code',
+			'message'
+		]);
+	});
+});

@@ -1,0 +1,45 @@
+@import 'tailwindcss';
+
+:root {
+	--ibudo-font-family: 'Maple Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+	--ibudo-diff-background: #1d2021;
+	--ibudo-diff-foreground: #ebdbb2;
+	--ibudo-diff-gutter: #a89984;
+	--ibudo-diff-addition: #8ec07c;
+	--ibudo-diff-addition-bright: #b8bb26;
+	--ibudo-diff-addition-background: rgb(142 192 124 / 12%);
+	--ibudo-diff-addition-emphasis: rgb(184 187 38 / 20%);
+	--ibudo-diff-deletion: #fb4934;
+	--ibudo-diff-deletion-background: rgb(204 36 29 / 14%);
+	--ibudo-diff-deletion-emphasis: rgb(251 73 52 / 20%);
+	--ibudo-diff-selection: #fabd2f;
+	--ibudo-diff-selection-background: rgb(69 133 136 / 28%);
+	--ibudo-diff-hover: #458588;
+	--ibudo-diff-separator: #3c3836;
+	--ibudo-diff-border: #504945;
+
+	font-family: var(--ibudo-font-family);
+	color-scheme: dark;
+}
+
+body,
+main,
+diffs-container {
+	font-family: var(--ibudo-font-family);
+}
+
+button {
+	border: 1px solid rgb(82 82 91);
+	border-radius: 0.375rem;
+	padding: 0.35rem 0.65rem;
+}
+
+button:focus-visible,
+[tabindex='0']:focus-visible {
+	outline: 2px solid white;
+	outline-offset: 2px;
+}
+
+button:disabled {
+	opacity: 0.5;
+}

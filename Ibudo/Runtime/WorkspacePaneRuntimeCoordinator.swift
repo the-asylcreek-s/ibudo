@@ -470,6 +470,7 @@ extension IbudoRuntime {
         scheduleFileTreeRuntimeReconcile()
         scheduleGitFocusedRepoRuntimeReconcile()
         scheduleBrowserRuntimeReconcile()
+        scheduleDiffRuntimeReconcile()
       }
     )
   }

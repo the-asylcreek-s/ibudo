@@ -5,10 +5,12 @@ import IbudoBrowserRuntime
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoDiffRuntime
 @_spi(WorkspaceLifecycle) @_spi(TerminalContextProviderWriters) import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
 import IbudoTerminalRuntime
+import IbudoWebAssets
 import SwiftUI
 
 typealias ActionPostDispatchObserver = @MainActor (ActionRequest, ActionDispatchResult) -> Void
@@ -250,6 +252,14 @@ enum RuntimeLaunchBootstrap {
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
       BrowserFocusDispatchRetryScheduler(),
+    diffAssetCatalog: @escaping @MainActor () throws -> DiffRendererAssetCatalog = {
+      try DiffRendererAssetCatalog(bundle: .main)
+    },
+    diffWebViewFactory: any DiffRendererWebViewFactory = WKDiffRendererWebViewFactory(),
+    diffBudgets: DiffRendererBridgeBudgets = .default,
+    diffDocumentProvider: any DiffDocumentProviding = UnavailableDiffDocumentProvider(),
+    diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory? = nil,
+    diffIntentConsumer: any DiffRendererIntentConsuming = DisabledDiffRendererIntentConsumer(),
     nvimRPCClient: any NvimRPCClient = NvimUnixRPCClient(),
     tmuxCommandRunner: any TmuxCommandRunning = TmuxProcessCommandRunner(),
     tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
@@ -350,6 +360,13 @@ enum RuntimeLaunchBootstrap {
         webViewFactory: browserWebViewFactory,
         runtimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
         focusRetryScheduler: browserFocusRetryScheduler
+      ),
+      diff: RuntimeLaunchInputs.Diff(
+        assetCatalog: diffAssetCatalog,
+        webViewFactory: diffWebViewFactory,
+        budgets: diffBudgets,
+        documentProviderFactory: diffDocumentProviderFactory ?? { _ in diffDocumentProvider },
+        intentConsumer: diffIntentConsumer
       ),
       tools: RuntimeLaunchInputs.Tools(
         nvimRPCClient: nvimRPCClient,
