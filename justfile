@@ -18,10 +18,10 @@ lint:
     swiftlint lint --no-cache
 
 build: generate
-    xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+    xcodebuild build -project {{project}} -scheme {{scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
 build-debug-app: generate
-    xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
+    xcodebuild build -project {{project}} -scheme {{debug_scheme}} -destination '{{destination}}' -allowProvisioningUpdates ONLY_ACTIVE_ARCH=YES -derivedDataPath {{derived_data}}
 
 open-app: generate
     #!/usr/bin/env sh

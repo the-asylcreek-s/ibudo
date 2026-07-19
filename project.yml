@@ -27,11 +27,11 @@ packages:
 settingGroups:
   app_settings:
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    CODE_SIGN_IDENTITY: "-"
-    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "Apple Development"
+    CODE_SIGN_STYLE: Automatic
     CODE_SIGNING_ALLOWED: YES
     CODE_SIGNING_REQUIRED: YES
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: 728WYAHGU6
     GENERATE_INFOPLIST_FILE: NO
     INFOPLIST_FILE: Ibudo/Info.plist
   static_library_settings:
