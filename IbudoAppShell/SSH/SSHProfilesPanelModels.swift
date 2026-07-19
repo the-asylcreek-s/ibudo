@@ -66,6 +66,11 @@ public struct SSHProfilesPendingConfirmation: Equatable, Sendable {
   }
 }
 
+struct SSHProfilesCapturedConfirmation: Sendable {
+  let pending: SSHProfilesPendingConfirmation
+  let presentationGeneration: Int
+}
+
 public struct SSHCredentialSavePendingConfirmation: Equatable, Sendable {
   public let snapshot: SSHCredentialSaveAuthorizationSnapshot
   public let prompt: ActionConfirmationPrompt
@@ -274,32 +279,47 @@ public final class SSHProfilesPanelState {
     context: ActionContextSnapshot,
     using dispatch: SSHProfilesPanelAsyncActionDispatch
   ) async throws {
-    guard !mutationPending, let pendingConfirmation else { return }
+    guard let captured = capturePendingConfirmationForAsyncDispatch() else { return }
+    try await confirmCapturedAsync(captured, context: context, using: dispatch)
+  }
+
+  func capturePendingConfirmationForAsyncDispatch() -> SSHProfilesCapturedConfirmation? {
+    guard !mutationPending, let pendingConfirmation else { return nil }
     self.pendingConfirmation = nil
-    let initiatingGeneration = presentationGeneration
     mutationPending = true
+    return SSHProfilesCapturedConfirmation(
+      pending: pendingConfirmation,
+      presentationGeneration: presentationGeneration)
+  }
+
+  func confirmCapturedAsync(
+    _ confirmation: SSHProfilesCapturedConfirmation,
+    context: ActionContextSnapshot,
+    using dispatch: SSHProfilesPanelAsyncActionDispatch
+  ) async throws {
+    guard mutationPending else { return }
     defer { mutationPending = false }
-    let captured = try await SSHCredentialCoordinationDispatchCapture.capture {
+    let capturedResult = try await SSHCredentialCoordinationDispatchCapture.capture {
       try await dispatch(
-        pendingConfirmation.request,
+        confirmation.pending.request,
         context,
-        .confirmed(pendingConfirmation.prompt.id))
+        .confirmed(confirmation.pending.prompt.id))
     }
     try Task.checkCancellation()
-    guard initiatingGeneration == presentationGeneration else { return }
+    guard confirmation.presentationGeneration == presentationGeneration else { return }
     finish(
-      captured.value,
-      request: pendingConfirmation.request,
-      closesEditorOnSuccess: pendingConfirmation.closesEditorOnSuccess)
-    if case .failed = captured.value,
+      capturedResult.value,
+      request: confirmation.pending.request,
+      closesEditorOnSuccess: confirmation.pending.closesEditorOnSuccess)
+    if case .failed = capturedResult.value,
       editor == nil,
-      captured.coordinationResult?.profileLinksCommitted != true,
-      Self.isRetriableConfirmedMutation(pendingConfirmation)
+      capturedResult.coordinationResult?.profileLinksCommitted != true,
+      Self.isRetriableConfirmedMutation(confirmation.pending)
     {
-      failedRequest = pendingConfirmation.request
+      failedRequest = confirmation.pending.request
       failedRequestNeedsConfirmation = true
     }
-    presentCapturedCoordination(captured.coordinationResult)
+    presentCapturedCoordination(capturedResult.coordinationResult)
   }
 
   public var confirmationActionTitle: String {
@@ -334,6 +354,7 @@ public final class SSHProfilesPanelState {
   }
 
   public func cancelConfirmation() {
+    guard pendingConfirmation != nil else { return }
     pendingConfirmation = nil
     presentationGeneration &+= 1
   }
@@ -630,7 +651,7 @@ public final class SSHProfilesPanelState {
     if let message = committedPurposeCleanupFailureMessage(result) { return message }
     switch result.outcome {
     case .saved, .preserved:
-      return "Saved credential changes applied"
+      return nil
     case .keychainCleanupFailed where result.profileLinksCommitted:
       return "Saved credential changes applied, but cleanup could not finish"
     case .cancelled: return "Saved credential operation cancelled"

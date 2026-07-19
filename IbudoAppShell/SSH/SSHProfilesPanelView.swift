@@ -588,8 +588,13 @@ private struct SSHProfileConfirmationDialogModifier: ViewModifier {
         role: prompt.destructive ? .destructive : nil
       ) {
         if let dispatchAsync, !presentsForEditor {
+          guard let captured = state.capturePendingConfirmationForAsyncDispatch() else { return }
+          let capturedContext = context()
           Task { @MainActor in
-            try? await state.confirmPendingAsync(context: context(), using: dispatchAsync)
+            try? await state.confirmCapturedAsync(
+              captured,
+              context: capturedContext,
+              using: dispatchAsync)
           }
         } else {
           state.confirmPending(context: context(), using: dispatch)

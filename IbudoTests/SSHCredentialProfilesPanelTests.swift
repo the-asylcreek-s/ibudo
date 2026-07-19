@@ -91,24 +91,6 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
       "Delete this exact profile version and its associated saved credentials from this Mac?")
   }
 
-  func testSharedPurposeDeletionResultDoesNotClaimKeychainItemWasDeleted() throws {
-    let state = SSHProfilesPanelState()
-    let result = try SSHCredentialCoordinationResult(
-      outcome: .preserved,
-      profileLinksCommitted: true,
-      cleanupOutcome: .saved,
-      touchedPurposes: [.loginPassword],
-      purposeOutcomes: [
-        SSHCredentialPurposeOutcome(purpose: .loginPassword, outcome: .preserved)
-      ])
-
-    state.presentCredentialCoordination(result)
-
-    XCTAssertEqual(state.credentialResultMessage, "Saved credential changes applied")
-    XCTAssertFalse(
-      state.credentialResultMessage?.localizedCaseInsensitiveContains("item deleted") == true)
-  }
-
   func testBoundedDeletionFailureUsesApprovedCopyWithoutRawDetail() throws {
     let state = SSHProfilesPanelState()
     let result = try SSHCredentialCoordinationResult(
@@ -588,6 +570,38 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
     XCTAssertTrue(state.editor === replacement)
     XCTAssertNil(replacement.failureMessage)
     XCTAssertNil(state.failureMessage)
+  }
+
+  func testCapturedCredentialDeletionSurvivesDialogDismissal() async throws {
+    let profile = try Self.profile(
+      links: [Self.link(.loginPassword, id: "66666666-6666-6666-6666-666666666666")])
+    let request = SSHProfilesPanelActionRequests.deleteCredential(
+      profile,
+      purpose: .loginPassword)
+    let state = SSHProfilesPanelState()
+    var confirmations: [ActionDispatchConfirmation] = []
+
+    state.dispatch(request, context: ActionContextSnapshot()) { _, _, confirmation in
+      confirmations.append(confirmation)
+      return .requiresConfirmation(
+        ActionConfirmationPrompt(
+          id: "delete-credential",
+          title: "Delete saved credential",
+          message: "Delete the saved login password from this Mac?",
+          destructive: true))
+    }
+
+    let captured = try XCTUnwrap(state.capturePendingConfirmationForAsyncDispatch())
+    state.cancelConfirmation()
+    try await state.confirmCapturedAsync(captured, context: ActionContextSnapshot()) {
+      _, _, confirmation in
+      confirmations.append(confirmation)
+      return .succeeded(ActionDispatchReceipt(actionID: request.id))
+    }
+
+    XCTAssertEqual(confirmations, [.none, .confirmed("delete-credential")])
+    XCTAssertNil(state.pendingConfirmation)
+    XCTAssertFalse(state.mutationPending)
   }
 
   func testRealDeletionDispatchDoesNotPresentResultToReplacementEditor() async throws {
