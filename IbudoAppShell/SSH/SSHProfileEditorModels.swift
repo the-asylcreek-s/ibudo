@@ -399,6 +399,13 @@ public final class SSHProfileEditorState {
       credentials: credentials?.saveSnapshot())
   }
 
+  func hasDraftChanges(since submitted: SSHProfileEditorSaveDraftSnapshot) -> Bool {
+    guard form == submitted.form else { return true }
+    guard let credentials else { return submitted.credentials != nil }
+    guard let submittedCredentials = submitted.credentials else { return true }
+    return credentials.hasDraftChanges(since: submittedCredentials)
+  }
+
   func rebaseCommittedCredentialSave(
     _ result: SSHCredentialCoordinationResult,
     profile: SSHProfile,

@@ -523,6 +523,7 @@ public final class SSHProfilesPanelState {
     guard editor === initiatingEditor else { return }
     let result = saveResult.coordinationResult
     if result.profileLinksCommitted {
+      let hasNewerChanges = initiatingEditor.hasDraftChanges(since: submittedDraft)
       guard let authoritativeProfile = saveResult.authoritativeProfile else {
         editor?.rejectCommittedCredentialSaveRetry(result)
         recordCredentialCoordinationPresentation(result)
@@ -541,8 +542,14 @@ public final class SSHProfilesPanelState {
         let message = "The saved profile could not be reloaded safely."
         failureMessage = message
         editor?.failureMessage = message
+        recordCredentialCoordinationPresentation(result)
+        return
       }
       recordCredentialCoordinationPresentation(result)
+      guard !hasNewerChanges, result.outcome == .saved || result.outcome == .preserved else {
+        return
+      }
+      closeEditor()
       return
     }
     presentCredentialCoordination(result)

@@ -134,6 +134,12 @@ public final class SSHCredentialProfileEditorState {
       administratorSharingRevision: administratorSharingRevision)
   }
 
+  func hasDraftChanges(since submitted: SSHCredentialProfileEditorSaveSnapshot) -> Bool {
+    let current = saveSnapshot()
+    return current.drafts != submitted.drafts
+      || current.administratorUsesLogin != submitted.administratorUsesLogin
+  }
+
   func rebase(
     configuredPurposes: Set<SSHCredentialPurpose>,
     administratorUsesLogin: Bool,
