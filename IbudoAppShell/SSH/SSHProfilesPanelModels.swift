@@ -93,12 +93,10 @@ public struct SSHCredentialProfileRowDeleteAction: Equatable, Sendable {
 }
 
 public struct SSHCredentialProfileRowPresentation: Equatable, Sendable {
-  public let configuredStatus: String?
   public let deleteActions: [SSHCredentialProfileRowDeleteAction]
 
   public init(profile: SSHProfile) {
     let purposes = Set(profile.credentialLinks.map(\.purpose))
-    configuredStatus = purposes.isEmpty ? nil : "Configured"
     deleteActions = SSHCredentialPurpose.allCases.compactMap { purpose in
       guard purposes.contains(purpose) else { return nil }
       return SSHCredentialProfileRowDeleteAction(

@@ -15,7 +15,6 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
       ])
     let presentation = SSHCredentialProfileRowPresentation(profile: profile)
 
-    XCTAssertEqual(presentation.configuredStatus, "Configured")
     XCTAssertEqual(
       presentation.deleteActions.map(\.title),
       ["Delete login password", "Delete administrator password"])
@@ -30,7 +29,6 @@ final class SSHCredentialProfilesPanelTests: XCTestCase {
   func testUnconfiguredProfileHasNoCredentialDeleteActions() throws {
     let presentation = SSHCredentialProfileRowPresentation(profile: try Self.profile(links: []))
 
-    XCTAssertNil(presentation.configuredStatus)
     XCTAssertTrue(presentation.deleteActions.isEmpty)
   }
 

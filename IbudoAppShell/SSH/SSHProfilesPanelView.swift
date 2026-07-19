@@ -298,12 +298,6 @@ private struct SSHProfilePanelRow: View {
         .foregroundStyle(AppChromeStyle.secondaryText)
         .lineLimit(1)
 
-      if let status = credentialPresentation.configuredStatus {
-        Text(status)
-          .font(AppChromeStyle.bodyFont(size: 10))
-          .foregroundStyle(AppChromeStyle.secondaryText)
-      }
-
       if !row.profile.tags.isEmpty { tags }
       footer
     }
