@@ -1,3 +1,4 @@
+- Do not overengineer, the simplest path to the goal first and improve on it as needed
 - No premature optimisations
 - Do not write useless tests
 - Tests tend to take at least 2 minutes to run
