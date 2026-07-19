@@ -1,9 +1,8 @@
+import AppKit
 import IbudoCore
 import SwiftUI
 
 public struct SSHCredentialProfileEditorView: View {
-  static let sectionHeading = "Credentials"
-
   @Bindable private var state: SSHCredentialProfileEditorState
 
   public init(state: SSHCredentialProfileEditorState) {
@@ -11,41 +10,48 @@ public struct SSHCredentialProfileEditorView: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(Self.sectionHeading)
-        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-      credentialField(.loginPassword, text: $state.loginPassword)
-      credentialField(.privateKeyPassphrase, text: $state.privateKeyPassphrase)
-      Toggle("Use login password", isOn: $state.administratorUsesLogin)
-        .disabled(!state.canUseLoginForAdministrator && !state.administratorUsesLogin)
-      credentialField(.administratorPassword, text: $state.administratorPassword)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 10) {
+        credentialField(.loginPassword, text: $state.loginPassword)
+          .frame(maxWidth: .infinity)
+        credentialField(.privateKeyPassphrase, text: $state.privateKeyPassphrase)
+          .frame(maxWidth: .infinity)
+      }
+      HStack(alignment: .top, spacing: 10) {
+        credentialField(
+          .administratorPassword,
+          text: $state.administratorPassword,
+          disabledPointer: state.isAdministratorInputDisabled
+        )
+        .frame(maxWidth: .infinity)
         .disabled(state.isAdministratorInputDisabled)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(SSHCredentialPurpose.administratorPassword.fieldLabel)
+            .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
+            .hidden()
+            .accessibilityHidden(true)
+          Toggle("Use login password", isOn: $state.administratorUsesLogin)
+            .disabled(!state.canUseLoginForAdministrator && !state.administratorUsesLogin)
+        }
+      }
     }
   }
 
   private func credentialField(
     _ purpose: SSHCredentialPurpose,
-    text: Binding<String>
+    text: Binding<String>,
+    disabledPointer: Bool = false
   ) -> some View {
     let presentation = state.presentation(for: purpose)
     return VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 6) {
-        Text(purpose.fieldLabel)
-          .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
-        if let status = presentation.status {
-          Text(status)
-            .font(AppChromeStyle.bodyFont(size: 10))
-            .foregroundStyle(AppChromeStyle.secondaryText)
-        }
-      }
+      Text(purpose.fieldLabel)
+        .font(AppChromeStyle.labelFont(size: 11, weight: .semibold))
       SecureField(purpose.fieldLabel, text: text)
         .textFieldStyle(.roundedBorder)
         .privacySensitive()
+        .pointerStyle(disabledPointer ? Self.operationNotAllowedPointerStyle : nil)
         .accessibilityLabel(purpose.fieldLabel)
         .accessibilityValue(text.wrappedValue.isEmpty ? "Empty" : "Entered")
-      Text(SSHCredentialProfileEditorState.fixedProtectionExplanation)
-        .font(AppChromeStyle.bodyFont(size: 10))
-        .foregroundStyle(AppChromeStyle.tertiaryText)
       if let validationMessage = presentation.validationMessage {
         Text(validationMessage)
           .font(AppChromeStyle.bodyFont(size: 10))
@@ -57,5 +63,15 @@ public struct SSHCredentialProfileEditorView: View {
           .foregroundStyle(AppChromeStyle.secondaryText)
       }
     }
+  }
+
+  private static var operationNotAllowedPointerStyle: PointerStyle {
+    let cursor = NSCursor.operationNotAllowed
+    let imageSize = cursor.image.size
+    let hotSpot = UnitPoint(
+      x: cursor.hotSpot.x / max(imageSize.width, 1),
+      y: cursor.hotSpot.y / max(imageSize.height, 1)
+    )
+    return .image(Image(nsImage: cursor.image), hotSpot: hotSpot)
   }
 }

@@ -20,9 +20,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
       [.loginPassword, .administratorPassword])
     XCTAssertEqual(request.credentials.mutations.map(\.changeIntent), [.create, .create])
     XCTAssertFalse(request.administratorUsesLogin)
-    XCTAssertEqual(
-      SSHCredentialProfileEditorState.fixedProtectionExplanation,
-      "System authentication required when used")
   }
 
   func testCreateWithEveryCredentialBlankRemainsCredentialFree() throws {
@@ -47,7 +44,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
       ])
     let credentials = try XCTUnwrap(state.credentials)
 
-    XCTAssertEqual(credentials.presentation(for: .loginPassword).status, "Configured")
     XCTAssertEqual(credentials.loginPassword, "")
     XCTAssertEqual(credentials.privateKeyPassphrase, "")
 
@@ -81,9 +77,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
 
     credentials.administratorUsesLogin = false
     XCTAssertFalse(shared.isValid)
-    XCTAssertEqual(
-      credentials.presentation(for: .administratorPassword).validationMessage,
-      "Enter a new administrator password to stop using the login password.")
 
     credentials.administratorPassword = "new-administrator-secret"
     XCTAssertTrue(shared.isValid)
@@ -107,9 +100,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
     credentials.administratorUsesLogin = false
 
     XCTAssertFalse(credentials.isValid)
-    XCTAssertEqual(
-      credentials.presentation(for: .administratorPassword).validationMessage,
-      "Enter a new administrator password to stop using the login password.")
   }
 
   func testAuthoritativeIndependentRebaseAcceptsConfiguredAdministratorWithoutNewValue() {
@@ -168,10 +158,8 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
     XCTAssertEqual(credentials.loginPassword, "")
     XCTAssertEqual(credentials.privateKeyPassphrase, "")
     XCTAssertEqual(credentials.administratorPassword, "denied-secret")
-    XCTAssertEqual(credentials.presentation(for: .loginPassword).status, "Configured")
-    XCTAssertEqual(
-      credentials.presentation(for: .privateKeyPassphrase).resultMessage,
-      "Cancelled")
+    XCTAssertNil(credentials.presentation(for: .loginPassword).resultMessage)
+    XCTAssertNil(credentials.presentation(for: .privateKeyPassphrase).resultMessage)
     XCTAssertEqual(
       credentials.presentation(for: .administratorPassword).resultMessage,
       "System authentication denied")
@@ -203,7 +191,7 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
       "Keychain unavailable")
   }
 
-  func testUncommittedNewCredentialSaveFailureRetainsDraftAndConfiguredRemainsFalse() throws {
+  func testUncommittedNewCredentialSaveFailureRetainsDraft() throws {
     let state = SSHProfileEditorState(operation: .create, form: Self.validForm())
     let credentials = try XCTUnwrap(state.credentials)
     credentials.loginPassword = "retry-secret"
@@ -219,7 +207,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
     state.consumeCredentialResult(result)
 
     XCTAssertEqual(credentials.loginPassword, "retry-secret")
-    XCTAssertNil(credentials.presentation(for: .loginPassword).status)
     XCTAssertEqual(
       credentials.presentation(for: .loginPassword).resultMessage,
       "Profile save failed")
@@ -294,9 +281,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
 
   func testEveryBoundedOutcomeUsesNonSecretApprovedPresentation() throws {
     let expectedMessages: [SSHCredentialOutcome: String] = [
-      .saved: "Saved",
-      .preserved: "Preserved",
-      .cancelled: "Cancelled",
       .authenticationDenied: "System authentication denied",
       .keychainLocked: "Keychain unavailable",
       .itemMissing: "Saved credential missing",
@@ -337,11 +321,6 @@ final class SSHCredentialProfileEditorTests: XCTestCase {
     host.layoutSubtreeIfNeeded()
 
     XCTAssertFalse(Self.accessibilityText(in: host).contains(sentinel))
-  }
-
-  func testEditorUsesNeutralCredentialsHeading() {
-    XCTAssertEqual(SSHCredentialProfileEditorView.sectionHeading, "Credentials")
-    XCTAssertNotEqual(SSHCredentialProfileEditorView.sectionHeading, "Saved credentials")
   }
 
   private static func validForm() -> SSHProfileEditorForm {

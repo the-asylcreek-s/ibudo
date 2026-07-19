@@ -35,9 +35,6 @@ public struct SSHProfileEditorView: View {
         VStack(alignment: .leading, spacing: 16) {
           recoveryGuidance
           basicFields
-          if let credentials = editor.credentials {
-            SSHCredentialProfileEditorView(state: credentials)
-          }
           advancedOptionsButton
           if isAdvancedOptionsExpanded {
             advancedFields
@@ -103,6 +100,9 @@ public struct SSHProfileEditorView: View {
           required: true)
         editorField(
           "Port", text: $editor.form.port, field: .port, required: true)
+      }
+      if let credentials = editor.credentials {
+        SSHCredentialProfileEditorView(state: credentials)
       }
       Toggle("Favorite", isOn: $editor.form.isFavorite)
       orderedStrings(

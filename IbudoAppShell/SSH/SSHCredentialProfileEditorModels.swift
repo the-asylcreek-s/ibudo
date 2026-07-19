@@ -2,7 +2,6 @@ import IbudoCore
 import Observation
 
 public struct SSHCredentialFieldPresentation: Equatable, Sendable {
-  public let status: String?
   public let validationMessage: String?
   public let resultMessage: String?
 }
@@ -17,8 +16,6 @@ struct SSHCredentialProfileEditorSaveSnapshot {
 @MainActor
 @Observable
 public final class SSHCredentialProfileEditorState {
-  public static let fixedProtectionExplanation = "System authentication required when used"
-
   public var loginPassword = "" {
     didSet { draftChanged(.loginPassword) }
   }
@@ -78,19 +75,15 @@ public final class SSHCredentialProfileEditorState {
   public func presentation(for purpose: SSHCredentialPurpose) -> SSHCredentialFieldPresentation {
     _ = presentationRevision
     return SSHCredentialFieldPresentation(
-      status: configuredPurposes.contains(purpose) ? "Configured" : nil,
       validationMessage: validationMessage(for: purpose),
-      resultMessage: outcomes[purpose].map(Self.message(for:)))
+      resultMessage: outcomes[purpose].flatMap(Self.errorMessage(for:)))
   }
 
   public var accessibilityPresentation: String {
     SSHCredentialPurpose.allCases.map { purpose in
-      [
-        purpose.fieldLabel, presentation(for: purpose).status,
-        presentation(for: purpose).resultMessage,
-      ]
-      .compactMap { $0 }
-      .joined(separator: " ")
+      [purpose.fieldLabel, presentation(for: purpose).resultMessage]
+        .compactMap { $0 }
+        .joined(separator: " ")
     }
     .joined(separator: " ")
   }
@@ -206,13 +199,6 @@ public final class SSHCredentialProfileEditorState {
   }
 
   private func validationMessage(for purpose: SSHCredentialPurpose) -> String? {
-    if purpose == .administratorPassword,
-      administratorWasShared,
-      !administratorUsesLogin,
-      administratorPassword.isEmpty
-    {
-      return "Enter a new administrator password to stop using the login password."
-    }
     let value = secretDraft(for: purpose)
     guard !value.isEmpty else { return nil }
     do {
@@ -280,11 +266,9 @@ public final class SSHCredentialProfileEditorState {
     value.isEmpty || (try? SSHCredentialSecret(validating: value)) != nil
   }
 
-  private static func message(for outcome: SSHCredentialOutcome) -> String {
+  private static func errorMessage(for outcome: SSHCredentialOutcome) -> String? {
     switch outcome {
-    case .saved: "Saved"
-    case .preserved: "Preserved"
-    case .cancelled: "Cancelled"
+    case .saved, .preserved, .cancelled: nil
     case .authenticationDenied: "System authentication denied"
     case .keychainLocked: "Keychain unavailable"
     case .itemMissing: "Saved credential missing"
