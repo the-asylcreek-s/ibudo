@@ -70,16 +70,16 @@ extension RuntimeLaunchBootstrapGitContextTests {
       .succeeded(ActionDispatchReceipt(actionID: "git.stage_folder"))
     )
 
-    XCTAssertTrue(await mutations.waitForStageFilesCount(1))
-    XCTAssertEqual(
-      await mutations.stageFilesRequests().first?.files.map(\.path),
-      ["Sources/first.swift", "Sources/second.swift"]
-    )
+    let didStageFiles = await mutations.waitForStageFilesCount(1)
+    XCTAssertTrue(didStageFiles)
+    let stagedPaths = await mutations.stageFilesRequests().first?.files.map(\.path)
+    XCTAssertEqual(stagedPaths, ["Sources/first.swift", "Sources/second.swift"])
     let settled = await waitUntilGitContext {
       (try? focusedGitModel(in: runtime).pendingRowOperations) == [:]
     }
     XCTAssertTrue(settled)
-    XCTAssertEqual(await refresher.requests().count, 2)
+    let refreshRequestCount = await refresher.requests().count
+    XCTAssertEqual(refreshRequestCount, 2)
   }
 
   func testDuplicatePendingRowOperationsAreRejectedBeforeSecondMutation() async throws {
