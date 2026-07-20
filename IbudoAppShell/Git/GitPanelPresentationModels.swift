@@ -70,6 +70,10 @@ struct GitPanelSection: Equatable, Identifiable, Sendable {
   let title: String
   let rows: [GitPanelChangeRow]
   let tree: [GitPanelTreeNode]
+
+  static func == (lhs: GitPanelSection, rhs: GitPanelSection) -> Bool {
+    lhs.id == rhs.id && lhs.title == rhs.title && lhs.rows == rhs.rows
+  }
 }
 
 struct GitPanelHistoryRow: Equatable, Identifiable, Sendable {

@@ -52,6 +52,44 @@ struct GitPanelModel: Equatable, Sendable {
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
 
+  static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
+    lhs.repositoryKey == rhs.repositoryKey
+      && lhs.selectedTab == rhs.selectedTab
+      && lhs.selectedPath == rhs.selectedPath
+      && lhs.expandedNodeIDs == rhs.expandedNodeIDs
+      && lhs.scrollAnchor == rhs.scrollAnchor
+      && lhs.isRetargeting == rhs.isRetargeting
+      && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
+      && lhs.historyRefreshPhase == rhs.historyRefreshPhase
+      && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.commitDraft == rhs.commitDraft
+      && lhs.inlineFailure == rhs.inlineFailure
+      && lhs.title == rhs.title
+      && lhs.statusTitle == rhs.statusTitle
+      && lhs.statusDetail == rhs.statusDetail
+      && lhs.rootTrustTitle == rhs.rootTrustTitle
+      && lhs.primaryActionTitle == rhs.primaryActionTitle
+      && lhs.refreshTitle == rhs.refreshTitle
+      && lhs.refreshStateTitle == rhs.refreshStateTitle
+      && lhs.cleanStateTitle == rhs.cleanStateTitle
+      && lhs.cleanStateDetail == rhs.cleanStateDetail
+      && lhs.isCommitEnabled == rhs.isCommitEnabled
+      && lhs.stashPreview == rhs.stashPreview
+      && lhs.prTitle == rhs.prTitle
+      && lhs.prStateTitle == rhs.prStateTitle
+      && lhs.showsCommitControls == rhs.showsCommitControls
+      && lhs.branchTitle == rhs.branchTitle
+      && lhs.aheadCount == rhs.aheadCount
+      && lhs.behindCount == rhs.behindCount
+      && lhs.additions == rhs.additions
+      && lhs.deletions == rhs.deletions
+      && lhs.isStageAllEnabled == rhs.isStageAllEnabled
+      && lhs.isUnstageAllEnabled == rhs.isUnstageAllEnabled
+      && lhs.rows == rhs.rows
+      && lhs.sections == rhs.sections
+      && lhs.recentHistory == rhs.recentHistory
+  }
+
   init(
     state: GitFocusedRepoPanelState = .unavailable(
       GitFocusedRepoUnavailableState(reason: .noTerminalContext)

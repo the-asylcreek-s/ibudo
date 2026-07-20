@@ -252,6 +252,16 @@ final class GitFocusedRepoRuntimeStore {
     withCurrentModel(context: context) { $0.setExpandedPanelNodeIDs(nodeIDs) }
   }
 
+  func toggleExpandedPanelNodeID(
+    _ nodeID: String,
+    defaultNodeIDs: Set<String>,
+    context: ActionContextSnapshot
+  ) -> GitActionResult {
+    withCurrentModel(context: context) {
+      $0.toggleExpandedPanelNodeID(nodeID, defaultNodeIDs: defaultNodeIDs)
+    }
+  }
+
   func setPanelScrollAnchor(
     _ anchor: String?,
     context: ActionContextSnapshot

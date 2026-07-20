@@ -767,6 +767,12 @@ struct IbudoApp: App {
               nodeIDs,
               context: context
             )
+          case .toggleExpandedNodeID(let nodeID, let defaultNodeIDs):
+            _ = runtime.gitFocusedRepoRuntimeStore.toggleExpandedPanelNodeID(
+              nodeID,
+              defaultNodeIDs: defaultNodeIDs,
+              context: context
+            )
           case .setScrollAnchor(let anchor):
             _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
               anchor,

@@ -221,6 +221,16 @@ final class GitFocusedRepoRuntimeModel {
     expandedNodeIDsByRepoRoot[repoRoot] = nodeIDs
   }
 
+  func toggleExpandedPanelNodeID(_ nodeID: String, defaultNodeIDs: Set<String>) {
+    var nodeIDs = expandedPanelNodeIDs ?? defaultNodeIDs
+    if nodeIDs.contains(nodeID) {
+      nodeIDs.remove(nodeID)
+    } else {
+      nodeIDs.insert(nodeID)
+    }
+    setExpandedPanelNodeIDs(nodeIDs)
+  }
+
   func setPanelScrollAnchor(_ anchor: String?) {
     guard let repoRoot = state.resolvedContext?.repoRoot else {
       return
