@@ -1,7 +1,7 @@
 import Foundation
 import IbudoCore
 
-public enum SnippetTerminalPasteResult: Equatable, Sendable {
+public enum SnippetPasteResult: Equatable, Sendable {
   case succeeded
   case unavailable(ActionUnavailable)
   case failed(ActionDispatchFailure)
@@ -33,27 +33,46 @@ public struct SnippetActionHandlers: Sendable {
     update: @escaping @Sendable (SnippetID, SnippetDraft) throws -> Snippet?,
     delete: @escaping @Sendable (SnippetID) throws -> Bool,
     copyBody: @escaping @Sendable (String) throws -> Void,
-    pasteSnippet: @escaping @Sendable (PaneContentID, String) -> SnippetTerminalPasteResult
+    pasteIntoComposer:
+      @escaping @Sendable (ActionContextSnapshot, String) ->
+      SnippetPasteResult = { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Composer paste is not available.",
+            diagnosticCode: "missing_composer_runtime"
+          ))
+      },
+    pasteSnippet: @escaping @Sendable (PaneContentID, String) -> SnippetPasteResult
   ) {
     pasteAvailability = { request, context in
+      if context.composerFocused {
+        guard context.workspaceTab != nil else {
+          return .unavailable(Self.missingComposerTarget())
+        }
+        return Self.snippetAvailability(request: request, snippet: snippet)
+      }
       guard Self.terminalLikePane(in: context) != nil else {
         return .unavailable(Self.missingTerminalLikeTarget())
       }
       return Self.snippetAvailability(request: request, snippet: snippet)
     }
     paste = { request, context, _ in
+      if context.composerFocused {
+        guard context.workspaceTab != nil else {
+          return .unavailable(Self.missingComposerTarget())
+        }
+        return Self.withSnippet(request: request, snippet: snippet) { value in
+          Self.dispatchResult(
+            requestID: request.id,
+            from: pasteIntoComposer(context, value.body)
+          )
+        }
+      }
       guard let pane = Self.terminalLikePane(in: context) else {
         return .unavailable(Self.missingTerminalLikeTarget())
       }
       return Self.withSnippet(request: request, snippet: snippet) { value in
-        switch pasteSnippet(pane.id, value.body) {
-        case .succeeded:
-          return Self.succeeded(request.id)
-        case .unavailable(let unavailable):
-          return .unavailable(unavailable)
-        case .failed(let failure):
-          return .failed(failure)
-        }
+        Self.dispatchResult(requestID: request.id, from: pasteSnippet(pane.id, value.body))
       }
     }
 
@@ -281,6 +300,27 @@ public struct SnippetActionHandlers: Sendable {
 
   private static func succeeded(_ actionID: ActionID) -> ActionDispatchResult {
     .succeeded(ActionDispatchReceipt(actionID: actionID))
+  }
+
+  private static func dispatchResult(
+    requestID: ActionID,
+    from result: SnippetPasteResult
+  ) -> ActionDispatchResult {
+    switch result {
+    case .succeeded:
+      return succeeded(requestID)
+    case .unavailable(let unavailable):
+      return .unavailable(unavailable)
+    case .failed(let failure):
+      return .failed(failure)
+    }
+  }
+
+  private static func missingComposerTarget() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "Snippet paste requires the focused composer tab.",
+      diagnosticCode: "missing_composer_target"
+    )
   }
 
   private static func missingTerminalLikeTarget() -> ActionUnavailable {

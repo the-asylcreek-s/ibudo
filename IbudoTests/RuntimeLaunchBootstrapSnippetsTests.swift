@@ -277,6 +277,35 @@ final class RuntimeLaunchBootstrapSnippetsTests: XCTestCase {
     XCTAssertEqual(adapter.pasteTargets, ["pane-1"])
   }
 
+  func testPasteAppendsBodyToFocusedComposer() throws {
+    let database = try Self.migratedSnippetsDatabase()
+    let store = SnippetStore(database: database)
+    _ = try store.create(
+      id: "paste",
+      draft: SnippetDraft(title: "Paste", body: "kubectl apply"),
+      at: Date(timeIntervalSince1970: 1)
+    )
+    let adapter = RecordingPasteTerminalAdapter()
+    let runtime = try Self.runtime(database: database, terminalAdapter: adapter)
+    let tabID = try XCTUnwrap(runtime.selectedWorkspaceTabStore.selectedTabID)
+    _ = runtime.selectedWorkspaceTabStore.updateComposerDraftBody("Explain: ", for: tabID)
+    var context = runtime.currentActionContext()
+    context.composerFocused = true
+
+    XCTAssertSucceeded(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("paste")]),
+        context: context
+      )
+    )
+
+    XCTAssertEqual(
+      runtime.selectedWorkspaceTabStore.selectedTab?.composerState.composerDraft.bodyText,
+      "Explain: kubectl apply"
+    )
+    XCTAssertEqual(adapter.deliveredPasteTexts, [])
+  }
+
   func testPasteUnavailableForNonTerminalAndMissingFocus() throws {
     let database = try Self.migratedSnippetsDatabase()
     let store = SnippetStore(database: database)

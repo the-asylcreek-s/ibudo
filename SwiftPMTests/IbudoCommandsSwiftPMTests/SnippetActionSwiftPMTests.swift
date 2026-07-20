@@ -251,6 +251,54 @@ struct SnippetActionSwiftPMTests {
   }
 
   @Test
+  func pasteDispatchesSnippetBodyToFocusedComposer() throws {
+    let composerRecorder = ComposerPasteRecorder()
+    let terminalRecorder = PasteRecorder()
+    let dispatcher = ActionDispatcher(
+      registry: try ActionRegistry.builtIns(
+        snippetActions: Self.actions(
+          pasteIntoComposer: { context, body in
+            composerRecorder.events.append((context.workspaceTab?.id, body))
+            return .succeeded
+          },
+          pasteSnippet: { paneID, body in
+            terminalRecorder.events.append((paneID, body))
+            return .succeeded
+          }
+        )))
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+      deliveryTargetPane: PaneActionContext(
+        id: "pane-1", index: 0, kind: .terminal, title: "Terminal"),
+      composerFocused: true
+    )
+
+    let result = dispatcher.dispatch(
+      ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
+      context: context
+    )
+
+    expectEqual(result, .succeeded(ActionDispatchReceipt(actionID: "snippet.paste")))
+    expectEqual(composerRecorder.events.first?.0, "tab-1")
+    expectEqual(composerRecorder.events.first?.1, "echo deploy")
+    expectTrue(terminalRecorder.events.isEmpty)
+
+    expectEqual(
+      dispatcher.dispatch(
+        ActionRequest(id: "snippet.paste", payload: ["snippet_id": .string("snippet-1")]),
+        context: ActionContextSnapshot(composerFocused: true)
+      ),
+      .unavailable(
+        ActionUnavailable(
+          reason: "Snippet paste requires the focused composer tab.",
+          diagnosticCode: "missing_composer_target"
+        ))
+    )
+    expectEqual(composerRecorder.events.count, 1)
+    expectTrue(terminalRecorder.events.isEmpty)
+  }
+
+  @Test
   func pasteDispatchesSnippetBodyToSSHTerminal() throws {
     let recorder = PasteRecorder()
     let dispatcher = ActionDispatcher(
@@ -433,7 +481,9 @@ struct SnippetActionSwiftPMTests {
 
   private static func actions(
     snippet: @escaping @Sendable (SnippetID) throws -> Snippet? = { _ in try Self.snippet() },
-    pasteSnippet: @escaping @Sendable (PaneContentID, String) -> SnippetTerminalPasteResult = {
+    pasteIntoComposer: @escaping @Sendable (ActionContextSnapshot, String) ->
+      SnippetPasteResult = { _, _ in .succeeded },
+    pasteSnippet: @escaping @Sendable (PaneContentID, String) -> SnippetPasteResult = {
       _, _ in .succeeded
     },
     copyBody: @escaping @Sendable (String) throws -> Void = { _ in },
@@ -448,6 +498,7 @@ struct SnippetActionSwiftPMTests {
       update: { id, draft in try Self.snippet(id: id, title: draft.title, body: draft.body) },
       delete: delete,
       copyBody: copyBody,
+      pasteIntoComposer: pasteIntoComposer,
       pasteSnippet: pasteSnippet
     )
   }
@@ -543,6 +594,10 @@ private let sidebarCases = [
 
 private final class PasteRecorder: @unchecked Sendable {
   var events: [(PaneContentID, String)] = []
+}
+
+private final class ComposerPasteRecorder: @unchecked Sendable {
+  var events: [(WorkspaceTabID?, String)] = []
 }
 
 private final class DeleteRecorder: @unchecked Sendable {

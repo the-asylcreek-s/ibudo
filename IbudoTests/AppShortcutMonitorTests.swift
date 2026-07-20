@@ -163,6 +163,7 @@ final class AppShortcutMonitorTests: XCTestCase {
       })
 
     XCTAssertTrue(context.composerFocused)
+    XCTAssertTrue(context.actionContext.composerFocused)
   }
 
   func testNativeTextInputFirstResponderSuppressesTerminalFocus() throws {

@@ -113,6 +113,7 @@ public enum AppShellRouteContextProvider {
     if !paneKeyboardFocused {
       routedActionContext.keyboardOwnerPane = nil
     }
+    routedActionContext.composerFocused = composerFocused
     return ShortcutRouteContext(
       activeContexts: activeContexts(for: routedActionContext, composerFocused: composerFocused),
       modalState: modalState,

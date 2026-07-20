@@ -565,6 +565,7 @@ public final class FocusTransitionCoordinator {
       modalActive: modalState == .active
     )
     actionContext = actionContext.clearingKeyboardOwner(unless: owner)
+    actionContext.composerFocused = owner == .composer
     updateFocusPresentation(owner: owner, actionContext: actionContext)
 
     return ShortcutRouteContext(

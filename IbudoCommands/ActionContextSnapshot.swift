@@ -15,6 +15,7 @@ public struct ActionContextSnapshot: Equatable, Sendable {
   public var activePanelMode: PanelModeID?
   public var selectedPanelItemID: String?
   public var repo: RepoActionContext?
+  public var composerFocused: Bool
 
   public init(
     focusedWindowID: String? = nil,
@@ -29,7 +30,8 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     lastTerminalLikePane: TerminalLikeActionContext? = nil,
     activePanelMode: PanelModeID? = nil,
     selectedPanelItemID: String? = nil,
-    repo: RepoActionContext? = nil
+    repo: RepoActionContext? = nil,
+    composerFocused: Bool = false
   ) {
     self.focusedWindowID = focusedWindowID
     self.modalState = modalState
@@ -44,6 +46,7 @@ public struct ActionContextSnapshot: Equatable, Sendable {
     self.activePanelMode = activePanelMode
     self.selectedPanelItemID = selectedPanelItemID
     self.repo = repo
+    self.composerFocused = composerFocused
   }
 
   public var selectedOrCurrentPane: PaneActionContext? {

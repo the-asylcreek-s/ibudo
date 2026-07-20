@@ -22,11 +22,6 @@ extension CommandRoutingLaunchBootstrap {
     foundation: RuntimeLaunchFoundationAssembly,
     terminal: TerminalRuntimeCompositionAssembly
   ) -> RuntimeLaunchEarlyActionHandlerAssembly {
-    let snippetActions = makeSnippetActions(
-      inputs: inputs,
-      foundation: foundation,
-      terminalRegistry: terminal.registryAssembly.registry
-    )
     let workspaceTabStore: RuntimeLaunchWorkspaceTabStoreLookup = { context in
       if let tabID = context.workspaceTab?.id {
         return foundation.workspaceStore().workspace(containingTabID: tabID)?.tabStore
@@ -36,6 +31,12 @@ extension CommandRoutingLaunchBootstrap {
       }
       return nil
     }
+    let snippetActions = makeSnippetActions(
+      inputs: inputs,
+      foundation: foundation,
+      terminalRegistry: terminal.registryAssembly.registry,
+      workspaceTabStore: workspaceTabStore
+    )
     let sshActions = makeSSHActions(
       inputs: inputs,
       foundation: foundation,
@@ -51,7 +52,8 @@ extension CommandRoutingLaunchBootstrap {
   private static func makeSnippetActions(
     inputs: RuntimeLaunchInputs,
     foundation: RuntimeLaunchFoundationAssembly,
-    terminalRegistry: TerminalRuntimeRegistry
+    terminalRegistry: TerminalRuntimeRegistry,
+    workspaceTabStore: @escaping RuntimeLaunchWorkspaceTabStoreLookup
   ) -> SnippetActionHandlers {
     let snippetStore = foundation.snippetStore
     let runtimeReference = foundation.runtimeReference
@@ -98,6 +100,26 @@ extension CommandRoutingLaunchBootstrap {
       },
       copyBody: { text in
         runOnMainActor { copyToPasteboard(text) }
+      },
+      pasteIntoComposer: { context, body in
+        MainActor.assumeIsolated {
+          guard let tabID = context.workspaceTab?.id,
+            let store = workspaceTabStore(context),
+            let tab = store.tabs.first(where: { $0.id == tabID })
+          else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "The focused composer is no longer available.",
+                diagnosticCode: "missing_composer_target"
+              ))
+          }
+          _ = store.updateComposerDraftBody(
+            tab.composerState.composerDraft.bodyText + body,
+            for: tabID
+          )
+          runtimeReference.runtime?.refreshActionContextProjection()
+          return .succeeded
+        }
       },
       pasteSnippet: { paneContentID, body in
         MainActor.assumeIsolated {
@@ -462,7 +484,7 @@ extension CommandRoutingLaunchBootstrap {
   }
   private nonisolated static func snippetPasteResult(
     from result: TerminalPasteDeliveryResult
-  ) -> SnippetTerminalPasteResult {
+  ) -> SnippetPasteResult {
     switch result {
     case .delivered:
       return .succeeded

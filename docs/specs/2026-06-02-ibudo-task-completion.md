@@ -110,7 +110,7 @@ Status values:
 
 | Task | Title | Track | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `composer.03` | Paste Targeting And Snippet Sends | Composer | Not started |  |
+| `composer.03` | Paste Targeting And Snippet Sends | Composer | Complete | Completion: `docs/specs/2026-07-20-ibudo-composer-03-completion.md` |
 | `composer.04` | File Preview Selection Chips | Composer | Not started |  |
 | `composer.05` | Diff Selection Chips | Composer | Not started |  |
 | `browser.03` | Browser Pane Actions | Browser | Not started |  |
