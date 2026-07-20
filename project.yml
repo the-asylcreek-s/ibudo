@@ -401,6 +401,10 @@ targets:
           - SSHCredentialPrivacyAcceptanceTests.swift
           - SSHCredentialProductionCompositionIntegrationTests.swift
           - SSHCredentialRuntimeCompositionTests.swift
+          - SSH10PrivacyAcceptanceTests.swift
+          - SSH10ProductionCompositionIntegrationTests.swift
+          - SSH10SignedHostAcceptanceTests.swift
+          - SSH10EvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
@@ -488,6 +492,7 @@ targets:
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
           - SSH09RuntimeIntegrationTests.swift
+          - SSH10RuntimeCompositionTests.swift
           - SSH07RuntimeIntegrationTests.swift
           - SSH07RuntimeIntegrationTests+AppShell.swift
           - SSH07RuntimeIntegrationTestSupport.swift
@@ -661,6 +666,7 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
+      - IbudoTests/SSH10RuntimeCompositionTests.swift
       - IbudoTests/SSH07RuntimeIntegrationTests.swift
       - IbudoTests/SSH07RuntimeIntegrationTests+AppShell.swift
       - IbudoTests/SSH07RuntimeIntegrationTestSupport.swift
@@ -817,6 +823,10 @@ targets:
       - IbudoTests/SSHCredentialPrivacySourceAnalyzer.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift
       - IbudoTests/SSHCredentialProductionCompositionIntegrationTests.swift
+      - IbudoTests/SSH10PrivacyAcceptanceTests.swift
+      - IbudoTests/SSH10ProductionCompositionIntegrationTests.swift
+      - IbudoTests/SSH10SignedHostAcceptanceTests.swift
+      - IbudoTests/SSH10EvidenceRuntimeFixture.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
@@ -960,6 +970,8 @@ schemes:
         IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM: "$(IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM)"
         IBUDO_SSH_CREDENTIAL_PROTECTED_ADD: "$(IBUDO_SSH_CREDENTIAL_PROTECTED_ADD)"
         IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT: "$(IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT)"
+        IBUDO_SSH10_DEVELOPMENT_TEAM: "$(IBUDO_SSH10_DEVELOPMENT_TEAM)"
+        IBUDO_SSH10_SIGNED_ACCEPTANCE: "$(IBUDO_SSH10_SIGNED_ACCEPTANCE)"
       targets:
         - name: IbudoIntegrationTests
           parallelizable: false

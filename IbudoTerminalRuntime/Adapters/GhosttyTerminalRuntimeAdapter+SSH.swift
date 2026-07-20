@@ -2,6 +2,40 @@ import Foundation
 import IbudoCore
 
 extension GhosttyTerminalRuntimeAdapter {
+  func supportsSSHSecretDelivery(
+    to paneContentID: PaneContentID,
+    expectedGeneration: SSHProcessGeneration
+  ) -> Bool {
+    guard let handle = handles[paneContentID],
+      handle.state == .running,
+      handle.sshProcessGeneration == expectedGeneration,
+      let session = handle.sshSession,
+      session.generation == expectedGeneration,
+      !session.isClosed
+    else {
+      return false
+    }
+    return true
+  }
+
+  func deliverSSHSecret(
+    _ bytes: Data,
+    to paneContentID: PaneContentID,
+    expectedGeneration: SSHProcessGeneration
+  ) -> SSHSecretDeliveryResult {
+    guard let handle = handles[paneContentID],
+      handle.state == .running,
+      handle.sshProcessGeneration == expectedGeneration,
+      let session = handle.sshSession,
+      session.generation == expectedGeneration,
+      !session.isClosed
+    else {
+      return .unavailable
+    }
+
+    return session.writeSecret(bytes, expectedGeneration: expectedGeneration)
+  }
+
   internal func sshSessionExited(
     _ paneContentID: PaneContentID,
     generation: SSHProcessGeneration,

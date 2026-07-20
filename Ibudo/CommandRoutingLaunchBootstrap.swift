@@ -19,6 +19,7 @@ typealias CommandRoutingActivityAppender = (
 ) -> Error?
 typealias CommandRoutingConfirmationRequester =
   @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
+typealias SSHSecretInsertionAccessibilityAnnouncer = @MainActor (String) -> Void
 typealias ActionObservationSuppressor =
   @MainActor (ActionRequest, () -> ActionDispatchResult) -> ActionDispatchResult
 
@@ -85,6 +86,7 @@ struct CommandRoutingRuntime {
   let diagnostics: [ShortcutResolutionDiagnostic]
   let conflictDiagnostics: [ShortcutConflictDiagnostic]
   private let actionObservationSuppressor: ActionObservationSuppressor?
+  private let sshSecretInsertionAnnouncer: SSHSecretInsertionAccessibilityAnnouncer
 
   @MainActor
   init(
@@ -97,7 +99,8 @@ struct CommandRoutingRuntime {
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
     diagnostics: [ShortcutResolutionDiagnostic],
     conflictDiagnostics: [ShortcutConflictDiagnostic],
-    actionObservationSuppressor: ActionObservationSuppressor? = nil
+    actionObservationSuppressor: ActionObservationSuppressor? = nil,
+    sshSecretInsertionAnnouncer: @escaping SSHSecretInsertionAccessibilityAnnouncer = { _ in }
   ) {
     self.registry = registry
     self.shortcutMap = shortcutMap
@@ -109,6 +112,7 @@ struct CommandRoutingRuntime {
     self.diagnostics = diagnostics
     self.conflictDiagnostics = conflictDiagnostics
     self.actionObservationSuppressor = actionObservationSuppressor
+    self.sshSecretInsertionAnnouncer = sshSecretInsertionAnnouncer
   }
 
   func descriptor(for id: ActionID) -> ActionDescriptor? {
@@ -124,6 +128,11 @@ struct CommandRoutingRuntime {
       return perform()
     }
     return actionObservationSuppressor(request, perform)
+  }
+
+  @MainActor
+  func announceSSHSecretInsertion(_ message: String) {
+    sshSecretInsertionAnnouncer(message)
   }
 }
 
@@ -148,7 +157,8 @@ enum CommandRoutingLaunchBootstrap {
     dispatcher: ActionDispatcher? = nil,
     leaderRoutingState: CommandRoutingLeaderRoutingState = CommandRoutingLeaderRoutingState(),
     leaderTimeoutScheduler: CommandRoutingLeaderTimeoutScheduling = TaskLeaderTimeoutScheduler(),
-    actionObservationSuppressor: ActionObservationSuppressor? = nil
+    actionObservationSuppressor: ActionObservationSuppressor? = nil,
+    sshSecretInsertionAnnouncer: @escaping SSHSecretInsertionAccessibilityAnnouncer = { _ in }
   ) -> CommandRoutingRuntime {
     let buildResult = EffectiveShortcutMap.build(
       keymap: configuration?.keymap ?? .defaults,
@@ -170,7 +180,8 @@ enum CommandRoutingLaunchBootstrap {
       leaderTimeoutScheduler: leaderTimeoutScheduler,
       diagnostics: buildResult.diagnostics,
       conflictDiagnostics: buildResult.conflictDiagnostics,
-      actionObservationSuppressor: actionObservationSuppressor
+      actionObservationSuppressor: actionObservationSuppressor,
+      sshSecretInsertionAnnouncer: sshSecretInsertionAnnouncer
     )
   }
 
@@ -395,7 +406,7 @@ enum CommandRoutingLaunchBootstrap {
       return decision
     }
 
-    _ = dispatchUserActionWithConfirmation(
+    dispatchRoutedAction(
       request,
       context: context,
       runtime: runtime,
@@ -553,7 +564,7 @@ enum CommandRoutingLaunchBootstrap {
       return
     }
 
-    _ = dispatchUserActionWithConfirmation(
+    dispatchRoutedAction(
       request,
       context: context,
       runtime: runtime,
@@ -576,6 +587,79 @@ enum CommandRoutingLaunchBootstrap {
       confirmAction: confirmAction,
       postDispatchObserver: postDispatchObserver
     )
+  }
+
+  private static func dispatchRoutedAction(
+    _ request: ActionRequest,
+    context: ActionContextSnapshot,
+    runtime: CommandRoutingRuntime,
+    source: String,
+    tracing: ActionDispatchTraceContext,
+    confirmAction: @escaping CommandRoutingConfirmationRequester,
+    postDispatchObserver: ActionPostDispatchObserver?
+  ) {
+    guard runtime.dispatcher.requiresAsyncDispatch(request) else {
+      _ = dispatchUserActionWithConfirmation(
+        request,
+        context: context,
+        runtime: runtime,
+        source: source,
+        tracing: tracing,
+        confirmAction: confirmAction,
+        postDispatchObserver: postDispatchObserver)
+      return
+    }
+
+    Task { @MainActor in
+      let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+      let result: ActionDispatchResult
+      do {
+        let initialResult = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+          request,
+          context: context,
+          runtime: runtime,
+          source: source,
+          tracing: tracing)
+        if case .requiresConfirmation(let prompt) = initialResult,
+          confirmAction(prompt, request, context)
+        {
+          result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
+            request,
+            context: context,
+            runtime: runtime,
+            source: source,
+            confirmation: .confirmed(prompt.id),
+            tracing: tracing)
+        } else {
+          result = initialResult
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        result =
+          isSecretInsertion
+          ? .unavailable(
+            ActionUnavailable(
+              reason: "SSH secret insertion could not be completed.",
+              diagnosticCode: "ssh_secret_insertion_unavailable"))
+          : .failed(
+            ActionDispatchFailure(
+              message: "The action could not be completed.",
+              diagnostic: ActionDispatchDiagnostic(
+                actionID: request.id,
+                domain: .system,
+                severity: .error,
+                recovery: .retryable,
+                message: "The action could not be completed.",
+                diagnosticCode: "async_action_dispatch_failed")))
+      }
+      if isSecretInsertion {
+        guard let message = SSHSecretInsertionFeedback.message(for: result) else { return }
+        runtime.announceSSHSecretInsertion(message)
+      } else {
+        postDispatchObserver?(request, result)
+      }
+    }
   }
 
 }
@@ -619,6 +703,7 @@ extension CommandRoutingLaunchBootstrap {
     let dispatcher = ActionDispatcher(
       registry: actions.registryAssembly.registry,
       availabilityRejectionObserver: { request, context, unavailable in
+        guard !SSHSecretInsertionActionID.contains(request.id) else { return }
         guard Thread.isMainThread else {
           return
         }
@@ -668,7 +753,8 @@ extension CommandRoutingLaunchBootstrap {
         configuration: inputs.core.configuration,
         registry: actions.registryAssembly.registry,
         dispatcher: dispatcher,
-        actionObservationSuppressor: persistence.actionObservationSuppressor
+        actionObservationSuppressor: persistence.actionObservationSuppressor,
+        sshSecretInsertionAnnouncer: SSHSecretInsertionFeedback.announce
       )
       recordShortcutDiagnostics(runtime, recorder: inputs.core.recorder)
       return runtime

@@ -15,6 +15,7 @@ public final class FocusTransitionCoordinator {
     @MainActor (PaneContentID, ActionContextSnapshot) -> Bool
 
   private let dispatchPaneFocus: PaneFocusDispatcher
+  private let dispatchPaneFocusWithoutDiagnostics: PaneFocusDispatcher?
   private let terminalRuntimeFocusedPaneID: TerminalRuntimeFocusedPaneIDProvider
   private let diagnostics: FocusTransitionDiagnostics
   private let isComposerFocused: @MainActor () -> Bool
@@ -27,6 +28,10 @@ public final class FocusTransitionCoordinator {
   private weak var mainWindow: NSWindow?
   private var nextRestorationID = 0
   private var activeRestorations: [Int: FocusRestorationState] = [:]
+
+  public var transitionRevision: UInt64 {
+    UInt64(focusRevision)
+  }
 
   var activeRestorationCountForTesting: Int {
     activeRestorations.count
@@ -41,6 +46,7 @@ public final class FocusTransitionCoordinator {
         )
       )
     },
+    dispatchPaneFocusWithoutDiagnostics: PaneFocusDispatcher? = nil,
     requestComposerFocus _: @escaping @MainActor () -> Bool = { false },
     terminalRuntimeFocusedPaneID: @escaping TerminalRuntimeFocusedPaneIDProvider = { nil },
     isCommandPaletteOpen: @escaping @MainActor () -> Bool = { false },
@@ -52,6 +58,7 @@ public final class FocusTransitionCoordinator {
     cancelPendingPaneFocus: @escaping @MainActor () -> Void = {}
   ) {
     self.dispatchPaneFocus = dispatchPaneFocus
+    self.dispatchPaneFocusWithoutDiagnostics = dispatchPaneFocusWithoutDiagnostics
     self.terminalRuntimeFocusedPaneID = terminalRuntimeFocusedPaneID
     self.diagnostics = FocusTransitionDiagnostics(
       traceRecorder: traceRecorder,
@@ -68,29 +75,34 @@ public final class FocusTransitionCoordinator {
     owner: FocusTransitionOwner,
     window: NSWindow?,
     actionContext: ActionContextSnapshot,
-    reason: FocusTransitionReason
+    reason: FocusTransitionReason,
+    recordsDiagnostics: Bool = true
   ) -> FocusRestorationHandle {
     let snapshot = captureCurrentFocus(
       window: window,
       actionContext: actionContext,
-      reason: reason
+      reason: reason,
+      recordsDiagnostics: recordsDiagnostics
     )
     let id = nextRestorationID
     nextRestorationID += 1
     activeRestorations[id] = FocusRestorationState(
       snapshot: snapshot,
       claimingOwner: owner,
-      captureRevision: focusRevision
+      captureRevision: focusRevision,
+      recordsDiagnostics: recordsDiagnostics
     )
-    diagnostics.traceRecorder?.recordRestoreClaimBegan(
-      attributes: diagnostics.restorationAttributes(
-        for: snapshot,
-        restorationID: id,
-        claimingOwner: owner,
-        captureRevision: focusRevision,
-        reason: reason
+    if recordsDiagnostics {
+      diagnostics.traceRecorder?.recordRestoreClaimBegan(
+        attributes: diagnostics.restorationAttributes(
+          for: snapshot,
+          restorationID: id,
+          claimingOwner: owner,
+          captureRevision: focusRevision,
+          reason: reason
+        )
       )
-    )
+    }
     return FocusRestorationHandle(id: id, capturedOwner: snapshot.capturedOwner)
   }
 
@@ -130,7 +142,8 @@ public final class FocusTransitionCoordinator {
     activeRestorations[id] = FocusRestorationState(
       snapshot: snapshot,
       claimingOwner: owner,
-      captureRevision: focusRevision
+      captureRevision: focusRevision,
+      recordsDiagnostics: true
     )
     diagnostics.traceRecorder?.recordRestoreClaimBegan(
       attributes: diagnostics.restorationAttributes(
@@ -161,7 +174,7 @@ public final class FocusTransitionCoordinator {
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason
   ) -> Bool {
-    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: false)
+    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: false) != nil
   }
 
   @discardableResult
@@ -169,18 +182,60 @@ public final class FocusTransitionCoordinator {
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason
   ) -> Bool {
-    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: true)
+    finishRestorableFocusClaim(handle, reason: reason, advancesFocusRevision: true) != nil
+  }
+
+  public func finishRestorableFocusClaimRequiringSuccessfulRestore(
+    _ handle: FocusRestorationHandle,
+    reason: FocusTransitionReason,
+    recordsDiagnostics: Bool = true
+  ) -> Bool {
+    finishRestorableFocusClaim(
+      handle,
+      reason: reason,
+      advancesFocusRevision: false,
+      recordsDiagnostics: recordsDiagnostics)?.succeeded == true
   }
 
   private func finishRestorableFocusClaim(
     _ handle: FocusRestorationHandle,
     reason: FocusTransitionReason,
-    advancesFocusRevision: Bool
-  ) -> Bool {
+    advancesFocusRevision: Bool,
+    recordsDiagnostics: Bool = true
+  ) -> FocusRestorationResult? {
     guard let state = activeRestorations.removeValue(forKey: handle.id) else {
-      return false
+      return nil
     }
+    let shouldRecordDiagnostics = recordsDiagnostics && state.recordsDiagnostics
     guard state.captureRevision == focusRevision else {
+      if shouldRecordDiagnostics {
+        diagnostics.traceRecorder?.recordRestoreClaimFinished(
+          attributes: diagnostics.restorationAttributes(
+            for: state.snapshot,
+            restorationID: handle.id,
+            claimingOwner: state.claimingOwner,
+            captureRevision: state.captureRevision,
+            currentRevision: focusRevision,
+            reason: reason,
+            diagnosticCode: "focus_restore_superseded"
+          ),
+          status: .cancelled
+        )
+        diagnostics.traceRecorder?.recordRestoreApplied(
+          attributes: diagnostics.attributes(
+            for: state.snapshot,
+            reason: reason,
+            currentOwner: state.claimingOwner,
+            restoredOwner: FocusTransitionOwner.none,
+            appliedRestore: (owner: .none, paneID: nil),
+            diagnosticCode: "focus_restore_superseded"
+          ),
+          status: .cancelled
+        )
+      }
+      return nil
+    }
+    if shouldRecordDiagnostics {
       diagnostics.traceRecorder?.recordRestoreClaimFinished(
         attributes: diagnostics.restorationAttributes(
           for: state.snapshot,
@@ -188,39 +243,19 @@ public final class FocusTransitionCoordinator {
           claimingOwner: state.claimingOwner,
           captureRevision: state.captureRevision,
           currentRevision: focusRevision,
-          reason: reason,
-          diagnosticCode: "focus_restore_superseded"
-        ),
-        status: .cancelled
+          reason: reason
+        )
       )
-      diagnostics.traceRecorder?.recordRestoreApplied(
-        attributes: diagnostics.attributes(
-          for: state.snapshot,
-          reason: reason,
-          currentOwner: state.claimingOwner,
-          restoredOwner: FocusTransitionOwner.none,
-          appliedRestore: (owner: .none, paneID: nil),
-          diagnosticCode: "focus_restore_superseded"
-        ),
-        status: .cancelled
-      )
-      return false
     }
-    diagnostics.traceRecorder?.recordRestoreClaimFinished(
-      attributes: diagnostics.restorationAttributes(
-        for: state.snapshot,
-        restorationID: handle.id,
-        claimingOwner: state.claimingOwner,
-        captureRevision: state.captureRevision,
-        currentRevision: focusRevision,
-        reason: reason
-      )
-    )
-    restore(state.snapshot, reason: reason, currentOwner: state.claimingOwner)
+    let result = restoreResult(
+      state.snapshot,
+      reason: reason,
+      currentOwner: state.claimingOwner,
+      recordsDiagnostics: shouldRecordDiagnostics)
     if advancesFocusRevision {
       focusRevision += 1
     }
-    return true
+    return result
   }
 
   public func cancelRestorableFocusClaim(
@@ -230,22 +265,25 @@ public final class FocusTransitionCoordinator {
     guard let state = activeRestorations.removeValue(forKey: handle.id) else {
       return
     }
-    diagnostics.traceRecorder?.recordRestoreClaimCancelled(
-      attributes: diagnostics.restorationAttributes(
-        for: state.snapshot,
-        restorationID: handle.id,
-        claimingOwner: state.claimingOwner,
-        captureRevision: state.captureRevision,
-        currentRevision: focusRevision,
-        reason: reason
+    if state.recordsDiagnostics {
+      diagnostics.traceRecorder?.recordRestoreClaimCancelled(
+        attributes: diagnostics.restorationAttributes(
+          for: state.snapshot,
+          restorationID: handle.id,
+          claimingOwner: state.claimingOwner,
+          captureRevision: state.captureRevision,
+          currentRevision: focusRevision,
+          reason: reason
+        )
       )
-    )
+    }
   }
 
   public func captureCurrentFocus(
     window: NSWindow?,
     actionContext: ActionContextSnapshot,
-    reason: FocusTransitionReason
+    reason: FocusTransitionReason,
+    recordsDiagnostics: Bool = true
   ) -> FocusSnapshot {
     let firstResponder = window?.firstResponder
     let firstResponderIsNativeTextInput = FocusResponderAdapter.isNativeTextInput(firstResponder)
@@ -278,9 +316,11 @@ public final class FocusTransitionCoordinator {
       firstResponderHasMarkedText: ShortcutEventAdapter.responderHasMarkedText(firstResponder),
       modalActive: modalActive
     )
-    diagnostics.traceRecorder?.recordCapture(
-      attributes: diagnostics.attributes(for: snapshot, reason: reason))
-    diagnostics.recordDivergenceIfNeeded(snapshot: snapshot, reason: reason)
+    if recordsDiagnostics {
+      diagnostics.traceRecorder?.recordCapture(
+        attributes: diagnostics.attributes(for: snapshot, reason: reason))
+      diagnostics.recordDivergenceIfNeeded(snapshot: snapshot, reason: reason)
+    }
     updateFocusPresentation(owner: snapshot.capturedOwner, actionContext: capturedActionContext)
     return snapshot
   }
@@ -290,36 +330,50 @@ public final class FocusTransitionCoordinator {
     reason: FocusTransitionReason,
     currentOwner: FocusTransitionOwner = .commandPalette
   ) {
-    restoreStarted(snapshot, reason)
-    diagnostics.traceRecorder?.recordRestoreRequested(
-      attributes: diagnostics.attributes(
-        for: snapshot,
-        reason: reason,
-        currentOwner: currentOwner,
-        restoredOwner: snapshot.capturedOwner
-      )
-    )
+    _ = restoreResult(snapshot, reason: reason, currentOwner: currentOwner)
+  }
 
-    let applied = applyRestore(snapshot)
+  private func restoreResult(
+    _ snapshot: FocusSnapshot,
+    reason: FocusTransitionReason,
+    currentOwner: FocusTransitionOwner,
+    recordsDiagnostics: Bool = true
+  ) -> FocusRestorationResult {
+    restoreStarted(snapshot, reason)
+    if recordsDiagnostics {
+      diagnostics.traceRecorder?.recordRestoreRequested(
+        attributes: diagnostics.attributes(
+          for: snapshot,
+          reason: reason,
+          currentOwner: currentOwner,
+          restoredOwner: snapshot.capturedOwner
+        )
+      )
+    }
+
+    let applied = applyRestore(snapshot, recordsDiagnostics: recordsDiagnostics)
     updateFocusPresentation(
       paneID: applied.restoredPaneID,
       owner: applied.restoredOwner,
       actionContext: snapshot.actionContext
     )
-    diagnostics.traceRecorder?.recordRestoreApplied(
-      attributes: diagnostics.attributes(
-        for: snapshot,
-        reason: reason,
-        currentOwner: currentOwner,
-        restoredOwner: applied.restoredOwner,
-        appliedRestore: (
-          owner: applied.restoredOwner,
-          paneID: applied.restoredPaneID
+    if recordsDiagnostics {
+      diagnostics.traceRecorder?.recordRestoreApplied(
+        attributes: diagnostics.attributes(
+          for: snapshot,
+          reason: reason,
+          currentOwner: currentOwner,
+          restoredOwner: applied.restoredOwner,
+          appliedRestore: (
+            owner: applied.restoredOwner,
+            paneID: applied.restoredPaneID
+          ),
+          diagnosticCode: applied.diagnosticCode
         ),
-        diagnosticCode: applied.diagnosticCode
-      ),
-      status: applied.succeeded ? .succeeded : .failed
-    )
+        status: applied.succeeded ? .succeeded : .failed
+      )
+    }
+    return applied
   }
 
   public func syncFocusPresentation(
@@ -531,7 +585,10 @@ public final class FocusTransitionCoordinator {
 }
 
 extension FocusTransitionCoordinator {
-  private func applyRestore(_ snapshot: FocusSnapshot) -> FocusRestorationResult {
+  private func applyRestore(
+    _ snapshot: FocusSnapshot,
+    recordsDiagnostics: Bool
+  ) -> FocusRestorationResult {
     switch snapshot.capturedOwner {
     case .nativeTextInput:
       return restoreNativeTextInput(snapshot)
@@ -564,12 +621,16 @@ extension FocusTransitionCoordinator {
         owner: snapshot.capturedOwner,
         actionContext: snapshot.actionContext
       )
-      let result = dispatchPaneFocus(paneID, snapshot.actionContext)
+      let dispatcher =
+        recordsDiagnostics
+        ? dispatchPaneFocus : dispatchPaneFocusWithoutDiagnostics ?? dispatchPaneFocus
+      let result = dispatcher(paneID, snapshot.actionContext)
+      let realized = result.succeeded && isPaneFocusRealized(paneID, snapshot.actionContext)
       return FocusRestorationResult(
-        succeeded: result.succeeded,
-        restoredOwner: result.succeeded ? snapshot.capturedOwner : .none,
-        restoredPaneID: result.succeeded ? paneID : nil,
-        diagnosticCode: result.succeeded ? nil : "pane_focus_restore_failed"
+        succeeded: realized,
+        restoredOwner: realized ? snapshot.capturedOwner : .none,
+        restoredPaneID: realized ? paneID : nil,
+        diagnosticCode: realized ? nil : "pane_focus_restore_failed"
       )
     case .commandPalette, .modal, .none:
       return FocusRestorationResult(
@@ -773,6 +834,7 @@ extension FocusTransitionCoordinator {
     let snapshot: FocusSnapshot
     let claimingOwner: FocusTransitionOwner
     let captureRevision: Int
+    let recordsDiagnostics: Bool
   }
 
   private struct PendingPaneFocus {

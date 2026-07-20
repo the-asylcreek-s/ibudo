@@ -13,6 +13,7 @@ extension CommandRoutingLaunchBootstrap {
     recorder: AppLifecycleRecording,
     recordActivity: CommandRoutingActivityRecorder
   ) {
+    guard !SSHSecretInsertionActionID.contains(request.id) else { return }
     let draft: ActivityEventDraft?
     switch result {
     case .succeeded:
@@ -50,6 +51,7 @@ extension CommandRoutingLaunchBootstrap {
     request: ActionRequest,
     recorder: AppLifecycleRecording
   ) {
+    guard !SSHSecretInsertionActionID.contains(request.id) else { return }
     switch result {
     case .succeeded:
       return

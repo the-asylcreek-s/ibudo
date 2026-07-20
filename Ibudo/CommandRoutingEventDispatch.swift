@@ -396,7 +396,9 @@ extension CommandRoutingLaunchBootstrap {
         tracing: tracing
       )
     }
-    postDispatchObserver?(request, result)
+    if !SSHSecretInsertionActionID.contains(request.id) {
+      postDispatchObserver?(request, result)
+    }
 
     guard case .requiresConfirmation(let prompt) = result else {
       return result
@@ -416,7 +418,9 @@ extension CommandRoutingLaunchBootstrap {
         tracing: tracing
       )
     }
-    postDispatchObserver?(request, confirmedResult)
+    if !SSHSecretInsertionActionID.contains(request.id) {
+      postDispatchObserver?(request, confirmedResult)
+    }
     return confirmedResult
   }
 

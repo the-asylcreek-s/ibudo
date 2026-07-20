@@ -1,0 +1,180 @@
+import AppKit
+import Foundation
+import GRDB
+import IbudoAppShell
+import IbudoCommands
+import IbudoCore
+import IbudoDiagnostics
+import IbudoServices
+import IbudoTerminalRuntime
+
+@testable import IbudoDebug
+@testable import IbudoStorage
+
+@MainActor
+final class SSH10EvidenceRuntimeFixture {
+  let root: URL
+  let databaseURL: URL
+  let traceURL: URL
+  let database: AppDatabase
+  let profile: SSHProfile
+  let credentialID: SSHCredentialID
+  let privateKeyCredentialID = SSHCredentialID(
+    UUID(uuidString: "ee964163-aae8-4892-9561-8b7a2a71637b")!)
+  let runtime: IbudoRuntime
+
+  private let profileRuntime: SSHProfileRuntimeStore
+
+  init(
+    root: URL,
+    adapter: TerminalRuntimeAdapter,
+    credentialID: SSHCredentialID,
+    retrieve: @escaping SSHSecretInsertionCoordinator.Retrieval,
+    diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
+    recorder: AppLifecycleRecording = AppLifecycleLogger.shared
+  ) throws {
+    self.root = root
+    databaseURL = root.appendingPathComponent("ibudo.sqlite")
+    traceURL = root.appendingPathComponent("runtime.trace.ndjson")
+    database = try AppDatabase.open(at: databaseURL)
+    let journalMode = try database.queue.writeWithoutTransaction { db in
+      let mode = try String.fetchOne(db, sql: "PRAGMA journal_mode=WAL")
+      try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
+      return mode
+    }
+    guard journalMode == "wal" else { throw SSH10EvidenceRuntimeFailure.walSetupFailed }
+    _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
+    self.credentialID = credentialID
+    let credentialStore = SSHCredentialStore(database: database)
+    try credentialStore.recordPendingDeletion(credentialID: credentialID)
+    try credentialStore.recordPendingDeletion(credentialID: privateKeyCredentialID)
+    guard
+      case .succeeded(let creation) = try credentialStore.createProfile(
+        draft: try SSHProfileEditableDraft(
+          displayName: "profile-name-sentinel-ssh10",
+          address: "host-sentinel-ssh10.invalid",
+          username: "username-sentinel-ssh10"),
+        links: [
+          SSHCredentialLinkWrite(purpose: .loginPassword, credentialID: credentialID),
+          SSHCredentialLinkWrite(
+            purpose: .privateKeyPassphrase,
+            credentialID: privateKeyCredentialID),
+        ])
+    else {
+      throw SSH10EvidenceRuntimeFailure.profileSetupFailed
+    }
+    profile = creation.profile
+    let profileStore = SSHProfileStore(database: database)
+    profileRuntime = SSHProfileRuntimeStore(loadProfiles: profileStore.listProfiles)
+    let traceRecorder = RuntimeTraceRecorder(
+      writer: RuntimeTraceFileWriter(traceURL: traceURL))
+    let activityStore = ActivityEventStore(database: database)
+    runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: Self.configuration(root: root),
+      database: database,
+      runtimeTraceRecorder: traceRecorder,
+      activityEventStore: activityStore,
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { _ in false },
+      sshProfileSearchRuntime: profileRuntime,
+      sshCredentialReferences: credentialStore.references(profileID:),
+      sshCredentialRetrieve: retrieve,
+      sshSecretInsertionDiagnostics: diagnostics,
+      recorder: recorder,
+      terminalRuntimeAdapterFactory: { _, _, _ in adapter },
+      localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+  }
+
+  func connectProfile() async throws -> PaneContentID {
+    await profileRuntime.waitForPendingLoadForTesting()
+    let result = try await runtime.actionDispatcher.dispatchAsync(
+      ActionRequest(
+        id: "ssh.connect_profile",
+        payload: ["profile_id": .string(profile.id.uuidString)]),
+      context: runtime.currentActionContext(focusedWindowID: "main-window"))
+    guard case .succeeded = result,
+      let pane = runtime.selectedWorkspaceTabStore.selectedTab?.paneContents.first(where: {
+        guard case .profile(let profileID, _, _) = $0.sshTerminalContext?.launchIdentity else {
+          return false
+        }
+        return profileID == profile.id
+      })
+    else {
+      throw SSH10EvidenceRuntimeFailure.profileConnectFailed
+    }
+    return pane.id
+  }
+
+  func attachAndFocus(
+    paneID: PaneContentID,
+    window: NSWindow
+  ) async throws {
+    window.contentView = runtime.terminalRuntimeRegistry.hostView(for: paneID)
+    window.makeKeyAndOrderFront(nil)
+    NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
+    runtime.terminalRuntimeRegistry.bindMainWindow(window)
+    runtime.terminalRuntimeRegistry.resize(
+      paneID,
+      to: window.contentView?.bounds.size ?? CGSize(width: 800, height: 500),
+      scale: 2)
+    for _ in 0..<200 {
+      let context = runtime.currentActionContext(focusedWindowID: "main-window")
+      _ = runtime.focusPaneKeyboardOwner(
+        paneID,
+        context: context,
+        reason: .paneFocusAction)
+      if NSApp.isActive,
+        NSApp.keyWindow === window,
+        runtime.terminalRuntimeRegistry.isFocusRealized(paneID, in: window),
+        runtime.terminalRuntimeRegistry.sshProcessSnapshot(for: paneID)?.state == .running
+      {
+        let actionContext = runtime.currentActionContext(focusedWindowID: "main-window")
+        AppShellRouteContextProvider.actionContextForWindow = { candidate in
+          candidate === window
+            ? actionContext
+            : nil
+        }
+        window.makeMain()
+        window.makeKey()
+        return
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw SSH10EvidenceRuntimeFailure.focusSetupFailed
+  }
+
+  func close() {
+    AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
+    runtime.applicationWillTerminate()
+    try? database.close()
+  }
+
+  private static func configuration(root: URL) -> ConfigurationBootstrapResult {
+    ConfigurationBootstrapResult(
+      config: .defaults,
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("ctrl-option-i"),
+          value: .action(SSHSecretInsertionActionID.loginPassword, payload: [:])),
+        KeymapBinding(
+          context: .terminalPane,
+          shortcut: Shortcut("ctrl-option-k"),
+          value: .action(SSHSecretInsertionActionID.privateKeyPassphrase, payload: [:])),
+      ]),
+      paths: ConfigurationPaths(
+        configURL: root.appendingPathComponent("config.toml"),
+        keymapURL: root.appendingPathComponent("keymap.jsonc")),
+      createdFiles: [],
+      configState: .defaulted,
+      keymapState: .loaded,
+      diagnostics: [])
+  }
+}
+
+enum SSH10EvidenceRuntimeFailure: Error {
+  case walSetupFailed
+  case profileSetupFailed
+  case profileConnectFailed
+  case focusSetupFailed
+}

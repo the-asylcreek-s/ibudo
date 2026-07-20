@@ -60,6 +60,20 @@ public final class TerminalRuntimeRegistry {
     return Self.firstResponder(window.firstResponder, represents: target)
   }
 
+  public func isFocusRealized(
+    _ paneContentID: PaneContentID,
+    in expectedWindow: NSWindow
+  ) -> Bool {
+    guard focusedPaneContentID == paneContentID,
+      let target = hostViews[paneContentID],
+      let window = target.window,
+      window === expectedWindow
+    else {
+      return false
+    }
+    return Self.firstResponder(window.firstResponder, represents: target)
+  }
+
   public init(
     adapter: TerminalRuntimeAdapter,
     pasteboard: TerminalPasteboard,
@@ -403,7 +417,8 @@ public final class TerminalRuntimeRegistry {
   @discardableResult
   public func focus(
     _ paneContentID: PaneContentID,
-    intendedWindowID: String? = nil
+    intendedWindowID: String? = nil,
+    recordsLifecycleDiagnostics: Bool = true
   ) -> Bool {
     guard isLive(paneContentID) else {
       return false
@@ -419,7 +434,9 @@ public final class TerminalRuntimeRegistry {
       defer { isApplyingProgrammaticFocus = false }
       adapter.focus(paneContentID)
       focusedPaneContentID = paneContentID
-      record("terminal.lifecycle.focus", paneContentID: paneContentID)
+      if recordsLifecycleDiagnostics {
+        record("terminal.lifecycle.focus", paneContentID: paneContentID)
+      }
       return true
     }
 
@@ -460,7 +477,9 @@ public final class TerminalRuntimeRegistry {
     }
     pendingFocusIntent = nil
     focusedPaneContentID = paneContentID
-    record("terminal.lifecycle.focus", paneContentID: paneContentID)
+    if recordsLifecycleDiagnostics {
+      record("terminal.lifecycle.focus", paneContentID: paneContentID)
+    }
     return true
   }
 

@@ -166,6 +166,28 @@ enum RuntimeFocusComposition {
           }
           return result
         },
+        dispatchPaneFocusWithoutDiagnostics: { paneID, context in
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          let store =
+            workspaceTabStoreForContext(context) ?? workspaceRuntimeAccess.selectedTabStore
+          guard
+            let tab = store.tabs.first(where: { $0.id == tabID }),
+            tab.focusState.selectedPaneContentID == paneID,
+            tab.paneContents.first(where: { $0.id == paneID })?.kind.isTerminalLike == true,
+            terminalRuntimeRegistry.focus(
+              paneID,
+              intendedWindowID: context.focusedWindowID,
+              recordsLifecycleDiagnostics: false)
+          else {
+            return .unavailable(
+              ActionUnavailable(
+                reason: "Pane focus target is no longer available.",
+                diagnosticCode: "pane_focus_target_missing"
+              ))
+          }
+          return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+        },
         terminalRuntimeFocusedPaneID: { terminalRuntimeRegistry.focusedPaneID },
         isCommandPaletteOpen: { controllerReference.controller?.isOpen == true },
         isComposerFocused: { AppShellRouteContextProvider.isComposerFocused() },

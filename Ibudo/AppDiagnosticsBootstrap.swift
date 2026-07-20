@@ -74,6 +74,30 @@ enum AppDiagnosticsBootstrap {
     }
   }
 
+  static func sshSecretInsertionDiagnosticsSink(
+    writer: RuntimeTraceFileWriter?
+  ) -> SSHSecretInsertionDiagnostics.Sink {
+    { fields in
+      guard let writer else { return }
+      let outcome = fields["outcome"].flatMap(SSHSecretInsertionOutcome.init(rawValue:))
+      let duration = fields["duration_bucket"].flatMap(
+        SSHSecretInsertionDurationBucket.init(rawValue:))
+      guard let outcome, let duration else { return }
+      var record = [
+        "operation_family": "ssh_secret_insertion",
+        "outcome": outcome.rawValue,
+        "duration_bucket": duration.rawValue,
+      ]
+      if outcome == .deliveryFailed {
+        record["delivery_may_be_partial"] =
+          fields["delivery_may_be_partial"] == "true"
+          ? "true" : "false"
+      }
+      let data = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+      writer.enqueue(String(decoding: data, as: UTF8.self))
+    }
+  }
+
   static func bootstrapConfiguration(
     bootstrapper: ConfigurationBootstrapper = ConfigurationBootstrapper(),
     recorder: AppLifecycleRecording,
