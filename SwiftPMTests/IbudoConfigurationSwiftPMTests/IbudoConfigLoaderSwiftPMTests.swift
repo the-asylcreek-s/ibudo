@@ -28,6 +28,23 @@ struct IbudoConfigLoaderSwiftPMTests {
     #expect(result.config.keymap.leader == Shortcut("ctrl-,"))
     #expect(result.config.keymap.leaderTimeoutMilliseconds == 500)
     #expect(result.config.session.restoreOnStartup == .lastSession)
+    #expect(result.config.browser.defaultSearchEngine == .duckDuckGo)
+    #expect(result.diagnostics.isEmpty)
+  }
+
+  @Test
+  func loadsGoogleAsDefaultSearchEngine() throws {
+    let url = try writeConfig(
+      """
+      [browser]
+      default_search_engine = "google"
+      """)
+
+    let result = IbudoConfigLoader().loadConfig(from: url)
+
+    #expect(result.state == .loaded)
+    #expect(result.config.browser.defaultSearchEngine == .google)
+    #expect(result.sourcePresence.contains("browser.default_search_engine"))
     #expect(result.diagnostics.isEmpty)
   }
 
@@ -250,6 +267,17 @@ private let invalidConfigCases = [
       """,
     expectedDomain: .config,
     expectedLocation: "appearance.background_glass",
+    expectedSeverity: nil,
+    preservesSource: false
+  ),
+  InvalidConfigCase(
+    name: "unsupported browser search engine",
+    source: """
+      [browser]
+      default_search_engine = "bing"
+      """,
+    expectedDomain: .config,
+    expectedLocation: "browser.default_search_engine",
     expectedSeverity: nil,
     preservesSource: false
   ),

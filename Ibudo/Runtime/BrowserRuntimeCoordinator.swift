@@ -11,6 +11,7 @@ final class BrowserRuntimeCoordinator {
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let browserRuntimeStore: BrowserRuntimeStore
   private let browserExternalURLOpener: BrowserExternalURLOpener
+  private let searchEngine: BrowserSearchEngine
   private let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
 
@@ -19,6 +20,7 @@ final class BrowserRuntimeCoordinator {
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
+    searchEngine: BrowserSearchEngine,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   ) {
@@ -26,6 +28,7 @@ final class BrowserRuntimeCoordinator {
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.browserRuntimeStore = browserRuntimeStore
     self.browserExternalURLOpener = browserExternalURLOpener
+    self.searchEngine = searchEngine
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
   }
@@ -83,6 +86,7 @@ final class BrowserRuntimeCoordinator {
           BrowserRuntimePaneBridge(
             request: request,
             runtimeHandle: nil,
+            searchEngine: self?.searchEngine ?? .default,
             navigate: { _ in }
           ))
       }
@@ -104,6 +108,7 @@ final class BrowserRuntimeCoordinator {
         BrowserRuntimePaneBridge(
           request: request,
           runtimeHandle: result.handle,
+          searchEngine: searchEngine,
           navigate: { navigation in
             navigatePane(request.paneContentID, navigation)
           },
@@ -146,6 +151,7 @@ final class BrowserRuntimeCoordinator {
       surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:),
       runtimeStore: browserRuntimeStore,
       externalOpener: browserExternalURLOpener.open,
+      searchEngine: searchEngine,
       focusPane: focusPane,
       scheduleReconcile: { [weak self] in
         self?.scheduleRuntimeReconcile()

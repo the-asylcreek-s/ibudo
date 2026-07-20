@@ -26,6 +26,9 @@ struct ConfigurationTemplateWriterSwiftPMTests {
       try String(contentsOf: paths.configURL, encoding: .utf8).contains(
         "leader_timeout_ms = 500"))
     #expect(
+      try String(contentsOf: paths.configURL, encoding: .utf8).contains(
+        "default_search_engine = \"duckduckgo\""))
+    #expect(
       try !String(contentsOf: paths.configURL, encoding: .utf8).contains("[terminal.profile.global]")
     )
     #expect(
@@ -72,6 +75,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     config.appearance.backgroundGlass = .clear
     config.keymap.leader = Shortcut("ctrl-space")
     config.keymap.leaderTimeoutMilliseconds = 750
+    config.browser.defaultSearchEngine = .google
     config.notifications.keepRecent = 321
 
     let template = ConfigurationTemplateWriter.configTemplate(for: config)
@@ -81,6 +85,7 @@ struct ConfigurationTemplateWriterSwiftPMTests {
     #expect(template.contains("background_glass = \"clear\""))
     #expect(template.contains("leader = \"ctrl-space\""))
     #expect(template.contains("leader_timeout_ms = 750"))
+    #expect(template.contains("default_search_engine = \"google\""))
     #expect(!template.contains("background_blur"))
     #expect(!template.contains("[terminal.profile.global]"))
     #expect(template.contains("keep_recent = 321"))

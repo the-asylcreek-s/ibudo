@@ -13,10 +13,15 @@ struct BrowserPaneViewModel: Equatable {
   private(set) var context: BrowserPaneContext
   var addressText: String
   private(set) var validationMessage: String?
+  private let searchEngine: BrowserSearchEngine
   private var lastContextAddress: String
 
-  init(request: PaneContentRenderRequest) {
+  init(
+    request: PaneContentRenderRequest,
+    searchEngine: BrowserSearchEngine = .default
+  ) {
     self.request = request
+    self.searchEngine = searchEngine
     context = request.paneContent.browserContext ?? BrowserPaneContext()
     let address = context.currentURL?.absoluteString ?? ""
     addressText = address
@@ -53,8 +58,9 @@ struct BrowserPaneViewModel: Equatable {
     navigate: (BrowserPaneNavigationRequest) -> Void
   ) {
     let trimmedAddress = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
-    let result = BrowserURLPolicy.resolve(
+    let result = BrowserNavigationInputResolver.resolve(
       trimmedAddress,
+      searchEngine: searchEngine,
       isEmptyNewPane: trimmedAddress == "about:blank"
     )
 
@@ -92,7 +98,11 @@ struct BrowserPaneViewModel: Equatable {
     case .empty:
       return "Enter a URL."
     case .searchTerm:
-      return "Search terms are not supported."
+      return "Search is unavailable."
+    case .searchQueryTooLong:
+      return "Search query is too long."
+    case .searchUnavailable:
+      return "Search is unavailable."
     case .relativePath:
       return "Local paths are not supported."
     case .localFile:

@@ -1,6 +1,7 @@
 import AppKit
 import IbudoAppShell
 import IbudoBrowserRuntime
+import IbudoCore
 import SwiftUI
 
 protocol BrowserAddressTextInputResponder: AnyObject {}
@@ -9,6 +10,7 @@ protocol BrowserAddressTextInputResponder: AnyObject {}
 struct BrowserRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeHandle: BrowserRuntimeHandle?
+  let searchEngine: BrowserSearchEngine
   let navigate: (BrowserPaneNavigationRequest) -> Void
   let claimPaneFocus: () -> Void
   let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
@@ -19,16 +21,19 @@ struct BrowserRuntimePaneBridge: View {
   init(
     request: PaneContentRenderRequest,
     runtimeHandle: BrowserRuntimeHandle?,
+    searchEngine: BrowserSearchEngine = .default,
     navigate: @escaping (BrowserPaneNavigationRequest) -> Void,
     claimPaneFocus: @escaping () -> Void = {},
     attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome? = { nil }
   ) {
     self.request = request
     self.runtimeHandle = runtimeHandle
+    self.searchEngine = searchEngine
     self.navigate = navigate
     self.claimPaneFocus = claimPaneFocus
     self.attemptPendingFocus = attemptPendingFocus
-    _viewModel = State(initialValue: BrowserPaneViewModel(request: request))
+    _viewModel = State(
+      initialValue: BrowserPaneViewModel(request: request, searchEngine: searchEngine))
   }
 
   var body: some View {
@@ -61,7 +66,7 @@ struct BrowserRuntimePaneBridge: View {
 
           BrowserAddressField(
             text: $viewModel.addressText,
-            placeholder: "Enter URL",
+            placeholder: "Search or enter URL",
             isFocused: $isAddressFocused,
             focusRequest: addressFocusRequest,
             claimPaneFocus: claimPaneFocus,
@@ -146,7 +151,7 @@ struct BrowserRuntimePaneBridge: View {
   }
 }
 
-private struct BrowserAddressField: NSViewRepresentable {
+struct BrowserAddressField: NSViewRepresentable {
   @Binding var text: String
   let placeholder: String
   @Binding var isFocused: Bool
@@ -269,6 +274,7 @@ private struct BrowserAddressField: NSViewRepresentable {
     @objc func submit(_ sender: NSTextField) {
       text.wrappedValue = sender.stringValue
       onSubmit()
+      sender.stringValue = text.wrappedValue
     }
 
     func controlTextDidBeginEditing(_ notification: Notification) {
@@ -297,7 +303,7 @@ private struct BrowserAddressField: NSViewRepresentable {
   }
 }
 
-private final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder,
+final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder,
   BrowserAddressTextInputResponder
 {
   var onWindowAttached: () -> Void = {}

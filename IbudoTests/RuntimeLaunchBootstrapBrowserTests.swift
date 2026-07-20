@@ -265,11 +265,11 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(runtime.hasPendingBrowserWebViewFocus(for: browserPane.id))
   }
 
-  func testBrowserOpenURLRejectsInvalidURLAndNonBrowserTargetWithoutMutatingState() throws {
+  func testBrowserOpenURLSearchesOrdinaryTextAndRejectsNonBrowserTarget() throws {
     let runtime = try Self.runtime()
     let terminalPane = try XCTUnwrap(runtime.workspaceTabStore.selectedTab?.paneContents.first)
 
-    let invalidURLResult = runtime.actionDispatcher.dispatch(
+    let searchResult = runtime.actionDispatcher.dispatch(
       ActionRequest(id: "browser.open_url", payload: ["url": .string("search terms")]),
       context: runtime.currentActionContext()
     )
@@ -284,9 +284,28 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       context: runtime.currentActionContext()
     )
 
-    XCTAssertFailureDiagnostic(invalidURLResult, "browser_url_malformed")
+    XCTAssertEqual(searchResult, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+    XCTAssertEqual(
+      runtime.browserPanes().first?.browserContext?.currentURL?.absoluteString,
+      "https://duckduckgo.com/?q=search%20terms"
+    )
     XCTAssertFailureDiagnostic(nonBrowserTargetResult, "browser_target_not_browser")
-    XCTAssertTrue(runtime.browserPanes().isEmpty)
+    XCTAssertEqual(runtime.browserPanes().count, 1)
+  }
+
+  func testBrowserOpenURLUsesConfiguredGoogleSearchEngine() throws {
+    let runtime = try Self.runtime(configuration: Self.configuration(searchEngine: .google))
+
+    let result = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("search terms")]),
+      context: runtime.currentActionContext()
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.open_url")))
+    XCTAssertEqual(
+      runtime.browserPanes().first?.browserContext?.currentURL?.absoluteString,
+      "https://www.google.com/search?q=search%20terms"
+    )
   }
 
   func testClosingBrowserPaneReleasesPreparedRuntimeHandle() throws {
@@ -383,19 +402,41 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
   }
 
   private static func runtime(
+    configuration: ConfigurationBootstrapResult? = nil,
     browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory(),
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
       BrowserFocusDispatchRetryScheduler()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
-      configuration: nil,
+      configuration: configuration,
       database: StorageTestFixture.migratedDatabase(),
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
       browserWebViewFactory: browserWebViewFactory,
       browserRuntimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
       browserFocusRetryScheduler: browserFocusRetryScheduler
+    )
+  }
+
+  private static func configuration(
+    searchEngine: BrowserSearchEngine
+  ) -> ConfigurationBootstrapResult {
+    var config = IbudoConfig.defaults
+    config.browser.defaultSearchEngine = searchEngine
+    let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+    return ConfigurationBootstrapResult(
+      config: config,
+      keymap: .defaults,
+      paths: ConfigurationPaths(
+        configURL: root.appendingPathComponent("config.toml"),
+        keymapURL: root.appendingPathComponent("keymap.jsonc")
+      ),
+      createdFiles: [],
+      configState: .loaded,
+      keymapState: .defaulted,
+      diagnostics: []
     )
   }
 

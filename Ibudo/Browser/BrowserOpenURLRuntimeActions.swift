@@ -11,6 +11,7 @@ struct BrowserOpenURLRuntimeActions {
   var surfaceForTab: (WorkspaceTabID) -> BonsplitWorkspaceTabSurface?
   var runtimeStore: BrowserRuntimeStore
   var externalOpener: (BrowserExternalOpenRequest) -> BrowserExternalOpenResult
+  var searchEngine: BrowserSearchEngine
   var focusPane: (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void
   var scheduleReconcile: () -> Void
   var scheduleSessionPersistence: (String) -> Void
@@ -25,8 +26,9 @@ struct BrowserOpenURLRuntimeActions {
     }
 
     let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-    let policyResult = BrowserURLPolicy.resolve(
+    let policyResult = BrowserNavigationInputResolver.resolve(
       trimmedURL,
+      searchEngine: searchEngine,
       isEmptyNewPane: trimmedURL == "about:blank"
     )
 
@@ -412,7 +414,11 @@ struct BrowserOpenURLRuntimeActions {
     case .empty:
       return "Browser URL is empty."
     case .searchTerm:
-      return "Search terms are not supported."
+      return "Search is unavailable."
+    case .searchQueryTooLong:
+      return "Search query is too long."
+    case .searchUnavailable:
+      return "Search is unavailable."
     case .relativePath:
       return "Local paths are not supported."
     case .localFile:

@@ -451,6 +451,7 @@ extension CommandRoutingLaunchBootstrap {
           surfaceForTab: surfaceRegistry.surface(for:),
           runtimeStore: browser.runtimeStore,
           externalOpener: browser.externalURLOpener.open,
+          searchEngine: browser.searchEngine,
           focusPane: { paneID, tabID, actionContext in
             _ = runtimeReference.runtime?.focusPaneKeyboardOwner(
               paneID,

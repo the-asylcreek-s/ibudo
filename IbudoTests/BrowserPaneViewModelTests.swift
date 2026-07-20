@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import IbudoAppShell
 import IbudoCore
 import IbudoPaneRuntime
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -21,16 +23,69 @@ final class BrowserPaneViewModelTests: XCTestCase {
     XCTAssertEqual(viewModel.addressText, "https://example.com/docs")
   }
 
-  func testInvalidAddressShowsValidationWithoutNavigationCallback() {
+  func testOrdinaryTextSearchesWithDuckDuckGo() throws {
     var viewModel = BrowserPaneViewModel(request: request())
     var navigationRequests: [BrowserPaneNavigationRequest] = []
 
-    viewModel.addressText = "searchterms"
+    viewModel.addressText = "swift url components"
     viewModel.submitAddress { navigationRequests.append($0) }
 
-    XCTAssertEqual(navigationRequests, [])
-    XCTAssertEqual(viewModel.validationMessage, "Search terms are not supported.")
-    XCTAssertEqual(viewModel.addressText, "searchterms")
+    XCTAssertEqual(
+      navigationRequests,
+      [.load(try XCTUnwrap(URL(string: "https://duckduckgo.com/?q=swift%20url%20components")))]
+    )
+    XCTAssertNil(viewModel.validationMessage)
+  }
+
+  func testOrdinaryTextSearchesWithGoogleWhenConfigured() throws {
+    var viewModel = BrowserPaneViewModel(request: request(), searchEngine: .google)
+    var navigationRequests: [BrowserPaneNavigationRequest] = []
+
+    viewModel.addressText = "swift url components"
+    viewModel.submitAddress { navigationRequests.append($0) }
+
+    XCTAssertEqual(
+      navigationRequests,
+      [
+        .load(
+          try XCTUnwrap(URL(string: "https://www.google.com/search?q=swift%20url%20components")))
+      ]
+    )
+    XCTAssertNil(viewModel.validationMessage)
+  }
+
+  func testOverlongSearchShowsSpecificValidationMessage() {
+    var viewModel = BrowserPaneViewModel(request: request())
+
+    viewModel.addressText = String(repeating: "a", count: 3_000)
+    viewModel.submitAddress { _ in XCTFail("Unexpected navigation") }
+
+    XCTAssertEqual(viewModel.validationMessage, "Search query is too long.")
+  }
+
+  func testAddressFieldSubmitDisplaysAcceptedCanonicalURL() {
+    var text = "swift url components"
+    let textBinding = Binding(
+      get: { text },
+      set: { text = $0 }
+    )
+    let coordinator = BrowserAddressField.Coordinator(
+      text: textBinding,
+      placeholder: "Search or enter URL",
+      isFocused: .constant(true),
+      claimPaneFocus: {},
+      onSubmit: {
+        text = "https://duckduckgo.com/?q=swift%20url%20components"
+      }
+    )
+    let textField = NSTextField(string: text)
+
+    coordinator.submit(textField)
+
+    XCTAssertEqual(
+      textField.stringValue,
+      "https://duckduckgo.com/?q=swift%20url%20components"
+    )
   }
 
   func testAboutBlankCallsEmptyPaneCallback() throws {

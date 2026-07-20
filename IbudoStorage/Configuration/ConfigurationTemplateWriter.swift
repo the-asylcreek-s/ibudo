@@ -93,6 +93,9 @@ public struct ConfigurationTemplateWriter {
     background_opacity = \(number(config.appearance.backgroundOpacity))
     background_glass = \(tomlString(config.appearance.backgroundGlass.rawValue))
 
+    [browser]
+    default_search_engine = \(tomlString(config.browser.defaultSearchEngine.rawValue))
+
     [ghostty]
     config_path = \(tomlString(config.ghostty.configPath))
     read_user_config = \(config.ghostty.readUserConfig)

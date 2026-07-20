@@ -81,6 +81,7 @@ final class IbudoRuntime {
     fileWatchRefreshCoordinator: FileWatchRefreshCoordinator,
     browserRuntimeStore: BrowserRuntimeStore,
     browserExternalURLOpener: BrowserExternalURLOpener,
+    browserSearchEngine: BrowserSearchEngine,
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
     diffDocumentProviderFactory: @escaping DiffRuntimeCoordinator.DocumentProviderFactory,
     snippetStore: SnippetStore,
@@ -173,6 +174,7 @@ final class IbudoRuntime {
       workspaceStore: workspaceStore,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
       browserRuntimeStore: browserRuntimeStore, browserExternalURLOpener: browserExternalURLOpener,
+      searchEngine: browserSearchEngine,
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator
     )

@@ -90,6 +90,7 @@ struct RuntimeLaunchInputs {
 
   struct Browser {
     let webViewFactory: any BrowserWebViewFactory
+    let searchEngine: BrowserSearchEngine
     let runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?
     let focusRetryScheduler: any BrowserFocusRetryScheduling
   }

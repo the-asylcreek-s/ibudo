@@ -111,6 +111,10 @@ public struct IbudoConfigLoader {
       config.appearance.backgroundGlass = try enumValue(
         value, key: "appearance.background_glass", type: IbudoConfig.BackgroundGlass.self)
     },
+    "browser.default_search_engine": { value, config in
+      config.browser.defaultSearchEngine = try enumValue(
+        value, key: "browser.default_search_engine", type: BrowserSearchEngine.self)
+    },
     "ghostty.config_path": { value, config in
       config.ghostty.configPath = try nonEmptyString(value, key: "ghostty.config_path")
     },

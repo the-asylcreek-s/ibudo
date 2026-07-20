@@ -105,6 +105,7 @@ private struct BrowserRuntimeFocusContext {
 struct BrowserRuntimeAssembly {
   let externalURLOpener: BrowserExternalURLOpener
   let runtimeStore: BrowserRuntimeStore
+  let searchEngine: BrowserSearchEngine
   let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
   private let runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?
   private let focusRetryScheduler: any BrowserFocusRetryScheduling
@@ -120,6 +121,7 @@ struct BrowserRuntimeAssembly {
   init(
     externalURLOpener: BrowserExternalURLOpener,
     runtimeStore: BrowserRuntimeStore,
+    searchEngine: BrowserSearchEngine,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
     runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?,
     focusRetryScheduler: any BrowserFocusRetryScheduling,
@@ -127,6 +129,7 @@ struct BrowserRuntimeAssembly {
   ) {
     self.externalURLOpener = externalURLOpener
     self.runtimeStore = runtimeStore
+    self.searchEngine = searchEngine
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
     self.runtimeFocusSuppressionOverride = runtimeFocusSuppressionOverride
     self.focusRetryScheduler = focusRetryScheduler
@@ -317,6 +320,7 @@ enum BrowserRuntimeComposition {
     return BrowserRuntimeAssembly(
       externalURLOpener: externalURLOpener,
       runtimeStore: runtimeStore,
+      searchEngine: inputs.searchEngine,
       pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests(),
       runtimeFocusSuppressionOverride: inputs.runtimeFocusSuppressionOverride,
       focusRetryScheduler: inputs.focusRetryScheduler,

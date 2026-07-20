@@ -3,6 +3,7 @@ import IbudoCore
 
 public struct IbudoConfig: Equatable, Sendable {
   public var appearance: Appearance
+  public var browser: Browser
   public var ghostty: Ghostty
   public var terminal: Terminal
   public var keymap: Keymap
@@ -12,6 +13,7 @@ public struct IbudoConfig: Equatable, Sendable {
 
   public init(
     appearance: Appearance,
+    browser: Browser,
     ghostty: Ghostty,
     terminal: Terminal,
     keymap: Keymap,
@@ -20,6 +22,7 @@ public struct IbudoConfig: Equatable, Sendable {
     notifications: Notifications
   ) {
     self.appearance = appearance
+    self.browser = browser
     self.ghostty = ghostty
     self.terminal = terminal
     self.keymap = keymap
@@ -31,6 +34,7 @@ public struct IbudoConfig: Equatable, Sendable {
   public static let defaults = IbudoConfig(
     appearance: Appearance(
       themeSource: .ghostty, theme: "gruvbox", backgroundOpacity: 0.5, backgroundGlass: .regular),
+    browser: Browser(defaultSearchEngine: .default),
     ghostty: Ghostty(configPath: "~/.config/ghostty/config", readUserConfig: true),
     terminal: Terminal(
       global: Terminal.Global(fontFamily: "Maple Mono", fontSize: 13, shellIntegration: true),
@@ -63,6 +67,10 @@ public struct IbudoConfig: Equatable, Sendable {
     case off
     case regular
     case clear
+  }
+
+  public struct Browser: Equatable, Sendable {
+    public var defaultSearchEngine: BrowserSearchEngine
   }
 
   public struct Ghostty: Equatable, Sendable {

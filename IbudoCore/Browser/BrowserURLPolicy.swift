@@ -16,6 +16,8 @@ public enum BrowserURLDenialReason: String, Codable, Equatable, Sendable {
   case relativePath = "relative_path"
   case malformed
   case searchTerm = "search_term"
+  case searchQueryTooLong = "search_query_too_long"
+  case searchUnavailable = "search_unavailable"
   case unsupportedScheme = "unsupported_scheme"
   case aboutBlankRequiresEmptyPane = "about_blank_requires_empty_pane"
 }

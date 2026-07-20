@@ -369,6 +369,7 @@ enum RuntimeLaunchBootstrap {
       ),
       browser: RuntimeLaunchInputs.Browser(
         webViewFactory: browserWebViewFactory,
+        searchEngine: configuration?.config.browser.defaultSearchEngine ?? .default,
         runtimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
         focusRetryScheduler: browserFocusRetryScheduler
       ),
