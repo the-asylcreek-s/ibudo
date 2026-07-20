@@ -701,25 +701,25 @@ struct IbudoApp: App {
           guard let runtime else {
             return
           }
-          let context = currentActionContext()
           switch interaction {
           case .selectTab(let tab):
             _ = runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
               tab == .history ? .history : .changes,
-              context: context
+              context: currentActionContext()
             )
           case .selectPath(let path):
-            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
+            _ = runtime.gitFocusedRepoRuntimeStore.selectPanelPath(
+              path,
+              context: currentActionContext()
+            )
           case .setExpandedNodeIDs(let nodeIDs):
-            _ = runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
-              nodeIDs,
-              context: context
-            )
+            runtime.gitFocusedRepoRuntimeStore.model(
+              for: runtime.workspaceTabStore.selectedTabID
+            )?.setExpandedPanelNodeIDs(nodeIDs)
           case .setScrollAnchor(let anchor):
-            _ = runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
-              anchor,
-              context: context
-            )
+            runtime.gitFocusedRepoRuntimeStore.model(
+              for: runtime.workspaceTabStore.selectedTabID
+            )?.setPanelScrollAnchor(anchor)
           }
         },
         selectFileTreeEntry: { entryID in

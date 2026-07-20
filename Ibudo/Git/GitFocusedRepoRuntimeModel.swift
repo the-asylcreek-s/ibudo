@@ -212,11 +212,6 @@ final class GitFocusedRepoRuntimeModel {
     guard let repoRoot = state.resolvedContext?.repoRoot else {
       return
     }
-    if !customizedExpansionRepoRoots.contains(repoRoot)
-      || expandedNodeIDsByRepoRoot[repoRoot] != nodeIDs
-    {
-      panelPresentationRevision += 1
-    }
     customizedExpansionRepoRoots.insert(repoRoot)
     expandedNodeIDsByRepoRoot[repoRoot] = nodeIDs
   }
@@ -224,9 +219,6 @@ final class GitFocusedRepoRuntimeModel {
   func setPanelScrollAnchor(_ anchor: String?) {
     guard let repoRoot = state.resolvedContext?.repoRoot else {
       return
-    }
-    if scrollAnchorsByRepoRoot[repoRoot] != anchor {
-      panelPresentationRevision += 1
     }
     scrollAnchorsByRepoRoot[repoRoot] = anchor
   }

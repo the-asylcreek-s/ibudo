@@ -286,6 +286,23 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(restoredModel.panelScrollAnchor, "Sources/First.swift")
   }
 
+  func testExpansionAndScrollPersistenceDoNotPublishPanelPresentationRevision() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let runtime = try makeRuntime(defaultTerminalCWD: repo.path)
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let model = try focusedGitModel(in: runtime)
+    let revision = model.panelPresentationRevision
+
+    model.setExpandedPanelNodeIDs(["section:tracked", "folder:Sources"])
+    model.setPanelScrollAnchor("Sources/App.swift")
+
+    XCTAssertEqual(model.panelPresentationRevision, revision)
+    XCTAssertEqual(model.expandedPanelNodeIDs, ["section:tracked", "folder:Sources"])
+    XCTAssertEqual(model.panelScrollAnchor, "Sources/App.swift")
+  }
+
   func testCommitBlocksWithoutStagedChangesOrMessageAndClearsDraftOnSuccess() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
