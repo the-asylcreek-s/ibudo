@@ -96,8 +96,7 @@ public struct SSHProfileEditorView: View {
         editorField(
           "Username",
           text: $editor.form.username,
-          field: .username,
-          required: true)
+          field: .username)
         editorField(
           "Port", text: $editor.form.port, field: .port, required: true)
       }

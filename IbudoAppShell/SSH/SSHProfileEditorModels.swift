@@ -223,16 +223,13 @@ public struct SSHProfileEditorForm: Equatable, Sendable {
   }
 
   public func validatedDraft() throws -> SSHProfileEditableDraft {
-    guard !username.isEmpty else {
-      throw SSHProfileValidationError.invalidUsername
-    }
     guard let parsedPort = UInt16(port), parsedPort > 0 else {
       throw SSHProfileValidationError.invalidPort
     }
     return try SSHProfileEditableDraft(
       displayName: displayName,
       address: address,
-      username: username,
+      username: username.isEmpty ? nil : username,
       port: parsedPort,
       identityFilePaths: identityFilePaths,
       tags: tags,

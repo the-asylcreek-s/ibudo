@@ -11,20 +11,40 @@ final class SSHProfileEditorValidationTests: XCTestCase {
     XCTAssertEqual(SSHProfileEditorForm().port, "22")
   }
 
-  func testEditorRequiresUsernameAndPort() {
+  func testEditorAllowsMissingUsernameAndRequiresPort() throws {
     var form = SSHProfileEditorForm()
     form.displayName = "Production"
     form.address = "prod.example"
 
-    XCTAssertThrowsError(try form.validatedDraft()) { error in
-      XCTAssertEqual(error as? SSHProfileValidationError, .invalidUsername)
-    }
+    XCTAssertNil(try form.validatedDraft().username)
 
-    form.username = "deploy"
     form.port = ""
 
     XCTAssertThrowsError(try form.validatedDraft()) { error in
       XCTAssertEqual(error as? SSHProfileValidationError, .invalidPort)
+    }
+  }
+
+  func testEditorClearsExistingUsername() throws {
+    let draft = try SSHProfileEditableDraft(
+      displayName: "Production",
+      address: "prod.example",
+      username: "deploy")
+    var form = SSHProfileEditorForm(draft: draft)
+
+    form.username = ""
+
+    XCTAssertNil(try form.validatedDraft().username)
+  }
+
+  func testEditorRejectsMalformedUsername() {
+    var form = SSHProfileEditorForm()
+    form.displayName = "Production"
+    form.address = "prod.example"
+    form.username = " deploy "
+
+    XCTAssertThrowsError(try form.validatedDraft()) { error in
+      XCTAssertEqual(error as? SSHProfileValidationError, .invalidUsername)
     }
   }
 

@@ -463,7 +463,7 @@ first and advanced typed options use disclosure to keep the initial form readabl
 
 Editable fields are:
 
-- display name, address, username, and optional port;
+- display name, address, optional username, and optional port;
 - authentication mode and ordered identity-file paths;
 - flat tags and favorite state;
 - `IdentitiesOnly` and `AddKeysToAgent`;

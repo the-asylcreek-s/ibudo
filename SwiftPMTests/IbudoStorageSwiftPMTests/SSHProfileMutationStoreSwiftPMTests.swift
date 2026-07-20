@@ -157,6 +157,34 @@ struct SSHProfileMutationStoreSwiftPMTests {
   }
 
   @Test
+  func updateClearsUsernameToNull() throws {
+    let database = try StorageTestFixture.migratedDatabase()
+    let original = try preservedProfile(revision: 2)
+    let store = SSHProfileStore(database: database)
+    try store.insert(profile: original)
+    let draft = try SSHProfileEditableDraft(
+      displayName: original.displayName,
+      address: original.address,
+      port: original.port)
+
+    let updated = try succeeded(
+      try store.updateProfile(
+        id: original.id,
+        expectedRevision: SSHProfileRevision(2),
+        draft: draft))
+
+    #expect(updated.username == nil)
+    #expect(try store.profile(id: original.id) == .valid(updated))
+    #expect(
+      try database.queue.read { db in
+        try Int.fetchOne(
+          db,
+          sql: "SELECT username IS NULL FROM ssh_profiles WHERE id = ?",
+          arguments: [original.id.uuidString])
+      } == 1)
+  }
+
+  @Test
   func scalarAndChildFailuresRollBackEntireUpdate() throws {
     let database = try StorageTestFixture.migratedDatabase()
     let original = try preservedProfile(revision: 2)
