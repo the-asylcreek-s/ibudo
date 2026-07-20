@@ -8,6 +8,10 @@ struct GitPanelChangesList: View {
   let updateInteraction: (GitPanelInteraction) -> Void
 
   var body: some View {
+    let expansionDefaults = GitPanelVisibleTreeProjection.expansionDefaults(
+      sections: model.sections,
+      expandedNodeIDs: model.expandedNodeIDs
+    )
     ScrollViewReader { scrollProxy in
       List {
         if model.statusTitle != "Repository ready" {
@@ -36,7 +40,7 @@ struct GitPanelChangesList: View {
             GitPanelVisibleTreeRowView(
               row: row,
               selectedPath: model.selectedPath,
-              expansionDefaults: model.expandableNodeIDs,
+              expansionDefaults: expansionDefaults,
               dispatch: dispatch,
               updateInteraction: updateInteraction
             )

@@ -120,6 +120,70 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
     XCTAssertNotEqual(lhs, changedDefaults)
   }
 
+  func testExpansionDefaultsAreBuiltOnlyBeforeExpansionIsCustomized() {
+    let row = changeRow(path: "Sources/App.swift")
+    let section = GitPanelSection(
+      id: "tracked",
+      title: "Tracked",
+      rows: [row],
+      tree: [
+        GitPanelTreeNode(
+          id: "Sources",
+          title: "Sources",
+          row: nil,
+          children: [
+            GitPanelTreeNode(
+              id: row.path,
+              title: "App.swift",
+              row: row,
+              children: [],
+              checkboxState: .unchecked
+            )
+          ],
+          checkboxState: .unchecked
+        )
+      ]
+    )
+
+    XCTAssertEqual(
+      GitPanelVisibleTreeProjection.expansionDefaults(
+        sections: [section],
+        expandedNodeIDs: nil
+      ),
+      ["section:tracked", "folder:Sources"]
+    )
+    XCTAssertEqual(
+      GitPanelVisibleTreeProjection.expansionDefaults(
+        sections: [section],
+        expandedNodeIDs: ["section:tracked"]
+      ),
+      []
+    )
+  }
+
+  func testSectionProjectionCacheReusesDerivedTreeForUnchangedContent() {
+    let cache = GitPanelSectionProjectionCache()
+    let files = [
+      GitChangedFile(path: "Sources/App.swift", status: .modified, bucket: .unstaged)
+    ]
+
+    let first = cache.sections(files: files, pending: [:])
+    let second = cache.sections(files: files, pending: [:])
+
+    XCTAssertEqual(first, second)
+    XCTAssertEqual(cache.missCount, 1)
+
+    let pending = cache.sections(files: files, pending: ["Sources/App.swift": .stage])
+    XCTAssertEqual(pending.first?.rows.first?.pendingTitle, "Staging")
+    XCTAssertEqual(cache.missCount, 2)
+
+    _ = cache.sections(
+      files: files + [GitChangedFile(path: "README.md", status: .untracked, bucket: .untracked)],
+      pending: ["Sources/App.swift": .stage]
+    )
+    XCTAssertEqual(cache.missCount, 3)
+  }
+
   private func changeRow(path: String) -> GitPanelChangeRow {
     GitPanelChangeRow(
       id: path,

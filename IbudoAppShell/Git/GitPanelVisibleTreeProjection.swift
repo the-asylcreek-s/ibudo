@@ -52,6 +52,17 @@ enum GitPanelVisibleTreeRow: Equatable, Identifiable, Sendable {
 }
 
 enum GitPanelVisibleTreeProjection {
+  static func expansionDefaults(
+    sections: [GitPanelSection],
+    expandedNodeIDs: Set<String>?
+  ) -> Set<String> {
+    guard expandedNodeIDs == nil else {
+      return []
+    }
+    return Set(sections.map { "section:\($0.id)" })
+      .union(sections.flatMap { expandableNodeIDs(in: $0.tree) })
+  }
+
   static func rows(
     sections: [GitPanelSection],
     expandedNodeIDs: Set<String>?,
@@ -148,6 +159,16 @@ enum GitPanelVisibleTreeProjection {
 
   private static func isExpanded(_ id: String, expandedNodeIDs: Set<String>?) -> Bool {
     expandedNodeIDs?.contains(id) ?? true
+  }
+
+  private static func expandableNodeIDs(in nodes: [GitPanelTreeNode]) -> [String] {
+    nodes.reduce(into: []) { result, node in
+      guard node.isFolder else {
+        return
+      }
+      result.append("folder:\(node.id)")
+      result.append(contentsOf: expandableNodeIDs(in: node.children))
+    }
   }
 }
 

@@ -57,12 +57,6 @@ struct GitPanelTreeNode: Equatable, Identifiable, Sendable {
     row == nil
   }
 
-  var descendantRows: [GitPanelChangeRow] {
-    if let row {
-      return [row]
-    }
-    return children.flatMap(\.descendantRows)
-  }
 }
 
 struct GitPanelSection: Equatable, Identifiable, Sendable {

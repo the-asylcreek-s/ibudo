@@ -505,7 +505,8 @@ struct RightSidebarView: View {
   @Binding var fileTreeState: FileTreePanelViewState
   let selectFileTreeEntry: (FileTreeEntryID?) -> Void
   let updateFileTreeSearchQuery: (FileTreePanelSearchIdentity, FileSearchQuery) -> Void
-  let gitModel: GitPanelModel
+  let gitState: GitFocusedRepoPanelState
+  let gitTransient: GitPanelTransientState
   let snippetsModel: SnippetsPanelModel
   let sshModel: SSHProfilesPanelModel
   let sshState: SSHProfilesPanelState
@@ -521,6 +522,7 @@ struct RightSidebarView: View {
     (ActionRequest, ActionContextSnapshot, ActionDispatchConfirmation) -> ActionDispatchResult
   let dispatchAsyncSSHAction: SSHProfilesPanelAsyncActionDispatch
   let refreshSSHProfiles: () -> Void
+  @State private var gitPanelSectionCache = GitPanelSectionProjectionCache()
 
   var body: some View {
     VStack(spacing: 0) {
@@ -534,7 +536,7 @@ struct RightSidebarView: View {
         )
       } else if sidebarPresentation.rendersGitPanel(activeMode: activeMode.id) {
         GitPanelView(
-          model: gitModel,
+          model: gitPanelSectionCache.model(state: gitState, transient: gitTransient),
           dispatch: dispatchGitAction,
           updateCommitDraft: updateGitCommitDraft,
           updateInteraction: updateGitPanelInteraction
