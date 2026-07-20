@@ -292,6 +292,15 @@ final class GitFocusedRepoRuntimeModel {
     case manual
     case mutation(GitOperationID)
     case history
+
+    var publishesRefreshActivity: Bool {
+      switch self {
+      case .automatic, .manual, .history:
+        true
+      case .mutation:
+        false
+      }
+    }
   }
 
   private func refreshSnapshot(
@@ -313,7 +322,9 @@ final class GitFocusedRepoRuntimeModel {
       refreshSlices: slices
     )
     let generation = context.contextGeneration
-    beginActiveRefresh(slices)
+    if kind.publishesRefreshActivity {
+      beginActiveRefresh(slices)
+    }
     let outcome = await refresher(
       GitFocusedRepoRuntimeRefreshRequest(
         repoRoot: context.repoRoot,
@@ -326,7 +337,9 @@ final class GitFocusedRepoRuntimeModel {
         diffSource: nil
       )
     )
-    if state.resolvedContext?.contextGeneration == generation {
+    if kind.publishesRefreshActivity,
+      state.resolvedContext?.contextGeneration == generation
+    {
       endActiveRefresh(slices)
     }
     applyRefreshOutcome(

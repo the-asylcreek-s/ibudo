@@ -289,6 +289,56 @@ extension RuntimeLaunchBootstrapGitContextTests {
     XCTAssertEqual(try resolvedContext(in: runtime).snapshot?.pendingOperations, [])
   }
 
+  func testMutationRevalidationKeepsCachedWorkingTreePresentationStable() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let refresher = DeferredGitRefreshService()
+    let mutations = RecordingGitMutationService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitStageFile: { request in try await mutations.stage(request) }
+    )
+
+    let reconcile = Task { @MainActor in
+      await runtime.reconcileGitFocusedRepoRuntime()
+    }
+    await refresher.waitForRequestCount(1)
+    await refresher.completeFirst(
+      with: snapshot(
+        repoRoot: repoRoot,
+        files: [
+          GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)
+        ]
+      )
+    )
+    await reconcile.value
+
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
+        context: runtime.currentActionContext()
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.stage_file"))
+    )
+    await refresher.waitForRequestCount(1)
+
+    let model = try focusedGitModel(in: runtime)
+    XCTAssertTrue(model.activeRefreshSlices.isEmpty)
+    XCTAssertEqual(
+      try resolvedContext(in: runtime).snapshot?.workingTree.changedFiles.map(\.path),
+      ["README.md"]
+    )
+
+    await refresher.completeFirst(
+      with: snapshot(
+        repoRoot: repoRoot,
+        files: [GitChangedFile(path: "README.md", stagedState: .modified, bucket: .staged)]
+      )
+    )
+  }
+
   func testStageAllDispatchesBulkMutationAndRefreshesStatus() async throws {
     let repo = try makeGitRepository()
     defer { try? FileManager.default.removeItem(at: repo) }
