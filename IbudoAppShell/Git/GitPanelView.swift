@@ -3,9 +3,6 @@ import IbudoCore
 import SwiftUI
 
 struct GitPanelView: View {
-  @State private var expandedNodeIDs: Set<String>?
-  @State private var scrollAnchor: String?
-
   let model: GitPanelModel
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateCommitDraft: (String) -> Void
@@ -21,8 +18,6 @@ struct GitPanelView: View {
     self.dispatch = dispatch
     self.updateCommitDraft = updateCommitDraft
     self.updateInteraction = updateInteraction
-    _expandedNodeIDs = State(initialValue: model.expandedNodeIDs)
-    _scrollAnchor = State(initialValue: model.scrollAnchor)
   }
 
   var body: some View {
@@ -53,11 +48,8 @@ struct GitPanelView: View {
               }
               GitPanelTree(
                 model: model,
-                expandedNodeIDs: expandedNodeIDs,
                 dispatch: dispatch,
-                updateInteraction: updateInteraction,
-                updateExpansion: updateExpansion,
-                updateScrollAnchor: updateScrollAnchor
+                updateInteraction: updateInteraction
               )
             case .history:
               GitPanelHistory(model: model)
@@ -68,16 +60,12 @@ struct GitPanelView: View {
           .scrollTargetLayout()
         }
         .onScrollTargetVisibilityChange(idType: String.self) { visibleIDs in
-          guard let anchor = visibleIDs.first, anchor != scrollAnchor else {
+          guard let anchor = visibleIDs.first, anchor != model.scrollAnchor else {
             return
           }
-          updateScrollAnchor(anchor)
+          updateInteraction(.setScrollAnchor(anchor))
         }
-        .onChange(of: model.repositoryKey) { _, _ in
-          expandedNodeIDs = model.expandedNodeIDs
-          scrollAnchor = model.scrollAnchor
-          restoreScroll(using: scrollProxy)
-        }
+        .onChange(of: model.repositoryKey) { _, _ in restoreScroll(using: scrollProxy) }
         .onChange(of: model.selectedTab) { _, _ in restoreScroll(using: scrollProxy) }
         .onAppear { restoreScroll(using: scrollProxy) }
       }
@@ -98,26 +86,10 @@ struct GitPanelView: View {
   }
 
   private func restoreScroll(using proxy: ScrollViewProxy) {
-    guard let scrollAnchor else {
+    guard let anchor = model.scrollAnchor else {
       return
     }
-    proxy.scrollTo(scrollAnchor, anchor: .top)
-  }
-
-  private func updateExpansion(nodeID: String, isExpanded: Bool) {
-    var expanded = expandedNodeIDs ?? model.expandableNodeIDs
-    if isExpanded {
-      expanded.insert(nodeID)
-    } else {
-      expanded.remove(nodeID)
-    }
-    expandedNodeIDs = expanded
-    updateInteraction(.setExpandedNodeIDs(expanded))
-  }
-
-  private func updateScrollAnchor(_ anchor: String?) {
-    scrollAnchor = anchor
-    updateInteraction(.setScrollAnchor(anchor))
+    proxy.scrollTo(anchor, anchor: .top)
   }
 }
 
@@ -254,11 +226,8 @@ private struct GitPanelTabs: View {
 
 private struct GitPanelTree: View {
   let model: GitPanelModel
-  let expandedNodeIDs: Set<String>?
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
-  let updateExpansion: (String, Bool) -> Void
-  let updateScrollAnchor: (String?) -> Void
 
   var body: some View {
     if let cleanStateTitle = model.cleanStateTitle {
@@ -277,11 +246,8 @@ private struct GitPanelTree: View {
         GitPanelTreeSectionView(
           section: section,
           model: model,
-          expandedNodeIDs: expandedNodeIDs,
           dispatch: dispatch,
-          updateInteraction: updateInteraction,
-          updateExpansion: updateExpansion,
-          updateScrollAnchor: updateScrollAnchor
+          updateInteraction: updateInteraction
         )
       }
     }
@@ -291,19 +257,16 @@ private struct GitPanelTree: View {
 private struct GitPanelTreeSectionView: View {
   let section: GitPanelSection
   let model: GitPanelModel
-  let expandedNodeIDs: Set<String>?
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
-  let updateExpansion: (String, Bool) -> Void
-  let updateScrollAnchor: (String?) -> Void
 
   private var nodeID: String { "section:\(section.id)" }
-  private var isExpanded: Bool { expandedNodeIDs?.contains(nodeID) ?? true }
+  private var isExpanded: Bool { model.expandedNodeIDs?.contains(nodeID) ?? true }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Button {
-        updateExpansion(nodeID, !isExpanded)
+        updateExpansion(nodeID: nodeID, isExpanded: !isExpanded)
       } label: {
         HStack(spacing: 6) {
           Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -327,13 +290,12 @@ private struct GitPanelTreeSectionView: View {
           GitPanelTreeNodeView(
             node: node,
             selectedPath: model.selectedPath,
-            expandedNodeIDs: expandedNodeIDs,
+            expandedNodeIDs: model.expandedNodeIDs,
             dispatch: dispatch,
             updateInteraction: updateInteraction,
             request: model.request,
             checkboxRequest: { model.checkboxRequest(for: $0, sectionID: section.id) },
             updateExpansion: updateExpansion,
-            updateScrollAnchor: updateScrollAnchor,
             depth: 0
           )
         }
@@ -341,6 +303,15 @@ private struct GitPanelTreeSectionView: View {
     }
   }
 
+  private func updateExpansion(nodeID: String, isExpanded: Bool) {
+    var expanded = model.expandedNodeIDs ?? model.expandableNodeIDs
+    if isExpanded {
+      expanded.insert(nodeID)
+    } else {
+      expanded.remove(nodeID)
+    }
+    updateInteraction(.setExpandedNodeIDs(expanded))
+  }
 }
 
 private struct GitPanelTreeNodeView: View {
@@ -352,7 +323,6 @@ private struct GitPanelTreeNodeView: View {
   let request: (GitPanelChangeRow, ActionID) -> ActionRequest?
   let checkboxRequest: (GitPanelTreeNode) -> ActionRequest?
   let updateExpansion: (String, Bool) -> Void
-  let updateScrollAnchor: (String?) -> Void
   let depth: Int
 
   private var nodeID: String { "folder:\(node.id)" }
@@ -401,7 +371,6 @@ private struct GitPanelTreeNodeView: View {
                 request: request,
                 checkboxRequest: checkboxRequest,
                 updateExpansion: updateExpansion,
-                updateScrollAnchor: updateScrollAnchor,
                 depth: depth + 1
               )
             }
@@ -421,7 +390,7 @@ private struct GitPanelTreeNodeView: View {
       HStack(spacing: 7) {
         Button {
           updateInteraction(.selectPath(row.path))
-          updateScrollAnchor(row.path)
+          updateInteraction(.setScrollAnchor(row.path))
           if let request = request(row, "git.open_changes") {
             _ = dispatch(request)
           }

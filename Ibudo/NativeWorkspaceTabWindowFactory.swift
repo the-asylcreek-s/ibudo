@@ -342,32 +342,27 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
         request.workspaceTabActionContextProjection?.refresh()
       },
       updateGitPanelInteraction: { interaction in
-        var refreshesActionContext = false
+        let context = currentActionContext()
         switch interaction {
         case .selectTab(let tab):
           _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelTab(
             tab == .history ? .history : .changes,
-            context: currentActionContext()
+            context: context
           )
-          refreshesActionContext = true
         case .selectPath(let path):
-          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelPath(
-            path,
-            context: currentActionContext()
-          )
-          refreshesActionContext = true
+          _ = request.runtime.gitFocusedRepoRuntimeStore.selectPanelPath(path, context: context)
         case .setExpandedNodeIDs(let nodeIDs):
-          request.runtime.gitFocusedRepoRuntimeStore.model(
-            for: request.workspaceTabID
-          )?.setExpandedPanelNodeIDs(nodeIDs)
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setExpandedPanelNodeIDs(
+            nodeIDs,
+            context: context
+          )
         case .setScrollAnchor(let anchor):
-          request.runtime.gitFocusedRepoRuntimeStore.model(
-            for: request.workspaceTabID
-          )?.setPanelScrollAnchor(anchor)
+          _ = request.runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
+            anchor,
+            context: context
+          )
         }
-        if refreshesActionContext {
-          request.workspaceTabActionContextProjection?.refresh()
-        }
+        request.workspaceTabActionContextProjection?.refresh()
       },
       selectFileTreeEntry: { entryID in
         request.runtime.selectFileTreeEntry(entryID, tabID: request.workspaceTabID)
