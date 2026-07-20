@@ -7,10 +7,10 @@ import IbudoStorage
 import IbudoTerminalRuntime
 
 @MainActor
-enum SSH10UIEvidenceHarness {
-  static let environmentKey = "IBUDO_SSH10_UI_EVIDENCE"
-  static let outcomeEnvironmentKey = "IBUDO_SSH10_UI_EVIDENCE_OUTCOME"
-  static let keymapEnvironmentKey = "IBUDO_SSH10_UI_EVIDENCE_KEYMAP"
+enum SSHSecretInsertionUIEvidenceHarness {
+  static let environmentKey = "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE"
+  static let outcomeEnvironmentKey = "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME"
+  static let keymapEnvironmentKey = "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP"
 
   #if DEBUG
     private static var profile: SSHProfile?
@@ -34,9 +34,9 @@ enum SSH10UIEvidenceHarness {
       try credentialStore.recordPendingDeletion(credentialID: privateKeyCredentialID)
       let result = try credentialStore.createProfile(
         draft: try SSHProfileEditableDraft(
-          displayName: "SSH.10 Production Evidence",
-          address: "host-sentinel-ssh10.invalid",
-          username: "username-sentinel-ssh10"),
+          displayName: "SSH Secret Insertion Production Evidence",
+          address: "host-sentinel-ssh-secret-insertion.invalid",
+          username: "username-sentinel-ssh-secret-insertion"),
         links: [
           SSHCredentialLinkWrite(
             purpose: .loginPassword,
@@ -46,7 +46,7 @@ enum SSH10UIEvidenceHarness {
             credentialID: privateKeyCredentialID),
         ])
       guard case .succeeded(let created) = result else {
-        throw SSH10UIEvidenceFailure.profileSetupFailed
+        throw SSHSecretInsertionUIEvidenceFailure.profileSetupFailed
       }
       profile = created.profile
     }
@@ -95,12 +95,12 @@ enum SSH10UIEvidenceHarness {
         case "denied": return .failure(.authenticationDenied)
         case "missing": return .failure(.itemMissing)
         case "locked": return .failure(.lockedOrUnavailable)
-        default: return .success(Data("secret-sentinel-ssh10-evidence".utf8))
+        default: return .success(Data("secret-sentinel-ssh-secret-insertion-evidence".utf8))
         }
       }
     }
 
-    static func terminalAdapter() -> SSH10EvidenceTerminalRuntimeAdapter? {
+    static func terminalAdapter() -> SSHSecretInsertionEvidenceTerminalRuntimeAdapter? {
       guard isEnabled else { return nil }
       let outcome = ProcessInfo.processInfo.environment[outcomeEnvironmentKey]
       let delivery: SSHSecretDeliveryResult
@@ -109,7 +109,7 @@ enum SSH10UIEvidenceHarness {
       case "delivery_partial": delivery = .failedMayBePartial
       default: delivery = .delivered
       }
-      return SSH10EvidenceTerminalRuntimeAdapter(deliveryResult: delivery)
+      return SSHSecretInsertionEvidenceTerminalRuntimeAdapter(deliveryResult: delivery)
     }
 
     static func activate(runtime: IbudoRuntime, window: NSWindow) {
@@ -151,7 +151,7 @@ enum SSH10UIEvidenceHarness {
 }
 
 #if DEBUG
-  private enum SSH10UIEvidenceFailure: Error {
+  private enum SSHSecretInsertionUIEvidenceFailure: Error {
     case profileSetupFailed
   }
 #endif

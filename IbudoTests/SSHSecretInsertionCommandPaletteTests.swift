@@ -5,7 +5,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class SSH10CommandPaletteTests: XCTestCase {
+final class SSHSecretInsertionCommandPaletteTests: XCTestCase {
   func testRestoresCapturedFocusBeforeAsyncDispatch() async {
     var events: [String] = []
     let controller = makeController(
@@ -160,7 +160,7 @@ final class SSH10CommandPaletteTests: XCTestCase {
   }
 
   func testReopenDuringPendingDispatchDoesNotReplaceNewPaletteStateOrLeakFocusClaim() async {
-    let gate = SSH10CommandPaletteGate()
+    let gate = SSHSecretInsertionCommandPaletteGate()
     let coordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { _, _ in
         .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
@@ -264,7 +264,7 @@ final class SSH10CommandPaletteTests: XCTestCase {
   }
 }
 
-private actor SSH10CommandPaletteGate {
+private actor SSHSecretInsertionCommandPaletteGate {
   private var entered = false
   private var entryWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []

@@ -78,9 +78,10 @@ struct IbudoApp: App {
       let sshCredentialStore = SSHCredentialStore(database: storage.database)
       let sshCredentialKeychainStore = SSHCredentialKeychainStore()
       #if DEBUG
-        try SSH10UIEvidenceHarness.prepareStorage(database: storage.database)
-        let runtimeConfiguration = SSH10UIEvidenceHarness.configuration(configuration)
-        let ssh10EvidenceTerminalAdapter = SSH10UIEvidenceHarness.terminalAdapter()
+        try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
+        let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
+        let sshSecretInsertionEvidenceTerminalAdapter =
+          SSHSecretInsertionUIEvidenceHarness.terminalAdapter()
       #else
         let runtimeConfiguration = configuration
       #endif
@@ -89,7 +90,7 @@ struct IbudoApp: App {
           .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
       }
       #if DEBUG
-        let sshCredentialRetrieve = SSH10UIEvidenceHarness.retrieval(
+        let sshCredentialRetrieve = SSHSecretInsertionUIEvidenceHarness.retrieval(
           live: liveSSHCredentialRetrieve)
       #else
         let sshCredentialRetrieve = liveSSHCredentialRetrieve
@@ -229,7 +230,9 @@ struct IbudoApp: App {
         defaultTerminalCWD: defaultTerminalCWD,
         terminalRuntimeAdapterFactory: { _, _, _ in
           #if DEBUG
-            if let ssh10EvidenceTerminalAdapter { return ssh10EvidenceTerminalAdapter }
+            if let sshSecretInsertionEvidenceTerminalAdapter {
+              return sshSecretInsertionEvidenceTerminalAdapter
+            }
           #endif
           if AppDiagnosticsBootstrap.isRunningUnderXCTest(
             environment: ProcessInfo.processInfo.environment
@@ -611,7 +614,7 @@ struct IbudoApp: App {
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
         #if DEBUG
           if let runtime {
-            SSH10UIEvidenceHarness.activate(runtime: runtime, window: window)
+            SSHSecretInsertionUIEvidenceHarness.activate(runtime: runtime, window: window)
           }
         #endif
         window.title = WindowAppearancePlan.default.title

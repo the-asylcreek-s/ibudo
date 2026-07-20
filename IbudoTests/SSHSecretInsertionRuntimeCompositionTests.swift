@@ -8,7 +8,7 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class SSH10RuntimeCompositionTests: XCTestCase {
+final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
   func testFeedbackMapperKeepsPaletteAndKeymapCopyBoundedAndIdentical() {
     let cases: [(SSHSecretInsertionResult, String)] = [
       (
@@ -57,7 +57,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testPreDispatchUnavailableResultEmitsOneBoundedDiagnostic() throws {
-    let diagnostics = SSH10LockedValues<[String: String]>()
+    let diagnostics = SSHSecretInsertionLockedValues<[String: String]>()
 
     let result = SSHSecretInsertionFeedback.preDispatchUnavailableResult(
       actionID: SSHSecretInsertionActionID.loginPassword,
@@ -84,7 +84,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testInitialCrossWindowFocusRejectsWithoutRetrieval() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.activeWindowIdentity = NSObject()
     let composition = fixture.makeComposition()
 
@@ -96,7 +96,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testProductionShapedTargetIsCapturedAndDeliveredExactly() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     let composition = fixture.makeComposition()
 
     XCTAssertEqual(composition.availability(.loginPassword), .available)
@@ -114,7 +114,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testEveryInvalidInitialCaptureRejectsWithoutRetrieval() async {
-    let cases: [(String, (SSH10RuntimeCompositionFixture) -> Void)] = [
+    let cases: [(String, (SSHSecretInsertionRuntimeCompositionFixture) -> Void)] = [
       ("inactive_app", { $0.hasWindow = false }),
       (
         "wrong_key_window",
@@ -152,7 +152,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     ]
 
     for (name, mutate) in cases {
-      let fixture = SSH10RuntimeCompositionFixture()
+      let fixture = SSHSecretInsertionRuntimeCompositionFixture()
       mutate(fixture)
       let composition = fixture.makeComposition()
 
@@ -165,8 +165,8 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testInFlightSameGenerationIsUnavailableAndDoesNotRetrieveTwice() async {
-    let fixture = SSH10RuntimeCompositionFixture()
-    let gate = SSH10AsyncGate()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    let gate = SSHSecretInsertionAsyncGate()
     let composition = fixture.makeComposition(
       scheduler: SSHSecretRetrievalScheduler(run: { operation in
         let result = operation()
@@ -191,7 +191,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     let replacementCredentialID = SSHCredentialID(UUID())
     let replacementGeneration = SSHProcessGeneration()
     let replacementProfileID = UUID()
-    let cases: [(String, (SSH10RuntimeCompositionFixture) -> Void)] = [
+    let cases: [(String, (SSHSecretInsertionRuntimeCompositionFixture) -> Void)] = [
       ("app_or_window_lost", { $0.hasWindow = false }),
       ("modal_takeover", { $0.windowEligible = false }),
       ("workspace_changed", { $0.workspaceID = "new-workspace" }),
@@ -227,7 +227,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     ]
 
     for (name, mutate) in cases {
-      let fixture = SSH10RuntimeCompositionFixture()
+      let fixture = SSHSecretInsertionRuntimeCompositionFixture()
       fixture.postRetrievalMutation = { mutate(fixture) }
       let composition = fixture.makeComposition()
 
@@ -237,8 +237,8 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
       XCTAssertTrue(fixture.deliveries.isEmpty, name)
     }
 
-    let fixture = SSH10RuntimeCompositionFixture()
-    let capturedWindowIdentity = SSH10WeakBox(fixture.activeWindowIdentity)
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
+    let capturedWindowIdentity = SSHSecretInsertionWeakBox(fixture.activeWindowIdentity)
     let replacementWindowIdentity = NSObject()
     fixture.postRetrievalMutation = {
       fixture.activeWindowIdentity = replacementWindowIdentity
@@ -253,7 +253,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testUnrelatedProfileRevisionIsNotPartOfTargetRevalidation() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.postRetrievalMutation = { fixture.unrelatedProfileRevision += 1 }
 
     let outcome = await fixture.makeComposition().execute(.loginPassword)
@@ -262,7 +262,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testTransientFocusTransitionWithExactTargetRestoredStillInserts() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.postRetrievalMutation = {
       let windowIdentity = fixture.activeWindowIdentity
       fixture.activeWindowIdentity = NSObject()
@@ -276,7 +276,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testTransientPurposeLinkRemovalWithExactLinkRestoredStillInserts() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.postRetrievalMutation = {
       let link = fixture.links
       fixture.links = []
@@ -290,7 +290,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testPostRetrievalReadinessRestoresExactTargetBeforeRevalidation() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.postRetrievalMutation = { fixture.hasWindow = false }
     let composition = fixture.makeComposition(
       awaitPostRetrievalReadiness: {
@@ -305,7 +305,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testPostRetrievalReadinessTimeoutDoesNotDeliver() async {
-    let fixture = SSH10RuntimeCompositionFixture()
+    let fixture = SSHSecretInsertionRuntimeCompositionFixture()
     fixture.postRetrievalMutation = { fixture.hasWindow = false }
     let composition = fixture.makeComposition(
       awaitPostRetrievalReadiness: { false })
@@ -317,7 +317,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
   }
 
   func testAvailabilityDistinguishesConfigurationAndProfileFailures() async throws {
-    let missingLink = SSH10RuntimeCompositionFixture()
+    let missingLink = SSHSecretInsertionRuntimeCompositionFixture()
     missingLink.links = []
     let missingLinkAvailability = missingLink.makeComposition().availability(.loginPassword)
     XCTAssertEqual(
@@ -327,7 +327,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
           reason: "This SSH secret is not configured for the focused profile.",
           diagnosticCode: "ssh_secret_insertion_not_configured")))
 
-    let missingProfile = SSH10RuntimeCompositionFixture()
+    let missingProfile = SSHSecretInsertionRuntimeCompositionFixture()
     missingProfile.profileState = .missing
     let handlers = missingProfile.makeComposition().actionHandlers()
     XCTAssertEqual(
@@ -360,7 +360,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     ]
 
     for (deliveryResult, expected) in cases {
-      let fixture = SSH10RuntimeCompositionFixture()
+      let fixture = SSHSecretInsertionRuntimeCompositionFixture()
       fixture.deliveryResult = deliveryResult
 
       let outcome = await fixture.makeComposition().execute(.loginPassword)
@@ -370,7 +370,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     }
 
     let failureActionID = SSHSecretInsertionActionID.loginPassword
-    let ordinaryFixture = SSH10RuntimeCompositionFixture()
+    let ordinaryFixture = SSHSecretInsertionRuntimeCompositionFixture()
     ordinaryFixture.deliveryResult = .failedBeforeDelivery
     let ordinaryResult = try? await ordinaryFixture.makeComposition().actionHandlers()
       .insertLoginPassword(
@@ -385,7 +385,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
           reason: "SSH secret delivery did not start. Nothing was delivered.",
           diagnosticCode: "ssh_secret_insertion_delivery_failed")))
 
-    let partialFixture = SSH10RuntimeCompositionFixture()
+    let partialFixture = SSHSecretInsertionRuntimeCompositionFixture()
     partialFixture.deliveryResult = .failedMayBePartial
     let partialResult = try? await partialFixture.makeComposition().actionHandlers()
       .insertLoginPassword(
@@ -404,7 +404,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
 }
 
 @MainActor
-private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
+private final class SSHSecretInsertionRuntimeCompositionFixture: @unchecked Sendable {
   struct Delivery: Equatable {
     let paneContentID: PaneContentID
     let generation: SSHProcessGeneration
@@ -433,7 +433,7 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
   var deliveryResult: SSHSecretDeliveryResult = .delivered
   var postRetrievalMutation: (@MainActor () -> Void)?
   var unrelatedProfileRevision = 1
-  let retrievedCredentialIDs = SSH10LockedValues<SSHCredentialID>()
+  let retrievedCredentialIDs = SSHSecretInsertionLockedValues<SSHCredentialID>()
   var deliveries: [Delivery] = []
 
   init() {
@@ -470,7 +470,7 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
         readProfile: { id in id == self.profileID ? self.profileState : .missing },
         readCredentialLinks: { id in
           guard id == self.profileID else { return [] }
-          guard !self.linkReadFails else { throw SSH10FixtureError.invalidMetadata }
+          guard !self.linkReadFails else { throw SSHSecretInsertionFixtureError.invalidMetadata }
           return self.links
         },
         processSnapshot: { id in id == self.paneContentID ? self.processState : nil },
@@ -503,11 +503,11 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
   }
 }
 
-private enum SSH10FixtureError: Error {
+private enum SSHSecretInsertionFixtureError: Error {
   case invalidMetadata
 }
 
-private final class SSH10WeakBox<Value: AnyObject> {
+private final class SSHSecretInsertionWeakBox<Value: AnyObject> {
   weak var value: Value?
 
   init(_ value: Value) {
@@ -515,7 +515,7 @@ private final class SSH10WeakBox<Value: AnyObject> {
   }
 }
 
-private final class SSH10LockedValues<Value>: @unchecked Sendable {
+private final class SSHSecretInsertionLockedValues<Value>: @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [Value] = []
 
@@ -526,7 +526,7 @@ private final class SSH10LockedValues<Value>: @unchecked Sendable {
   }
 }
 
-private actor SSH10AsyncGate {
+private actor SSHSecretInsertionAsyncGate {
   private var entered = false
   private var entryWaiters: [CheckedContinuation<Void, Never>] = []
   private var releaseWaiters: [CheckedContinuation<Void, Never>] = []

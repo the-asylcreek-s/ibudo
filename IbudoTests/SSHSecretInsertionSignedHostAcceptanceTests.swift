@@ -11,15 +11,16 @@ import XCTest
 @testable import IbudoDebug
 
 @MainActor
-final class SSH10SignedHostAcceptanceTests: XCTestCase {
+final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
   func testProtectedRetrievalReachesProductionComposedProfilePTYAndRealRaceFailsClosed()
     async throws
   {
     let environment = ProcessInfo.processInfo.environment
     try XCTSkipUnless(
-      environment["IBUDO_SSH10_SIGNED_ACCEPTANCE"] == "1",
-      "Set IBUDO_SSH10_SIGNED_ACCEPTANCE=1 to run isolated signed SSH.10 evidence.")
-    let developmentTeam = try XCTUnwrap(environment["IBUDO_SSH10_DEVELOPMENT_TEAM"])
+      environment["IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE"] == "1",
+      "Set IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE=1 to run isolated signed SSH secret insertion evidence."
+    )
+    let developmentTeam = try XCTUnwrap(environment["IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM"])
     let acceptanceRoot = URL(
       fileURLWithPath: try XCTUnwrap(
         environment["IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT"]),
@@ -28,12 +29,12 @@ final class SSH10SignedHostAcceptanceTests: XCTestCase {
       try AppDiagnosticsBootstrap.databasePathResolver(environment: environment).databaseURL(),
       acceptanceRoot.appendingPathComponent("ibudo.sqlite"))
 
-    let signing = try SSH10SignedAcceptanceSigning.capture()
+    let signing = try SSHSecretInsertionSignedAcceptanceSigning.capture()
     XCTAssertEqual(signing.identifier, "com.ibudo.app.debug")
     XCTAssertEqual(signing.teamIdentifier, developmentTeam)
     XCTAssertEqual(signing.keychainAccessGroups, ["\(developmentTeam).com.ibudo.app.debug"])
 
-    let security = SSH10NamespaceGuardedSecurityClient(
+    let security = SSHSecretInsertionNamespaceGuardedSecurityClient(
       service: "com.ibudo.ssh-secret-insertion.acceptance.v2")
     let keychainStore = SSHCredentialKeychainStore(
       service: security.service,
@@ -46,13 +47,13 @@ final class SSH10SignedHostAcceptanceTests: XCTestCase {
       try Self.verifyAbsent(store: keychainStore, credentialID: credentialID)
     }
 
-    let secret = Data("signed-ssh10-fixture".utf8)
+    let secret = Data("signed-ssh-secret-insertion-fixture".utf8)
     try keychainStore.add(id: credentialID, secret: secret)
     XCTAssertTrue(security.observedFixedPolicyAdd)
 
     let runtimeRoot = acceptanceRoot.appendingPathComponent("production-runtime", isDirectory: true)
     try FileManager.default.createDirectory(at: runtimeRoot, withIntermediateDirectories: true)
-    let retrieval = SSH10SignedRetrievalPlan(
+    let retrieval = SSHSecretInsertionSignedRetrievalPlan(
       credentialID: credentialID,
       live: {
         do { return .success(try keychainStore.retrieve(id: $0)) } catch let error
@@ -60,9 +61,9 @@ final class SSH10SignedHostAcceptanceTests: XCTestCase {
         { return .failure(error) } catch { return .failure(.failed) }
       },
       raceValue: secret)
-    let sessionFactory = SSH10ControlledSessionFactory(secretByteCount: secret.count)
+    let sessionFactory = SSHSecretInsertionControlledSessionFactory(secretByteCount: secret.count)
     let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: sessionFactory)
-    let fixture = try SSH10EvidenceRuntimeFixture(
+    let fixture = try SSHSecretInsertionEvidenceRuntimeFixture(
       root: runtimeRoot,
       adapter: adapter,
       credentialID: credentialID,
@@ -165,15 +166,15 @@ final class SSH10SignedHostAcceptanceTests: XCTestCase {
       if condition() { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSH10SignedAcceptanceFailure.timedOut
+    throw SSHSecretInsertionSignedAcceptanceFailure.timedOut
   }
 }
 
-private enum SSH10SignedAcceptanceFailure: Error {
+private enum SSHSecretInsertionSignedAcceptanceFailure: Error {
   case timedOut
 }
 
-private struct SSH10SignedAcceptanceSigning {
+private struct SSHSecretInsertionSignedAcceptanceSigning {
   let identifier: String
   let teamIdentifier: String
   let keychainAccessGroups: [String]
@@ -206,7 +207,7 @@ private struct SSH10SignedAcceptanceSigning {
   }
 }
 
-private final class SSH10NamespaceGuardedSecurityClient: @unchecked Sendable {
+private final class SSHSecretInsertionNamespaceGuardedSecurityClient: @unchecked Sendable {
   let service: String
   private let live = SSHCredentialSecurityClient.live
   private let lock = NSLock()
@@ -256,7 +257,7 @@ private final class SSH10NamespaceGuardedSecurityClient: @unchecked Sendable {
   }
 }
 
-private final class SSH10SignedRetrievalPlan: @unchecked Sendable {
+private final class SSHSecretInsertionSignedRetrievalPlan: @unchecked Sendable {
   typealias Retrieval = @Sendable (SSHCredentialID) -> Result<Data, SSHCredentialKeychainError>
 
   private let credentialID: SSHCredentialID
@@ -299,8 +300,8 @@ private final class SSH10SignedRetrievalPlan: @unchecked Sendable {
 }
 
 @MainActor
-private final class SSH10ControlledSessionFactory: SSHTerminalSessionFactory {
-  let output = SSH10SignedDataBuffer()
+private final class SSHSecretInsertionControlledSessionFactory: SSHTerminalSessionFactory {
+  let output = SSHSecretInsertionSignedDataBuffer()
   private let secretByteCount: Int
   private let foundation = FoundationSSHTerminalSessionFactory()
   private(set) var originalRequests: [SSHTerminalLaunchRequest] = []
@@ -349,7 +350,7 @@ private final class SSH10ControlledSessionFactory: SSHTerminalSessionFactory {
   }
 }
 
-private final class SSH10SignedDataBuffer: @unchecked Sendable {
+private final class SSHSecretInsertionSignedDataBuffer: @unchecked Sendable {
   private let lock = NSLock()
   private var storage = Data()
 

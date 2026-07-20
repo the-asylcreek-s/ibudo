@@ -4,7 +4,7 @@
   import IbudoCore
 
   @MainActor
-  public final class SSH10EvidenceTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  public final class SSHSecretInsertionEvidenceTerminalRuntimeAdapter: TerminalRuntimeAdapter,
     SSHTerminalRuntimeAdapter,
     SSHProcessEvidenceReportingAdapter,
     SSHSecretDeliveringAdapter,
@@ -17,7 +17,7 @@
     public var deliveryResult: SSHSecretDeliveryResult
     private var generations: [PaneContentID: SSHProcessGeneration] = [:]
     private var states: [PaneContentID: TerminalRuntimeState] = [:]
-    private var hosts: [PaneContentID: SSH10EvidenceTerminalView] = [:]
+    private var hosts: [PaneContentID: SSHSecretInsertionEvidenceTerminalView] = [:]
 
     public init(deliveryResult: SSHSecretDeliveryResult = .delivered) {
       self.deliveryResult = deliveryResult
@@ -43,7 +43,7 @@
 
     public func hostView(for paneContentID: PaneContentID) -> NSView {
       if let host = hosts[paneContentID] { return host }
-      let host = SSH10EvidenceTerminalView()
+      let host = SSHSecretInsertionEvidenceTerminalView()
       host.setAccessibilityIdentifier("ibudo-terminal-evidence-\(paneContentID.rawValue)")
       hosts[paneContentID] = host
       return host
@@ -110,7 +110,7 @@
   }
 
   @MainActor
-  private final class SSH10EvidenceTerminalView: NSView {
+  private final class SSHSecretInsertionEvidenceTerminalView: NSView {
     override var acceptsFirstResponder: Bool { true }
   }
 #endif

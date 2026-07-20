@@ -12,7 +12,7 @@ import IbudoTerminalRuntime
 @testable import IbudoStorage
 
 @MainActor
-final class SSH10EvidenceRuntimeFixture {
+final class SSHSecretInsertionEvidenceRuntimeFixture {
   let root: URL
   let databaseURL: URL
   let traceURL: URL
@@ -42,7 +42,9 @@ final class SSH10EvidenceRuntimeFixture {
       try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
       return mode
     }
-    guard journalMode == "wal" else { throw SSH10EvidenceRuntimeFailure.walSetupFailed }
+    guard journalMode == "wal" else {
+      throw SSHSecretInsertionEvidenceRuntimeFailure.walSetupFailed
+    }
     _ = try MigrationRunner(migrations: DatabaseMigration.defaultMigrations).migrate(database)
     self.credentialID = credentialID
     let credentialStore = SSHCredentialStore(database: database)
@@ -51,9 +53,9 @@ final class SSH10EvidenceRuntimeFixture {
     guard
       case .succeeded(let creation) = try credentialStore.createProfile(
         draft: try SSHProfileEditableDraft(
-          displayName: "profile-name-sentinel-ssh10",
-          address: "host-sentinel-ssh10.invalid",
-          username: "username-sentinel-ssh10"),
+          displayName: "profile-name-sentinel-ssh-secret-insertion",
+          address: "host-sentinel-ssh-secret-insertion.invalid",
+          username: "username-sentinel-ssh-secret-insertion"),
         links: [
           SSHCredentialLinkWrite(purpose: .loginPassword, credentialID: credentialID),
           SSHCredentialLinkWrite(
@@ -61,7 +63,7 @@ final class SSH10EvidenceRuntimeFixture {
             credentialID: privateKeyCredentialID),
         ])
     else {
-      throw SSH10EvidenceRuntimeFailure.profileSetupFailed
+      throw SSHSecretInsertionEvidenceRuntimeFailure.profileSetupFailed
     }
     profile = creation.profile
     let profileStore = SSHProfileStore(database: database)
@@ -100,7 +102,7 @@ final class SSH10EvidenceRuntimeFixture {
         return profileID == profile.id
       })
     else {
-      throw SSH10EvidenceRuntimeFailure.profileConnectFailed
+      throw SSHSecretInsertionEvidenceRuntimeFailure.profileConnectFailed
     }
     return pane.id
   }
@@ -140,7 +142,7 @@ final class SSH10EvidenceRuntimeFixture {
       }
       try await Task.sleep(for: .milliseconds(10))
     }
-    throw SSH10EvidenceRuntimeFailure.focusSetupFailed
+    throw SSHSecretInsertionEvidenceRuntimeFailure.focusSetupFailed
   }
 
   func close() {
@@ -172,7 +174,7 @@ final class SSH10EvidenceRuntimeFixture {
   }
 }
 
-enum SSH10EvidenceRuntimeFailure: Error {
+enum SSHSecretInsertionEvidenceRuntimeFailure: Error {
   case walSetupFailed
   case profileSetupFailed
   case profileConnectFailed

@@ -13,10 +13,10 @@ import XCTest
 @testable import IbudoDebug
 
 @MainActor
-final class SSH10PrivacyAcceptanceTests: XCTestCase {
+final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
   func testProductionDiagnosticSerializationContainsOnlyStrictAllowlist() throws {
     let traceURL = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "ibudo-ssh10-diagnostic-\(UUID().uuidString).ndjson")
+      "ibudo-ssh-secret-insertion-diagnostic-\(UUID().uuidString).ndjson")
     defer { try? FileManager.default.removeItem(at: traceURL) }
     let writer = RuntimeTraceFileWriter(traceURL: traceURL)
     let sink = AppDiagnosticsBootstrap.sshSecretInsertionDiagnosticsSink(writer: writer)
@@ -66,7 +66,7 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
     ]
 
     for (retrieval, delivery) in cases {
-      let diagnostics = SSH10PrivacyDiagnosticCollector()
+      let diagnostics = SSHSecretInsertionPrivacyDiagnosticCollector()
       let coordinator = SSHSecretInsertionCoordinator(
         retrieve: { _ in retrieval },
         scheduler: .immediate,
@@ -91,7 +91,7 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
 
   func testProductionRuntimeAndFileBackedSurfacesContainNoProhibitedValues() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "ibudo-ssh10-privacy-\(UUID().uuidString)", isDirectory: true)
+      "ibudo-ssh-secret-insertion-privacy-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     addTeardownBlock {
       try FileManager.default.removeItem(at: root)
@@ -99,11 +99,11 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
     }
     let credentialID = SSHCredentialID(
       UUID(uuidString: "c275bbec-df74-474c-859a-598be591edf0")!)
-    let diagnostics = SSH10PrivacyDiagnosticCollector()
+    let diagnostics = SSHSecretInsertionPrivacyDiagnosticCollector()
     let lifecycle = InMemoryLifecycleRecorder()
-    let adapter = SSH10EvidenceTerminalRuntimeAdapter()
+    let adapter = SSHSecretInsertionEvidenceTerminalRuntimeAdapter()
     let secret = Self.secret
-    let fixture = try SSH10EvidenceRuntimeFixture(
+    let fixture = try SSHSecretInsertionEvidenceRuntimeFixture(
       root: root,
       adapter: adapter,
       credentialID: credentialID,
@@ -147,7 +147,7 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
           context: insertionContext),
         .available)
     }
-    let pasteboard = NSPasteboard(name: .init("ssh10-privacy-\(UUID().uuidString)"))
+    let pasteboard = NSPasteboard(name: .init("ssh-secret-insertion-privacy-\(UUID().uuidString)"))
     pasteboard.clearContents()
     let pasteboardChangeCount = pasteboard.changeCount
     var insertionSurfaces: [(name: String, value: String)] = []
@@ -252,31 +252,32 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
   }
 
   func testUIEvidenceUsesOnlyExplicitDebugEnvironmentSwitches() {
-    XCTAssertEqual(SSH10UIEvidenceHarness.environmentKey, "IBUDO_SSH10_UI_EVIDENCE")
     XCTAssertEqual(
-      SSH10UIEvidenceHarness.outcomeEnvironmentKey,
-      "IBUDO_SSH10_UI_EVIDENCE_OUTCOME")
+      SSHSecretInsertionUIEvidenceHarness.environmentKey, "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE")
     XCTAssertEqual(
-      SSH10UIEvidenceHarness.keymapEnvironmentKey,
-      "IBUDO_SSH10_UI_EVIDENCE_KEYMAP")
+      SSHSecretInsertionUIEvidenceHarness.outcomeEnvironmentKey,
+      "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_OUTCOME")
+    XCTAssertEqual(
+      SSHSecretInsertionUIEvidenceHarness.keymapEnvironmentKey,
+      "IBUDO_SSH_SECRET_INSERTION_UI_EVIDENCE_KEYMAP")
   }
 
-  private static let secret = Data("secret-sentinel-ssh10-5c38".utf8)
+  private static let secret = Data("secret-sentinel-ssh-secret-insertion-5c38".utf8)
   private static let fileForbiddenValues = [
-    "secret-sentinel-ssh10-5c38",
-    "raw-error-sentinel-ssh10",
-    "/private/tmp/path-sentinel-ssh10",
+    "secret-sentinel-ssh-secret-insertion-5c38",
+    "raw-error-sentinel-ssh-secret-insertion",
+    "/private/tmp/path-sentinel-ssh-secret-insertion",
   ]
   private static let sentinels =
     fileForbiddenValues + [
-      "host-sentinel-ssh10.invalid",
-      "username-sentinel-ssh10",
-      "pane-sentinel-ssh10",
-      "profile-sentinel-ssh10",
-      "credential-sentinel-ssh10",
+      "host-sentinel-ssh-secret-insertion.invalid",
+      "username-sentinel-ssh-secret-insertion",
+      "pane-sentinel-ssh-secret-insertion",
+      "profile-sentinel-ssh-secret-insertion",
+      "credential-sentinel-ssh-secret-insertion",
     ]
   private static let target = SSHSecretInsertionTarget(
-    paneContentID: "pane-sentinel-ssh10",
+    paneContentID: "pane-sentinel-ssh-secret-insertion",
     profileID: UUID(uuidString: "67d4e0d2-8b0a-4f59-a76d-321227d8b22b")!,
     processGeneration: SSHProcessGeneration(),
     purpose: .loginPassword,
@@ -318,13 +319,13 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
     [
       profileID.uuidString,
       paneID.rawValue,
-      "host-sentinel-ssh10.invalid",
-      "username-sentinel-ssh10",
+      "host-sentinel-ssh-secret-insertion.invalid",
+      "username-sentinel-ssh-secret-insertion",
     ] + credentialIDs.map(\.rawValue.uuidString) + fileForbiddenValues
   }
 }
 
-private final class SSH10PrivacyDiagnosticCollector: @unchecked Sendable {
+private final class SSHSecretInsertionPrivacyDiagnosticCollector: @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [[String: String]] = []
 

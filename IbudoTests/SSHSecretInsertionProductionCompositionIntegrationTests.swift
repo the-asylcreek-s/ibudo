@@ -5,7 +5,7 @@ import XCTest
 @testable import IbudoDebug
 
 @MainActor
-final class SSH10ProductionCompositionIntegrationTests: XCTestCase {
+final class SSHSecretInsertionProductionCompositionIntegrationTests: XCTestCase {
   func testHostedAppInstallsBothAsyncActionsWithoutDefaultBindings() throws {
     let runtime = try XCTUnwrap(IbudoApp.sshSecretInsertionProductionRuntime)
     let cases: [(ActionID, String)] = [
