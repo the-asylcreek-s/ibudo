@@ -6,11 +6,15 @@ import XCTest
 
 @MainActor
 final class SSHSecretInsertionProductionCompositionIntegrationTests: XCTestCase {
-  func testHostedAppInstallsBothAsyncActionsWithoutDefaultBindings() throws {
+  func testHostedAppInstallsSecretInsertionActionsWithoutDefaultBindings() throws {
     let runtime = try XCTUnwrap(IbudoApp.sshSecretInsertionProductionRuntime)
     let cases: [(ActionID, String)] = [
       (SSHSecretInsertionActionID.loginPassword, "Insert SSH Login Password"),
       (SSHSecretInsertionActionID.privateKeyPassphrase, "Insert SSH Key Passphrase"),
+      (
+        SSHSecretInsertionActionID.administratorPassword,
+        "Insert SSH Administrator Password"
+      ),
     ]
 
     for (actionID, title) in cases {

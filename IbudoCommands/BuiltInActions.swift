@@ -491,6 +491,15 @@ public enum BuiltInActions {
         asyncHandler: actions.secretInsertionActions.insertKeyPassphrase
       ),
       descriptor(
+        id: SSHSecretInsertionActionID.administratorPassword,
+        title: "Insert SSH Administrator Password",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.secretInsertionActions.administratorPasswordAvailability,
+        asyncHandler: actions.secretInsertionActions.insertAdministratorPassword
+      ),
+      descriptor(
         id: "ssh.set_profile_favorite",
         title: "Set SSH Profile Favorite",
         category: .ssh,

@@ -44,6 +44,9 @@ enum SSHSecretInsertionUIEvidenceHarness {
           SSHCredentialLinkWrite(
             purpose: .privateKeyPassphrase,
             credentialID: privateKeyCredentialID),
+          SSHCredentialLinkWrite(
+            purpose: .administratorPassword,
+            credentialID: credentialID),
         ])
       guard case .succeeded(let created) = result else {
         throw SSHSecretInsertionUIEvidenceFailure.profileSetupFailed

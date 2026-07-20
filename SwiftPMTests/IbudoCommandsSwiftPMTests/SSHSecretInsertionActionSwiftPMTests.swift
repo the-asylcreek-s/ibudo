@@ -9,10 +9,11 @@ struct SSHSecretInsertionActionSwiftPMTests {
   private static let actionIDs = [
     SSHSecretInsertionActionID.loginPassword,
     SSHSecretInsertionActionID.privateKeyPassphrase,
+    SSHSecretInsertionActionID.administratorPassword,
   ]
 
   @Test
-  func registersBothSecretInsertionActions() throws {
+  func registersSecretInsertionActions() throws {
     let registry = try ActionRegistry.builtIns()
     let descriptors = registry.allDescriptors()
 
@@ -29,6 +30,30 @@ struct SSHSecretInsertionActionSwiftPMTests {
       try #require(registry.descriptor(for: SSHSecretInsertionActionID.privateKeyPassphrase)),
       title: "Insert SSH Key Passphrase"
     )
+    Self.assertDescriptor(
+      try #require(registry.descriptor(for: SSHSecretInsertionActionID.administratorPassword)),
+      title: "Insert SSH Administrator Password"
+    )
+  }
+
+  @Test
+  func registersAdministratorInsertionActionWithClosedPurpose() async throws {
+    let recorder = PurposeRecorder(availablePurposes: [.administratorPassword])
+    let registry = try registry(recorder: recorder)
+    let request = ActionRequest(id: SSHSecretInsertionActionID.administratorPassword)
+    let descriptor = try #require(registry.descriptor(for: request.id))
+
+    Self.assertDescriptor(descriptor, title: "Insert SSH Administrator Password")
+    #expect(descriptor.availability(request, .init()) == .available)
+
+    let dispatcher = ActionDispatcher(registry: registry)
+    #expect(dispatcher.requiresAsyncDispatch(request))
+    #expect(
+      try await dispatcher.dispatchAsync(request, context: .init())
+        == .succeeded(ActionDispatchReceipt(actionID: request.id)))
+    #expect(!recorder.availabilityPurposes.isEmpty)
+    #expect(recorder.availabilityPurposes.allSatisfy { $0 == .administratorPassword })
+    #expect(recorder.executedPurposes == [.administratorPassword])
   }
 
   @Test
@@ -93,6 +118,11 @@ struct SSHSecretInsertionActionSwiftPMTests {
           shortcut: Shortcut("cmd-shift-k"),
           value: .action(SSHSecretInsertionActionID.privateKeyPassphrase, payload: [:])
         ),
+        KeymapBinding(
+          context: .sshPane,
+          shortcut: Shortcut("cmd-shift-a"),
+          value: .action(SSHSecretInsertionActionID.administratorPassword, payload: [:])
+        ),
       ]),
       registry: registry
     )
@@ -105,13 +135,16 @@ struct SSHSecretInsertionActionSwiftPMTests {
     #expect(
       configured.map.binding(for: Shortcut("cmd-shift-k"), in: .sshPane)?.actionID
         == SSHSecretInsertionActionID.privateKeyPassphrase)
+    #expect(
+      configured.map.binding(for: Shortcut("cmd-shift-a"), in: .sshPane)?.actionID
+        == SSHSecretInsertionActionID.administratorPassword)
     for entry in IbudoKeymap.defaults.bindingEntries {
       #expect(!Self.actionIDs.contains(entry.value.actionID ?? ""))
     }
   }
 
   @Test
-  func actionsHaveNoLocalControlOrAdministratorRoute() throws {
+  func actionsHaveNoLocalControlRoute() throws {
     let registry = try ActionRegistry.builtIns()
 
     for actionID in Self.actionIDs {
@@ -119,11 +152,6 @@ struct SSHSecretInsertionActionSwiftPMTests {
         LocalControlActionAllowlist.decision(for: actionID, registry: registry)
           == .rejected(.notAllowlisted(canonicalID: actionID)))
     }
-    let administratorID: ActionID = "ssh_profile.insert_administrator_password"
-    Self.assertInvalid(
-      registry.validate(ActionRequest(id: administratorID)),
-      .unknownActionID(administratorID)
-    )
   }
 
   private static func assertDescriptor(_ descriptor: ActionDescriptor, title: String) {

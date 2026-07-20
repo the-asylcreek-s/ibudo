@@ -3,8 +3,14 @@ import IbudoCore
 public enum SSHSecretInsertionActionID {
   public static let loginPassword: ActionID = "ssh_profile.insert_login_password"
   public static let privateKeyPassphrase: ActionID = "ssh_profile.insert_key_passphrase"
+  public static let administratorPassword: ActionID =
+    "ssh_profile.insert_administrator_password"
 
-  public static let all: Set<ActionID> = [loginPassword, privateKeyPassphrase]
+  public static let all: Set<ActionID> = [
+    loginPassword,
+    privateKeyPassphrase,
+    administratorPassword,
+  ]
 
   public static func contains(_ actionID: ActionID) -> Bool {
     all.contains(actionID)
@@ -27,6 +33,8 @@ public struct SSHSecretInsertionActionHandlers: Sendable {
   public let insertLoginPassword: AsyncActionHandler
   public let keyPassphraseAvailability: ActionAvailabilityEvaluator
   public let insertKeyPassphrase: AsyncActionHandler
+  public let administratorPasswordAvailability: ActionAvailabilityEvaluator
+  public let insertAdministratorPassword: AsyncActionHandler
 
   public init(
     availability: @escaping Availability,
@@ -43,6 +51,12 @@ public struct SSHSecretInsertionActionHandlers: Sendable {
     }
     insertKeyPassphrase = { request, context, confirmation, executor in
       try await execute(.privateKeyPassphrase, request, context, confirmation, executor)
+    }
+    administratorPasswordAvailability = { request, context in
+      availability(.administratorPassword, request, context)
+    }
+    insertAdministratorPassword = { request, context, confirmation, executor in
+      try await execute(.administratorPassword, request, context, confirmation, executor)
     }
   }
 

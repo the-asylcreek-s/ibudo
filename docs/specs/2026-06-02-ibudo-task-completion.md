@@ -74,7 +74,7 @@ Status values:
 | `ssh.09` | OpenSSH-Owned Trust And Evidence-Backed Lifecycle | SSH | Complete | `docs/specs/2026-07-16-ibudo-ssh-09-design.md`; `docs/plans/2026-07-16-ibudo-ssh-09.md`; `docs/specs/2026-07-16-ibudo-ssh-09-completion.md` |
 | `ssh.10` | SSH Profile Login And Key-Passphrase Insertion | SSH | Complete | `docs/specs/2026-07-19-ibudo-ssh-10-design.md`; `docs/plans/2026-07-19-ibudo-ssh-10.md`; `docs/specs/2026-07-19-ibudo-ssh-10-completion.md` |
 | `ssh.07` | SSH Profiles Panel And Profile Editing | SSH | Complete | `docs/specs/2026-07-16-ibudo-ssh-07-design.md`; `docs/plans/2026-07-16-ibudo-ssh-07.md`; `docs/specs/2026-07-16-ibudo-ssh-07-completion.md` |
-| `ssh.11` | SSH Profile Administrator-Password Insertion | SSH | Not started |  |
+| `ssh.11` | SSH Profile Administrator-Password Insertion | SSH | Complete | `docs/specs/2026-07-20-ibudo-ssh-11-completion.md` |
 | `file-preview.01` | File Surface Boundary | File Tree and Preview | Complete | `docs/specs/2026-06-30-ibudo-file-preview-01-design.md`; `docs/specs/2026-07-01-ibudo-file-preview-01-completion.md` |
 | `file-preview.02` | Local File Preview Pane | File Tree and Preview | Complete | Design: `docs/specs/2026-07-01-ibudo-file-preview-02-design.md`; Plan: `docs/plans/2026-07-01-ibudo-file-preview-02.md`; Completion: `docs/specs/2026-07-01-ibudo-file-preview-02-completion.md` |
 | `composer.01` | Composer Ownership Model | Composer | Complete | `docs/specs/2026-07-06-ibudo-composer-01-design.md`; `docs/plans/2026-07-06-ibudo-composer-01.md`; `docs/specs/2026-07-06-ibudo-composer-01-completion.md` |

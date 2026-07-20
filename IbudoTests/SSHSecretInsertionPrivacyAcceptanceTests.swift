@@ -130,10 +130,15 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     let actions = [
       (SSHSecretInsertionActionID.loginPassword, "Insert SSH Login Password"),
       (SSHSecretInsertionActionID.privateKeyPassphrase, "Insert SSH Key Passphrase"),
+      (
+        SSHSecretInsertionActionID.administratorPassword,
+        "Insert SSH Administrator Password"
+      ),
     ]
     let invocations = [
       (SSHSecretInsertionActionID.loginPassword, SSHSecretDeliveryResult.delivered),
       (SSHSecretInsertionActionID.privateKeyPassphrase, SSHSecretDeliveryResult.delivered),
+      (SSHSecretInsertionActionID.administratorPassword, SSHSecretDeliveryResult.delivered),
       (SSHSecretInsertionActionID.loginPassword, SSHSecretDeliveryResult.failedMayBePartial),
     ]
     let exactIDs = actions.map(\.0)
@@ -204,7 +209,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       }
     }
 
-    XCTAssertEqual(adapter.deliveryCount, 3)
+    XCTAssertEqual(adapter.deliveryCount, 4)
     XCTAssertEqual(pasteboard.changeCount, pasteboardChangeCount)
     XCTAssertEqual(
       exactIDs.compactMap {
@@ -221,7 +226,7 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       String(describing: fixture.runtime.commandPaletteController.renderModel),
     ].joined(separator: "\n")
     XCTAssertFalse(Self.containsProhibitedValue(runtimeSurface))
-    XCTAssertEqual(diagnostics.values.count, 3)
+    XCTAssertEqual(diagnostics.values.count, 4)
 
     for identity in Self.dispatchForbiddenIdentities(
       profileID: fixture.profile.id,

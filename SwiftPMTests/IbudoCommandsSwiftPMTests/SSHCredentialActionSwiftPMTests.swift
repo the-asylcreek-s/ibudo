@@ -29,6 +29,7 @@ struct SSHCredentialActionSwiftPMTests {
       Set(insertionDescriptors.map(\.id)) == [
         SSHSecretInsertionActionID.loginPassword,
         SSHSecretInsertionActionID.privateKeyPassphrase,
+        SSHSecretInsertionActionID.administratorPassword,
       ])
     #expect(insertionDescriptors.allSatisfy { $0.payloadSchema.fields.isEmpty })
   }

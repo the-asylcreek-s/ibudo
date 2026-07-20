@@ -81,6 +81,7 @@ final class SSHSecretInsertionRuntimeCompositionTests: XCTestCase {
 
     XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.loginPassword))
     XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.privateKeyPassphrase))
+    XCTAssertFalse(policy.contains(SSHSecretInsertionActionID.administratorPassword))
   }
 
   func testInitialCrossWindowFocusRejectsWithoutRetrieval() async {

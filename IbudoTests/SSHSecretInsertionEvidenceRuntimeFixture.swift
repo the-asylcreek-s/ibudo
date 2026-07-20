@@ -63,6 +63,9 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
           SSHCredentialLinkWrite(
             purpose: .privateKeyPassphrase,
             credentialID: privateKeyCredentialID),
+          SSHCredentialLinkWrite(
+            purpose: .administratorPassword,
+            credentialID: credentialID),
         ])
     else {
       throw SSHSecretInsertionEvidenceRuntimeFailure.profileSetupFailed
