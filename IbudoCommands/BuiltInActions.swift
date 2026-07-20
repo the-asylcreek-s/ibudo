@@ -750,6 +750,20 @@ public enum BuiltInActions {
         handler: { request, context, _ in actions.stageAll(request, context) }
       ),
       descriptor(
+        id: "git.stage_folder",
+        title: "Stage Folder",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "path": ActionPayloadField(.string),
+          "section": ActionPayloadField(.string),
+        ]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.stageFolderAvailability,
+        handler: { request, context, _ in actions.stageFolder(request, context) }
+      ),
+      descriptor(
         id: "git.unstage_file",
         title: "Unstage File",
         category: .git,
@@ -769,6 +783,20 @@ public enum BuiltInActions {
         recordsActivity: true,
         availability: actions.unstageAllAvailability,
         handler: { request, context, _ in actions.unstageAll(request, context) }
+      ),
+      descriptor(
+        id: "git.unstage_folder",
+        title: "Unstage Folder",
+        category: .git,
+        context: .gitPanel,
+        payloadSchema: ActionPayloadSchema(fields: [
+          "path": ActionPayloadField(.string),
+          "section": ActionPayloadField(.string),
+        ]),
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.unstageFolderAvailability,
+        handler: { request, context, _ in actions.unstageFolder(request, context) }
       ),
       descriptor(
         id: "git.commit",

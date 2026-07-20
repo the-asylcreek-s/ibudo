@@ -20,6 +20,8 @@ func makeRuntime(
   gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
   gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
   gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+  gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
+  gitUnstageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
   gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
   gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil
@@ -36,6 +38,8 @@ func makeRuntime(
     gitRepositoryRefresh: gitRepositoryRefresh,
     gitStageFile: gitStageFile,
     gitUnstageFile: gitUnstageFile,
+    gitStageFiles: gitStageFiles,
+    gitUnstageFiles: gitUnstageFiles,
     gitStageAll: gitStageAll,
     gitUnstageAll: gitUnstageAll,
     gitCommit: gitCommit
@@ -232,6 +236,8 @@ actor RecordingGitRefreshService {
 actor RecordingGitMutationService {
   private var stages: [GitFocusedRepoRuntimeFileMutationRequest] = []
   private var unstages: [GitFocusedRepoRuntimeFileMutationRequest] = []
+  private var stagedFileBatches: [GitFocusedRepoRuntimeFileBatchMutationRequest] = []
+  private var unstagedFileBatches: [GitFocusedRepoRuntimeFileBatchMutationRequest] = []
   private var commits: [GitFocusedRepoRuntimeCommitRequest] = []
 
   func stage(_ request: GitFocusedRepoRuntimeFileMutationRequest) throws -> GitOperationCompletion {
@@ -243,6 +249,20 @@ actor RecordingGitMutationService {
     -> GitOperationCompletion
   {
     unstages.append(request)
+    return GitOperationCompletion(refreshDomains: [.status])
+  }
+
+  func stageFiles(_ request: GitFocusedRepoRuntimeFileBatchMutationRequest) throws
+    -> GitOperationCompletion
+  {
+    stagedFileBatches.append(request)
+    return GitOperationCompletion(refreshDomains: [.status])
+  }
+
+  func unstageFiles(_ request: GitFocusedRepoRuntimeFileBatchMutationRequest) throws
+    -> GitOperationCompletion
+  {
+    unstagedFileBatches.append(request)
     return GitOperationCompletion(refreshDomains: [.status])
   }
 
@@ -268,6 +288,25 @@ actor RecordingGitMutationService {
 
   func unstageRequests() -> [GitFocusedRepoRuntimeFileMutationRequest] {
     unstages
+  }
+
+  func stageFilesRequests() -> [GitFocusedRepoRuntimeFileBatchMutationRequest] {
+    stagedFileBatches
+  }
+
+  func waitForStageFilesCount(_ count: Int, timeout: TimeInterval = 2) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if stagedFileBatches.count >= count {
+        return true
+      }
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    return stagedFileBatches.count >= count
+  }
+
+  func unstageFilesRequests() -> [GitFocusedRepoRuntimeFileBatchMutationRequest] {
+    unstagedFileBatches
   }
 
   func commitRequests() -> [GitFocusedRepoRuntimeCommitRequest] {

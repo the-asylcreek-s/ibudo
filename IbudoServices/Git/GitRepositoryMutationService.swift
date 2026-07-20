@@ -56,6 +56,44 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
     )
   }
 
+  public func stageFiles(
+    repoRoot: String,
+    files: [GitChangedFile],
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .stage)
+    let pathspecs = try Self.validatedPathspecs(
+      files: files, repoRoot: canonicalRoot, family: .stage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .stage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["--literal-pathspecs", "add", "--"] + pathspecs,
+      refreshDomains: [.status]
+    )
+  }
+
+  public func unstageFiles(
+    repoRoot: String,
+    files: [GitChangedFile],
+    operationID: GitOperationID,
+    requestID: GitRequestID? = nil
+  ) async throws -> GitOperationCompletion {
+    let canonicalRoot = try Self.validatedRepoRoot(repoRoot, family: .unstage)
+    let pathspecs = try Self.validatedPathspecs(
+      files: files, repoRoot: canonicalRoot, family: .unstage)
+    return try await runMutation(
+      repoRoot: canonicalRoot,
+      family: .unstage,
+      operationID: operationID,
+      requestID: requestID ?? GitRequestID(operationID.rawValue),
+      arguments: ["--literal-pathspecs", "reset", "--"] + pathspecs,
+      refreshDomains: [.status]
+    )
+  }
+
   public func stageAll(
     repoRoot: String,
     operationID: GitOperationID,
@@ -191,6 +229,31 @@ public final class GitRepositoryMutationService: @unchecked Sendable {
       pathspecs.append(currentPath)
     }
     return pathspecs
+  }
+
+  private static func validatedPathspecs(
+    files: [GitChangedFile],
+    repoRoot: String,
+    family: GitOperationFamily
+  ) throws -> [String] {
+    let pathspecs = try files.flatMap {
+      try validatedPathspecs(file: $0, repoRoot: repoRoot, family: family)
+    }
+    var seen = Set<String>()
+    let uniquePathspecs = pathspecs.reduce(into: [String]()) { result, path in
+      if seen.insert(path).inserted {
+        result.append(path)
+      }
+    }
+    guard !uniquePathspecs.isEmpty else {
+      throw contractError(
+        repoRoot: repoRoot,
+        family: family,
+        diagnosticCode: "git_empty_pathspecs",
+        message: "Git file mutation requires at least one repository-relative file path."
+      )
+    }
+    return uniquePathspecs
   }
 
   private static func validatedFilePath(

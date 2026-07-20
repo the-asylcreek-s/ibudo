@@ -289,9 +289,13 @@ private struct GitPanelTreeSectionView: View {
         ForEach(section.tree) { node in
           GitPanelTreeNodeView(
             node: node,
-            model: model,
+            selectedPath: model.selectedPath,
+            expandedNodeIDs: model.expandedNodeIDs,
             dispatch: dispatch,
             updateInteraction: updateInteraction,
+            request: model.request,
+            checkboxRequest: { model.checkboxRequest(for: $0, sectionID: section.id) },
+            updateExpansion: updateExpansion,
             depth: 0
           )
         }
@@ -312,20 +316,24 @@ private struct GitPanelTreeSectionView: View {
 
 private struct GitPanelTreeNodeView: View {
   let node: GitPanelTreeNode
-  let model: GitPanelModel
+  let selectedPath: String?
+  let expandedNodeIDs: Set<String>?
   let dispatch: (ActionRequest) -> ActionDispatchResult
   let updateInteraction: (GitPanelInteraction) -> Void
+  let request: (GitPanelChangeRow, ActionID) -> ActionRequest?
+  let checkboxRequest: (GitPanelTreeNode) -> ActionRequest?
+  let updateExpansion: (String, Bool) -> Void
   let depth: Int
 
   private var nodeID: String { "folder:\(node.id)" }
-  private var isExpanded: Bool { model.expandedNodeIDs?.contains(nodeID) ?? true }
+  private var isExpanded: Bool { expandedNodeIDs?.contains(nodeID) ?? true }
 
   var body: some View {
     if node.isFolder {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 7) {
           Button {
-            updateExpansion(isExpanded: !isExpanded)
+            updateExpansion(nodeID, !isExpanded)
           } label: {
             HStack(spacing: 7) {
               Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -356,9 +364,13 @@ private struct GitPanelTreeNodeView: View {
             ForEach(node.children) { child in
               GitPanelTreeNodeView(
                 node: child,
-                model: model,
+                selectedPath: selectedPath,
+                expandedNodeIDs: expandedNodeIDs,
                 dispatch: dispatch,
                 updateInteraction: updateInteraction,
+                request: request,
+                checkboxRequest: checkboxRequest,
+                updateExpansion: updateExpansion,
                 depth: depth + 1
               )
             }
@@ -379,7 +391,7 @@ private struct GitPanelTreeNodeView: View {
         Button {
           updateInteraction(.selectPath(row.path))
           updateInteraction(.setScrollAnchor(row.path))
-          if let request = model.request(forRowPath: row.path, actionID: "git.open_changes") {
+          if let request = request(row, "git.open_changes") {
             _ = dispatch(request)
           }
         } label: {
@@ -401,8 +413,8 @@ private struct GitPanelTreeNodeView: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(model.selectedPath == row.path ? AppChromeStyle.selectedTabFill : Color.clear)
-        .disabled(model.request(forRowPath: row.path, actionID: "git.open_changes") == nil)
+        .background(selectedPath == row.path ? AppChromeStyle.selectedTabFill : Color.clear)
+        .disabled(request(row, "git.open_changes") == nil)
         .id(row.path)
         .pointingHandCursor()
 
@@ -421,19 +433,9 @@ private struct GitPanelTreeNodeView: View {
     }
   }
 
-  private func updateExpansion(isExpanded: Bool) {
-    var expanded = model.expandedNodeIDs ?? model.expandableNodeIDs
-    if isExpanded {
-      expanded.insert(nodeID)
-    } else {
-      expanded.remove(nodeID)
-    }
-    updateInteraction(.setExpandedNodeIDs(expanded))
-  }
-
   private var checkbox: some View {
     Button {
-      for request in checkboxRequests {
+      if let request = checkboxRequest(node) {
         _ = dispatch(request)
       }
     } label: {
@@ -455,32 +457,8 @@ private struct GitPanelTreeNodeView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(checkboxRequests.isEmpty)
     .accessibilityLabel(checkboxAccessibilityLabel)
     .pointingHandCursor()
-  }
-
-  private var checkboxRequests: [ActionRequest] {
-    descendantRows.compactMap { row in
-      let actionID: ActionID =
-        node.checkboxState == .checked ? "git.unstage_file" : "git.stage_file"
-      return model.request(forRowPath: row.path, actionID: actionID)
-    }
-  }
-
-  private var descendantRows: [GitPanelChangeRow] {
-    if let row = node.row {
-      return [row]
-    }
-    return node.children.flatMap { child in
-      GitPanelTreeNodeView(
-        node: child,
-        model: model,
-        dispatch: dispatch,
-        updateInteraction: updateInteraction,
-        depth: depth + 1
-      ).descendantRows
-    }
   }
 
   private var checkboxAccessibilityLabel: String {

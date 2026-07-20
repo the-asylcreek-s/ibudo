@@ -12,6 +12,76 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapGitContextTests {
+  func testFolderMutationBatchesEligibleDescendantsAndRefreshesOnce() async throws {
+    let repo = try makeGitRepository()
+    defer { try? FileManager.default.removeItem(at: repo) }
+    let repoRoot = canonicalPath(repo)
+    let refresher = RecordingGitRefreshService(
+      snapshots: [
+        snapshot(
+          repoRoot: repoRoot,
+          files: [
+            GitChangedFile(
+              path: "Sources/first.swift", unstagedState: .modified, bucket: .unstaged),
+            GitChangedFile(
+              path: "Sources/second.swift", unstagedState: .modified, bucket: .unstaged),
+            GitChangedFile(
+              path: "Sources/untracked.swift",
+              status: .untracked,
+              unstagedState: .untracked,
+              bucket: .untracked
+            ),
+          ]
+        ),
+        snapshot(
+          repoRoot: repoRoot,
+          files: [
+            GitChangedFile(
+              path: "Sources/first.swift", stagedState: .modified, bucket: .staged),
+            GitChangedFile(
+              path: "Sources/second.swift", stagedState: .modified, bucket: .staged),
+            GitChangedFile(
+              path: "Sources/untracked.swift",
+              status: .untracked,
+              unstagedState: .untracked,
+              bucket: .untracked
+            ),
+          ]
+        ),
+      ]
+    )
+    let mutations = RecordingGitMutationService()
+    let runtime = try makeRuntime(
+      defaultTerminalCWD: repo.path,
+      gitRepositoryRefresh: { request in await refresher.refresh(request) },
+      gitStageFiles: { request in try await mutations.stageFiles(request) }
+    )
+
+    await runtime.reconcileGitFocusedRepoRuntime()
+    let context = runtime.currentActionContext()
+    XCTAssertEqual(
+      runtime.actionDispatcher.dispatch(
+        ActionRequest(
+          id: "git.stage_folder",
+          payload: ["path": .string("Sources"), "section": .string("tracked")]
+        ),
+        context: context
+      ),
+      .succeeded(ActionDispatchReceipt(actionID: "git.stage_folder"))
+    )
+
+    XCTAssertTrue(await mutations.waitForStageFilesCount(1))
+    XCTAssertEqual(
+      await mutations.stageFilesRequests().first?.files.map(\.path),
+      ["Sources/first.swift", "Sources/second.swift"]
+    )
+    let settled = await waitUntilGitContext {
+      (try? focusedGitModel(in: runtime).pendingRowOperations) == [:]
+    }
+    XCTAssertTrue(settled)
+    XCTAssertEqual(await refresher.requests().count, 2)
+  }
+
   func testDuplicatePendingRowOperationsAreRejectedBeforeSecondMutation() async throws {
     for operation in PendingGitFileOperation.allCases {
       let repo = try makeGitRepository()

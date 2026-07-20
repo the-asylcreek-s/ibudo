@@ -6,6 +6,39 @@ import Testing
 @Suite("GitRepositoryMutationServiceSwiftPMTests")
 struct GitRepositoryMutationServiceSwiftPMTests {
   @Test
+  func stageAndUnstageFilesMutateAllSelectedPathsInOneRequest() async throws {
+    let repo = try MutationTemporaryGitRepository()
+    defer { try? repo.remove() }
+    try repo.write("first.txt", "first change\n")
+    try repo.write("second.txt", "second change\n")
+    try repo.write("decoy.txt", "decoy change\n")
+    let service = Self.service()
+    let files = [
+      GitChangedFile(
+        path: "first.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+      GitChangedFile(
+        path: "second.txt", status: .modified, unstagedState: .modified, bucket: .unstaged),
+    ]
+
+    _ = try await service.stageFiles(
+      repoRoot: repo.root.path,
+      files: files,
+      operationID: GitOperationID("stage-files")
+    )
+
+    #expect(try repo.cachedNames() == ["first.txt", "second.txt"])
+
+    _ = try await service.unstageFiles(
+      repoRoot: repo.root.path,
+      files: files,
+      operationID: GitOperationID("unstage-files")
+    )
+
+    #expect(try repo.cachedNames().isEmpty)
+    #expect(try repo.read("decoy.txt") == "decoy change\n")
+  }
+
+  @Test
   func stageAllAndUnstageAllPreserveWorkingTreeContent() async throws {
     let repo = try MutationTemporaryGitRepository()
     defer { try? repo.remove() }

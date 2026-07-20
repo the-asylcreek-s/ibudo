@@ -70,6 +70,8 @@ final class GitFocusedRepoRuntimeModel {
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    stageFiles: @escaping GitFocusedRepoRuntimeFileBatchMutation,
+    unstageFiles: @escaping GitFocusedRepoRuntimeFileBatchMutation,
     stageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
@@ -84,6 +86,8 @@ final class GitFocusedRepoRuntimeModel {
     self.mutationCoordinator = GitFocusedRepoMutationCoordinator(
       stageFile: stageFile,
       unstageFile: unstageFile,
+      stageFiles: stageFiles,
+      unstageFiles: unstageFiles,
       stageAll: stageAll,
       unstageAll: unstageAll,
       commit: commit

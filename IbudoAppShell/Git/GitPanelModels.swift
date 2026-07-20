@@ -275,6 +275,10 @@ struct GitPanelModel: Equatable, Sendable {
     guard let row = row(path: path) else {
       return nil
     }
+    return request(for: row, actionID: actionID)
+  }
+
+  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
     switch actionID {
     case "git.open_changes":
       return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
@@ -282,10 +286,35 @@ struct GitPanelModel: Equatable, Sendable {
       guard row.actionIDs.contains(actionID) else {
         return nil
       }
-      return ActionRequest(id: actionID, payload: ["path": .string(path)])
+      return ActionRequest(id: actionID, payload: ["path": .string(row.path)])
     default:
       return nil
     }
+  }
+
+  func checkboxRequest(for node: GitPanelTreeNode, sectionID: String) -> ActionRequest? {
+    let fileActionID: ActionID =
+      node.checkboxState == .checked
+      ? "git.unstage_file"
+      : "git.stage_file"
+    if let row = node.row {
+      return request(for: row, actionID: fileActionID)
+    }
+    guard node.descendantRows.contains(where: { request(for: $0, actionID: fileActionID) != nil })
+    else {
+      return nil
+    }
+    let actionID: ActionID =
+      node.checkboxState == .checked
+      ? "git.unstage_folder"
+      : "git.stage_folder"
+    return ActionRequest(
+      id: actionID,
+      payload: [
+        "path": .string(node.id),
+        "section": .string(sectionID),
+      ]
+    )
   }
 
   func row(path: String) -> GitPanelChangeRow? {

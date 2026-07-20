@@ -81,6 +81,8 @@ struct RuntimeLaunchInputs {
     let repositoryRefresh: GitFocusedRepoRuntimeRefresher?
     let stageFile: GitFocusedRepoRuntimeFileMutation?
     let unstageFile: GitFocusedRepoRuntimeFileMutation?
+    let stageFiles: GitFocusedRepoRuntimeFileBatchMutation?
+    let unstageFiles: GitFocusedRepoRuntimeFileBatchMutation?
     let stageAll: GitFocusedRepoRuntimeBulkMutation?
     let unstageAll: GitFocusedRepoRuntimeBulkMutation?
     let commit: GitFocusedRepoRuntimeCommitMutation?

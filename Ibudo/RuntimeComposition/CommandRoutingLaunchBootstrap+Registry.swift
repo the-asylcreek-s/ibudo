@@ -393,6 +393,26 @@ extension CommandRoutingLaunchBootstrap {
           }
           return runtime.gitFocusedRepoRuntimeStore.unstageFile(path: path, context: context)
         },
+        stageFolder: { _, path, sectionID, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.stageFolder(
+            path: path,
+            sectionID: sectionID,
+            context: context
+          )
+        },
+        unstageFolder: { _, path, sectionID, context in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(GitActionHandlers.unavailableRuntime())
+          }
+          return runtime.gitFocusedRepoRuntimeStore.unstageFolder(
+            path: path,
+            sectionID: sectionID,
+            context: context
+          )
+        },
         commit: { _, message, context in
           guard let runtime = runtimeReference.runtime else {
             return .unavailable(GitActionHandlers.unavailableRuntime())
