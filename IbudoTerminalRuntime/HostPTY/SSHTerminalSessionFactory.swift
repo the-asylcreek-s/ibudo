@@ -102,7 +102,13 @@ protocol SSHTerminalOutputReceiving: AnyObject, Sendable {
 }
 
 protocol HostManagedSSHTerminalSession: AnyObject {
+  var generation: SSHProcessGeneration { get }
+  var isClosed: Bool { get }
   func write(_ data: Data)
+  func writeSecret(
+    _ data: Data,
+    expectedGeneration: SSHProcessGeneration
+  ) -> SSHSecretDeliveryResult
   func resize(_ viewport: InMemoryTerminalViewport)
   func close()
 }
@@ -202,16 +208,23 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   private let terminalSession: InMemoryTerminalSession
   private let outputBridge: SSHTerminalOutputReceiving
   private let onExit: @MainActor (TerminalProcessExitReport) -> Void
+  private let secretWriteOperation: SSHSecretPTYWriter.WriteOperation
+  private let ordinaryWriteWillAttemptLockForTesting: (() -> Void)?
+  private let closeWillAttemptLockForTesting: (() -> Void)?
   private let lock = NSLock()
   private var didClose = false
   private var didReportExit = false
+  let generation: SSHProcessGeneration
 
   init(
     request: SSHTerminalLaunchRequest,
     terminalSession: InMemoryTerminalSession,
     outputBridge: SSHTerminalOutputReceiving,
     childProcessReaper: SSHChildProcessReaper,
-    onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
+    onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void,
+    secretWriteOperation: @escaping SSHSecretPTYWriter.WriteOperation = Darwin.write,
+    ordinaryWriteWillAttemptLockForTesting: (() -> Void)? = nil,
+    closeWillAttemptLockForTesting: (() -> Void)? = nil
   ) throws {
     guard !request.argv.executable.isEmpty else {
       throw SSHSessionLaunchError(code: .invalidInvocation)
@@ -236,6 +249,10 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     self.terminalSession = terminalSession
     self.outputBridge = outputBridge
     self.onExit = onExit
+    self.secretWriteOperation = secretWriteOperation
+    self.ordinaryWriteWillAttemptLockForTesting = ordinaryWriteWillAttemptLockForTesting
+    self.closeWillAttemptLockForTesting = closeWillAttemptLockForTesting
+    generation = request.generation
 
     masterHandle.readabilityHandler = { [weak self] handle in
       let data = handle.availableData
@@ -249,15 +266,43 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   }
 
   func write(_ data: Data) {
+    var shouldFinishClose = false
+    ordinaryWriteWillAttemptLockForTesting?()
     lock.lock()
-    let closed = didClose
-    lock.unlock()
-    guard !closed else { return }
-    do {
-      try masterHandle.write(contentsOf: data)
-    } catch {
-      close()
+    if !didClose {
+      do {
+        try masterHandle.write(contentsOf: data)
+      } catch {
+        didClose = true
+        shouldFinishClose = true
+      }
     }
+    lock.unlock()
+    if shouldFinishClose {
+      finishClose()
+    }
+  }
+
+  var isClosed: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return didClose
+  }
+
+  func writeSecret(
+    _ data: Data,
+    expectedGeneration: SSHProcessGeneration
+  ) -> SSHSecretDeliveryResult {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !didClose, generation == expectedGeneration else {
+      return .unavailable
+    }
+    return SSHSecretPTYWriter.write(
+      data,
+      to: masterHandle.fileDescriptor,
+      using: secretWriteOperation
+    )
   }
 
   func resize(_ viewport: InMemoryTerminalViewport) {
@@ -277,12 +322,17 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
 
   func close() {
     let shouldClose: Bool
+    closeWillAttemptLockForTesting?()
     lock.lock()
     shouldClose = !didClose
     didClose = true
     lock.unlock()
     guard shouldClose else { return }
 
+    finishClose()
+  }
+
+  private func finishClose() {
     masterHandle.readabilityHandler = nil
     _ = kill(childPID, SIGTERM)
     try? masterHandle.close()
@@ -306,7 +356,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
       throw SSHSessionLaunchError(code: .factorySetupFailed)
     }
 
-    let environmentPairs = environment
+    let environmentPairs =
+      environment
       .sorted { lhs, rhs in lhs.key < rhs.key }
       .map { "\($0.key)=\($0.value)" }
     let pid = argv.withCStringArray { argvPointers in
@@ -444,8 +495,8 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
   }
 }
 
-private extension Int32 {
-  func withChildExec(_ exec: () -> Never) -> pid_t {
+extension Int32 {
+  fileprivate func withChildExec(_ exec: () -> Never) -> pid_t {
     if self == 0 {
       exec()
     }
@@ -453,8 +504,8 @@ private extension Int32 {
   }
 }
 
-private extension Array where Element == String {
-  func withCStringArray<R>(_ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
+extension Array where Element == String {
+  fileprivate func withCStringArray<R>(_ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
     var cStrings = map { strdup($0) }
     cStrings.append(nil)
     defer {

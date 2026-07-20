@@ -7,6 +7,7 @@ import IbudoDiagnostics
 import IbudoPaneRuntime
 import IbudoServices
 import IbudoStorage
+import IbudoTerminalRuntime
 import SwiftUI
 
 struct SSHCredentialProductionCompositionInstallation {
@@ -20,6 +21,7 @@ struct SSHCredentialProductionCompositionInstallation {
 struct IbudoApp: App {
   @MainActor static private(set) var sshCredentialProductionComposition:
     SSHCredentialProductionCompositionInstallation?
+  @MainActor static private(set) var sshSecretInsertionProductionRuntime: CommandRoutingRuntime?
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   private let windowAppearanceController: WindowAppearanceController
   @MainActor private let snippetEditIntentState: SnippetsPanelEditIntentState
@@ -73,6 +75,26 @@ struct IbudoApp: App {
     do {
       let activityStore = ActivityEventStore(database: storage.database)
       let sshProfileStore = SSHProfileStore(database: storage.database)
+      let sshCredentialStore = SSHCredentialStore(database: storage.database)
+      let sshCredentialKeychainStore = SSHCredentialKeychainStore()
+      #if DEBUG
+        try SSHSecretInsertionUIEvidenceHarness.prepareStorage(database: storage.database)
+        let runtimeConfiguration = SSHSecretInsertionUIEvidenceHarness.configuration(configuration)
+        let sshSecretInsertionEvidenceTerminalAdapter =
+          SSHSecretInsertionUIEvidenceHarness.terminalAdapter()
+      #else
+        let runtimeConfiguration = configuration
+      #endif
+      let liveSSHCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval = { credentialID in
+        Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
+          .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
+      }
+      #if DEBUG
+        let sshCredentialRetrieve = SSHSecretInsertionUIEvidenceHarness.retrieval(
+          live: liveSSHCredentialRetrieve)
+      #else
+        let sshCredentialRetrieve = liveSSHCredentialRetrieve
+      #endif
       let sshProfileSearchRuntime = SSHProfileRuntimeStore(
         loadProfiles: sshProfileStore.listProfiles)
       let sshProfileRuntimeViewObservation = SSHProfileRuntimeViewObservation(
@@ -81,6 +103,7 @@ struct IbudoApp: App {
       )
       let sshCredentialRuntime = SSHCredentialRuntimeComposition.live(
         database: storage.database,
+        keychainStore: sshCredentialKeychainStore,
         refreshProfiles: {
           Task { @MainActor in sshProfileSearchRuntime.refresh() }
         },
@@ -141,7 +164,7 @@ struct IbudoApp: App {
       )
       let windowMetadataCache = SessionWindowMetadataCache()
       let initializedRuntime = try RuntimeLaunchBootstrap.runtime(
-        configuration: configuration,
+        configuration: runtimeConfiguration,
         database: storage.database,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityStore,
@@ -188,6 +211,11 @@ struct IbudoApp: App {
             expectedRevision: revision,
             purpose: purpose)
         },
+        sshCredentialReferences: sshCredentialStore.references(profileID:),
+        sshCredentialRetrieve: sshCredentialRetrieve,
+        sshSecretInsertionDiagnostics:
+          AppDiagnosticsBootstrap
+          .sshSecretInsertionDiagnosticsSink(writer: diagnosticsRuntime.writer),
         postDispatchObserver: observeWorkspaceTabDispatch,
         workspaceTabMutationObserver: observeWorkspaceTabMutation,
         restorePlan: restorePlan,
@@ -200,6 +228,19 @@ struct IbudoApp: App {
         },
         recorder: lifecycleRecorder,
         defaultTerminalCWD: defaultTerminalCWD,
+        terminalRuntimeAdapterFactory: { _, _, _ in
+          #if DEBUG
+            if let sshSecretInsertionEvidenceTerminalAdapter {
+              return sshSecretInsertionEvidenceTerminalAdapter
+            }
+          #endif
+          if AppDiagnosticsBootstrap.isRunningUnderXCTest(
+            environment: ProcessInfo.processInfo.environment
+          ) {
+            return HeadlessTerminalRuntimeAdapter()
+          }
+          return GhosttyTerminalRuntimeAdapter()
+        },
         terminalMetadataProjectionInvalidationObserver: {
           workspaceTabActionContextProjection?.refresh()
         },
@@ -321,6 +362,7 @@ struct IbudoApp: App {
         runtime: sshCredentialRuntime,
         saveAuthorizationBridge: sshCredentialSaveAuthorizationBridge,
         startupRepairTask: sshCredentialStartupRepairTask)
+      Self.sshSecretInsertionProductionRuntime = initializedRuntime.commandRoutingRuntime
       appDelegate.onApplicationShouldTerminate = {
         sshProfileRuntimeViewObservation.cancel()
         return initializedRuntime.applicationWillTerminate()
@@ -346,6 +388,7 @@ struct IbudoApp: App {
       sshCredentialSaveAuthorizationBridge = nil
       sshCredentialStartupRepairTask = nil
       Self.sshCredentialProductionComposition = nil
+      Self.sshSecretInsertionProductionRuntime = nil
       _workspaceTabActionContextProjection = State(initialValue: nil)
     }
   }
@@ -470,7 +513,9 @@ struct IbudoApp: App {
               tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder)
             )
           }
-        observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        if !SSHSecretInsertionActionID.contains(request.id) {
+          observeRuntimePostDispatch(runtime: runtime, request: request, result: result)
+        }
         workspaceTabActionContextProjection?.refresh()
         return result
       }
@@ -570,6 +615,11 @@ struct IbudoApp: App {
       let onWindowResolved: (NSWindow) -> Void = { window in
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
+        #if DEBUG
+          if let runtime {
+            SSHSecretInsertionUIEvidenceHarness.activate(runtime: runtime, window: window)
+          }
+        #endif
         window.title = WindowAppearancePlan.default.title
         windowAppearanceController.apply(
           to: window,
@@ -584,7 +634,9 @@ struct IbudoApp: App {
           commandPaletteController?.isOpen == true
         }
         AppShellRouteContextProvider.currentActionContext = currentActionContext
-        AppShellRouteContextProvider.actionContextForWindow = { _ in currentActionContext() }
+        AppShellRouteContextProvider.actionContextForWindow = { candidate in
+          candidate === window ? currentActionContext() : nil
+        }
         AppTerminalView.hostKeyEquivalentPolicy = TerminalHostKeyEquivalentPolicy { event in
           guard let runtime else {
             return CommandRoutingLaunchBootstrap.shouldDeferTerminalKeyEquivalentToHost(

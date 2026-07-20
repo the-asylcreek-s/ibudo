@@ -11,13 +11,13 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class SSH07RuntimeIntegrationTests: XCTestCase {
+final class SSHProfilesRuntimeIntegrationTests: XCTestCase {
   func testInitialFailureIsNotEmptyAndLaterFailureRetainsLastSafeRows() async throws {
     let profile = try Self.profile()
-    let loader = SSH07ProfileLoader([
-      .failure(SSH07LoaderFailure.failed),
+    let loader = SSHProfilesProfileLoader([
+      .failure(SSHProfilesLoaderFailure.failed),
       .success([.valid(profile)]),
-      .failure(SSH07LoaderFailure.failed),
+      .failure(SSHProfilesLoaderFailure.failed),
     ])
     let store = SSHProfileRuntimeStore(loadProfiles: loader.load)
 
@@ -46,7 +46,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     let stale = try Self.profile(name: "Stale")
     let current = try Self.profile(name: "Current")
     let invalidID = UUID()
-    let loader = SSH07OverlappingLoader(
+    let loader = SSHProfilesOverlappingLoader(
       first: [.valid(stale)],
       second: [
         .valid(current),
@@ -83,7 +83,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
 
   func testObserversAreIndependentAndRemovable() async throws {
     let profile = try Self.profile()
-    let loader = SSH07ProfileLoader([.success([.valid(profile)])])
+    let loader = SSHProfilesProfileLoader([.success([.valid(profile)])])
     let store = SSHProfileRuntimeStore(loadProfiles: loader.load)
     var firstCount = 0
     var secondCount = 0
@@ -107,7 +107,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   func testPaneOnlyPublicationUsesAllCurrentInputsWithoutReloadingDatabase() async throws {
     let profile = try Self.profile()
     let invalidID = UUID()
-    let loader = SSH07ProfileLoader([
+    let loader = SSHProfilesProfileLoader([
       .success([
         .valid(profile),
         .invalid(try SSHProfileInvalidResult(profileID: invalidID, reasonCodes: [.emptyAddress])),
@@ -141,7 +141,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   func testRestorePublishesValidAndRecoverableInvalidProfilePaneCounts() async throws {
     let valid = try Self.profile(name: "Restored Valid")
     let invalidIdentity = try Self.profile(name: "Restored Invalid")
-    let loader = SSH07ProfileLoader([
+    let loader = SSHProfilesProfileLoader([
       .success([
         .valid(valid),
         .invalid(
@@ -152,9 +152,9 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
       ])
     ])
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let tabID = WorkspaceTabID("ssh07-restore-tab")
-    let validPaneID = PaneContentID("ssh07-valid-pane")
-    let invalidPaneID = PaneContentID("ssh07-invalid-pane")
+    let tabID = WorkspaceTabID("ssh-profiles-restore-tab")
+    let validPaneID = PaneContentID("ssh-profiles-valid-pane")
+    let invalidPaneID = PaneContentID("ssh-profiles-invalid-pane")
     let rows = try SessionRestoreFixture.rows(
       tabs: [
         SessionRestoreFixture.tabPayload(id: tabID, focusedPaneID: validPaneID)
@@ -183,11 +183,11 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
         SessionRestoreFixture.layoutPayload(
           tabID: tabID,
           paneIDs: [validPaneID, invalidPaneID],
-          slotIDs: ["ssh07-valid-slot", "ssh07-invalid-slot"]
+          slotIDs: ["ssh-profiles-valid-slot", "ssh-profiles-invalid-slot"]
         )
       ]
     )
-    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/tmp/ibudo-ssh07").plan(
+    let plan = try SessionRestorePlanner(defaultTerminalCWD: "/tmp/ibudo-ssh-profiles").plan(
       from: rows,
       restoreOnStartup: .lastSession
     )
@@ -212,9 +212,9 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     let profile = try Self.profile(id: UUID(), name: "Action Target")
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
-    let loader = SSH07CountingStoreLoader(storage.listProfiles)
+    let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let presentations = SSH07PresentationRecorder()
+    let presentations = SSHProfilesPresentationRecorder()
     let runtime = try Self.runtime(
       database: database,
       profileRuntime: profileRuntime,
@@ -475,17 +475,17 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   {
     let profile = try Self.profile(name: "Pane Target")
     let invalidID = UUID()
-    let loader = SSH07ProfileLoader([
+    let loader = SSHProfilesProfileLoader([
       .success([
         .valid(profile),
         .invalid(try SSHProfileInvalidResult(profileID: invalidID, reasonCodes: [.emptyAddress])),
       ])
     ])
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let reader = SSH07MutableProfileReader(.valid(profile))
+    let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
     let closePrompt = ActionConfirmationPrompt(
-      id: "ssh07-running-pane-close",
+      id: "ssh-profiles-running-pane-close",
       title: "Close running SSH pane",
       message: "Close the running SSH pane?",
       destructive: true
@@ -571,9 +571,9 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     async throws
   {
     let profile = try Self.profile(name: "Workspace Projection")
-    let loader = SSH07CountingStoreLoader { [.valid(profile)] }
+    let loader = SSHProfilesCountingStoreLoader { [.valid(profile)] }
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let reader = SSH07MutableProfileReader(.valid(profile))
+    let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
@@ -633,11 +633,11 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     async throws
   {
     let profile = try Self.profile(name: "Recency Success")
-    let loader = SSH07CountingStoreLoader { [.valid(profile)] }
+    let loader = SSHProfilesCountingStoreLoader { [.valid(profile)] }
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let reader = SSH07MutableProfileReader(.valid(profile))
-    let scheduler = SSH07OperationScheduler()
-    let recency = SSH07RecencyRecorder(.succeeded(SSHProfileMutationAcknowledgement()))
+    let reader = SSHProfilesMutableProfileReader(.valid(profile))
+    let scheduler = SSHProfilesOperationScheduler()
+    let recency = SSHProfilesRecencyRecorder(.succeeded(SSHProfileMutationAcknowledgement()))
     let timestamp = Date(timeIntervalSince1970: 2_468)
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
@@ -652,7 +652,8 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     XCTAssertTrue(recency.attempts.isEmpty)
     scheduler.runAll()
     await profileRuntime.waitForPendingLoadForTesting()
-    XCTAssertEqual(recency.attempts, [SSH07LaunchAttempt(profileID: profile.id, at: timestamp)])
+    XCTAssertEqual(
+      recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
     XCTAssertEqual(loader.callCount, 2)
 
     XCTAssertEqual(
@@ -677,10 +678,10 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     let sentinelID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
     let profile = try Self.profile(id: sentinelID, name: "PRIVATE_PROFILE_SENTINEL")
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
-    let reader = SSH07MutableProfileReader(.valid(profile))
-    let scheduler = SSH07OperationScheduler()
-    let recency = SSH07RecencyRecorder(.failed(.transactionFailed))
-    let diagnostics = SSH07LaunchDiagnosticRecorder()
+    let reader = SSHProfilesMutableProfileReader(.valid(profile))
+    let scheduler = SSHProfilesOperationScheduler()
+    let recency = SSHProfilesRecencyRecorder(.failed(.transactionFailed))
+    let diagnostics = SSHProfilesLaunchDiagnosticRecorder()
     let timestamp = Date(timeIntervalSince1970: 1_234)
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
@@ -701,7 +702,8 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
     XCTAssertTrue(recency.attempts.isEmpty)
 
     scheduler.runAll()
-    XCTAssertEqual(recency.attempts, [SSH07LaunchAttempt(profileID: profile.id, at: timestamp)])
+    XCTAssertEqual(
+      recency.attempts, [SSHProfilesLaunchAttempt(profileID: profile.id, at: timestamp)])
     XCTAssertEqual(diagnostics.records.count, 1)
     XCTAssertEqual(diagnostics.records.first?.failureCode, .transactionFailed)
     XCTAssertEqual(
@@ -748,7 +750,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
   ) throws -> ActionConfirmationPrompt {
     guard case .requiresConfirmation(let prompt) = result else {
       XCTFail(message)
-      throw SSH07TestFailure.missingPrompt
+      throw SSHProfilesTestFailure.missingPrompt
     }
     return prompt
   }
@@ -799,7 +801,7 @@ final class SSH07RuntimeIntegrationTests: XCTestCase {
       sshLaunchAttemptDiagnosticRecorder: recordLaunchAttemptDiagnostic,
       restorePlan: restorePlan,
       workspaceTabIDGenerator: .deterministic(prefix: "tab"),
-      defaultTerminalCWD: "/tmp/ibudo-ssh07",
+      defaultTerminalCWD: "/tmp/ibudo-ssh-profiles",
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       workspaceIDGenerator: .deterministic(prefix: "workspace"),
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }

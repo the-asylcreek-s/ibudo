@@ -6,6 +6,7 @@ import IbudoCore
 
 @MainActor
 public final class GhosttyTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+  SSHSecretDeliveringAdapter,
   TerminalFocusRealizingAdapter,
   SSHTerminalRuntimeAdapter,
   SSHProcessEvidenceReportingAdapter,

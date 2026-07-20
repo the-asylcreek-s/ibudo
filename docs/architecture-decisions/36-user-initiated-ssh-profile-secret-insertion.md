@@ -58,14 +58,16 @@ missing Keychain item at retrieval time.
    ownership, action purpose, and exact linked credential UUID.
 2. Retrieve that Keychain item. Keychain presents system authentication when required
    by the item's saved policy.
-3. After retrieval, revalidate the same pane, profile launch identity, connection
+3. After retrieval, wait briefly for Ibudo to regain application focus after system
+   authentication, then revalidate the same pane, profile launch identity, connection
    generation, keyboard ownership, and purpose link.
 4. Deliver the secret through a terminal-runtime operation dedicated to secret input.
 5. Discard the action's plaintext reference as soon as delivery completes or fails.
 
-Focus change, pane replacement, reconnection, profile-link change, cancellation,
-missing credential, Keychain denial, or unavailable runtime fails closed without
-delivery.
+If authoritative state does not match at final revalidation, or readiness does not
+return within the bounded wait, execution reports `unavailable` and delivers nothing.
+Transient system-authentication focus changes do not invalidate an exact target that
+is restored before final revalidation.
 
 ## Delivery Boundary
 
@@ -92,7 +94,6 @@ unavailable
 cancelled
 authentication_denied
 credential_missing
-target_changed
 delivery_failed
 ```
 

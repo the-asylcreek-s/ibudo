@@ -199,6 +199,11 @@ enum RuntimeLaunchBootstrap {
         @Sendable (UUID, SSHProfileRevision, SSHCredentialPurpose) async ->
           SSHCredentialCoordinationResult
       )? = nil,
+    sshCredentialReferences:
+      (@Sendable (UUID) throws -> [SSHCredentialLinkedReference])? = nil,
+    sshCredentialRetrieve: SSHSecretInsertionCoordinator.Retrieval? = nil,
+    sshSecretInsertionDiagnostics:
+      @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
     shellActions: ShellActionHandlers? = nil,
     postDispatchObserver: ActionPostDispatchObserver? = nil,
     workspaceTabMutationObserver: WorkspaceTabStoreMutationObserver? = nil,
@@ -272,6 +277,8 @@ enum RuntimeLaunchBootstrap {
       defaultLocalControlEndpointFactory
   ) throws -> IbudoRuntime {
     let sshProfileStore = SSHProfileStore(database: database)
+    let sshCredentialStore = SSHCredentialStore(database: database)
+    let sshCredentialKeychainStore = SSHCredentialKeychainStore()
     let profileSearchRuntime =
       sshProfileSearchRuntime
       ?? SSHProfileRuntimeStore(loadProfiles: sshProfileStore.listProfiles)
@@ -415,7 +422,13 @@ enum RuntimeLaunchBootstrap {
         launchAttemptClock: sshLaunchAttemptClock,
         launchAttemptScheduler: sshLaunchAttemptScheduler,
         recordLaunchAttempt: sshRecordLaunchAttempt ?? sshProfileStore.recordLaunchAttempt(id:at:),
-        recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic
+        recordLaunchAttemptDiagnostic: recordLaunchAttemptDiagnostic,
+        credentialReferences: sshCredentialReferences ?? sshCredentialStore.references(profileID:),
+        retrieveCredential: sshCredentialRetrieve ?? { credentialID in
+          Result { try sshCredentialKeychainStore.retrieve(id: credentialID) }
+            .mapError { ($0 as? SSHCredentialKeychainError) ?? .failed }
+        },
+        secretInsertionDiagnostics: sshSecretInsertionDiagnostics
       )
     )
     return try RuntimeLaunchComposition.runtime(inputs: inputs)
@@ -623,15 +636,21 @@ extension RuntimeLaunchBootstrap {
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
     perform: (() -> ActionDispatchResult)? = nil
   ) -> ActionDispatchResult {
-    let span = tracing.runtimeTraceRecorder?.startSpan(
-      name: "action.dispatch",
-      category: .action,
-      attributes: dispatchSpanAttributes(request: request, source: source, context: context)
-    )
+    let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+    let span =
+      isSecretInsertion
+      ? nil
+      : tracing.runtimeTraceRecorder?.startSpan(
+        name: "action.dispatch",
+        category: .action,
+        attributes: dispatchSpanAttributes(request: request, source: source, context: context))
     let result =
       perform?()
       ?? runtime.dispatcher.dispatch(request, context: context, confirmation: confirmation)
-    let appendFailure = tracing.appendActivity(result, request, context, span?.context)
+    let appendFailure =
+      isSecretInsertion
+      ? nil
+      : tracing.appendActivity(result, request, context, span?.context)
     if let appendFailure {
       span?.addEvent(
         name: "activity_event.append.failed",
@@ -659,11 +678,14 @@ extension RuntimeLaunchBootstrap {
     confirmation: ActionDispatchConfirmation = .none,
     tracing: ActionDispatchTraceContext = ActionDispatchTraceContext()
   ) async throws -> ActionDispatchResult {
-    let span = tracing.runtimeTraceRecorder?.startSpan(
-      name: "action.dispatch",
-      category: .action,
-      attributes: dispatchSpanAttributes(request: request, source: source, context: context)
-    )
+    let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+    let span =
+      isSecretInsertion
+      ? nil
+      : tracing.runtimeTraceRecorder?.startSpan(
+        name: "action.dispatch",
+        category: .action,
+        attributes: dispatchSpanAttributes(request: request, source: source, context: context))
 
     do {
       let result = try await runtime.dispatcher.dispatchAsync(
@@ -676,7 +698,10 @@ extension RuntimeLaunchBootstrap {
           }
         }
       )
-      let appendFailure = tracing.appendActivity(result, request, context, span?.context)
+      let appendFailure =
+        isSecretInsertion
+        ? nil
+        : tracing.appendActivity(result, request, context, span?.context)
       if let appendFailure {
         span?.addEvent(
           name: "activity_event.append.failed",

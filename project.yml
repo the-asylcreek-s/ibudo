@@ -470,6 +470,10 @@ targets:
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+          - SSHSecretInsertionPrivacyAcceptanceTests.swift
+          - SSHSecretInsertionProductionCompositionIntegrationTests.swift
+          - SSHSecretInsertionSignedHostAcceptanceTests.swift
+          - SSHSecretInsertionEvidenceRuntimeFixture.swift
           - FileWatchProductionSmokeTests.swift
           - FileWatchRefreshCoordinatorTests.swift
           - FileWatchRefreshCoordinatorTests+LifecycleDiagnostics.swift
@@ -559,14 +563,15 @@ targets:
           - SessionPersistenceSQLiteInspectionTests.swift
           - SessionRestoreSQLiteInspectionTests.swift
           - SSH09RuntimeIntegrationTests.swift
-          - SSH07RuntimeIntegrationTests.swift
-          - SSH07RuntimeIntegrationTests+AppShell.swift
-          - SSH07RuntimeIntegrationTestSupport.swift
-          - SSH07ConfirmationFailureRecoveryTests.swift
-          - SSH07RuntimePublicationTests.swift
-          - SSH07HostedAppShellPublicationTests.swift
-          - SSH07PrivacyAcceptanceTests.swift
-          - SSH07PrivacyAcceptanceSentinels.swift
+          - SSHSecretInsertionRuntimeCompositionTests.swift
+          - SSHProfilesRuntimeIntegrationTests.swift
+          - SSHProfilesRuntimeIntegrationTests+AppShell.swift
+          - SSHProfilesRuntimeIntegrationTestSupport.swift
+          - SSHProfilesConfirmationFailureRecoveryTests.swift
+          - SSHProfilesRuntimePublicationTests.swift
+          - SSHProfilesHostedAppShellPublicationTests.swift
+          - SSHProfilesPrivacyAcceptanceTests.swift
+          - SSHProfilesPrivacyAcceptanceSentinels.swift
           - SSHOpenSSHAcceptanceTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
@@ -734,13 +739,14 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
-      - IbudoTests/SSH07RuntimeIntegrationTests.swift
-      - IbudoTests/SSH07RuntimeIntegrationTests+AppShell.swift
-      - IbudoTests/SSH07RuntimeIntegrationTestSupport.swift
-      - IbudoTests/SSH07ConfirmationFailureRecoveryTests.swift
-      - IbudoTests/SSH07RuntimePublicationTests.swift
-      - IbudoTests/SSH07PrivacyAcceptanceTests.swift
-      - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift
+      - IbudoTests/SSHProfilesRuntimeIntegrationTestSupport.swift
+      - IbudoTests/SSHProfilesConfirmationFailureRecoveryTests.swift
+      - IbudoTests/SSHProfilesRuntimePublicationTests.swift
+      - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
+      - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialRuntimeCompositionTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
@@ -891,9 +897,9 @@ targets:
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift
       - IbudoTests/RuntimeLaunchBootstrapSnippetsTests.swift
-      - IbudoTests/SSH07PrivacyAcceptanceTests.swift
-      - IbudoTests/SSH07PrivacyAcceptanceSentinels.swift
-      - IbudoTests/SSH07HostedAppShellPublicationTests.swift
+      - IbudoTests/SSHProfilesPrivacyAcceptanceTests.swift
+      - IbudoTests/SSHProfilesPrivacyAcceptanceSentinels.swift
+      - IbudoTests/SSHProfilesHostedAppShellPublicationTests.swift
       - IbudoTests/SSHCredentialKeychainProtectedAddTests.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceSentinels.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceHarness.swift
@@ -901,6 +907,10 @@ targets:
       - IbudoTests/SSHCredentialPrivacySourceAnalyzer.swift
       - IbudoTests/SSHCredentialPrivacyAcceptanceTests.swift
       - IbudoTests/SSHCredentialProductionCompositionIntegrationTests.swift
+      - IbudoTests/SSHSecretInsertionPrivacyAcceptanceTests.swift
+      - IbudoTests/SSHSecretInsertionProductionCompositionIntegrationTests.swift
+      - IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift
+      - IbudoTests/SSHSecretInsertionEvidenceRuntimeFixture.swift
       - IbudoTests/StorageLaunchBootstrapTests.swift
       - IbudoTests/TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
       - IbudoTests/TestSupport/TestFixtures.swift
@@ -1048,6 +1058,8 @@ schemes:
         IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM: "$(IBUDO_SSH_CREDENTIAL_DEVELOPMENT_TEAM)"
         IBUDO_SSH_CREDENTIAL_PROTECTED_ADD: "$(IBUDO_SSH_CREDENTIAL_PROTECTED_ADD)"
         IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT: "$(IBUDO_SSH_CREDENTIAL_ACCEPTANCE_STORAGE_ROOT)"
+        IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM: "$(IBUDO_SSH_SECRET_INSERTION_DEVELOPMENT_TEAM)"
+        IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE: "$(IBUDO_SSH_SECRET_INSERTION_SIGNED_ACCEPTANCE)"
       targets:
         - name: IbudoIntegrationTests
           parallelizable: false

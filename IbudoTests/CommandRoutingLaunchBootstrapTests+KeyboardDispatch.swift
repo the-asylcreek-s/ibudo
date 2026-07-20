@@ -10,6 +10,108 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testRegularShortcutDispatchesNonSSHAsyncDescriptorOnce() async throws {
+    let counter = AsyncDispatchCounter()
+    let observed = expectation(description: "final async result")
+    let actionID = ActionID("test.async_action")
+    let descriptor = ActionDescriptor(
+      id: actionID,
+      title: "Async Action",
+      category: .system,
+      context: .workspace,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      asyncHandler: { request, _, _, _ in
+        counter.incrementAsync()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      handler: { request, _, _ in
+        counter.incrementSync()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    let registry = try ActionRegistry(descriptors: [descriptor])
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .workspace,
+            shortcut: Shortcut("cmd-shift-a"),
+            value: .action(actionID, payload: [:]))
+        ])),
+      registry: registry)
+    var observedResults: [ActionDispatchResult] = []
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(
+        characters: "a",
+        modifierFlags: [.command, .shift],
+        keyCode: 0,
+        timestamp: 8),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-a"), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.workspace],
+        actionContext: ActionContextSnapshot()),
+      postDispatchObserver: { _, result in
+        observedResults.append(result)
+        observed.fulfill()
+      })
+
+    await fulfillment(of: [observed], timeout: 2)
+    XCTAssertEqual(counter.asyncCount, 1)
+    XCTAssertEqual(counter.syncCount, 0)
+    XCTAssertEqual(
+      observedResults,
+      [.succeeded(ActionDispatchReceipt(actionID: actionID))])
+  }
+
+  func testSSHSecretInsertionRegularShortcutDispatchesAsyncOnceAndAnnounces() async throws {
+    let counter = AsyncDispatchCounter()
+    let announced = expectation(description: "bounded announcement")
+    var messages: [String] = []
+    let runtime = try secretInsertionRuntime(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .sshPane,
+          shortcut: Shortcut("cmd-shift-l"),
+          value: .action(SSHSecretInsertionActionID.loginPassword, payload: [:]))
+      ]),
+      counter: counter,
+      announce: {
+        messages.append($0)
+        announced.fulfill()
+      })
+    let event = keyEvent(
+      characters: "l",
+      modifierFlags: [.command, .shift],
+      keyCode: 37,
+      timestamp: 9)
+    let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: event,
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-l"), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.sshPane],
+        paneKeyboardFocused: true,
+        terminalFocused: true,
+        actionContext: ActionContextSnapshot()))
+
+    XCTAssertEqual(
+      decision,
+      .dispatch(
+        ActionRequest(id: SSHSecretInsertionActionID.loginPassword),
+        ActionContextSnapshot()))
+    await fulfillment(of: [announced], timeout: 2)
+    XCTAssertEqual(counter.asyncCount, 1)
+    XCTAssertEqual(counter.syncCount, 0)
+    XCTAssertEqual(
+      messages,
+      ["SSH secret inserted without submitting it. Press Enter when ready."])
+  }
+
   func testKeyboardInvokedMenuActionDoesNotDoubleDispatchAfterMonitorDispatch() throws {
     let counter = DispatchCounter()
     let runtime = try runtimeWithCountingAction(

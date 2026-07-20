@@ -10,6 +10,55 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testSSHSecretInsertionLeaderShortcutDispatchesAsyncOnceAndAnnounces() async throws {
+    let counter = AsyncDispatchCounter()
+    let announced = expectation(description: "bounded announcement")
+    var messages: [String] = []
+    let keymap = IbudoKeymap(bindingEntries: [
+      .leader(
+        LeaderKeymapBinding(
+          context: .sshPane,
+          sequence: LeaderSequence(keys: ["p"]),
+          value: .action(SSHSecretInsertionActionID.loginPassword, payload: [:])))
+    ])
+    let runtime = try secretInsertionRuntime(
+      keymap: keymap,
+      counter: counter,
+      announce: {
+        messages.append($0)
+        announced.fulfill()
+      })
+    let context = ShortcutRouteContext(
+      activeContexts: [.sshPane],
+      paneKeyboardFocused: true,
+      terminalFocused: true,
+      actionContext: ActionContextSnapshot())
+
+    let leaderDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: ",", modifierFlags: [.control], keyCode: 43, timestamp: 10),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("ctrl-,"), isTextInput: false),
+      runtime: runtime,
+      routeContext: context)
+    let followUpDecision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "p", modifierFlags: [], keyCode: 35, timestamp: 11),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("p"), isTextInput: true),
+      runtime: runtime,
+      routeContext: context)
+
+    XCTAssertEqual(leaderDecision, .handled(.leader))
+    XCTAssertEqual(
+      followUpDecision,
+      .dispatch(
+        ActionRequest(id: SSHSecretInsertionActionID.loginPassword),
+        ActionContextSnapshot()))
+    await fulfillment(of: [announced], timeout: 2)
+    XCTAssertEqual(counter.asyncCount, 1)
+    XCTAssertEqual(counter.syncCount, 0)
+    XCTAssertEqual(
+      messages,
+      ["SSH secret inserted without submitting it. Press Enter when ready."])
+  }
+
   func testCmdTRoutesWorkspaceTabCreateThroughShortcutDispatch() throws {
     let store = WorkspaceTabStore(idGenerator: .deterministic(prefix: "tab"))
     let registry = try ActionRegistry.builtIns(workspaceTabActions: .storeBacked(store))
