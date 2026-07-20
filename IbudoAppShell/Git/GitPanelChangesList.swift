@@ -140,7 +140,7 @@ private struct GitPanelVisibleSectionView: View {
       }
       .font(AppChromeStyle.labelFont(size: 10, weight: .semibold))
       .foregroundStyle(AppChromeStyle.secondaryText)
-      .frame(minHeight: 28)
+      .frame(height: 28)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -186,7 +186,7 @@ private struct GitPanelVisibleFolderView: View {
         )
       }
     }
-    .frame(minHeight: 28)
+    .frame(height: 28)
     .padding(.leading, CGFloat(row.depth * 12))
     .gitPanelTreeGuides(depth: row.depth)
   }
@@ -245,7 +245,7 @@ private struct GitPanelVisibleFileView: View {
       }
     }
     .padding(.leading, CGFloat(row.depth * 12))
-    .frame(minHeight: 28)
+    .frame(height: 28)
     .gitPanelTreeGuides(depth: row.depth)
   }
 
