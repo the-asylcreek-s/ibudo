@@ -71,6 +71,28 @@ extension CommandRoutingLaunchBootstrapTests {
     }
   }
 
+  final class AsyncDispatchCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asyncValue = 0
+    private var syncValue = 0
+
+    var asyncCount: Int {
+      lock.withLock { asyncValue }
+    }
+
+    var syncCount: Int {
+      lock.withLock { syncValue }
+    }
+
+    func incrementAsync() {
+      lock.withLock { asyncValue += 1 }
+    }
+
+    func incrementSync() {
+      lock.withLock { syncValue += 1 }
+    }
+  }
+
   @MainActor
   final class ManualLeaderTimeoutHandle: CommandRoutingLeaderTimeoutHandle, @unchecked Sendable {
     private(set) var isCancelled = false
@@ -238,6 +260,46 @@ extension CommandRoutingLaunchBootstrapTests {
         return .succeeded(ActionDispatchReceipt(actionID: request.id))
       }
     )
+  }
+
+  func asyncSecretInsertionDescriptor(
+    id: ActionID,
+    counter: AsyncDispatchCounter
+  ) -> ActionDescriptor {
+    ActionDescriptor(
+      id: id,
+      title: id.rawValue,
+      category: .ssh,
+      context: .sshPane,
+      payloadSchema: .empty,
+      sideEffects: .mutatesExternalState,
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in .available },
+      asyncHandler: { request, _, _, _ in
+        counter.incrementAsync()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      },
+      handler: { request, _, _ in
+        counter.incrementSync()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+  }
+
+  func secretInsertionRuntime(
+    keymap: IbudoKeymap,
+    counter: AsyncDispatchCounter,
+    announce: @escaping @MainActor (String) -> Void
+  ) throws -> CommandRoutingRuntime {
+    let registry = try ActionRegistry(descriptors: [
+      asyncSecretInsertionDescriptor(
+        id: SSHSecretInsertionActionID.loginPassword,
+        counter: counter)
+    ])
+    return CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: keymap),
+      registry: registry,
+      sshSecretInsertionAnnouncer: announce)
   }
 
   func runtimeWithCountingAction(

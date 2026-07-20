@@ -7,6 +7,33 @@ import XCTest
 
 @MainActor
 final class TerminalRuntimeFocusAttachmentTests: XCTestCase {
+  func testRealizedFocusRequiresExpectedHostWindowIdentity() {
+    let adapter = AttachmentFocusTerminalRuntimeAdapter()
+    let registry = TerminalRuntimeRegistry(adapter: adapter)
+    let paneID = PaneContentID("pane-1")
+    _ = registry.prepareLocalTerminal(
+      LocalTerminalLaunchRequest(
+        workspaceTabID: "tab-1",
+        paneContentID: paneID,
+        paneIndex: 1,
+        requestedCWD: "/tmp/ibudo-focus-attachment"
+      )
+    )
+    let container = TerminalHostContainerView(
+      registry: registry,
+      paneContentID: paneID,
+      isFocused: false
+    )
+    let owningWindow = NSWindow()
+    let otherWindow = NSWindow()
+    registry.bindMainWindow(owningWindow)
+    XCTAssertFalse(registry.focus(paneID, intendedWindowID: "main-window"))
+    owningWindow.contentView = container
+
+    XCTAssertTrue(registry.isFocusRealized(paneID, in: owningWindow))
+    XCTAssertFalse(registry.isFocusRealized(paneID, in: otherWindow))
+  }
+
   func testPendingFocusAcceptedOnAttachmentSurvivesStaleInactivePresentation() {
     let adapter = AttachmentFocusTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)

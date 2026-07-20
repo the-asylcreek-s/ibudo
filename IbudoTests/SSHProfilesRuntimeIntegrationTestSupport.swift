@@ -6,7 +6,7 @@ import IbudoStorage
 
 @testable import IbudoAppShell
 
-final class SSH07CountingStoreLoader: @unchecked Sendable {
+final class SSHProfilesCountingStoreLoader: @unchecked Sendable {
   private let lock = NSLock()
   private let operation: @Sendable () throws -> [SSHProfileReadResult]
   private var calls = 0
@@ -23,7 +23,7 @@ final class SSH07CountingStoreLoader: @unchecked Sendable {
   }
 }
 
-final class SSH07PresentationRecorder: @unchecked Sendable {
+final class SSHProfilesPresentationRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var storedRequests: [SSHProfileActionPresentationRequest] = []
   var requests: [SSHProfileActionPresentationRequest] { lock.withLock { storedRequests } }
@@ -34,7 +34,7 @@ final class SSH07PresentationRecorder: @unchecked Sendable {
   }
 }
 
-final class SSH07MutableProfileReader: @unchecked Sendable {
+final class SSHProfilesMutableProfileReader: @unchecked Sendable {
   private let lock = NSLock()
   private var storedResult: SSHProfileReadResult?
 
@@ -55,32 +55,32 @@ final class SSH07MutableProfileReader: @unchecked Sendable {
   }
 }
 
-struct SSH07LaunchAttempt: Equatable {
+struct SSHProfilesLaunchAttempt: Equatable {
   let profileID: UUID
   let at: Date
 }
 
-final class SSH07RecencyRecorder: @unchecked Sendable {
+final class SSHProfilesRecencyRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private let outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
-  private var storedAttempts: [SSH07LaunchAttempt] = []
+  private var storedAttempts: [SSHProfilesLaunchAttempt] = []
 
   init(_ outcome: SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>) {
     self.outcome = outcome
   }
 
-  var attempts: [SSH07LaunchAttempt] { lock.withLock { storedAttempts } }
+  var attempts: [SSHProfilesLaunchAttempt] { lock.withLock { storedAttempts } }
 
   func record(
     _ profileID: UUID,
     _ at: Date
   ) -> SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement> {
-    lock.withLock { storedAttempts.append(SSH07LaunchAttempt(profileID: profileID, at: at)) }
+    lock.withLock { storedAttempts.append(SSHProfilesLaunchAttempt(profileID: profileID, at: at)) }
     return outcome
   }
 }
 
-final class SSH07OperationScheduler: @unchecked Sendable {
+final class SSHProfilesOperationScheduler: @unchecked Sendable {
   private let lock = NSLock()
   private var operations: [@Sendable () -> Void] = []
 
@@ -102,7 +102,7 @@ final class SSH07OperationScheduler: @unchecked Sendable {
   }
 }
 
-final class SSH07LaunchDiagnosticRecorder: @unchecked Sendable {
+final class SSHProfilesLaunchDiagnosticRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private var storedRecords: [SSHProfileLaunchAttemptDiagnostic] = []
   var records: [SSHProfileLaunchAttemptDiagnostic] { lock.withLock { storedRecords } }
@@ -121,15 +121,15 @@ extension SSHProfileReadResult {
   }
 }
 
-enum SSH07LoaderFailure: Error {
+enum SSHProfilesLoaderFailure: Error {
   case failed
 }
 
-enum SSH07TestFailure: Error {
+enum SSHProfilesTestFailure: Error {
   case missingPrompt
 }
 
-final class SSH07ProfileLoader: @unchecked Sendable {
+final class SSHProfilesProfileLoader: @unchecked Sendable {
   private let lock = NSLock()
   private var results: [Result<[SSHProfileReadResult], Error>]
   private var calls = 0
@@ -148,7 +148,7 @@ final class SSH07ProfileLoader: @unchecked Sendable {
   }
 }
 
-final class SSH07OverlappingLoader: @unchecked Sendable {
+final class SSHProfilesOverlappingLoader: @unchecked Sendable {
   private let lock = NSLock()
   private let finishFirst = DispatchSemaphore(value: 0)
   private let first: [SSHProfileReadResult]

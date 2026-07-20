@@ -6,10 +6,10 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-extension SSH07RuntimeIntegrationTests {
+extension SSHProfilesRuntimeIntegrationTests {
   func testConfirmedValidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage() throws {
     let profile = try Self.profile(name: "Delete failure")
-    let recorder = SSH07FailedConfirmedMutationRecorder(profile: profile)
+    let recorder = SSHProfilesFailedConfirmedMutationRecorder(profile: profile)
     let dispatcher = try Self.failedConfirmedMutationDispatcher(recorder: recorder)
     let request = SSHProfilesPanelActionRequests.delete(profile)
     let state = SSHProfilesPanelState()
@@ -60,7 +60,7 @@ extension SSH07RuntimeIntegrationTests {
   func testConfirmedInvalidDeleteFailureRequiresFreshConfirmationBeforeRetryingStorage() throws {
     let profileID = UUID()
     let token = try SSHInvalidProfileDeletionToken(encodedValue: "AQID")
-    let recorder = try SSH07FailedConfirmedMutationRecorder(
+    let recorder = try SSHProfilesFailedConfirmedMutationRecorder(
       invalidProfileID: profileID,
       token: token
     )
@@ -119,7 +119,7 @@ extension SSH07RuntimeIntegrationTests {
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 2)
     )
-    let recorder = SSH07FailedConfirmedMutationRecorder(profile: profile)
+    let recorder = SSHProfilesFailedConfirmedMutationRecorder(profile: profile)
     let dispatcher = try Self.failedConfirmedMutationDispatcher(recorder: recorder)
     let request = SSHProfilesPanelActionRequests.duplicate(profile)
     let state = SSHProfilesPanelState()
@@ -165,7 +165,7 @@ extension SSH07RuntimeIntegrationTests {
   }
 
   private static func failedConfirmedMutationDispatcher(
-    recorder: SSH07FailedConfirmedMutationRecorder
+    recorder: SSHProfilesFailedConfirmedMutationRecorder
   ) throws -> ActionDispatcher {
     let profileActions = SSHProfileActionHandlers(
       readProfile: recorder.readProfile,
@@ -193,7 +193,7 @@ extension SSH07RuntimeIntegrationTests {
   }
 }
 
-private final class SSH07FailedConfirmedMutationRecorder: @unchecked Sendable {
+private final class SSHProfilesFailedConfirmedMutationRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private let readResult: SSHProfileReadResult
   private let invalidDeletionIntent: SSHInvalidProfileDeletionIntent?

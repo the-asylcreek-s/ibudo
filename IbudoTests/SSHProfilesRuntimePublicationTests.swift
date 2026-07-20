@@ -10,12 +10,12 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-final class SSH07RuntimePublicationTests: XCTestCase {
+final class SSHProfilesRuntimePublicationTests: XCTestCase {
   func testViewObservationInvalidatesForDatabaseAndPanePublicationsUntilCancelled() async throws {
     let profileID = UUID()
     let initialProfile = try Self.profile(id: profileID, name: "Initial")
     let updatedProfile = try Self.profile(id: profileID, name: "Updated")
-    let loader = SSH07MountedProfileLoader([.valid(initialProfile)])
+    let loader = SSHProfilesMountedProfileLoader([.valid(initialProfile)])
     let store = SSHProfileRuntimeStore(loadProfiles: loader.load)
     store.refresh()
     await store.waitForPendingLoadForTesting()
@@ -120,7 +120,7 @@ final class SSH07RuntimePublicationTests: XCTestCase {
     let profile = try Self.profile()
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
     let traceLines = RuntimeTraceLineSink()
-    var runtime: IbudoRuntime? = try SSH07RuntimeIntegrationTests.runtime(
+    var runtime: IbudoRuntime? = try SSHProfilesRuntimeIntegrationTests.runtime(
       profileRuntime: profileRuntime,
       runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue)
     )
@@ -159,9 +159,9 @@ final class SSH07RuntimePublicationTests: XCTestCase {
 
   func testObservedSessionLayoutPublishesDirectProfilePaneMutationWithoutReload() async throws {
     let profile = try Self.profile()
-    let loader = SSH07CountingStoreLoader { [.valid(profile)] }
+    let loader = SSHProfilesCountingStoreLoader { [.valid(profile)] }
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let runtime = try SSH07RuntimeIntegrationTests.runtime(profileRuntime: profileRuntime)
+    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(profileRuntime: profileRuntime)
     await profileRuntime.waitForPendingLoadForTesting()
     var panePublications = 0
     let observation = profileRuntime.addObserver(for: [.paneProjection]) {
@@ -195,12 +195,12 @@ final class SSH07RuntimePublicationTests: XCTestCase {
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
-    let runtime = try SSH07RuntimeIntegrationTests.runtime(
+    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       database: database,
       profileRuntime: profileRuntime
     )
     await profileRuntime.waitForPendingLoadForTesting()
-    try await SSH07RuntimeIntegrationTests.connect(profile, in: runtime)
+    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
     let request = ActionRequest(
       id: "ssh.delete_profile",
       payload: [
@@ -255,9 +255,9 @@ final class SSH07RuntimePublicationTests: XCTestCase {
     try storage.insert(profile: profile)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: storage.listProfiles)
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let scheduler = SSH07OperationScheduler()
+    let scheduler = SSHProfilesOperationScheduler()
     let timestamp = Date(timeIntervalSince1970: 12_345)
-    let runtime = try SSH07RuntimeIntegrationTests.runtime(
+    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       database: database,
       profileRuntime: profileRuntime,
       adapter: adapter,
@@ -266,7 +266,7 @@ final class SSH07RuntimePublicationTests: XCTestCase {
     )
     await profileRuntime.waitForPendingLoadForTesting()
 
-    try await SSH07RuntimeIntegrationTests.connect(profile, in: runtime)
+    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
     scheduler.runAll()
     await profileRuntime.waitForPendingLoadForTesting()
     let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
@@ -291,13 +291,13 @@ final class SSH07RuntimePublicationTests: XCTestCase {
       .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
       .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
-    let profile = try SSH07RuntimeIntegrationTests.profile(name: "Existing")
+    let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Existing")
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
-    let loader = SSH07CountingStoreLoader(storage.listProfiles)
+    let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
-    let presentations = SSH07PresentationRecorder()
-    let scheduler = SSH07OperationScheduler()
+    let presentations = SSHProfilesPresentationRecorder()
+    let scheduler = SSHProfilesOperationScheduler()
     let traceLines = RuntimeTraceLineSink()
     let cancelImport = SSHImportCoordinator(
       state: SSHImportPreviewState(),
@@ -313,7 +313,7 @@ final class SSH07RuntimePublicationTests: XCTestCase {
       confirmProfiles: { _ in .failure(.confirmationFailed) },
       refreshProfiles: profileRuntime.refresh
     )
-    let runtime = try SSH07RuntimeIntegrationTests.runtime(
+    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       database: database,
       profileRuntime: profileRuntime,
       presentation: presentations.record,
@@ -412,15 +412,15 @@ final class SSH07RuntimePublicationTests: XCTestCase {
       .sshProfileSchema, .sshProfileLaunchAttemptSchema, .sshCredentialSchema,
       .sshCredentialFixedPolicyCleanup,
     ]).migrate(database)
-    let profile = try SSH07RuntimeIntegrationTests.profile(name: "Lifecycle")
+    let profile = try SSHProfilesRuntimeIntegrationTests.profile(name: "Lifecycle")
     let storage = SSHProfileStore(database: database)
     try storage.insert(profile: profile)
-    let loader = SSH07CountingStoreLoader(storage.listProfiles)
+    let loader = SSHProfilesCountingStoreLoader(storage.listProfiles)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: loader.load)
     let adapter = RuntimeLaunchBootstrapHostManagedSSHDebugAdapter()
-    let scheduler = SSH07OperationScheduler()
+    let scheduler = SSHProfilesOperationScheduler()
     let traceLines = RuntimeTraceLineSink()
-    let runtime = try SSH07RuntimeIntegrationTests.runtime(
+    let runtime = try SSHProfilesRuntimeIntegrationTests.runtime(
       database: database,
       profileRuntime: profileRuntime,
       adapter: adapter,
@@ -438,7 +438,7 @@ final class SSH07RuntimePublicationTests: XCTestCase {
       panePublications += 1
     }
 
-    try await SSH07RuntimeIntegrationTests.connect(profile, in: runtime)
+    try await SSHProfilesRuntimeIntegrationTests.connect(profile, in: runtime)
     XCTAssertEqual(panePublications, 1)
     XCTAssertEqual(scheduler.pendingCount, 1)
     let request = try XCTUnwrap(adapter.sshPrepareRequests.first)
@@ -484,7 +484,7 @@ final class SSH07RuntimePublicationTests: XCTestCase {
   }
 }
 
-private final class SSH07MountedProfileLoader: @unchecked Sendable {
+private final class SSHProfilesMountedProfileLoader: @unchecked Sendable {
   private let lock = NSLock()
   private var storedResults: [SSHProfileReadResult]
   private var calls = 0

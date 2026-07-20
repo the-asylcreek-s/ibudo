@@ -6,11 +6,11 @@ import XCTest
 @testable import IbudoAppShell
 
 @MainActor
-extension SSH07RuntimeIntegrationTests {
+extension SSHProfilesRuntimeIntegrationTests {
   func testPanelConnectUsesRegisteredAsyncActionDispatcher() async throws {
     let profile = try Self.profile(name: "Panel Connect")
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: { [.valid(profile)] })
-    let reader = SSH07MutableProfileReader(.valid(profile))
+    let reader = SSHProfilesMutableProfileReader(.valid(profile))
     let runtime = try Self.runtime(
       profileRuntime: profileRuntime,
       profileRead: reader.read
@@ -221,7 +221,7 @@ extension SSH07RuntimeIntegrationTests {
       localCommand: "echo ready"
     )
     let editor = SSHProfileEditorState(operation: .create, draft: draft)
-    let recorder = try SSH07ConfirmationMutationRecorder(profile: Self.profile())
+    let recorder = try SSHProfilesConfirmationMutationRecorder(profile: Self.profile())
     let dispatcher = try Self.confirmationDispatcher(recorder: recorder)
     let state = SSHProfilesPanelState(editor: editor)
     let request = try editor.actionRequest()
@@ -261,7 +261,7 @@ extension SSH07RuntimeIntegrationTests {
       createdAt: Date(timeIntervalSince1970: 1),
       updatedAt: Date(timeIntervalSince1970: 2)
     )
-    let recorder = try SSH07ConfirmationMutationRecorder(profile: profile)
+    let recorder = try SSHProfilesConfirmationMutationRecorder(profile: profile)
     let dispatcher = try Self.confirmationDispatcher(recorder: recorder)
     let state = SSHProfilesPanelState()
     let request = SSHProfilesPanelActionRequests.duplicate(profile)
@@ -826,7 +826,7 @@ extension SSH07RuntimeIntegrationTests {
       "SSHProfilesPanelModels",
       "SSHProfileEditorModels",
     ]
-    let bundle = Bundle(for: SSH07RuntimeIntegrationTests.self)
+    let bundle = Bundle(for: SSHProfilesRuntimeIntegrationTests.self)
     return try names.map { name in
       let url = try XCTUnwrap(
         bundle.url(forResource: name, withExtension: "swift", subdirectory: "SSHSourceContracts")
@@ -837,7 +837,7 @@ extension SSH07RuntimeIntegrationTests {
   }
 
   private static func confirmationDispatcher(
-    recorder: SSH07ConfirmationMutationRecorder
+    recorder: SSHProfilesConfirmationMutationRecorder
   ) throws -> ActionDispatcher {
     let profileActions = SSHProfileActionHandlers(
       readProfile: recorder.readProfile,
@@ -865,7 +865,7 @@ extension SSH07RuntimeIntegrationTests {
   }
 }
 
-private final class SSH07ConfirmationMutationRecorder: @unchecked Sendable {
+private final class SSHProfilesConfirmationMutationRecorder: @unchecked Sendable {
   private let lock = NSLock()
   private let profile: SSHProfile
   private var creates = 0

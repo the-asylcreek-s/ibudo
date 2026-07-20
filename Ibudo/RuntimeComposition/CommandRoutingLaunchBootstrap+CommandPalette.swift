@@ -4,6 +4,7 @@ import IbudoAppShell
 import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
+import IbudoServices
 import IbudoStorage
 
 @MainActor
@@ -46,6 +47,8 @@ extension CommandRoutingLaunchBootstrap {
         fileSearchRuntimeStore: dependencies.filesRuntime.searchStore,
         usageScoreCache: dependencies.foundation.usageScoreCache,
         recorder: dependencies.inputs.core.recorder,
+        sshSecretInsertionDiagnostics:
+          dependencies.inputs.ssh.secretInsertionDiagnostics,
         focusTransitionCoordinator: dependencies.focus.coordinator,
         focusTraceRecorder: dependencies.focus.traceRecorder
       ),
@@ -201,6 +204,7 @@ extension CommandRoutingLaunchBootstrap {
     let fileSearchRuntimeStore: FileSearchRuntimeStore
     let usageScoreCache: CommandUsageScoreCache
     let recorder: AppLifecycleRecording
+    let sshSecretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
     let focusTransitionCoordinator: FocusTransitionCoordinator
     let focusTraceRecorder: FocusTransitionTraceRecorder
   }
@@ -252,12 +256,37 @@ extension CommandRoutingLaunchBootstrap {
           return await runtime.contextForCwdSensitiveAction(from: context)
         },
         dispatchAfterPreflight: dispatchAfterPreflight,
+        restoreFocusBeforeAsyncDispatch: { request, _, handle in
+          guard SSHSecretInsertionActionID.contains(request.id) else {
+            return .notRequired
+          }
+          guard let handle,
+            inputs.focusTransitionCoordinator
+              .finishRestorableFocusClaimRequiringSuccessfulRestore(
+                handle,
+                reason: .commandPaletteActionCompleted,
+                recordsDiagnostics: false)
+          else {
+            return .failed(
+              SSHSecretInsertionFeedback.preDispatchUnavailableResult(
+                actionID: request.id,
+                diagnostics: inputs.sshSecretInsertionDiagnostics))
+          }
+          return .restored
+        },
         confirmAction: { prompt, _, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
         },
         focusCoordinator: inputs.focusTransitionCoordinator,
-        currentFocusWindow: { NSApp.keyWindow ?? NSApp.mainWindow },
+        currentFocusWindow: { NSApplication.shared.keyWindow ?? NSApplication.shared.mainWindow },
         focusTraceRecorder: inputs.focusTraceRecorder,
+        presentSuccessfulResult: { result in
+          guard case .succeeded(let receipt) = result,
+            SSHSecretInsertionActionID.contains(receipt.actionID),
+            let message = SSHSecretInsertionFeedback.message(for: result)
+          else { return }
+          trace.commandRoutingRuntime.announceSSHSecretInsertion(message)
+        },
         recordUsage: inputs.usageScoreCache.record
       )
     }
@@ -344,16 +373,21 @@ extension CommandRoutingLaunchBootstrap {
       context: ActionContextSnapshot,
       confirmation: ActionDispatchConfirmation
     ) -> ActionDispatchResult {
-      let selectionSpan = trace.runtimeTraceRecorder.startSpan(
-        name: "palette.dispatch_selected",
-        category: .action,
-        attributes: ["action.id": .string(request.id.rawValue)]
-      )
-      let traceContext = ActionDispatchTraceContext(
-        runtimeTraceRecorder: trace.runtimeTraceRecorder,
-        recorder: inputs.recorder,
-        appendActivity: recordDispatchActivity
-      )
+      let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+      let selectionSpan =
+        isSecretInsertion
+        ? nil
+        : trace.runtimeTraceRecorder.startSpan(
+          name: "palette.dispatch_selected",
+          category: .action,
+          attributes: ["action.id": .string(request.id.rawValue)])
+      let traceContext =
+        isSecretInsertion
+        ? ActionDispatchTraceContext()
+        : ActionDispatchTraceContext(
+          runtimeTraceRecorder: trace.runtimeTraceRecorder,
+          recorder: inputs.recorder,
+          appendActivity: recordDispatchActivity)
       let result = trace.commandRoutingRuntime
         .dispatchSuppressingActionMediatedObservations(request) {
           RuntimeLaunchBootstrap.dispatchWithTrace(
@@ -365,8 +399,10 @@ extension CommandRoutingLaunchBootstrap {
             tracing: traceContext
           )
         }
-      trace.postDispatchObserver?(request, result)
-      selectionSpan.finish(status: result.traceStatus, attributes: result.traceAttributes)
+      if !isSecretInsertion {
+        trace.postDispatchObserver?(request, result)
+      }
+      selectionSpan?.finish(status: result.traceStatus, attributes: result.traceAttributes)
       return result
     }
 
@@ -378,16 +414,21 @@ extension CommandRoutingLaunchBootstrap {
         return nil
       }
 
-      let selectionSpan = trace.runtimeTraceRecorder.startSpan(
-        name: "palette.dispatch_selected",
-        category: .action,
-        attributes: ["action.id": .string(request.id.rawValue)]
-      )
-      let traceContext = ActionDispatchTraceContext(
-        runtimeTraceRecorder: trace.runtimeTraceRecorder,
-        recorder: inputs.recorder,
-        appendActivity: recordDispatchActivity
-      )
+      let isSecretInsertion = SSHSecretInsertionActionID.contains(request.id)
+      let selectionSpan =
+        isSecretInsertion
+        ? nil
+        : trace.runtimeTraceRecorder.startSpan(
+          name: "palette.dispatch_selected",
+          category: .action,
+          attributes: ["action.id": .string(request.id.rawValue)])
+      let traceContext =
+        isSecretInsertion
+        ? ActionDispatchTraceContext()
+        : ActionDispatchTraceContext(
+          runtimeTraceRecorder: trace.runtimeTraceRecorder,
+          recorder: inputs.recorder,
+          appendActivity: recordDispatchActivity)
       do {
         let result = try await RuntimeLaunchBootstrap.dispatchWithTraceAsync(
           request,
@@ -396,14 +437,16 @@ extension CommandRoutingLaunchBootstrap {
           source: "command_palette",
           tracing: traceContext
         )
-        trace.postDispatchObserver?(request, result)
-        selectionSpan.finish(status: result.traceStatus, attributes: result.traceAttributes)
+        if !isSecretInsertion {
+          trace.postDispatchObserver?(request, result)
+        }
+        selectionSpan?.finish(status: result.traceStatus, attributes: result.traceAttributes)
         return result
       } catch is CancellationError {
-        selectionSpan.cancel()
+        selectionSpan?.cancel()
         throw CancellationError()
       } catch {
-        selectionSpan.fail(error: error)
+        selectionSpan?.fail(error: error)
         throw error
       }
     }
@@ -414,7 +457,8 @@ extension CommandRoutingLaunchBootstrap {
       _ context: ActionContextSnapshot,
       _ traceContext: RuntimeTraceContext?
     ) -> Error? {
-      recordUserDispatchOutcome(
+      guard !SSHSecretInsertionActionID.contains(request.id) else { return nil }
+      return recordUserDispatchOutcome(
         result,
         request: request,
         context: context,

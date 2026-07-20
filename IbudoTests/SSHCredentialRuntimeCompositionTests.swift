@@ -3,10 +3,11 @@ import GRDB
 import IbudoAppShell
 import IbudoCommands
 import IbudoCore
-import IbudoServices
-import IbudoStorage
 import Security
 import XCTest
+
+@testable import IbudoServices
+@testable import IbudoStorage
 
 final class SSHCredentialRuntimeCompositionTests: XCTestCase {
   func testLiveRestartRepairDrainsEveryInitialPageOnceAndRetainsOnlyFailedClaim()

@@ -158,6 +158,9 @@ struct RuntimeLaunchInputs {
       @Sendable (UUID, Date) throws ->
         SSHProfileMutationOutcome<SSHProfileMutationAcknowledgement>
     let recordLaunchAttemptDiagnostic: @Sendable (SSHProfileLaunchAttemptDiagnostic) -> Void
+    let credentialReferences: @Sendable (UUID) throws -> [SSHCredentialLinkedReference]
+    let retrieveCredential: SSHSecretInsertionCoordinator.Retrieval
+    let secretInsertionDiagnostics: SSHSecretInsertionDiagnostics.Sink
   }
 }
 

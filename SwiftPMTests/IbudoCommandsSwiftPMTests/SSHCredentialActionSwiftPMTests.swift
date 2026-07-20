@@ -9,7 +9,7 @@ struct SSHCredentialActionSwiftPMTests {
   private let profileID = UUID(uuidString: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")!
 
   @Test
-  func catalogRegistersOnlySecretFreePurposeDeletion() throws {
+  func catalogRegistersPurposeDeletionAndPayloadFreeSecretInsertion() throws {
     let registry = try ActionRegistry.builtIns()
     let descriptor = try #require(registry.descriptor(for: "ssh.delete_profile_credential"))
 
@@ -21,11 +21,17 @@ struct SSHCredentialActionSwiftPMTests {
         "expected_revision": ActionPayloadField(.string),
         "purpose": ActionPayloadField(.string),
       ])
+    let insertionDescriptors = registry.allDescriptors().filter {
+      $0.id.rawValue.hasPrefix("ssh_profile.insert_")
+        || $0.id.rawValue.hasPrefix("ssh.insert_")
+    }
     #expect(
-      registry.allDescriptors().allSatisfy {
-        !$0.id.rawValue.hasPrefix("ssh_profile.insert_")
-          && !$0.id.rawValue.hasPrefix("ssh.insert_")
-      })
+      Set(insertionDescriptors.map(\.id)) == [
+        SSHSecretInsertionActionID.loginPassword,
+        SSHSecretInsertionActionID.privateKeyPassphrase,
+        SSHSecretInsertionActionID.administratorPassword,
+      ])
+    #expect(insertionDescriptors.allSatisfy { $0.payloadSchema.fields.isEmpty })
   }
 
   @Test

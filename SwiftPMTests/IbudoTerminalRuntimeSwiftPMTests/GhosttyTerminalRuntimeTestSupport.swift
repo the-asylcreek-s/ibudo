@@ -34,6 +34,7 @@ final class RecordingSSHTerminalSessionFactory: SSHTerminalSessionFactory {
     startRequests.append(request)
     onExec()
     let session = RecordingHostManagedSSHTerminalSession(
+      generation: request.generation,
       terminalSession: terminalSession,
       onExit: onExit
     )
@@ -43,22 +44,41 @@ final class RecordingSSHTerminalSessionFactory: SSHTerminalSessionFactory {
 }
 
 final class RecordingHostManagedSSHTerminalSession: HostManagedSSHTerminalSession {
+  private let launchGeneration: SSHProcessGeneration
+  var generationOverride: SSHProcessGeneration?
   let terminalSession: InMemoryTerminalSession
   let onExit: @MainActor (TerminalProcessExitReport) -> Void
   var writes: [Data] = []
   var resizes: [InMemoryTerminalViewport] = []
   var closeCount = 0
+  var secretWriteRequests: [Data] = []
+
+  var generation: SSHProcessGeneration { generationOverride ?? launchGeneration }
+  var isClosed: Bool { closeCount > 0 }
 
   init(
+    generation: SSHProcessGeneration = SSHProcessGeneration(),
     terminalSession: InMemoryTerminalSession,
     onExit: @escaping @MainActor (TerminalProcessExitReport) -> Void
   ) {
+    launchGeneration = generation
     self.terminalSession = terminalSession
     self.onExit = onExit
   }
 
   func write(_ data: Data) {
     writes.append(data)
+  }
+
+  func writeSecret(
+    _ data: Data,
+    expectedGeneration: SSHProcessGeneration
+  ) -> SSHSecretDeliveryResult {
+    guard !isClosed, generation == expectedGeneration else {
+      return .unavailable
+    }
+    secretWriteRequests.append(data)
+    return .delivered
   }
 
   func resize(_ viewport: InMemoryTerminalViewport) {

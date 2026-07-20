@@ -131,6 +131,11 @@ extension CommandRoutingLaunchBootstrap {
       refresh: inputs.ssh.refreshProfileAction,
       present: inputs.ssh.presentProfileAction
     )
+    let secretInsertionActions = SSHSecretInsertionRuntimeComposition.live(
+      inputs: inputs,
+      foundation: foundation,
+      terminal: terminal
+    ).actionHandlers()
     return SSHActionHandlers(
       resolveProfileIdentity: inputs.ssh.resolveProfileIdentity,
       importOpenSSHConfigAvailability: { _, context in
@@ -144,6 +149,7 @@ extension CommandRoutingLaunchBootstrap {
       },
       importOpenSSHConfig: importOpenSSHConfig,
       profileActions: profileActions,
+      secretInsertionActions: secretInsertionActions,
       openPicker: {
         runOnMainActor(openSSHPicker)
       },

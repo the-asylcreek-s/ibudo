@@ -9,6 +9,52 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testSSHSecretInsertionShortcutSuppressesGenericObservability() async throws {
+    let counter = AsyncDispatchCounter()
+    let announced = expectation(description: "bounded announcement")
+    let activityDrafts = ActivityDraftCollector()
+    let traceLines = InMemoryTraceLineSink()
+    var appendCount = 0
+    var postDispatchCount = 0
+    let runtime = try secretInsertionRuntime(
+      keymap: IbudoKeymap(bindings: [
+        KeymapBinding(
+          context: .sshPane,
+          shortcut: Shortcut("cmd-shift-l"),
+          value: .action(SSHSecretInsertionActionID.loginPassword, payload: [:]))
+      ]),
+      counter: counter,
+      announce: { _ in announced.fulfill() })
+
+    _ = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(
+        characters: "l",
+        modifierFlags: [.command, .shift],
+        keyCode: 37,
+        timestamp: 12),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-shift-l"), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.sshPane],
+        paneKeyboardFocused: true,
+        terminalFocused: true,
+        actionContext: ActionContextSnapshot()),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: traceLines.enqueue),
+      recordActivity: activityDrafts.append,
+      appendActivity: { _, _, _, _ in
+        appendCount += 1
+        return nil
+      },
+      postDispatchObserver: { _, _ in postDispatchCount += 1 })
+
+    await fulfillment(of: [announced], timeout: 2)
+    XCTAssertEqual(counter.asyncCount, 1)
+    XCTAssertTrue(activityDrafts.values().isEmpty)
+    XCTAssertEqual(appendCount, 0)
+    XCTAssertEqual(postDispatchCount, 0)
+    XCTAssertFalse(traceLines.lines.contains { $0.contains("\"name\":\"action.dispatch\"") })
+  }
+
   func testDispatchFailureRecordsActivityEvent() async {
     let collector = ActivityDraftCollector()
 

@@ -8,14 +8,16 @@ import XCTest
 @testable import IbudoDebug
 
 @MainActor
-final class SSH07HostedAppShellPublicationTests: XCTestCase {
+final class SSHProfilesHostedAppShellPublicationTests: XCTestCase {
+  private static var hostedWindow: NSWindow?
+
   func testMountedAppShellRendersDatabaseAndPanePublicationsUntilObservationIsCancelled()
     async throws
   {
     let profileID = UUID()
     let initialProfile = try Self.profile(id: profileID, name: "Initial")
     let updatedProfile = try Self.profile(id: profileID, name: "Updated")
-    let loader = SSH07HostedProfileLoader([.valid(initialProfile)])
+    let loader = SSHProfilesHostedProfileLoader([.valid(initialProfile)])
     let store = SSHProfileRuntimeStore(loadProfiles: loader.load)
     store.refresh()
     await store.waitForPendingLoadForTesting()
@@ -24,7 +26,7 @@ final class SSH07HostedAppShellPublicationTests: XCTestCase {
       store: store,
       invalidationState: invalidationState
     )
-    let probe = SSH07HostedProfileInputProbe()
+    let probe = SSHProfilesHostedProfileInputProbe()
     let shell = AppShellView(
       currentActionContext: { ActionContextSnapshot() },
       rightSidebarState: {
@@ -44,14 +46,15 @@ final class SSH07HostedAppShellPublicationTests: XCTestCase {
     let host = NSHostingView(rootView: shell)
     host.frame = NSRect(x: 0, y: 0, width: 1_000, height: 650)
     let window = NSWindow(
-      contentRect: host.frame,
+      contentRect: NSRect(x: -10_000, y: -10_000, width: 1_000, height: 650),
       styleMask: [.borderless],
       backing: .buffered,
       defer: false
     )
+    window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderFront(nil)
-    defer { window.close() }
+    Self.hostedWindow = window
 
     try await Self.waitForHostedUpdate(host) {
       probe.lastProfileName == "Initial" && probe.projectionReads > 0
@@ -102,7 +105,7 @@ final class SSH07HostedAppShellPublicationTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(10))
     }
     XCTFail("Mounted AppShell did not render the updated SSH profile projection")
-    throw SSH07HostedAppShellFailure.updateTimeout
+    throw SSHProfilesHostedAppShellFailure.updateTimeout
   }
 
   private static func settle(_ host: NSView) async throws {
@@ -142,12 +145,12 @@ final class SSH07HostedAppShellPublicationTests: XCTestCase {
   }
 }
 
-private enum SSH07HostedAppShellFailure: Error {
+private enum SSHProfilesHostedAppShellFailure: Error {
   case updateTimeout
 }
 
 @MainActor
-private final class SSH07HostedProfileInputProbe {
+private final class SSHProfilesHostedProfileInputProbe {
   private(set) var snapshotReads = 0
   private(set) var projectionReads = 0
   private(set) var lastProjection: SSHProfilesPanelProjection?
@@ -172,7 +175,7 @@ private final class SSH07HostedProfileInputProbe {
   }
 }
 
-private final class SSH07HostedProfileLoader: @unchecked Sendable {
+private final class SSHProfilesHostedProfileLoader: @unchecked Sendable {
   private let lock = NSLock()
   private var storedResults: [SSHProfileReadResult]
   private var calls = 0

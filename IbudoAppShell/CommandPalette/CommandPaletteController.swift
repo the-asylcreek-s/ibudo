@@ -14,6 +14,12 @@ public enum CommandPaletteNavigationIntent: Sendable {
   case last
 }
 
+public enum CommandPalettePreDispatchFocusResult: Sendable, Equatable {
+  case notRequired
+  case restored
+  case failed(ActionDispatchResult)
+}
+
 private func commandPaletteSelectionIndex(
   currentIndex: Int,
   rowCount: Int,
@@ -85,6 +91,10 @@ public final class CommandPaletteController {
     @MainActor (ActionRequest, ActionContextSnapshot) async -> ActionContextSnapshot
   @ObservationIgnored private let dispatchAfterPreflight:
     @MainActor (ActionRequest, ActionContextSnapshot) async throws -> ActionDispatchResult?
+  @ObservationIgnored private let restoreFocusBeforeAsyncDispatch:
+    @MainActor (
+      ActionRequest, ActionContextSnapshot, FocusRestorationHandle?
+    ) -> CommandPalettePreDispatchFocusResult
   @ObservationIgnored private let confirmAction:
     @MainActor (ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot) -> Bool
   @ObservationIgnored private let restoreFocus: @MainActor (ActionContextSnapshot) -> Void
@@ -92,12 +102,14 @@ public final class CommandPaletteController {
   @ObservationIgnored private let currentFocusWindow: @MainActor () -> NSWindow?
   @ObservationIgnored private let focusTraceRecorder: FocusTransitionTraceRecorder?
   @ObservationIgnored private let recordUsage: @MainActor (ActionID) -> Void
+  @ObservationIgnored private let presentSuccessfulResult: @MainActor (ActionDispatchResult) -> Void
   @ObservationIgnored private var indexedResults = CommandPaletteIndexedResults(sections: [])
   @ObservationIgnored private var openedFocusRestorationHandle: FocusRestorationHandle?
   @ObservationIgnored private var selectionScrollMotion = CommandPaletteSelectionScrollMotion()
   @ObservationIgnored private var pendingDispatchTask: Task<Void, Never>?
   @ObservationIgnored private var pendingDispatchCount = 0
   @ObservationIgnored private var pendingDispatchWaiters: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private var paletteSessionGeneration = 0
 
   public var openedCapturedOwner: FocusTransitionOwner? {
     openedFocusRestorationHandle?.capturedOwner
@@ -115,10 +127,16 @@ public final class CommandPaletteController {
     dispatchAfterPreflight:
       @escaping @MainActor (ActionRequest, ActionContextSnapshot) async throws ->
       ActionDispatchResult? = { _, _ in nil },
+    restoreFocusBeforeAsyncDispatch:
+      @escaping @MainActor (
+        ActionRequest, ActionContextSnapshot, FocusRestorationHandle?
+      ) -> CommandPalettePreDispatchFocusResult = { _, _, _ in .notRequired },
     restoreFocus: @escaping @MainActor (ActionContextSnapshot) -> Void = { _ in },
     focusCoordinator: FocusTransitionCoordinator? = nil,
     currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
     focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
+    presentSuccessfulResult:
+      @escaping @MainActor (ActionDispatchResult) -> Void = { _ in },
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
@@ -128,11 +146,13 @@ public final class CommandPaletteController {
     self.needsDispatchContextPreflight = needsDispatchContextPreflight
     self.dispatchContextPreflight = dispatchContextPreflight
     self.dispatchAfterPreflight = dispatchAfterPreflight
+    self.restoreFocusBeforeAsyncDispatch = restoreFocusBeforeAsyncDispatch
     self.confirmAction = { _, _, _ in false }
     self.restoreFocus = restoreFocus
     self.focusCoordinator = focusCoordinator
     self.currentFocusWindow = currentFocusWindow
     self.focusTraceRecorder = focusTraceRecorder
+    self.presentSuccessfulResult = presentSuccessfulResult
     self.recordUsage = recordUsage
   }
 
@@ -151,6 +171,10 @@ public final class CommandPaletteController {
     dispatchAfterPreflight:
       @escaping @MainActor (ActionRequest, ActionContextSnapshot) async throws ->
       ActionDispatchResult? = { _, _ in nil },
+    restoreFocusBeforeAsyncDispatch:
+      @escaping @MainActor (
+        ActionRequest, ActionContextSnapshot, FocusRestorationHandle?
+      ) -> CommandPalettePreDispatchFocusResult = { _, _, _ in .notRequired },
     confirmAction:
       @escaping @MainActor (
         ActionConfirmationPrompt, ActionRequest, ActionContextSnapshot
@@ -159,6 +183,8 @@ public final class CommandPaletteController {
     focusCoordinator: FocusTransitionCoordinator? = nil,
     currentFocusWindow: @escaping @MainActor () -> NSWindow? = { nil },
     focusTraceRecorder: FocusTransitionTraceRecorder? = nil,
+    presentSuccessfulResult:
+      @escaping @MainActor (ActionDispatchResult) -> Void = { _ in },
     recordUsage: @escaping @MainActor (ActionID) -> Void
   ) {
     self.searchRows = searchRows
@@ -166,11 +192,13 @@ public final class CommandPaletteController {
     self.needsDispatchContextPreflight = needsDispatchContextPreflight
     self.dispatchContextPreflight = dispatchContextPreflight
     self.dispatchAfterPreflight = dispatchAfterPreflight
+    self.restoreFocusBeforeAsyncDispatch = restoreFocusBeforeAsyncDispatch
     self.confirmAction = confirmAction
     self.restoreFocus = restoreFocus
     self.focusCoordinator = focusCoordinator
     self.currentFocusWindow = currentFocusWindow
     self.focusTraceRecorder = focusTraceRecorder
+    self.presentSuccessfulResult = presentSuccessfulResult
     self.recordUsage = recordUsage
   }
 
@@ -185,6 +213,7 @@ public final class CommandPaletteController {
         reason: .commandPaletteOpened
       )
     }
+    paletteSessionGeneration += 1
     openedContext = context
     openedFocusRestorationHandle = focusCoordinator?.beginRestorableFocusClaim(
       owner: .commandPalette,
@@ -337,6 +366,7 @@ public final class CommandPaletteController {
     let preservedSelectedIndex = selectedIndex
     let preservedResults = results
     let preservedFocusRestorationHandle = openedFocusRestorationHandle
+    let dispatchSessionGeneration = paletteSessionGeneration
     let request = ActionRequest(
       id: actionID,
       payload: action.payload ?? [:]
@@ -373,13 +403,46 @@ public final class CommandPaletteController {
       let context = await dispatchContextPreflight(request, context)
       do {
         try Task.checkCancellation()
-        if let result = try await dispatchAfterPreflight(request, context) {
-          try Task.checkCancellation()
+        guard
+          dispatchSessionIsCurrent(
+            dispatchSessionGeneration,
+            canceling: preservedFocusRestorationHandle)
+        else { return }
+        let focusResult = restoreFocusBeforeAsyncDispatch(
+          request, context, preservedFocusRestorationHandle)
+        let restoredFocusBeforeDispatch: Bool
+        switch focusResult {
+        case .notRequired:
+          restoredFocusBeforeDispatch = false
+        case .restored:
+          restoredFocusBeforeDispatch = true
+        case .failed(let result):
           handleDispatchResult(
             result,
             request: request,
             context: context,
             focusRestorationHandle: preservedFocusRestorationHandle,
+            focusWasRestoredBeforeDispatch: true,
+            preservedQuery: preservedQuery,
+            preservedSelectedIndex: preservedSelectedIndex,
+            preservedResults: preservedResults,
+            sourceRow: sourceRow
+          )
+          return
+        }
+        if let result = try await dispatchAfterPreflight(request, context) {
+          try Task.checkCancellation()
+          guard
+            dispatchSessionIsCurrent(
+              dispatchSessionGeneration,
+              canceling: preservedFocusRestorationHandle)
+          else { return }
+          handleDispatchResult(
+            result,
+            request: request,
+            context: context,
+            focusRestorationHandle: preservedFocusRestorationHandle,
+            focusWasRestoredBeforeDispatch: restoredFocusBeforeDispatch,
             preservedQuery: preservedQuery,
             preservedSelectedIndex: preservedSelectedIndex,
             preservedResults: preservedResults,
@@ -387,6 +450,11 @@ public final class CommandPaletteController {
           )
         } else {
           try Task.checkCancellation()
+          guard
+            dispatchSessionIsCurrent(
+              dispatchSessionGeneration,
+              canceling: preservedFocusRestorationHandle)
+          else { return }
           dispatchAction(
             request,
             context: context,
@@ -416,6 +484,7 @@ public final class CommandPaletteController {
     _ request: ActionRequest,
     context: ActionContextSnapshot,
     focusRestorationHandle: FocusRestorationHandle?,
+    focusWasRestoredBeforeDispatch: Bool = false,
     preservedQuery: String,
     preservedSelectedIndex: Int,
     preservedResults: RootSearchResult,
@@ -426,6 +495,7 @@ public final class CommandPaletteController {
       request: request,
       context: context,
       focusRestorationHandle: focusRestorationHandle,
+      focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch,
       preservedQuery: preservedQuery,
       preservedSelectedIndex: preservedSelectedIndex,
       preservedResults: preservedResults,
@@ -438,6 +508,7 @@ public final class CommandPaletteController {
     request: ActionRequest,
     context: ActionContextSnapshot,
     focusRestorationHandle: FocusRestorationHandle?,
+    focusWasRestoredBeforeDispatch: Bool = false,
     preservedQuery: String,
     preservedSelectedIndex: Int,
     preservedResults: RootSearchResult,
@@ -445,19 +516,26 @@ public final class CommandPaletteController {
   ) {
     switch result {
     case .succeeded(let receipt):
+      presentSuccessfulResult(result)
       recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
-      restoreCapturedFocus(
-        context: context,
-        handle: focusRestorationHandle,
-        reason: .commandPaletteActionCompleted
-      )
+      if !focusWasRestoredBeforeDispatch {
+        restoreCapturedFocus(
+          context: context,
+          handle: focusRestorationHandle,
+          reason: .commandPaletteActionCompleted
+        )
+      }
     case .unavailable(let unavailable):
       restoreOpenState(
         context: context,
         query: preservedQuery,
         selectedIndex: preservedSelectedIndex,
         results: preservedResults,
-        focusRestorationHandle: focusRestorationHandle)
+        focusRestorationHandle: focusHandleForReopenedPalette(
+          request: request,
+          context: context,
+          previousHandle: focusRestorationHandle,
+          focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
       feedback = unavailable.reason
     case .requiresConfirmation(let prompt):
       guard confirmAction(prompt, request, context) else {
@@ -470,6 +548,7 @@ public final class CommandPaletteController {
       }
       switch dispatch(request, context, .confirmed(prompt.id)) {
       case .succeeded(let receipt):
+        presentSuccessfulResult(.succeeded(receipt))
         recordUsageIfNeeded(receipt.actionID, sourceRow: sourceRow)
         restoreCapturedFocus(
           context: context,
@@ -489,7 +568,11 @@ public final class CommandPaletteController {
         query: preservedQuery,
         selectedIndex: preservedSelectedIndex,
         results: preservedResults,
-        focusRestorationHandle: focusRestorationHandle)
+        focusRestorationHandle: focusHandleForReopenedPalette(
+          request: request,
+          context: context,
+          previousHandle: focusRestorationHandle,
+          focusWasRestoredBeforeDispatch: focusWasRestoredBeforeDispatch))
       feedback = failure.message
     }
   }
@@ -510,8 +593,39 @@ public final class CommandPaletteController {
     )
   }
 
+  private func dispatchSessionIsCurrent(
+    _ generation: Int,
+    canceling focusRestorationHandle: FocusRestorationHandle?
+  ) -> Bool {
+    guard generation == paletteSessionGeneration else {
+      cancelPreservedFocusRestoration(focusRestorationHandle)
+      return false
+    }
+    return true
+  }
+
+  private func focusHandleForReopenedPalette(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    previousHandle: FocusRestorationHandle?,
+    focusWasRestoredBeforeDispatch: Bool
+  ) -> FocusRestorationHandle? {
+    guard focusWasRestoredBeforeDispatch else { return previousHandle }
+    return focusCoordinator?.beginRestorableFocusClaim(
+      owner: .commandPalette,
+      window: currentFocusWindow(),
+      actionContext: context,
+      reason: .commandPaletteOpened,
+      recordsDiagnostics: !SSHSecretInsertionActionID.contains(request.id)
+    )
+  }
+
   private func recordUsageIfNeeded(_ actionID: ActionID, sourceRow: RootSearchRow?) {
-    guard sourceRow?.kind != .file, sourceRow?.kind != .ssh else {
+    guard
+      sourceRow?.kind != .file,
+      sourceRow?.kind != .ssh,
+      !SSHSecretInsertionActionID.contains(actionID)
+    else {
       return
     }
     recordUsage(actionID)

@@ -16,11 +16,11 @@ import XCTest
 #endif
 
 @MainActor
-final class SSH07PrivacyAcceptanceTests: XCTestCase {
+final class SSHProfilesPrivacyAcceptanceTests: XCTestCase {
   func testInitializationFailureRemovesFixtureDatabaseAndSidecars() throws {
     let root = fixtureRoot("initialization-failure")
     XCTAssertThrowsError(
-      try SSH07DisposableAcceptanceHarness(
+      try SSHProfilesDisposableAcceptanceHarness(
         rootURL: root,
         bootstrap: { databaseURL in
           let files =
@@ -31,7 +31,7 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
           for file in files {
             try Data("fixture".utf8).write(to: file)
           }
-          throw SSH07InjectedFailure.bootstrap
+          throw SSHProfilesInjectedFailure.bootstrap
         }
       )
     )
@@ -40,14 +40,14 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
 
   func testCanonicalSnapshotFailureRemovesFixtureDatabaseAndSidecars() async throws {
     let root = fixtureRoot("snapshot-failure")
-    let harness = try SSH07DisposableAcceptanceHarness(
+    let harness = try SSHProfilesDisposableAcceptanceHarness(
       rootURL: root,
-      snapshot: { _, _ in throw SSH07InjectedFailure.snapshot }
+      snapshot: { _, _ in throw SSHProfilesInjectedFailure.snapshot }
     )
     do {
       _ = try await harness.exercise()
       XCTFail("Expected canonical snapshot failure")
-    } catch SSH07InjectedFailure.snapshot {
+    } catch SSHProfilesInjectedFailure.snapshot {
     }
     assertFixtureRemoved(root)
   }
@@ -55,7 +55,7 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
   func testDisposableAcceptanceHarnessCapturesPrivacyRenderingAndStorageEvidence()
     async throws
   {
-    let harness = try SSH07DisposableAcceptanceHarness()
+    let harness = try SSHProfilesDisposableAcceptanceHarness()
     #if IBUDO_COMPONENT_TESTS
       let evidence = try await harness.exercise()
     #else
@@ -88,9 +88,10 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
       }
     )
     XCTAssertEqual(evidence.lifecycleLeaks, [])
-    XCTAssertEqual(Set(SSH07PrivacySentinels.values).count, SSH07PrivacySentinels.values.count)
+    XCTAssertEqual(
+      Set(SSHProfilesPrivacySentinels.values).count, SSHProfilesPrivacySentinels.values.count)
     #if !IBUDO_COMPONENT_TESTS
-      XCTAssertEqual(Set(evidence.attachmentNames), Set(SSH07ExpectedAttachmentNames.all))
+      XCTAssertEqual(Set(evidence.attachmentNames), Set(SSHProfilesExpectedAttachmentNames.all))
     #endif
     #if IBUDO_COMPONENT_TESTS
       XCTAssertTrue(evidence.canonicalStorageUnchanged)
@@ -100,7 +101,7 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
 
   private func fixtureRoot(_ suffix: String) -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent(
-      "ibudo-ssh07-acceptance-\(suffix)-\(UUID().uuidString)",
+      "ibudo-ssh-profiles-acceptance-\(suffix)-\(UUID().uuidString)",
       isDirectory: true
     )
   }
@@ -116,12 +117,12 @@ final class SSH07PrivacyAcceptanceTests: XCTestCase {
   }
 }
 
-private enum SSH07InjectedFailure: Error {
+private enum SSHProfilesInjectedFailure: Error {
   case bootstrap
   case snapshot
 }
 
-private enum SSH07AcceptanceRenderedState: String, CaseIterable, Equatable {
+private enum SSHProfilesAcceptanceRenderedState: String, CaseIterable, Equatable {
   case loading
   case empty
   case noResults = "no-results"
@@ -131,12 +132,12 @@ private enum SSH07AcceptanceRenderedState: String, CaseIterable, Equatable {
   case mutationFailure = "mutation-failure"
 }
 
-private struct SSH07AcceptanceEvidence {
+private struct SSHProfilesAcceptanceEvidence {
   let validProfileCount: Int
   let invalidProfileCount: Int
   let recoverableInvalidProfileCount: Int
   let ineligibleInvalidProfileCount: Int
-  let renderedStates: [SSH07AcceptanceRenderedState]
+  let renderedStates: [SSHProfilesAcceptanceRenderedState]
   let traceRecordCount: Int
   let traceDiagnosticCodes: Set<String>
   let traceLeaks: [String]
@@ -151,40 +152,40 @@ private struct SSH07AcceptanceEvidence {
   let disposableStorageRemoved: Bool
 }
 
-private struct SSH07RenderingEvidence {
-  let states: [SSH07AcceptanceRenderedState]
+private struct SSHProfilesRenderingEvidence {
+  let states: [SSHProfilesAcceptanceRenderedState]
   let attachmentNames: [String]
 }
 
-private struct SSH07PrivacySinkEvidence {
+private struct SSHProfilesPrivacySinkEvidence {
   let recordCount: Int
   let diagnosticCodes: Set<String>
   let messages: [String]
   let leaks: [String]
 }
 
-private struct SSH07PrivacyEvidence {
-  let trace: SSH07PrivacySinkEvidence
-  let activity: SSH07PrivacySinkEvidence
-  let lifecycle: SSH07PrivacySinkEvidence
+private struct SSHProfilesPrivacyEvidence {
+  let trace: SSHProfilesPrivacySinkEvidence
+  let activity: SSHProfilesPrivacySinkEvidence
+  let lifecycle: SSHProfilesPrivacySinkEvidence
 }
 
-private enum SSH07ExpectedAttachmentNames {
-  static let panelStates = SSH07AcceptanceRenderedState.allCases.flatMap { state in
-    ["ssh07-panel-\(state.rawValue)-min", "ssh07-panel-\(state.rawValue)-ideal"]
+private enum SSHProfilesExpectedAttachmentNames {
+  static let panelStates = SSHProfilesAcceptanceRenderedState.allCases.flatMap { state in
+    ["ssh-profiles-panel-\(state.rawValue)-min", "ssh-profiles-panel-\(state.rawValue)-ideal"]
   }
   static let all =
     panelStates + [
-      "ssh07-recovery-editor-eligible",
-      "ssh07-invalid-revision-delete-reimport",
-      "ssh07-unsafe-metadata-delete-reimport",
+      "ssh-profiles-recovery-editor-eligible",
+      "ssh-profiles-invalid-revision-delete-reimport",
+      "ssh-profiles-unsafe-metadata-delete-reimport",
     ]
 }
 
 @MainActor
-private final class SSH07DisposableAcceptanceHarness {
+private final class SSHProfilesDisposableAcceptanceHarness {
   typealias Bootstrap = (URL) throws -> AppDatabase
-  typealias Snapshot = ([URL], FileManager) throws -> [String: SSH07FileSnapshot]
+  typealias Snapshot = ([URL], FileManager) throws -> [String: SSHProfilesFileSnapshot]
 
   private let fileManager: FileManager
   private let rootURL: URL
@@ -206,7 +207,7 @@ private final class SSH07DisposableAcceptanceHarness {
     let rootURL =
       requestedRootURL
       ?? fileManager.temporaryDirectory.appendingPathComponent(
-        "ibudo-ssh07-acceptance-\(UUID().uuidString)",
+        "ibudo-ssh-profiles-acceptance-\(UUID().uuidString)",
         isDirectory: true
       )
     let fixture = try Self.makeFixture(
@@ -224,7 +225,7 @@ private final class SSH07DisposableAcceptanceHarness {
 
   func exercise(
     attachImage: (NSImage, String) -> Void = { _, _ in }
-  ) async throws -> SSH07AcceptanceEvidence {
+  ) async throws -> SSHProfilesAcceptanceEvidence {
     var cleaned = false
     defer {
       if !cleaned { cleanupIgnoringErrors() }
@@ -239,7 +240,7 @@ private final class SSH07DisposableAcceptanceHarness {
     let canonicalAfter = try snapshot(canonicalURLs, fileManager)
     try cleanup()
     cleaned = true
-    return SSH07AcceptanceEvidence(
+    return SSHProfilesAcceptanceEvidence(
       validProfileCount: results.count { if case .valid = $0 { true } else { false } },
       invalidProfileCount: results.count { if case .invalid = $0 { true } else { false } },
       recoverableInvalidProfileCount: recoveryCounts.available,
@@ -315,44 +316,44 @@ private final class SSH07DisposableAcceptanceHarness {
   }
 
   private func seed(store: SSHProfileStore) throws {
-    try store.insert(profile: SSH07PrivacySentinels.unlinkedProfile)
-    let credentialID = SSHCredentialID(SSH07PrivacySentinels.credentialID)
+    try store.insert(profile: SSHProfilesPrivacySentinels.unlinkedProfile)
+    let credentialID = SSHCredentialID(SSHProfilesPrivacySentinels.credentialID)
     let credentialStore = SSHCredentialStore(
       database: database,
-      commitTimestamp: { _ in SSH07PrivacySentinels.profile.updatedAt })
+      commitTimestamp: { _ in SSHProfilesPrivacySentinels.profile.updatedAt })
     try credentialStore.recordPendingDeletion(credentialID: credentialID)
     let linked = try credentialStore.replaceProfileCredentialLinks(
-      profileID: SSH07PrivacySentinels.profileID,
+      profileID: SSHProfilesPrivacySentinels.profileID,
       expectedRevision: SSHProfileRevision(
-        SSH07PrivacySentinels.unlinkedProfile.profileRevision),
+        SSHProfilesPrivacySentinels.unlinkedProfile.profileRevision),
       links: [
         SSHCredentialLinkWrite(
           purpose: .loginPassword,
           credentialID: credentialID)
       ])
-    guard linked.success?.profile == SSH07PrivacySentinels.profile else {
-      throw SSH07AcceptanceFailure.fixture
+    guard linked.success?.profile == SSHProfilesPrivacySentinels.profile else {
+      throw SSHProfilesAcceptanceFailure.fixture
     }
     try insertRawProfile(
-      id: SSH07PrivacySentinels.eligibleInvalidID,
+      id: SSHProfilesPrivacySentinels.eligibleInvalidID,
       revision: 1,
       displayName: "",
-      address: SSH07PrivacySentinels.eligibleInvalidAddress,
+      address: SSHProfilesPrivacySentinels.eligibleInvalidAddress,
       sourceID: nil
     )
     try insertRawProfile(
-      id: SSH07PrivacySentinels.invalidRevisionID,
-      revision: SSH07PrivacySentinels.invalidRevision,
+      id: SSHProfilesPrivacySentinels.invalidRevisionID,
+      revision: SSHProfilesPrivacySentinels.invalidRevision,
       displayName: "",
-      address: SSH07PrivacySentinels.invalidRevisionAddress,
+      address: SSHProfilesPrivacySentinels.invalidRevisionAddress,
       sourceID: nil
     )
     try insertRawProfile(
-      id: SSH07PrivacySentinels.unsafeMetadataID,
+      id: SSHProfilesPrivacySentinels.unsafeMetadataID,
       revision: 1,
       displayName: "",
-      address: SSH07PrivacySentinels.unsafeMetadataAddress,
-      sourceID: SSH07PrivacySentinels.unsafeMetadata
+      address: SSHProfilesPrivacySentinels.unsafeMetadataAddress,
+      sourceID: SSHProfilesPrivacySentinels.unsafeMetadata
     )
   }
 
@@ -394,7 +395,7 @@ private final class SSH07DisposableAcceptanceHarness {
       case .unavailable:
         unavailable += 1
       case .missing, .failed:
-        throw SSH07AcceptanceFailure.loader
+        throw SSHProfilesAcceptanceFailure.loader
       }
     }
     return (available, unavailable)
@@ -403,13 +404,13 @@ private final class SSH07DisposableAcceptanceHarness {
   private func renderAcceptanceStates(
     store: SSHProfileStore,
     attachImage: (NSImage, String) -> Void
-  ) async throws -> SSH07RenderingEvidence {
+  ) async throws -> SSHProfilesRenderingEvidence {
     let loadedRuntime = SSHProfileRuntimeStore(loadProfiles: store.listProfiles)
     loadedRuntime.refresh()
     await loadedRuntime.waitForPendingLoadForTesting()
     let loadedSnapshot = try loadedSnapshot(from: loadedRuntime.snapshot)
     let loadedProjection = try XCTUnwrap(loadedRuntime.panelProjection)
-    var rendered: [SSH07AcceptanceRenderedState] = []
+    var rendered: [SSHProfilesAcceptanceRenderedState] = []
     var attachmentNames: [String] = []
 
     try render(
@@ -432,7 +433,7 @@ private final class SSH07DisposableAcceptanceHarness {
       attachImage: attachImage
     )
     try render(
-      state: SSHProfilesPanelState(query: "SSH07_NO_RESULTS_SENTINEL"),
+      state: SSHProfilesPanelState(query: "SSH_PROFILES_NO_RESULTS_SENTINEL"),
       snapshot: .loaded(loadedSnapshot),
       projection: loadedProjection,
       expecting: .noResults,
@@ -450,7 +451,7 @@ private final class SSH07DisposableAcceptanceHarness {
       attachImage: attachImage
     )
 
-    let initialFailureRuntime = SSHProfileRuntimeStore { throw SSH07AcceptanceFailure.loader }
+    let initialFailureRuntime = SSHProfileRuntimeStore { throw SSHProfilesAcceptanceFailure.loader }
     initialFailureRuntime.refresh()
     await initialFailureRuntime.waitForPendingLoadForTesting()
     try render(
@@ -463,7 +464,7 @@ private final class SSH07DisposableAcceptanceHarness {
       attachImage: attachImage
     )
 
-    let sequence = SSH07AcceptanceLoaderSequence([
+    let sequence = SSHProfilesAcceptanceLoaderSequence([
       .success(try store.listProfiles()), .failure,
     ])
     let refreshFailureRuntime = SSHProfileRuntimeStore(loadProfiles: sequence.load)
@@ -484,7 +485,7 @@ private final class SSH07DisposableAcceptanceHarness {
     let mutationState = SSHProfilesPanelState()
     let mutationRequest = ActionRequest(
       id: "ssh.set_profile_favorite",
-      payload: ["profile_id": .string(SSH07PrivacySentinels.profile.id.uuidString)]
+      payload: ["profile_id": .string(SSHProfilesPrivacySentinels.profile.id.uuidString)]
     )
     mutationState.dispatch(mutationRequest, context: ActionContextSnapshot()) { request, _, _ in
       .failed(
@@ -511,15 +512,15 @@ private final class SSH07DisposableAcceptanceHarness {
       attachImage: attachImage
     )
     attachmentNames += try renderSupplementalEvidence(store: store, attachImage: attachImage)
-    return SSH07RenderingEvidence(states: rendered, attachmentNames: attachmentNames)
+    return SSHProfilesRenderingEvidence(states: rendered, attachmentNames: attachmentNames)
   }
 
   private func render(
     state: SSHProfilesPanelState,
     snapshot: SSHProfilesRuntimeSnapshot,
     projection: SSHProfilesPanelProjection?,
-    expecting expected: SSH07AcceptanceRenderedState,
-    into rendered: inout [SSH07AcceptanceRenderedState],
+    expecting expected: SSHProfilesAcceptanceRenderedState,
+    into rendered: inout [SSHProfilesAcceptanceRenderedState],
     attachmentNames: inout [String],
     attachImage: (NSImage, String) -> Void
   ) throws {
@@ -537,7 +538,7 @@ private final class SSH07DisposableAcceptanceHarness {
           .unavailable(
             ActionUnavailable(
               reason: "Acceptance fixture action is unavailable.",
-              diagnosticCode: "ssh07_acceptance_unavailable"
+              diagnosticCode: "ssh_profiles_acceptance_unavailable"
             )
           )
         },
@@ -546,7 +547,7 @@ private final class SSH07DisposableAcceptanceHarness {
       #if IBUDO_COMPONENT_TESTS
         _ = panel.frame(width: width, height: 720)
       #else
-        let name = "ssh07-panel-\(expected.rawValue)-\(widthName)"
+        let name = "ssh-profiles-panel-\(expected.rawValue)-\(widthName)"
         let image = try hostedImage(
           panel.frame(width: width, height: 720), size: .init(width: width, height: 720))
         attachImage(image, name)
@@ -562,10 +563,10 @@ private final class SSH07DisposableAcceptanceHarness {
   ) throws -> [String] {
     guard
       case .available(let intent) = try store.recoveryIntent(
-        id: SSH07PrivacySentinels.eligibleInvalidID
+        id: SSHProfilesPrivacySentinels.eligibleInvalidID
       )
     else {
-      throw SSH07AcceptanceFailure.loader
+      throw SSHProfilesAcceptanceFailure.loader
     }
     let editor = SSHProfileEditorState(
       operation: .recovery(
@@ -580,11 +581,11 @@ private final class SSH07DisposableAcceptanceHarness {
       .frame(width: 540, height: 720)
     let revisionSnapshot = try invalidOnlySnapshot(
       store: store,
-      profileID: SSH07PrivacySentinels.invalidRevisionID
+      profileID: SSHProfilesPrivacySentinels.invalidRevisionID
     )
     let metadataSnapshot = try invalidOnlySnapshot(
       store: store,
-      profileID: SSH07PrivacySentinels.unsafeMetadataID
+      profileID: SSHProfilesPrivacySentinels.unsafeMetadataID
     )
     let revisionPanel = invalidOnlyPanel(snapshot: revisionSnapshot)
       .frame(width: AppChromeStyle.rightSidebarIdealWidth, height: 720)
@@ -599,18 +600,18 @@ private final class SSH07DisposableAcceptanceHarness {
     #else
       let fixtures: [(String, NSImage)] = [
         (
-          "ssh07-recovery-editor-eligible",
+          "ssh-profiles-recovery-editor-eligible",
           try hostedImage(recoveryView, size: NSSize(width: 540, height: 720))
         ),
         (
-          "ssh07-invalid-revision-delete-reimport",
+          "ssh-profiles-invalid-revision-delete-reimport",
           try hostedImage(
             revisionPanel,
             size: NSSize(width: AppChromeStyle.rightSidebarIdealWidth, height: 720)
           )
         ),
         (
-          "ssh07-unsafe-metadata-delete-reimport",
+          "ssh-profiles-unsafe-metadata-delete-reimport",
           try hostedImage(
             metadataPanel,
             size: NSSize(width: AppChromeStyle.rightSidebarIdealWidth, height: 720)
@@ -634,7 +635,7 @@ private final class SSH07DisposableAcceptanceHarness {
         return invalid.profileID == profileID
       }
     )
-    guard case .invalid(let invalid) = result else { throw SSH07AcceptanceFailure.loader }
+    guard case .invalid(let invalid) = result else { throw SSHProfilesAcceptanceFailure.loader }
     return SSHProfilesLoadedSnapshot(
       validProfiles: [],
       invalidProfiles: [
@@ -660,7 +661,7 @@ private final class SSH07DisposableAcceptanceHarness {
         .unavailable(
           ActionUnavailable(
             reason: "Acceptance fixture action is unavailable.",
-            diagnosticCode: "ssh07_acceptance_unavailable"
+            diagnosticCode: "ssh_profiles_acceptance_unavailable"
           )
         )
       },
@@ -682,7 +683,7 @@ private final class SSH07DisposableAcceptanceHarness {
     private func hostedImage(_ view: NSView) throws -> NSImage {
       guard let representation = view.bitmapImageRepForCachingDisplay(in: view.bounds)
       else {
-        throw SSH07AcceptanceFailure.render
+        throw SSHProfilesAcceptanceFailure.render
       }
       view.cacheDisplay(in: view.bounds, to: representation)
       let image = NSImage(size: view.bounds.size)
@@ -691,9 +692,11 @@ private final class SSH07DisposableAcceptanceHarness {
     }
   #endif
 
-  private func capturePrivacyEvidence(store: SSHProfileStore) async throws -> SSH07PrivacyEvidence {
-    let traceSink = SSH07PrivacyTraceSink()
-    let lifecycleRecorder = SSH07PrivacyLifecycleRecorder()
+  private func capturePrivacyEvidence(store: SSHProfileStore) async throws
+    -> SSHProfilesPrivacyEvidence
+  {
+    let traceSink = SSHProfilesPrivacyTraceSink()
+    let lifecycleRecorder = SSHProfilesPrivacyLifecycleRecorder()
     let traceRecorder = RuntimeTraceRecorder(lineSink: traceSink.record)
     let activityStore = ActivityEventStore(database: database)
     let profileRuntime = SSHProfileRuntimeStore(loadProfiles: store.listProfiles)
@@ -709,15 +712,15 @@ private final class SSH07DisposableAcceptanceHarness {
       sshProfileActionPresentation: { _ in .unavailable },
       sshLaunchAttemptScheduler: { $0() },
       recorder: lifecycleRecorder,
-      workspaceTabIDGenerator: .deterministic(prefix: "ssh07-privacy-tab"),
-      defaultTerminalCWD: "/tmp/ibudo-ssh07-privacy",
-      workspaceIDGenerator: .deterministic(prefix: "ssh07-privacy-workspace"),
+      workspaceTabIDGenerator: .deterministic(prefix: "ssh-profiles-privacy-tab"),
+      defaultTerminalCWD: "/tmp/ibudo-ssh-profiles-privacy",
+      workspaceIDGenerator: .deterministic(prefix: "ssh-profiles-privacy-workspace"),
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil }
     )
     await profileRuntime.waitForPendingLoadForTesting()
-    let context = runtime.currentActionContext(focusedWindowID: "ssh07-privacy-window")
+    let context = runtime.currentActionContext(focusedWindowID: "ssh-profiles-privacy-window")
 
-    let draft = SSH07PrivacySentinels.draft
+    let draft = SSHProfilesPrivacySentinels.draft
     let encodedDraft = try SSHProfileActionDraftPayload.encode(draft)
     let createRequest = ActionRequest(
       id: "ssh.create_profile",
@@ -727,8 +730,8 @@ private final class SSH07DisposableAcceptanceHarness {
     let updateRequest = ActionRequest(
       id: "ssh.update_profile",
       payload: [
-        "profile_id": .string(SSH07PrivacySentinels.profile.id.uuidString),
-        "expected_revision": .string(String(SSH07PrivacySentinels.profile.profileRevision)),
+        "profile_id": .string(SSHProfilesPrivacySentinels.profile.id.uuidString),
+        "expected_revision": .string(String(SSHProfilesPrivacySentinels.profile.profileRevision)),
         "draft": .string(encodedDraft),
       ]
     )
@@ -736,20 +739,20 @@ private final class SSH07DisposableAcceptanceHarness {
     let recoveryRequest = ActionRequest(
       id: "ssh.recover_profile",
       payload: [
-        "profile_id": .string(SSH07PrivacySentinels.eligibleInvalidID.uuidString),
-        "recovery_token": .string(SSH07PrivacySentinels.recoveryToken),
+        "profile_id": .string(SSHProfilesPrivacySentinels.eligibleInvalidID.uuidString),
+        "recovery_token": .string(SSHProfilesPrivacySentinels.recoveryToken),
         "draft": .string(encodedDraft),
       ]
     )
     _ = dispatch(recoveryRequest, context: context, runtime: runtime, recorder: lifecycleRecorder)
     guard
       case .succeeded(let invalidDeletionToken) = try store.invalidDeletionToken(
-        id: SSH07PrivacySentinels.invalidRevisionID)
-    else { throw SSH07AcceptanceFailure.invalidDeletion }
+        id: SSHProfilesPrivacySentinels.invalidRevisionID)
+    else { throw SSHProfilesAcceptanceFailure.invalidDeletion }
     let deletionRequest = ActionRequest(
       id: "ssh.delete_profile",
       payload: [
-        "profile_id": .string(SSH07PrivacySentinels.invalidRevisionID.uuidString),
+        "profile_id": .string(SSHProfilesPrivacySentinels.invalidRevisionID.uuidString),
         "invalid_row_token": .string(invalidDeletionToken.encodedValue),
       ]
     )
@@ -760,7 +763,7 @@ private final class SSH07DisposableAcceptanceHarness {
       recorder: lifecycleRecorder
     )
     guard case .requiresConfirmation(let prompt) = deletionPrompt else {
-      throw SSH07AcceptanceFailure.invalidDeletion
+      throw SSHProfilesAcceptanceFailure.invalidDeletion
     }
     guard
       case .succeeded = dispatch(
@@ -769,11 +772,11 @@ private final class SSH07DisposableAcceptanceHarness {
         runtime: runtime,
         recorder: lifecycleRecorder,
         confirmation: .confirmed(prompt.id)
-      ), try store.profile(id: SSH07PrivacySentinels.invalidRevisionID) == nil
-    else { throw SSH07AcceptanceFailure.invalidDeletion }
+      ), try store.profile(id: SSHProfilesPrivacySentinels.invalidRevisionID) == nil
+    else { throw SSHProfilesAcceptanceFailure.invalidDeletion }
 
     runtime.commandPaletteController.open(context: context)
-    runtime.commandPaletteController.updateQuery(SSH07PrivacySentinels.profile.displayName)
+    runtime.commandPaletteController.updateQuery(SSHProfilesPrivacySentinels.profile.displayName)
     runtime.commandPaletteController.runSelected()
     await runtime.commandPaletteController.waitForPendingDispatchForTesting()
 
@@ -781,14 +784,14 @@ private final class SSH07DisposableAcceptanceHarness {
     let activityRecords = try activityStore.recent(limit: 100)
     let activityMessages = activityRecords.map { String(describing: $0) }
     let lifecycleMessages = lifecycleRecorder.events.map(\.message)
-    return SSH07PrivacyEvidence(
-      trace: SSH07PrivacySinkEvidence(
+    return SSHProfilesPrivacyEvidence(
+      trace: SSHProfilesPrivacySinkEvidence(
         recordCount: traceLines.count,
         diagnosticCodes: Self.traceDiagnosticCodes(traceLines),
         messages: traceLines,
         leaks: Self.leaks(in: traceLines, additionalSentinels: [invalidDeletionToken.encodedValue])
       ),
-      activity: SSH07PrivacySinkEvidence(
+      activity: SSHProfilesPrivacySinkEvidence(
         recordCount: activityRecords.count,
         diagnosticCodes: Set(activityRecords.compactMap(\.draft.diagnosticCode)),
         messages: activityMessages,
@@ -797,7 +800,7 @@ private final class SSH07DisposableAcceptanceHarness {
           additionalSentinels: [invalidDeletionToken.encodedValue]
         )
       ),
-      lifecycle: SSH07PrivacySinkEvidence(
+      lifecycle: SSHProfilesPrivacySinkEvidence(
         recordCount: lifecycleMessages.count,
         diagnosticCodes: Set(
           lifecycleMessages.compactMap(Self.lifecycleDiagnosticCode)
@@ -815,7 +818,7 @@ private final class SSH07DisposableAcceptanceHarness {
     in messages: [String],
     additionalSentinels: [String] = []
   ) -> [String] {
-    (SSH07PrivacySentinels.values + additionalSentinels).filter { sentinel in
+    (SSHProfilesPrivacySentinels.values + additionalSentinels).filter { sentinel in
       messages.contains { $0.contains(sentinel) }
     }
   }
@@ -849,7 +852,7 @@ private final class SSH07DisposableAcceptanceHarness {
         request,
         context: context,
         runtime: runtime.commandRoutingRuntime,
-        source: "ssh07_privacy_acceptance",
+        source: "ssh_profiles_privacy_acceptance",
         confirmation: confirmation,
         tracing: appActionTraceContext(runtime: runtime, recorder: recorder)
       )
@@ -859,7 +862,7 @@ private final class SSH07DisposableAcceptanceHarness {
   private func loadedSnapshot(
     from snapshot: SSHProfilesRuntimeSnapshot
   ) throws -> SSHProfilesLoadedSnapshot {
-    guard case .loaded(let loaded) = snapshot else { throw SSH07AcceptanceFailure.loader }
+    guard case .loaded(let loaded) = snapshot else { throw SSHProfilesAcceptanceFailure.loader }
     return loaded
   }
 
@@ -875,7 +878,7 @@ private final class SSH07DisposableAcceptanceHarness {
   private static func snapshot(
     _ urls: [URL],
     fileManager: FileManager
-  ) throws -> [String: SSH07FileSnapshot] {
+  ) throws -> [String: SSHProfilesFileSnapshot] {
     try Dictionary(
       uniqueKeysWithValues: urls.map { url in
         guard fileManager.fileExists(atPath: url.path) else {
@@ -888,19 +891,19 @@ private final class SSH07DisposableAcceptanceHarness {
   }
 }
 
-private enum SSH07FileSnapshot: Equatable {
+private enum SSHProfilesFileSnapshot: Equatable {
   case absent
   case present(byteCount: Int, sha256: String)
 }
 
-private enum SSH07AcceptanceFailure: Error {
+private enum SSHProfilesAcceptanceFailure: Error {
   case fixture
   case loader
   case render
   case invalidDeletion
 }
 
-private final class SSH07AcceptanceLoaderSequence: @unchecked Sendable {
+private final class SSHProfilesAcceptanceLoaderSequence: @unchecked Sendable {
   enum Step {
     case success([SSHProfileReadResult])
     case failure
@@ -919,12 +922,12 @@ private final class SSH07AcceptanceLoaderSequence: @unchecked Sendable {
     case .success(let profiles):
       return profiles
     case .failure:
-      throw SSH07AcceptanceFailure.loader
+      throw SSHProfilesAcceptanceFailure.loader
     }
   }
 }
 
-private final class SSH07PrivacyTraceSink: @unchecked Sendable {
+private final class SSHProfilesPrivacyTraceSink: @unchecked Sendable {
   private let lock = NSLock()
   private var storedLines: [String] = []
 
@@ -935,7 +938,8 @@ private final class SSH07PrivacyTraceSink: @unchecked Sendable {
   }
 }
 
-private final class SSH07PrivacyLifecycleRecorder: AppLifecycleRecording, @unchecked Sendable {
+private final class SSHProfilesPrivacyLifecycleRecorder: AppLifecycleRecording, @unchecked Sendable
+{
   private let lock = NSLock()
   private var storedEvents: [LifecycleEvent] = []
 

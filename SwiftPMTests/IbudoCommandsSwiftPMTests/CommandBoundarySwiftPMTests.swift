@@ -257,6 +257,7 @@ struct CommandBoundarySwiftPMTests {
       || path.hasPrefix("SwiftPMTests/IbudoTerminalRuntimeSwiftPMTests/")
       || path == "Ibudo/IbudoApp.swift"
       || path == "IbudoTests/SSHOpenSSHAcceptanceTests.swift"
+      || path == "IbudoTests/SSHSecretInsertionSignedHostAcceptanceTests.swift"
       || path == "IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift"
   }
 }
