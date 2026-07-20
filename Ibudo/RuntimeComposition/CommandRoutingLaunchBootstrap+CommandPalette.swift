@@ -268,7 +268,7 @@ extension CommandRoutingLaunchBootstrap {
                 recordsDiagnostics: false)
           else {
             return .failed(
-              SSHSecretInsertionFeedback.preDispatchTargetChangedResult(
+              SSHSecretInsertionFeedback.preDispatchUnavailableResult(
                 actionID: request.id,
                 diagnostics: inputs.sshSecretInsertionDiagnostics))
           }

@@ -28,10 +28,6 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
         "The saved local credential is missing. Replace it in the SSH profile editor."
       ),
       (
-        SSHSecretInsertionResult(outcome: .targetChanged),
-        "The SSH target changed before delivery. Nothing was delivered."
-      ),
-      (
         SSHSecretInsertionResult(outcome: .deliveryFailed),
         "SSH secret delivery did not start. Nothing was delivered."
       ),
@@ -60,23 +56,23 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
       "SSH secret inserted without submitting it. Press Enter when ready.")
   }
 
-  func testPreDispatchTargetChangedResultEmitsOneBoundedDiagnostic() throws {
+  func testPreDispatchUnavailableResultEmitsOneBoundedDiagnostic() throws {
     let diagnostics = SSH10LockedValues<[String: String]>()
 
-    let result = SSHSecretInsertionFeedback.preDispatchTargetChangedResult(
+    let result = SSHSecretInsertionFeedback.preDispatchUnavailableResult(
       actionID: SSHSecretInsertionActionID.loginPassword,
       diagnostics: diagnostics.append)
 
     XCTAssertEqual(
       SSHSecretInsertionFeedback.message(for: result),
-      "The SSH target changed before delivery. Nothing was delivered.")
+      "SSH secret insertion is unavailable in the current context. Nothing was delivered.")
     XCTAssertEqual(diagnostics.values.count, 1)
     let fields = try XCTUnwrap(diagnostics.values.first)
     XCTAssertEqual(
       Set(fields.keys),
       ["operation_family", "outcome", "duration_bucket"])
     XCTAssertEqual(fields["operation_family"], "ssh_secret_insertion")
-    XCTAssertEqual(fields["outcome"], "target_changed")
+    XCTAssertEqual(fields["outcome"], "unavailable")
     XCTAssertEqual(fields["duration_bucket"], "under_100_milliseconds")
   }
 
@@ -191,7 +187,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(firstOutcome, .inserted)
   }
 
-  func testPostRetrievalAuthoritativeRacesReturnTargetChangedWithoutDelivery() async {
+  func testPostRetrievalAuthoritativeRacesReturnUnavailableWithoutDelivery() async {
     let replacementCredentialID = SSHCredentialID(UUID())
     let replacementGeneration = SSHProcessGeneration()
     let replacementProfileID = UUID()
@@ -236,7 +232,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
       let composition = fixture.makeComposition()
 
       let outcome = await composition.execute(.loginPassword)
-      XCTAssertEqual(outcome, .targetChanged, name)
+      XCTAssertEqual(outcome, .unavailable, name)
       XCTAssertEqual(fixture.retrievedCredentialIDs.values, [fixture.credentialID], name)
       XCTAssertTrue(fixture.deliveries.isEmpty, name)
     }
@@ -250,7 +246,7 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     }
 
     let outcome = await fixture.makeComposition().execute(.loginPassword)
-    XCTAssertEqual(outcome, .targetChanged, "window_changed")
+    XCTAssertEqual(outcome, .unavailable, "window_changed")
     XCTAssertEqual(fixture.retrievedCredentialIDs.values, [fixture.credentialID])
     XCTAssertTrue(fixture.deliveries.isEmpty)
     XCTAssertNil(capturedWindowIdentity.value)
@@ -265,32 +261,58 @@ final class SSH10RuntimeCompositionTests: XCTestCase {
     XCTAssertEqual(fixture.deliveries.count, 1)
   }
 
-  func testTransientTargetTransitionReturnsTargetChangedAfterEndpointIsRestored() async {
+  func testTransientFocusTransitionWithExactTargetRestoredStillInserts() async {
     let fixture = SSH10RuntimeCompositionFixture()
     fixture.postRetrievalMutation = {
-      fixture.transitionRevision &+= 1
+      let windowIdentity = fixture.activeWindowIdentity
+      fixture.activeWindowIdentity = NSObject()
+      fixture.activeWindowIdentity = windowIdentity
     }
 
     let outcome = await fixture.makeComposition().execute(.loginPassword)
 
-    XCTAssertEqual(outcome, .targetChanged)
-    XCTAssertTrue(fixture.deliveries.isEmpty)
+    XCTAssertEqual(outcome, .inserted)
+    XCTAssertEqual(fixture.deliveries.count, 1)
   }
 
-  func testTransientPurposeLinkRemovalReturnsTargetChangedAfterLinkIsRestored() async {
+  func testTransientPurposeLinkRemovalWithExactLinkRestoredStillInserts() async {
     let fixture = SSH10RuntimeCompositionFixture()
     fixture.postRetrievalMutation = {
       let link = fixture.links
       fixture.links = []
-      fixture.profileChangeObserver?()
       fixture.links = link
-      fixture.profileChangeObserver?()
     }
 
-    let outcome = await fixture.makeComposition(observesProfileChanges: true)
-      .execute(.loginPassword)
+    let outcome = await fixture.makeComposition().execute(.loginPassword)
 
-    XCTAssertEqual(outcome, .targetChanged)
+    XCTAssertEqual(outcome, .inserted)
+    XCTAssertEqual(fixture.deliveries.count, 1)
+  }
+
+  func testPostRetrievalReadinessRestoresExactTargetBeforeRevalidation() async {
+    let fixture = SSH10RuntimeCompositionFixture()
+    fixture.postRetrievalMutation = { fixture.hasWindow = false }
+    let composition = fixture.makeComposition(
+      awaitPostRetrievalReadiness: {
+        fixture.hasWindow = true
+        return true
+      })
+
+    let outcome = await composition.execute(.loginPassword)
+
+    XCTAssertEqual(outcome, .inserted)
+    XCTAssertEqual(fixture.deliveries.count, 1)
+  }
+
+  func testPostRetrievalReadinessTimeoutDoesNotDeliver() async {
+    let fixture = SSH10RuntimeCompositionFixture()
+    fixture.postRetrievalMutation = { fixture.hasWindow = false }
+    let composition = fixture.makeComposition(
+      awaitPostRetrievalReadiness: { false })
+
+    let outcome = await composition.execute(.loginPassword)
+
+    XCTAssertEqual(outcome, .unavailable)
     XCTAssertTrue(fixture.deliveries.isEmpty)
   }
 
@@ -411,8 +433,6 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
   var deliveryResult: SSHSecretDeliveryResult = .delivered
   var postRetrievalMutation: (@MainActor () -> Void)?
   var unrelatedProfileRevision = 1
-  var transitionRevision: UInt64 = 0
-  var profileChangeObserver: (@MainActor () -> Void)?
   let retrievedCredentialIDs = SSH10LockedValues<SSHCredentialID>()
   var deliveries: [Delivery] = []
 
@@ -427,18 +447,8 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
 
   func makeComposition(
     scheduler: SSHSecretRetrievalScheduler? = nil,
-    observesProfileChanges: Bool = false
+    awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
   ) -> SSHSecretInsertionRuntimeComposition {
-    let observeProfileChanges:
-      (@MainActor (@escaping @MainActor () -> Void) -> (@MainActor () -> Void))?
-    if observesProfileChanges {
-      observeProfileChanges = { observer in
-        self.profileChangeObserver = observer
-        return { self.profileChangeObserver = nil }
-      }
-    } else {
-      observeProfileChanges = nil
-    }
     return SSHSecretInsertionRuntimeComposition(
       dependencies: .init(
         resolveWindow: {
@@ -489,8 +499,7 @@ private final class SSH10RuntimeCompositionFixture: @unchecked Sendable {
             Delivery(paneContentID: paneID, generation: generation, bytes: bytes))
           return self.deliveryResult
         },
-        transitionRevision: { self.transitionRevision },
-        observeProfileChanges: observeProfileChanges))
+        awaitPostRetrievalReadiness: awaitPostRetrievalReadiness))
   }
 }
 

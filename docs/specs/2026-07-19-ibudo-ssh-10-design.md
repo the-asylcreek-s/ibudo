@@ -218,8 +218,8 @@ the action unusable for an already running pane. Revalidation instead requires:
 - the same current purpose-to-credential link; and
 - valid current credential metadata.
 
-Changing or deleting that purpose link fails the pending operation even if the old
-Keychain item remains.
+If that purpose link is changed or deleted at final revalidation, the pending
+operation fails even if the old Keychain item remains.
 
 ## Execution And Revalidation
 
@@ -234,20 +234,23 @@ Execution follows this sequence:
    forbidden-control-byte credential invariant without trimming or normalization.
 5. If task cancellation is observed before or after the blocking Security call,
    discard any returned data and deliver nothing.
-6. Return to the main actor and rebuild current focus, pane, profile, lifecycle, link,
-   and runtime state from their authoritative owners.
-7. Require exact equality with every target field and require the app/window to remain
+6. Return to the main actor and wait up to one second for Ibudo to regain application
+   focus after system authentication.
+7. Rebuild current focus, pane, profile, lifecycle, link, and runtime state from their
+   authoritative owners.
+8. Require exact equality with every target field and require the app/window to remain
    eligible for local keyboard delivery.
-8. Call the dedicated terminal secret-delivery operation with the secret bytes, pane
+9. Call the dedicated terminal secret-delivery operation with the secret bytes, pane
    ID, and expected process generation.
-9. Discard the action's plaintext references and release the in-flight slot on every
+10. Discard the action's plaintext references and release the in-flight slot on every
    exit path.
 
 The system authentication sheet may temporarily own platform focus. That sheet alone
-does not count as a user focus change. After it closes, the logical and realized
-keyboard target must still be the captured SSH pane. Switching tabs, windows, panes,
-or app focus; opening another modal; replacing or closing the pane; reconnecting; or
-changing the purpose link produces `target_changed` and no delivery.
+does not invalidate the operation. After it closes, the bounded readiness wait allows
+Ibudo to become active before rebuilding current state. The logical and realized
+keyboard target must then be the captured SSH pane. Any current mismatch reports
+`unavailable` and delivers nothing. No transition history is retained: a transient
+change that restores the exact captured target before final revalidation may proceed.
 
 Only one insertion may be in flight for one pane generation. A second invocation is
 unavailable until the first finishes. Operations for different pane generations may
@@ -353,7 +356,6 @@ unavailable
 cancelled
 authentication_denied
 credential_missing
-target_changed
 delivery_failed
 ```
 
@@ -366,7 +368,6 @@ The normal invocation surface presents bounded feedback. Copy uses these meaning
 | `cancelled` | The user cancelled system authentication or the action. Nothing was delivered. |
 | `authentication_denied` | System authentication was denied. Nothing was delivered. |
 | `credential_missing` | The saved local credential is missing. The user replaces it through the existing profile editor. |
-| `target_changed` | Focus, pane, generation, profile, or purpose changed before delivery. Nothing was delivered. |
 | `delivery_failed` | Delivery did not complete. If partial delivery is possible, the user is told to inspect or clear terminal input before trying again. |
 
 No outcome claims prompt recognition, credential correctness, secret consumption,
@@ -419,10 +420,10 @@ are never retained for retry.
 | Condition | Required behavior |
 | --- | --- |
 | No focused SSH pane, `.manual(...)`, local terminal, missing link, invalid metadata, non-running process, or unsupported runtime | `unavailable`; no Keychain call. |
-| Palette closes but captured terminal focus cannot be restored | `target_changed`; no Keychain call. |
+| Palette closes but captured terminal focus cannot be restored | `unavailable`; no Keychain call. |
 | Keychain cancellation or denial | Bounded outcome; no delivery. |
 | Keychain item missing | `credential_missing`; replacement stays in the existing profile editor. |
-| Focus, app/window ownership, pane, profile ID, generation, or purpose link changes during retrieval | `target_changed`; discard returned data. |
+| App readiness times out, or focus, app/window ownership, pane, profile ID, generation, or purpose link differs at final revalidation | `unavailable`; discard returned data. |
 | Process exits after revalidation but before adapter write | `delivery_failed` or `unavailable`; no retry. |
 | Write may be partial | `delivery_failed` with stronger inspection/clear guidance; no retry or suffix delivery. |
 | Diagnostic recording fails | Do not change the insertion outcome and never fall back to detailed generic error logging. |
@@ -482,7 +483,7 @@ snapshot.
   removal, metadata invalidation, and runtime loss.
 - Unrelated profile edits with the same profile ID and exact purpose link remain valid.
 - Two concurrent actions for one pane generation cannot reorder or queue secret bytes.
-- Retrieved data is not retained after success, failure, cancellation, or target change.
+- Retrieved data is not retained after success, failure, cancellation, or revalidation mismatch.
 
 ### Terminal Runtime
 

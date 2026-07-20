@@ -9,6 +9,7 @@ import Security
 import XCTest
 
 @testable import IbudoDebug
+
 @MainActor
 final class SSH10SignedHostAcceptanceTests: XCTestCase {
   func testProtectedRetrievalReachesProductionComposedProfilePTYAndRealRaceFailsClosed()
@@ -125,8 +126,9 @@ final class SSH10SignedHostAcceptanceTests: XCTestCase {
       raceResult,
       .unavailable(
         ActionUnavailable(
-          reason: "The SSH target changed before delivery. Nothing was delivered.",
-          diagnosticCode: "ssh_secret_insertion_target_changed")))
+          reason:
+            "SSH secret insertion is unavailable in the current context. Nothing was delivered.",
+          diagnosticCode: "ssh_secret_insertion_unavailable")))
     XCTAssertEqual(sessionFactory.output.data, beforeRaceOutput)
     XCTAssertEqual(retrieval.requestedIDs, [credentialID, credentialID])
     XCTAssertEqual(sessionFactory.originalRequests.count, 1)

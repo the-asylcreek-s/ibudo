@@ -29,7 +29,6 @@ public enum SSHSecretInsertionOutcome: String, Sendable, Equatable, CaseIterable
   case cancelled
   case authenticationDenied = "authentication_denied"
   case credentialMissing = "credential_missing"
-  case targetChanged = "target_changed"
   case deliveryFailed = "delivery_failed"
 }
 
@@ -49,7 +48,6 @@ public struct SSHSecretInsertionResult: Sendable, Equatable {
 public enum SSHSecretInsertionDeliveryResult: Sendable, Equatable {
   case delivered
   case unavailable
-  case targetChanged
   case failedBeforeDelivery
   case failedMayBePartial
 }
@@ -96,7 +94,7 @@ public final class SSHSecretInsertionCoordinator {
     @MainActor (
       SSHSecretInsertionTarget,
       Data
-    ) -> SSHSecretInsertionDeliveryResult
+    ) async -> SSHSecretInsertionDeliveryResult
 
   private struct Slot: Hashable {
     let paneContentID: PaneContentID
@@ -192,13 +190,11 @@ public final class SSHSecretInsertionCoordinator {
       return finish(.cancelled, startedAt: startedAt)
     }
 
-    switch deliver(target, data) {
+    switch await deliver(target, data) {
     case .delivered:
       return finish(.inserted, startedAt: startedAt)
     case .unavailable:
       return finish(.unavailable, startedAt: startedAt)
-    case .targetChanged:
-      return finish(.targetChanged, startedAt: startedAt)
     case .failedBeforeDelivery:
       return finish(.deliveryFailed, startedAt: startedAt)
     case .failedMayBePartial:

@@ -29,10 +29,6 @@ enum SSHSecretInsertionFeedback {
       unavailableResult(
         outcome: .credentialMissing,
         reason: "The saved local credential is missing. Replace it in the SSH profile editor.")
-    case .targetChanged:
-      unavailableResult(
-        outcome: .targetChanged,
-        reason: "The SSH target changed before delivery. Nothing was delivered.")
     case .deliveryFailed:
       unavailableResult(
         outcome: .deliveryFailed,
@@ -52,18 +48,18 @@ enum SSHSecretInsertionFeedback {
         diagnosticCode: "ssh_secret_insertion_\(outcome.rawValue)"))
   }
 
-  static func targetChangedResult(actionID: ActionID) -> ActionDispatchResult {
+  static func unavailableResult(actionID: ActionID) -> ActionDispatchResult {
     actionResult(
-      SSHSecretInsertionResult(outcome: .targetChanged),
+      SSHSecretInsertionResult(outcome: .unavailable),
       actionID: actionID)
   }
 
-  static func preDispatchTargetChangedResult(
+  static func preDispatchUnavailableResult(
     actionID: ActionID,
     diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink
   ) -> ActionDispatchResult {
-    SSHSecretInsertionDiagnostics(sink: diagnostics).recordTargetChanged()
-    return targetChangedResult(actionID: actionID)
+    SSHSecretInsertionDiagnostics(sink: diagnostics).recordUnavailable()
+    return unavailableResult(actionID: actionID)
   }
 
   static func message(for result: ActionDispatchResult) -> String? {

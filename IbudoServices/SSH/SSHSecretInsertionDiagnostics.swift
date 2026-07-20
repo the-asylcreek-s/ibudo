@@ -26,9 +26,9 @@ public struct SSHSecretInsertionDiagnostics: Sendable {
     self.sink = sink
   }
 
-  public func recordTargetChanged(at timestamp: Date = Date()) {
+  public func recordUnavailable(at timestamp: Date = Date()) {
     record(
-      outcome: .targetChanged,
+      outcome: .unavailable,
       startedAt: timestamp,
       finishedAt: timestamp,
       deliveryMayBePartial: false)

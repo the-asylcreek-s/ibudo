@@ -73,10 +73,7 @@ final class SSHSecretInsertionRuntimeComposition {
     let scheduler: SSHSecretRetrievalScheduler
     let deliver: @MainActor (Data, PaneContentID, SSHProcessGeneration) -> SSHSecretDeliveryResult
     let diagnostics: SSHSecretInsertionDiagnostics.Sink
-    let transitionRevision: @MainActor () -> UInt64
-    let observeProfileChanges:
-      (@MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void)?
-    let monitorsApplicationTransitions: Bool
+    let awaitPostRetrievalReadiness: @MainActor () async -> Bool
 
     init(
       resolveWindow: @escaping @MainActor () -> SSHSecretInsertionWindowState?,
@@ -101,10 +98,7 @@ final class SSHSecretInsertionRuntimeComposition {
         @escaping @MainActor (Data, PaneContentID, SSHProcessGeneration) ->
         SSHSecretDeliveryResult,
       diagnostics: @escaping SSHSecretInsertionDiagnostics.Sink = { _ in },
-      transitionRevision: @escaping @MainActor () -> UInt64 = { 0 },
-      observeProfileChanges:
-        (@MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void)? = nil,
-      monitorsApplicationTransitions: Bool = false
+      awaitPostRetrievalReadiness: @escaping @MainActor () async -> Bool = { true }
     ) {
       self.resolveWindow = resolveWindow
       self.resolveCapturedWindow = resolveCapturedWindow
@@ -118,9 +112,7 @@ final class SSHSecretInsertionRuntimeComposition {
       self.scheduler = scheduler
       self.deliver = deliver
       self.diagnostics = diagnostics
-      self.transitionRevision = transitionRevision
-      self.observeProfileChanges = observeProfileChanges
-      self.monitorsApplicationTransitions = monitorsApplicationTransitions
+      self.awaitPostRetrievalReadiness = awaitPostRetrievalReadiness
     }
   }
 
@@ -152,18 +144,8 @@ final class SSHSecretInsertionRuntimeComposition {
     }
   }
 
-  private struct ContinuitySnapshot {
-    let transitionRevision: UInt64
-    let applicationRevision: UInt64
-  }
-
   private let dependencies: Dependencies
   private let coordinator: SSHSecretInsertionCoordinator
-  private var activeTargets: [UUID: SSHSecretInsertionTarget] = [:]
-  private var invalidatedOperations: Set<UUID> = []
-  private var applicationRevision: UInt64 = 0
-  private var cancelProfileObservation: (@MainActor () -> Void)?
-  private var applicationObservers: [NSObjectProtocol] = []
 
   init(dependencies: Dependencies) {
     self.dependencies = dependencies
@@ -171,17 +153,6 @@ final class SSHSecretInsertionRuntimeComposition {
       retrieve: dependencies.retrieve,
       scheduler: dependencies.scheduler,
       diagnostics: dependencies.diagnostics)
-    cancelProfileObservation = dependencies.observeProfileChanges? { [weak self] in
-      self?.invalidateChangedPurposeLinks()
-    }
-    if dependencies.monitorsApplicationTransitions {
-      installApplicationObservers()
-    }
-  }
-
-  isolated deinit {
-    cancelProfileObservation?()
-    applicationObservers.forEach(NotificationCenter.default.removeObserver)
   }
 
   func availability(
@@ -224,26 +195,15 @@ final class SSHSecretInsertionRuntimeComposition {
     else {
       return SSHSecretInsertionResult(outcome: .unavailable)
     }
-    let operationID = UUID()
-    activeTargets[operationID] = captured.target
-    let continuity = ContinuitySnapshot(
-      transitionRevision: dependencies.transitionRevision(),
-      applicationRevision: applicationRevision)
-    defer {
-      activeTargets[operationID] = nil
-      invalidatedOperations.remove(operationID)
-    }
     return await coordinator.insertResult(target: captured.target) { [weak self] target, bytes in
       guard let self,
-        !self.invalidatedOperations.contains(operationID),
-        self.dependencies.transitionRevision() == continuity.transitionRevision,
-        self.applicationRevision == continuity.applicationRevision,
+        await self.dependencies.awaitPostRetrievalReadiness(),
         self.resolve(
           purpose,
           window: self.dependencies.resolveWindow(),
           requiresRealizedFocus: true,
           allowingInFlight: target) == captured
-      else { return .targetChanged }
+      else { return .unavailable }
       return Self.mapDelivery(
         self.dependencies.deliver(bytes, target.paneContentID, target.processGeneration))
     }
@@ -290,45 +250,6 @@ final class SSHSecretInsertionRuntimeComposition {
     }
     return links.contains(where: { $0.purpose == purpose })
       ? .generic : .purposeNotConfigured
-  }
-
-  private func invalidateChangedPurposeLinks() {
-    for (operationID, target) in activeTargets {
-      guard dependencies.readProfile(target.profileID) == .valid,
-        let links = try? dependencies.readCredentialLinks(target.profileID),
-        links.filter({ $0.purpose == target.purpose }).map(\.credentialID)
-          == [target.credentialID]
-      else {
-        invalidatedOperations.insert(operationID)
-        continue
-      }
-    }
-  }
-
-  private func installApplicationObservers() {
-    let center = NotificationCenter.default
-    applicationObservers.append(
-      center.addObserver(
-        forName: NSApplication.didResignActiveNotification,
-        object: NSApp,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.applicationRevision &+= 1 }
-      })
-    applicationObservers.append(
-      center.addObserver(
-        forName: NSWindow.didBecomeKeyNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self, !self.activeTargets.isEmpty,
-            let window = NSApp.keyWindow,
-            self.dependencies.resolveWindow()?.windowIdentity !== window
-          else { return }
-          self.applicationRevision &+= 1
-        }
-      })
   }
 
   private func resolve(
@@ -465,14 +386,11 @@ extension SSHSecretInsertionRuntimeComposition {
             expectedGeneration: generation)
         },
         diagnostics: inputs.ssh.secretInsertionDiagnostics,
-        transitionRevision: {
-          runtimeReference.runtime?.focusTransitionCoordinator.transitionRevision ?? 0
-        },
-        observeProfileChanges: { observer in
-          let observation = inputs.ssh.observeProfileChanges([.databaseSnapshot], observer)
-          return { observation.cancel() }
-        },
-        monitorsApplicationTransitions: true))
+        awaitPostRetrievalReadiness: { await awaitApplicationReadiness() }))
+  }
+
+  private static func awaitApplicationReadiness() async -> Bool {
+    await SSHSecretInsertionApplicationReadinessWaiter().wait()
   }
 
   private static func liveWindowState() -> SSHSecretInsertionWindowState? {
@@ -546,5 +464,56 @@ extension SSHSecretInsertionRuntimeComposition {
     return context.workspace?.id == workspaceID
       && context.workspaceTab?.id == tabID
       && context.keyboardOwnerPane?.id == paneID
+  }
+}
+
+@MainActor
+private final class SSHSecretInsertionApplicationReadinessWaiter {
+  private var continuation: CheckedContinuation<Bool, Never>?
+  private var observer: NSObjectProtocol?
+  private var timeoutTask: Task<Void, Never>?
+
+  func wait() async -> Bool {
+    guard !Task.isCancelled else { return false }
+    if NSApp.isActive {
+      await Task.yield()
+      return !Task.isCancelled && NSApp.isActive
+    }
+    let isReady = await withCheckedContinuation { continuation in
+      self.continuation = continuation
+      observer = NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification,
+        object: NSApp,
+        queue: .main
+      ) { [weak self] _ in
+        Task { @MainActor [weak self] in
+          await Task.yield()
+          self?.finish(NSApp.isActive)
+        }
+      }
+      timeoutTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(1))
+        self?.finish(false)
+      }
+      if NSApp.isActive {
+        Task { @MainActor [weak self] in
+          await Task.yield()
+          self?.finish(NSApp.isActive)
+        }
+      }
+    }
+    return isReady && !Task.isCancelled
+  }
+
+  private func finish(_ isReady: Bool) {
+    guard let continuation else { return }
+    self.continuation = nil
+    if let observer {
+      NotificationCenter.default.removeObserver(observer)
+      self.observer = nil
+    }
+    timeoutTask?.cancel()
+    timeoutTask = nil
+    continuation.resume(returning: isReady)
   }
 }

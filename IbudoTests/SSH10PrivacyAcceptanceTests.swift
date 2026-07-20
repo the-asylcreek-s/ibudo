@@ -11,6 +11,7 @@ import XCTest
 
 @testable import IbudoAppShell
 @testable import IbudoDebug
+
 @MainActor
 final class SSH10PrivacyAcceptanceTests: XCTestCase {
   func testProductionDiagnosticSerializationContainsOnlyStrictAllowlist() throws {
@@ -59,7 +60,7 @@ final class SSH10PrivacyAcceptanceTests: XCTestCase {
       (.failure(.authenticationDenied), .delivered),
       (.failure(.itemMissing), .delivered),
       (.failure(.lockedOrUnavailable), .delivered),
-      (.success(Self.secret), .targetChanged),
+      (.success(Self.secret), .unavailable),
       (.success(Self.secret), .failedBeforeDelivery),
       (.success(Self.secret), .failedMayBePartial),
     ]

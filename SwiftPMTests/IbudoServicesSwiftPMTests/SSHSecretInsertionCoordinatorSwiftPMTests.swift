@@ -180,7 +180,6 @@ struct SSHSecretInsertionCoordinatorSwiftPMTests {
   @Test(arguments: [
     (SSHSecretInsertionDeliveryResult.delivered, SSHSecretInsertionOutcome.inserted),
     (.unavailable, .unavailable),
-    (.targetChanged, .targetChanged),
     (.failedBeforeDelivery, .deliveryFailed),
     (.failedMayBePartial, .deliveryFailed),
   ])
@@ -478,7 +477,6 @@ private enum ClaimedSlotExit: CaseIterable, Sendable {
   case retrievalFailure
   case authenticationDenied
   case credentialMissing
-  case targetChanged
   case deliveryFailedBefore
   case deliveryFailedMayBePartial
   case success
@@ -493,8 +491,6 @@ private enum ClaimedSlotExit: CaseIterable, Sendable {
       .authenticationDenied
     case .credentialMissing:
       .credentialMissing
-    case .targetChanged:
-      .targetChanged
     case .deliveryFailedBefore, .deliveryFailedMayBePartial:
       .deliveryFailed
     case .success:
@@ -504,8 +500,6 @@ private enum ClaimedSlotExit: CaseIterable, Sendable {
 
   var deliveryResult: SSHSecretInsertionDeliveryResult {
     switch self {
-    case .targetChanged:
-      .targetChanged
     case .deliveryFailedBefore:
       .failedBeforeDelivery
     case .deliveryFailedMayBePartial:

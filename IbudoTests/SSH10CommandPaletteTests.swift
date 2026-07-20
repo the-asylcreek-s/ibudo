@@ -84,8 +84,9 @@ final class SSH10CommandPaletteTests: XCTestCase {
         .failed(
           .unavailable(
             ActionUnavailable(
-              reason: "The SSH target changed before delivery. Nothing was delivered.",
-              diagnosticCode: "ssh_secret_insertion_target_changed")))
+              reason:
+                "SSH secret insertion is unavailable in the current context. Nothing was delivered.",
+              diagnosticCode: "ssh_secret_insertion_unavailable")))
       },
       dispatch: { _, _ in
         XCTFail("Failed focus restoration must not dispatch.")
@@ -101,11 +102,12 @@ final class SSH10CommandPaletteTests: XCTestCase {
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(controller.query, "password")
     XCTAssertEqual(
-      controller.feedback, "The SSH target changed before delivery. Nothing was delivered.")
+      controller.feedback,
+      "SSH secret insertion is unavailable in the current context. Nothing was delivered.")
     XCTAssertEqual(controller.flatRows.map(\.actionID), [SSHSecretInsertionActionID.loginPassword])
   }
 
-  func testUnrealizedCoordinatorRestoreReturnsTargetChangedWithoutRetrieval() async {
+  func testUnrealizedCoordinatorRestoreReturnsUnavailableWithoutRetrieval() async {
     var retrievalCount = 0
     let coordinator = FocusTransitionCoordinator(
       dispatchPaneFocus: { _, _ in
@@ -122,8 +124,9 @@ final class SSH10CommandPaletteTests: XCTestCase {
           return .failed(
             .unavailable(
               ActionUnavailable(
-                reason: "The SSH target changed before delivery. Nothing was delivered.",
-                diagnosticCode: "ssh_secret_insertion_target_changed")))
+                reason:
+                  "SSH secret insertion is unavailable in the current context. Nothing was delivered.",
+                diagnosticCode: "ssh_secret_insertion_unavailable")))
         }
         return .restored
       },
@@ -152,7 +155,8 @@ final class SSH10CommandPaletteTests: XCTestCase {
     XCTAssertEqual(retrievalCount, 0)
     XCTAssertTrue(controller.isOpen)
     XCTAssertEqual(
-      controller.feedback, "The SSH target changed before delivery. Nothing was delivered.")
+      controller.feedback,
+      "SSH secret insertion is unavailable in the current context. Nothing was delivered.")
   }
 
   func testReopenDuringPendingDispatchDoesNotReplaceNewPaletteStateOrLeakFocusClaim() async {
@@ -171,8 +175,9 @@ final class SSH10CommandPaletteTests: XCTestCase {
           return .failed(
             .unavailable(
               ActionUnavailable(
-                reason: "The SSH target changed before delivery. Nothing was delivered.",
-                diagnosticCode: "ssh_secret_insertion_target_changed")))
+                reason:
+                  "SSH secret insertion is unavailable in the current context. Nothing was delivered.",
+                diagnosticCode: "ssh_secret_insertion_unavailable")))
         }
         return .restored
       },
@@ -180,8 +185,9 @@ final class SSH10CommandPaletteTests: XCTestCase {
         await gate.wait()
         return .unavailable(
           ActionUnavailable(
-            reason: "The SSH target changed before delivery. Nothing was delivered.",
-            diagnosticCode: "ssh_secret_insertion_target_changed"))
+            reason:
+              "SSH secret insertion is unavailable in the current context. Nothing was delivered.",
+            diagnosticCode: "ssh_secret_insertion_unavailable"))
       },
       focusCoordinator: coordinator)
     let pane = PaneActionContext(
