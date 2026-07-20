@@ -13,6 +13,8 @@ import IbudoTerminalRuntime
 
 @MainActor
 final class SSHSecretInsertionEvidenceRuntimeFixture {
+  private static var hostedWindows: [NSWindow] = []
+
   let root: URL
   let databaseURL: URL
   let traceURL: URL
@@ -145,9 +147,14 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     throw SSHSecretInsertionEvidenceRuntimeFailure.focusSetupFailed
   }
 
-  func close() {
+  func close(retaining window: NSWindow) async {
+    window.contentView = nil
+    if window.isKeyWindow {
+      NSApp.windows.first { $0 !== window && $0.canBecomeKey }?.makeKey()
+    }
+    Self.hostedWindows.append(window)
     AppShellRouteContextProvider.actionContextForWindow = { _ in nil }
-    runtime.applicationWillTerminate()
+    await runtime.applicationWillTerminate().value
     try? database.close()
   }
 

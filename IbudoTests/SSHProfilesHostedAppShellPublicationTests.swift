@@ -9,6 +9,8 @@ import XCTest
 
 @MainActor
 final class SSHProfilesHostedAppShellPublicationTests: XCTestCase {
+  private static var hostedWindow: NSWindow?
+
   func testMountedAppShellRendersDatabaseAndPanePublicationsUntilObservationIsCancelled()
     async throws
   {
@@ -44,14 +46,15 @@ final class SSHProfilesHostedAppShellPublicationTests: XCTestCase {
     let host = NSHostingView(rootView: shell)
     host.frame = NSRect(x: 0, y: 0, width: 1_000, height: 650)
     let window = NSWindow(
-      contentRect: host.frame,
+      contentRect: NSRect(x: -10_000, y: -10_000, width: 1_000, height: 650),
       styleMask: [.borderless],
       backing: .buffered,
       defer: false
     )
+    window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderFront(nil)
-    defer { window.close() }
+    Self.hostedWindow = window
 
     try await Self.waitForHostedUpdate(host) {
       probe.lastProfileName == "Initial" && probe.projectionReads > 0

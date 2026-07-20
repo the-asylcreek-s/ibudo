@@ -521,7 +521,9 @@ private func appShellWorkspaceDeletionClosePrompt(
 }
 
 @MainActor
-private final class AppShellWorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter {
+private final class AppShellWorkspaceDeletionTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalClosePreflightingAdapter
+{
   var closeResults: [PaneContentID: TerminalClosePolicyResult] = [:]
   private(set) var closeRequests: [(paneContentID: PaneContentID, reason: TerminalCloseReason)] =
     []
@@ -550,6 +552,14 @@ private final class AppShellWorkspaceDeletionTerminalAdapter: TerminalRuntimeAda
   func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
 
   func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    closeRequests.append((paneContentID, reason))
+    return closeResults[paneContentID] ?? .closed(paneContentID)
+  }
+
+  func preflightClose(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult {

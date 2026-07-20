@@ -3,12 +3,12 @@ import Foundation
 import GhosttyTerminal
 import IbudoCommands
 import IbudoCore
-import IbudoServices
-import IbudoTerminalRuntime
 import Security
 import XCTest
 
 @testable import IbudoDebug
+@testable import IbudoServices
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
@@ -71,10 +71,10 @@ final class SSHSecretInsertionSignedHostAcceptanceTests: XCTestCase {
     let window = NSWindow(
       contentRect: NSRect(x: -10_000, y: -10_000, width: 900, height: 500),
       styleMask: [.titled], backing: .buffered, defer: false)
-    defer {
+    window.isReleasedWhenClosed = false
+    addTeardownBlock { @MainActor in
       sessionFactory.close()
-      window.close()
-      fixture.close()
+      await fixture.close(retaining: window)
     }
 
     let paneID = try await fixture.connectProfile()

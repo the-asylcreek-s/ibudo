@@ -505,7 +505,9 @@ final class RuntimeLaunchBootstrapWorkspaceTabProjectionTests: XCTestCase {
 }
 
 @MainActor
-private final class WorkspaceProjectionTerminalAdapter: TerminalRuntimeAdapter {
+private final class WorkspaceProjectionTerminalAdapter: TerminalRuntimeAdapter,
+  TerminalClosePreflightingAdapter
+{
   func prepare(_ request: LocalTerminalLaunchRequest) -> TerminalAdapterPrepareResult {
     .running(request.paneContentID)
   }
@@ -521,6 +523,13 @@ private final class WorkspaceProjectionTerminalAdapter: TerminalRuntimeAdapter {
   func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
 
   func close(
+    _ paneContentID: PaneContentID,
+    reason: TerminalCloseReason
+  ) -> TerminalClosePolicyResult {
+    .closed(paneContentID)
+  }
+
+  func preflightClose(
     _ paneContentID: PaneContentID,
     reason: TerminalCloseReason
   ) -> TerminalClosePolicyResult {

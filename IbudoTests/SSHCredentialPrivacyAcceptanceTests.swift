@@ -32,7 +32,7 @@ final class SSHCredentialPrivacyAcceptanceTests: XCTestCase {
         "IbudoDiagnostics", "IbudoPaneRuntime", "IbudoServices", "IbudoStorage",
         "IbudoTerminalRuntime",
       ])
-    XCTAssertEqual(evidence.inspectedSourceCount, 411)
+    XCTAssertEqual(evidence.inspectedSourceCount, 432)
     XCTAssertEqual(exportEvidence.inspectedSourceRoots, evidence.inspectedSourceRoots)
     XCTAssertEqual(exportEvidence.inspectedSourceCount, evidence.inspectedSourceCount)
     XCTAssertEqual(exportEvidence.inspectedSourceFiles, evidence.inspectedSourceFiles)

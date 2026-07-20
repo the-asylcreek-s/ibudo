@@ -873,6 +873,8 @@ targets:
       - target: IbudoServices
       - target: IbudoTerminalRuntime
       - target: IbudoBrowserRuntime
+      - target: IbudoDiffRuntime
+      - target: IbudoWebAssets
       - package: GRDB
         product: GRDB
       - package: GRDB

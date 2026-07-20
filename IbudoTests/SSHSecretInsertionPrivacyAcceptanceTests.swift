@@ -5,12 +5,12 @@ import IbudoCommands
 import IbudoCore
 import IbudoDiagnostics
 import IbudoServices
-import IbudoStorage
 import IbudoTerminalRuntime
 import XCTest
 
 @testable import IbudoAppShell
 @testable import IbudoDebug
+@testable import IbudoStorage
 
 @MainActor
 final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
@@ -121,9 +121,9 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
     let window = NSWindow(
       contentRect: NSRect(x: -10_000, y: -10_000, width: 800, height: 500),
       styleMask: [.titled], backing: .buffered, defer: false)
-    defer {
-      window.close()
-      fixture.close()
+    window.isReleasedWhenClosed = false
+    addTeardownBlock { @MainActor in
+      await fixture.close(retaining: window)
     }
     let paneID = try await fixture.connectProfile()
     try await fixture.attachAndFocus(paneID: paneID, window: window)

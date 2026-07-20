@@ -348,11 +348,11 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
           "selection_end_side": "new",
           "selection_end_offset": "0",
         ])))
-    for _ in 0..<100 where coordinator.state(for: "pane-invalid") != .ready {
-      await Task.yield()
-    }
-    XCTAssertEqual(sessionFactory.sessions[1].events, ["render"])
-    XCTAssertTrue(sessionFactory.sessions[1].restoredHints.isEmpty)
+    await sessionFactory.waitForSessionCount(2)
+    while coordinator.state(for: "pane-invalid") != .ready { await Task.yield() }
+    let invalidSession = sessionFactory.sessions[1]
+    XCTAssertEqual(invalidSession.events, ["render"])
+    XCTAssertTrue(invalidSession.restoredHints.isEmpty)
   }
 
   func testCoordinatorCommitsValidatedLiveHintsWithoutRequestingAnotherDocument() async throws {
@@ -819,8 +819,16 @@ private final class DiffRendererFixtureProvider: DiffDocumentProviding, @uncheck
       recordedRequestCount += 1
       recordedLastRequest = request
     }
+    let document = DiffDocument(
+      documentID: request.documentID,
+      sourceKey: documentValue.sourceKey,
+      generation: request.generation,
+      files: documentValue.files,
+      summary: documentValue.summary,
+      renderPolicy: documentValue.renderPolicy,
+      capabilities: documentValue.capabilities)
     let operation = DiffDocumentProviderOperationTicket(request: request)
-    operation.succeed(document: documentValue, failure: nil)
+    operation.succeed(document: document, failure: nil)
     return operation
   }
 }

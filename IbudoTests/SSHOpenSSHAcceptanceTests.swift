@@ -3,8 +3,9 @@ import Foundation
 import GhosttyTerminal
 import IbudoCore
 import IbudoDiagnostics
-import IbudoTerminalRuntime
 import XCTest
+
+@testable import IbudoTerminalRuntime
 
 @MainActor
 final class SSHOpenSSHAcceptanceTests: XCTestCase {

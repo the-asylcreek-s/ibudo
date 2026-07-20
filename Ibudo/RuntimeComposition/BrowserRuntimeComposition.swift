@@ -39,12 +39,12 @@ struct BrowserFocusDispatchRetryScheduler: BrowserFocusRetryScheduling {
 
 @MainActor
 func browserRuntimeFocusWouldStealBrowserAddressTextInput() -> Bool {
-  if let event = NSApp.currentEvent, browserFocusMouseDownEvent(event),
+  if let event = NSApplication.shared.currentEvent, browserFocusMouseDownEvent(event),
     isBrowserAddressTextInput(browserFocusEventHitView(event))
   {
     return true
   }
-  if let responder = NSApp.currentEvent?.window?.firstResponder,
+  if let responder = NSApplication.shared.currentEvent?.window?.firstResponder,
     isBrowserAddressTextInput(responder)
   {
     return true

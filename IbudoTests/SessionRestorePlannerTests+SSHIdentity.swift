@@ -131,6 +131,7 @@ extension SessionRestorePlannerTests {
         "-l", "deploy",
         "-p", "2222",
         "-i", "~/.ssh/saved",
+        "-o", "SendEnv=LC_CTYPE",
         "-o", "IdentitiesOnly=yes",
         "saved.example.com",
       ]
