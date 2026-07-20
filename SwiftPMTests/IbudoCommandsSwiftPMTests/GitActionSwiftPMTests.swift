@@ -72,6 +72,14 @@ struct GitActionSwiftPMTests {
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(
+        id: "git.stage_folder",
+        payload: ["path": .string("Sources"), "section": .string("tracked")]
+      ),
+      ActionRequest(
+        id: "git.unstage_folder",
+        payload: ["path": .string("Sources"), "section": .string("tracked")]
+      ),
       ActionRequest(id: "git.commit", payload: ["message": .string("Update README")]),
     ] {
       expectEqual(
@@ -110,6 +118,18 @@ struct GitActionSwiftPMTests {
             calls.append(("git.unstage_file", repo))
             return .succeeded
           },
+          stageFolder: { repo, path, section, _ in
+            expectEqual(path, "Sources")
+            expectEqual(section, "tracked")
+            calls.append(("git.stage_folder", repo))
+            return .succeeded
+          },
+          unstageFolder: { repo, path, section, _ in
+            expectEqual(path, "Sources")
+            expectEqual(section, "tracked")
+            calls.append(("git.unstage_folder", repo))
+            return .succeeded
+          },
           commit: { repo, message, _ in
             expectEqual(message, "Update README")
             calls.append(("git.commit", repo))
@@ -125,6 +145,14 @@ struct GitActionSwiftPMTests {
       ActionRequest(id: "git.refresh"),
       ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),
       ActionRequest(id: "git.unstage_file", payload: ["path": .string("README.md")]),
+      ActionRequest(
+        id: "git.stage_folder",
+        payload: ["path": .string("Sources"), "section": .string("tracked")]
+      ),
+      ActionRequest(
+        id: "git.unstage_folder",
+        payload: ["path": .string("Sources"), "section": .string("tracked")]
+      ),
       ActionRequest(id: "git.commit", payload: ["message": .string("  Update README  ")]),
     ] {
       expectEqual(
@@ -140,9 +168,11 @@ struct GitActionSwiftPMTests {
         "git.refresh",
         "git.stage_file",
         "git.unstage_file",
+        "git.stage_folder",
+        "git.unstage_folder",
         "git.commit",
       ] as [ActionID])
-    expectEqual(calls.map(\.1), Array(repeating: repo, count: 5))
+    expectEqual(calls.map(\.1), Array(repeating: repo, count: 7))
   }
 
   @Test

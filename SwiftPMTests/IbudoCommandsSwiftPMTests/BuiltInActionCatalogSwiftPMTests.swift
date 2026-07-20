@@ -44,6 +44,8 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("git.refresh"))
     expectTrue(registeredActionIDs.contains("git.stage_file"))
     expectTrue(registeredActionIDs.contains("git.unstage_file"))
+    expectTrue(registeredActionIDs.contains("git.stage_folder"))
+    expectTrue(registeredActionIDs.contains("git.unstage_folder"))
     expectTrue(registeredActionIDs.contains("git.commit"))
   }
 
@@ -271,15 +273,21 @@ struct BuiltInActionCatalogSwiftPMTests {
     let refresh = try #require(registry.descriptor(for: "git.refresh"))
     let stageFile = try #require(registry.descriptor(for: "git.stage_file"))
     let unstageFile = try #require(registry.descriptor(for: "git.unstage_file"))
+    let stageFolder = try #require(registry.descriptor(for: "git.stage_folder"))
+    let unstageFolder = try #require(registry.descriptor(for: "git.unstage_folder"))
     let commit = try #require(registry.descriptor(for: "git.commit"))
 
     expectEqual(openChanges.title, "Open Changes")
     expectEqual(refresh.title, "Refresh Git")
     expectEqual(stageFile.title, "Stage File")
     expectEqual(unstageFile.title, "Unstage File")
+    expectEqual(stageFolder.title, "Stage Folder")
+    expectEqual(unstageFolder.title, "Unstage Folder")
     expectEqual(commit.title, "Commit")
 
-    for descriptor in [openChanges, refresh, stageFile, unstageFile, commit] {
+    for descriptor in [
+      openChanges, refresh, stageFile, unstageFile, stageFolder, unstageFolder, commit,
+    ] {
       expectEqual(descriptor.category, .git)
       expectEqual(descriptor.context, .gitPanel)
       expectFalse(descriptor.requiresConfirmation)
@@ -298,6 +306,12 @@ struct BuiltInActionCatalogSwiftPMTests {
       unstageFile.payloadSchema.fields,
       ["path": ActionPayloadField(.string)]
     )
+    let folderPayloadFields = [
+      "path": ActionPayloadField(.string),
+      "section": ActionPayloadField(.string),
+    ]
+    expectEqual(stageFolder.payloadSchema.fields, folderPayloadFields)
+    expectEqual(unstageFolder.payloadSchema.fields, folderPayloadFields)
     expectEqual(
       commit.payloadSchema.fields,
       ["message": ActionPayloadField(.string, required: false)]
@@ -307,12 +321,16 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(refresh.sideEffects.isEmpty)
     expectTrue(stageFile.sideEffects.contains(.mutatesExternalState))
     expectTrue(unstageFile.sideEffects.contains(.mutatesExternalState))
+    expectTrue(stageFolder.sideEffects.contains(.mutatesExternalState))
+    expectTrue(unstageFolder.sideEffects.contains(.mutatesExternalState))
     expectTrue(commit.sideEffects.contains(.mutatesExternalState))
 
     expectFalse(openChanges.recordsActivity)
     expectTrue(refresh.recordsActivity)
     expectTrue(stageFile.recordsActivity)
     expectTrue(unstageFile.recordsActivity)
+    expectTrue(stageFolder.recordsActivity)
+    expectTrue(unstageFolder.recordsActivity)
     expectTrue(commit.recordsActivity)
   }
 

@@ -356,6 +356,12 @@ func createNativeWorkspaceTabWindow(_ request: NativeWorkspaceTabWindowRequest) 
             nodeIDs,
             context: context
           )
+        case .toggleExpandedNodeID(let nodeID, let defaultNodeIDs):
+          _ = request.runtime.gitFocusedRepoRuntimeStore.toggleExpandedPanelNodeID(
+            nodeID,
+            defaultNodeIDs: defaultNodeIDs,
+            context: context
+          )
         case .setScrollAnchor(let anchor):
           _ = request.runtime.gitFocusedRepoRuntimeStore.setPanelScrollAnchor(
             anchor,

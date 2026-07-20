@@ -70,6 +70,8 @@ final class GitFocusedRepoRuntimeModel {
     refresher: @escaping GitFocusedRepoRuntimeRefresher,
     stageFile: @escaping GitFocusedRepoRuntimeFileMutation,
     unstageFile: @escaping GitFocusedRepoRuntimeFileMutation,
+    stageFiles: @escaping GitFocusedRepoRuntimeFileBatchMutation,
+    unstageFiles: @escaping GitFocusedRepoRuntimeFileBatchMutation,
     stageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     unstageAll: @escaping GitFocusedRepoRuntimeBulkMutation,
     commit: @escaping GitFocusedRepoRuntimeCommitMutation,
@@ -84,6 +86,8 @@ final class GitFocusedRepoRuntimeModel {
     self.mutationCoordinator = GitFocusedRepoMutationCoordinator(
       stageFile: stageFile,
       unstageFile: unstageFile,
+      stageFiles: stageFiles,
+      unstageFiles: unstageFiles,
       stageAll: stageAll,
       unstageAll: unstageAll,
       commit: commit
@@ -217,6 +221,16 @@ final class GitFocusedRepoRuntimeModel {
     expandedNodeIDsByRepoRoot[repoRoot] = nodeIDs
   }
 
+  func toggleExpandedPanelNodeID(_ nodeID: String, defaultNodeIDs: Set<String>) {
+    var nodeIDs = expandedPanelNodeIDs ?? defaultNodeIDs
+    if nodeIDs.contains(nodeID) {
+      nodeIDs.remove(nodeID)
+    } else {
+      nodeIDs.insert(nodeID)
+    }
+    setExpandedPanelNodeIDs(nodeIDs)
+  }
+
   func setPanelScrollAnchor(_ anchor: String?) {
     guard let repoRoot = state.resolvedContext?.repoRoot else {
       return
@@ -288,6 +302,15 @@ final class GitFocusedRepoRuntimeModel {
     case manual
     case mutation(GitOperationID)
     case history
+
+    var publishesRefreshActivity: Bool {
+      switch self {
+      case .automatic, .manual, .history:
+        true
+      case .mutation:
+        false
+      }
+    }
   }
 
   private func refreshSnapshot(
@@ -309,7 +332,9 @@ final class GitFocusedRepoRuntimeModel {
       refreshSlices: slices
     )
     let generation = context.contextGeneration
-    beginActiveRefresh(slices)
+    if kind.publishesRefreshActivity {
+      beginActiveRefresh(slices)
+    }
     let outcome = await refresher(
       GitFocusedRepoRuntimeRefreshRequest(
         repoRoot: context.repoRoot,
@@ -322,7 +347,9 @@ final class GitFocusedRepoRuntimeModel {
         diffSource: nil
       )
     )
-    if state.resolvedContext?.contextGeneration == generation {
+    if kind.publishesRefreshActivity,
+      state.resolvedContext?.contextGeneration == generation
+    {
       endActiveRefresh(slices)
     }
     applyRefreshOutcome(

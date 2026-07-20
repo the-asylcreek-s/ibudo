@@ -171,6 +171,43 @@ final class GitPanelViewTests: XCTestCase {
     XCTAssertEqual(readme.checkboxState, .mixed)
   }
 
+  func testTreeCheckboxRequestsUseOnlyRowsSupportingTheDerivedAction() throws {
+    let model = GitPanelModel(
+      state: .resolved(
+        context(
+          snapshot: snapshot(
+            changedFiles: [
+              GitChangedFile(
+                path: "Sources/Git/Staged.swift",
+                stagedState: .modified,
+                unstagedState: .none,
+                bucket: .staged
+              ),
+              GitChangedFile(
+                path: "Sources/Git/Unstaged.swift",
+                unstagedState: .modified,
+                bucket: .unstaged
+              ),
+            ]
+          )
+        )
+      )
+    )
+    let tracked = try XCTUnwrap(model.sections.first { $0.id == "tracked" })
+    let sources = try XCTUnwrap(tracked.tree.first)
+
+    XCTAssertEqual(
+      model.checkboxRequest(for: sources, sectionID: tracked.id),
+      ActionRequest(
+        id: "git.stage_folder",
+        payload: [
+          "path": .string("Sources"),
+          "section": .string("tracked"),
+        ]
+      )
+    )
+  }
+
   func testHeaderSummaryAndBulkActionsUseLatestSafeSnapshot() throws {
     let model = GitPanelModel(
       state: .resolved(

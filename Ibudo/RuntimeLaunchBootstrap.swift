@@ -241,6 +241,8 @@ enum RuntimeLaunchBootstrap {
     gitRepositoryRefresh: GitFocusedRepoRuntimeRefresher? = nil,
     gitStageFile: GitFocusedRepoRuntimeFileMutation? = nil,
     gitUnstageFile: GitFocusedRepoRuntimeFileMutation? = nil,
+    gitStageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
+    gitUnstageFiles: GitFocusedRepoRuntimeFileBatchMutation? = nil,
     gitStageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitUnstageAll: GitFocusedRepoRuntimeBulkMutation? = nil,
     gitCommit: GitFocusedRepoRuntimeCommitMutation? = nil,
@@ -359,6 +361,8 @@ enum RuntimeLaunchBootstrap {
         repositoryRefresh: gitRepositoryRefresh,
         stageFile: gitStageFile,
         unstageFile: gitUnstageFile,
+        stageFiles: gitStageFiles,
+        unstageFiles: gitUnstageFiles,
         stageAll: gitStageAll,
         unstageAll: gitUnstageAll,
         commit: gitCommit

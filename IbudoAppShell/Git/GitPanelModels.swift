@@ -52,11 +52,50 @@ struct GitPanelModel: Equatable, Sendable {
   let historyRefreshPhase: GitPanelRefreshPhase
   let stashRefreshPhase: GitPanelRefreshPhase
 
+  static func == (lhs: GitPanelModel, rhs: GitPanelModel) -> Bool {
+    lhs.repositoryKey == rhs.repositoryKey
+      && lhs.selectedTab == rhs.selectedTab
+      && lhs.selectedPath == rhs.selectedPath
+      && lhs.expandedNodeIDs == rhs.expandedNodeIDs
+      && lhs.scrollAnchor == rhs.scrollAnchor
+      && lhs.isRetargeting == rhs.isRetargeting
+      && lhs.workingTreeRefreshPhase == rhs.workingTreeRefreshPhase
+      && lhs.historyRefreshPhase == rhs.historyRefreshPhase
+      && lhs.stashRefreshPhase == rhs.stashRefreshPhase
+      && lhs.commitDraft == rhs.commitDraft
+      && lhs.inlineFailure == rhs.inlineFailure
+      && lhs.title == rhs.title
+      && lhs.statusTitle == rhs.statusTitle
+      && lhs.statusDetail == rhs.statusDetail
+      && lhs.rootTrustTitle == rhs.rootTrustTitle
+      && lhs.primaryActionTitle == rhs.primaryActionTitle
+      && lhs.refreshTitle == rhs.refreshTitle
+      && lhs.refreshStateTitle == rhs.refreshStateTitle
+      && lhs.cleanStateTitle == rhs.cleanStateTitle
+      && lhs.cleanStateDetail == rhs.cleanStateDetail
+      && lhs.isCommitEnabled == rhs.isCommitEnabled
+      && lhs.stashPreview == rhs.stashPreview
+      && lhs.prTitle == rhs.prTitle
+      && lhs.prStateTitle == rhs.prStateTitle
+      && lhs.showsCommitControls == rhs.showsCommitControls
+      && lhs.branchTitle == rhs.branchTitle
+      && lhs.aheadCount == rhs.aheadCount
+      && lhs.behindCount == rhs.behindCount
+      && lhs.additions == rhs.additions
+      && lhs.deletions == rhs.deletions
+      && lhs.isStageAllEnabled == rhs.isStageAllEnabled
+      && lhs.isUnstageAllEnabled == rhs.isUnstageAllEnabled
+      && lhs.rows == rhs.rows
+      && lhs.sections == rhs.sections
+      && lhs.recentHistory == rhs.recentHistory
+  }
+
   init(
     state: GitFocusedRepoPanelState = .unavailable(
       GitFocusedRepoUnavailableState(reason: .noTerminalContext)
     ),
-    transient: GitPanelTransientState = GitPanelTransientState()
+    transient: GitPanelTransientState = GitPanelTransientState(),
+    sectionCache: GitPanelSectionProjectionCache? = nil
   ) {
     commitDraft = transient.commitDraft
     inlineFailure = transient.inlineFailure
@@ -97,7 +136,11 @@ struct GitPanelModel: Equatable, Sendable {
       prStateTitle = nil
       showsCommitControls = false
     case .resolved(let context):
-      let resolved = Self.resolvedContent(context: context, transient: transient)
+      let resolved = Self.resolvedContent(
+        context: context,
+        transient: transient,
+        sectionCache: sectionCache
+      )
       title = resolved.title
       statusTitle = "Repository ready"
       statusDetail = nil
@@ -131,7 +174,11 @@ struct GitPanelModel: Equatable, Sendable {
         && transient.pendingRowOperations.isEmpty
         && !transient.isBulkOperationPending
     case .refreshFailed(let context, _):
-      let resolved = Self.resolvedContent(context: context, transient: transient)
+      let resolved = Self.resolvedContent(
+        context: context,
+        transient: transient,
+        sectionCache: sectionCache
+      )
       title = resolved.title
       statusTitle = "Repository metadata unavailable"
       statusDetail = "Using the last resolved repository context."
@@ -275,6 +322,10 @@ struct GitPanelModel: Equatable, Sendable {
     guard let row = row(path: path) else {
       return nil
     }
+    return request(for: row, actionID: actionID)
+  }
+
+  func request(for row: GitPanelChangeRow, actionID: ActionID) -> ActionRequest? {
     switch actionID {
     case "git.open_changes":
       return ActionRequest(id: "git.open_changes", payload: ["path": .string(row.path)])
@@ -282,10 +333,34 @@ struct GitPanelModel: Equatable, Sendable {
       guard row.actionIDs.contains(actionID) else {
         return nil
       }
-      return ActionRequest(id: actionID, payload: ["path": .string(path)])
+      return ActionRequest(id: actionID, payload: ["path": .string(row.path)])
     default:
       return nil
     }
+  }
+
+  func checkboxRequest(for node: GitPanelTreeNode, sectionID: String) -> ActionRequest? {
+    let fileActionID: ActionID =
+      node.checkboxState == .checked
+      ? "git.unstage_file"
+      : "git.stage_file"
+    if let row = node.row {
+      return request(for: row, actionID: fileActionID)
+    }
+    guard node.checkboxState != .unavailable else {
+      return nil
+    }
+    let actionID: ActionID =
+      node.checkboxState == .checked
+      ? "git.unstage_folder"
+      : "git.stage_folder"
+    return ActionRequest(
+      id: actionID,
+      payload: [
+        "path": .string(node.id),
+        "section": .string(sectionID),
+      ]
+    )
   }
 
   func row(path: String) -> GitPanelChangeRow? {
@@ -302,14 +377,15 @@ struct GitPanelModel: Equatable, Sendable {
 
   private static func resolvedContent(
     context: GitFocusedRepoContext,
-    transient: GitPanelTransientState
+    transient: GitPanelTransientState,
+    sectionCache: GitPanelSectionProjectionCache?
   ) -> GitPanelResolvedContentProjection {
     let snapshot = context.snapshot
     let workingTree = snapshot?.workingTree
-    let sections = sections(
-      for: workingTree?.changedFiles ?? [],
-      pending: transient.pendingRowOperations
-    )
+    let files = workingTree?.changedFiles ?? []
+    let sections =
+      sectionCache?.sections(files: files, pending: transient.pendingRowOperations)
+      ?? sections(for: files, pending: transient.pendingRowOperations)
     let cleanStateTitle = workingTree?.hasChanges == false ? "Working tree clean" : nil
     let cleanStateDetail = workingTree?.hasChanges == false ? "No changes" : nil
     let hasPendingRowOperations = !transient.pendingRowOperations.isEmpty
@@ -332,7 +408,7 @@ struct GitPanelModel: Equatable, Sendable {
     )
   }
 
-  private static func sections(
+  fileprivate static func sections(
     for files: [GitChangedFile],
     pending: [String: GitPanelPendingRowOperation]
   ) -> [GitPanelSection] {
@@ -725,19 +801,34 @@ extension GitPanelModel {
     }
   }
 
-  var expandableNodeIDs: Set<String> {
-    Set(sections.map { "section:\($0.id)" })
-      .union(sections.flatMap { expandableNodeIDs(in: $0.tree) })
+}
+
+final class GitPanelSectionProjectionCache {
+  private var files: [GitChangedFile]?
+  private var pending: [String: GitPanelPendingRowOperation] = [:]
+  private var cachedSections: [GitPanelSection] = []
+  private(set) var missCount = 0
+
+  func model(
+    state: GitFocusedRepoPanelState,
+    transient: GitPanelTransientState
+  ) -> GitPanelModel {
+    GitPanelModel(state: state, transient: transient, sectionCache: self)
   }
 
-  private func expandableNodeIDs(in nodes: [GitPanelTreeNode]) -> [String] {
-    nodes.reduce(into: []) { result, node in
-      guard node.isFolder else {
-        return
-      }
-      result.append("folder:\(node.id)")
-      result.append(contentsOf: expandableNodeIDs(in: node.children))
+  func sections(
+    files: [GitChangedFile],
+    pending: [String: GitPanelPendingRowOperation]
+  ) -> [GitPanelSection] {
+    guard self.files != files || self.pending != pending else {
+      return cachedSections
     }
+    let sections = GitPanelModel.sections(for: files, pending: pending)
+    self.files = files
+    self.pending = pending
+    cachedSections = sections
+    missCount += 1
+    return sections
   }
 }
 

@@ -40,6 +40,7 @@ public enum GitPanelInteraction: Sendable, Equatable {
   case selectTab(GitPanelTab)
   case selectPath(String?)
   case setExpandedNodeIDs(Set<String>)
+  case toggleExpandedNodeID(String, defaultNodeIDs: Set<String>)
   case setScrollAnchor(String?)
 }
 

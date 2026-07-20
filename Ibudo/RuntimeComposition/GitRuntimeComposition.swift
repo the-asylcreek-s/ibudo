@@ -58,6 +58,24 @@ enum GitRuntimeComposition {
               requestID: request.requestID
             )
           },
+        stageFiles: inputs.stageFiles
+          ?? { request in
+            try await mutationService.stageFiles(
+              repoRoot: request.repoRoot,
+              files: request.files,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
+        unstageFiles: inputs.unstageFiles
+          ?? { request in
+            try await mutationService.unstageFiles(
+              repoRoot: request.repoRoot,
+              files: request.files,
+              operationID: request.operationID,
+              requestID: request.requestID
+            )
+          },
         stageAll: inputs.stageAll
           ?? { request in
             try await mutationService.stageAll(

@@ -20,6 +20,10 @@ public struct GitActionHandlers: Sendable {
   public let stageFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let unstageFileAvailability: ActionAvailabilityEvaluator
   public let unstageFile: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let stageFolderAvailability: ActionAvailabilityEvaluator
+  public let stageFolder: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
+  public let unstageFolderAvailability: ActionAvailabilityEvaluator
+  public let unstageFolder: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
   public let commitAvailability: ActionAvailabilityEvaluator
   public let commit: @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult
 
@@ -48,6 +52,15 @@ public struct GitActionHandlers: Sendable {
     unstageFile:
       @escaping @MainActor @Sendable (RepoActionContext, String, ActionContextSnapshot) ->
       GitActionResult = { _, _, _ in .unavailable(unavailableRuntime()) },
+    stageFolderAvailability: @escaping ActionAvailabilityEvaluator = Self.folderPayloadAvailability,
+    stageFolder:
+      @escaping @MainActor @Sendable (RepoActionContext, String, String, ActionContextSnapshot) ->
+      GitActionResult = { _, _, _, _ in .unavailable(unavailableRuntime()) },
+    unstageFolderAvailability: @escaping ActionAvailabilityEvaluator = Self
+      .folderPayloadAvailability,
+    unstageFolder:
+      @escaping @MainActor @Sendable (RepoActionContext, String, String, ActionContextSnapshot) ->
+      GitActionResult = { _, _, _, _ in .unavailable(unavailableRuntime()) },
     commitAvailability: @escaping ActionAvailabilityEvaluator = Self.commitPayloadAvailability,
     commit:
       @escaping @MainActor @Sendable (RepoActionContext, String?, ActionContextSnapshot) ->
@@ -65,6 +78,10 @@ public struct GitActionHandlers: Sendable {
     self.stageFile = Self.requiredPathAction(stageFileAvailability, stageFile)
     self.unstageFileAvailability = unstageFileAvailability
     self.unstageFile = Self.requiredPathAction(unstageFileAvailability, unstageFile)
+    self.stageFolderAvailability = stageFolderAvailability
+    self.stageFolder = Self.folderAction(stageFolderAvailability, stageFolder)
+    self.unstageFolderAvailability = unstageFolderAvailability
+    self.unstageFolder = Self.folderAction(unstageFolderAvailability, unstageFolder)
     self.commitAvailability = commitAvailability
     self.commit = Self.optionalTrimmedMessageAction(commitAvailability, commit)
   }
@@ -72,6 +89,11 @@ public struct GitActionHandlers: Sendable {
   private enum PayloadResolution<Payload: Sendable>: Sendable {
     case valid(Payload)
     case invalid(ActionUnavailable)
+  }
+
+  private struct FolderPayload: Sendable {
+    let path: String
+    let section: String
   }
 
   private static func action<Payload: Sendable>(
@@ -127,7 +149,7 @@ public struct GitActionHandlers: Sendable {
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
     action(
       availability,
-      payload: { request in
+      payload: { request -> PayloadResolution<String> in
         guard let path = stringPayload("path", in: request) else {
           return .invalid(missingGitPath())
         }
@@ -145,7 +167,7 @@ public struct GitActionHandlers: Sendable {
   ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
     action(
       availability,
-      payload: { request in
+      payload: { request -> PayloadResolution<String?> in
         guard request.payload["path"] != nil else {
           return .valid(nil)
         }
@@ -155,6 +177,29 @@ public struct GitActionHandlers: Sendable {
         return .valid(path)
       },
       operation: operation
+    )
+  }
+
+  private static func folderAction(
+    _ availability: @escaping ActionAvailabilityEvaluator,
+    _ operation:
+      @escaping @MainActor @Sendable (RepoActionContext, String, String, ActionContextSnapshot) ->
+      GitActionResult
+  ) -> @Sendable (ActionRequest, ActionContextSnapshot) -> ActionDispatchResult {
+    action(
+      availability,
+      payload: { request -> PayloadResolution<FolderPayload> in
+        guard let path = stringPayload("path", in: request) else {
+          return .invalid(missingGitPath())
+        }
+        guard let section = stringPayload("section", in: request) else {
+          return .invalid(missingGitSection())
+        }
+        return .valid(FolderPayload(path: path, section: section))
+      },
+      operation: { repo, payload, context in
+        operation(repo, payload.path, payload.section, context)
+      }
     )
   }
 
@@ -187,6 +232,8 @@ public struct GitActionHandlers: Sendable {
     unstageAllAvailability: unavailableRuntimeAvailability(Self.unstageAllAvailability),
     stageFileAvailability: unavailableRuntimeAvailability(Self.pathPayloadAvailability),
     unstageFileAvailability: unavailableRuntimeAvailability(Self.pathPayloadAvailability),
+    stageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
+    unstageFolderAvailability: unavailableRuntimeAvailability(Self.folderPayloadAvailability),
     commitAvailability: unavailableRuntimeAvailability(Self.commitPayloadAvailability)
   )
 
@@ -203,6 +250,19 @@ public struct GitActionHandlers: Sendable {
     }
     guard stringPayload("path", in: request) != nil else {
       return .unavailable(missingGitPath())
+    }
+    return .available
+  }
+
+  public static let folderPayloadAvailability: ActionAvailabilityEvaluator = { request, context in
+    guard context.repo != nil else {
+      return .unavailable(missingResolvedRepo())
+    }
+    guard stringPayload("path", in: request) != nil else {
+      return .unavailable(missingGitPath())
+    }
+    guard stringPayload("section", in: request) != nil else {
+      return .unavailable(missingGitSection())
     }
     return .available
   }
@@ -297,6 +357,13 @@ public struct GitActionHandlers: Sendable {
     ActionUnavailable(
       reason: "No Git snapshot row path was provided.",
       diagnosticCode: "missing_git_path"
+    )
+  }
+
+  public static func missingGitSection() -> ActionUnavailable {
+    ActionUnavailable(
+      reason: "No Git panel section was provided.",
+      diagnosticCode: "missing_git_section"
     )
   }
 

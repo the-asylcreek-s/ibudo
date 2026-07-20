@@ -1,0 +1,201 @@
+import IbudoCommands
+import IbudoCore
+import XCTest
+
+@testable import IbudoAppShell
+
+@MainActor
+final class GitPanelVisibleTreeProjectionTests: XCTestCase {
+  func testProjectionIncludesOnlyExpandedTreeRows() {
+    let sourceFile = changeRow(path: "Sources/App.swift")
+    let readme = changeRow(path: "README.md")
+    let sources = GitPanelTreeNode(
+      id: "Sources",
+      title: "Sources",
+      row: nil,
+      children: [
+        GitPanelTreeNode(
+          id: sourceFile.path,
+          title: "App.swift",
+          row: sourceFile,
+          children: [],
+          checkboxState: .unchecked
+        )
+      ],
+      checkboxState: .unchecked
+    )
+    let readmeNode = GitPanelTreeNode(
+      id: readme.path,
+      title: "README.md",
+      row: readme,
+      children: [],
+      checkboxState: .unchecked
+    )
+    let section = GitPanelSection(
+      id: "tracked",
+      title: "Tracked",
+      rows: [sourceFile, readme],
+      tree: [sources, readmeNode]
+    )
+
+    let collapsedFolderRows = GitPanelVisibleTreeProjection.rows(
+      sections: [section],
+      expandedNodeIDs: ["section:tracked"],
+      checkboxRequest: { _, _ in nil },
+      openRequest: { _ in nil }
+    )
+    XCTAssertEqual(
+      collapsedFolderRows.map(\.id),
+      ["section:tracked", "folder:Sources", "README.md"]
+    )
+    XCTAssertEqual(collapsedFolderRows.map(\.depth), [0, 0, 0])
+
+    let expandedFolderRows = GitPanelVisibleTreeProjection.rows(
+      sections: [section],
+      expandedNodeIDs: ["section:tracked", "folder:Sources"],
+      checkboxRequest: { _, _ in nil },
+      openRequest: { _ in nil }
+    )
+    XCTAssertEqual(
+      expandedFolderRows.map(\.id),
+      ["section:tracked", "folder:Sources", "Sources/App.swift", "README.md"]
+    )
+    XCTAssertEqual(expandedFolderRows.map(\.depth), [0, 0, 1, 0])
+  }
+
+  func testSectionEqualityDoesNotRecursivelyCompareDerivedTree() {
+    let row = changeRow(path: "Sources/App.swift")
+    let lhs = GitPanelSection(id: "tracked", title: "Tracked", rows: [row], tree: [])
+    let rhs = GitPanelSection(
+      id: "tracked",
+      title: "Tracked",
+      rows: [row],
+      tree: [
+        GitPanelTreeNode(
+          id: row.path,
+          title: "App.swift",
+          row: row,
+          children: [],
+          checkboxState: .unchecked
+        )
+      ]
+    )
+
+    XCTAssertEqual(lhs, rhs)
+  }
+
+  func testVisibleRowViewEqualityIgnoresActionClosureIdentity() {
+    let row = GitPanelVisibleTreeRow.section(
+      GitPanelVisibleSectionRow(
+        id: "section:tracked",
+        title: "Tracked",
+        count: 1,
+        isExpanded: true,
+        addsTopSpacing: false
+      )
+    )
+    let lhs = GitPanelVisibleTreeRowView(
+      row: row,
+      selectedPath: nil,
+      expansionDefaults: ["section:tracked"],
+      dispatch: { _ in fatalError() },
+      updateInteraction: { _ in }
+    )
+    let rhs = GitPanelVisibleTreeRowView(
+      row: row,
+      selectedPath: nil,
+      expansionDefaults: ["section:tracked"],
+      dispatch: { _ in fatalError() },
+      updateInteraction: { _ in }
+    )
+    let changedDefaults = GitPanelVisibleTreeRowView(
+      row: row,
+      selectedPath: nil,
+      expansionDefaults: ["section:tracked", "folder:Sources"],
+      dispatch: { _ in fatalError() },
+      updateInteraction: { _ in }
+    )
+
+    XCTAssertEqual(lhs, rhs)
+    XCTAssertNotEqual(lhs, changedDefaults)
+  }
+
+  func testExpansionDefaultsAreBuiltOnlyBeforeExpansionIsCustomized() {
+    let row = changeRow(path: "Sources/App.swift")
+    let section = GitPanelSection(
+      id: "tracked",
+      title: "Tracked",
+      rows: [row],
+      tree: [
+        GitPanelTreeNode(
+          id: "Sources",
+          title: "Sources",
+          row: nil,
+          children: [
+            GitPanelTreeNode(
+              id: row.path,
+              title: "App.swift",
+              row: row,
+              children: [],
+              checkboxState: .unchecked
+            )
+          ],
+          checkboxState: .unchecked
+        )
+      ]
+    )
+
+    XCTAssertEqual(
+      GitPanelVisibleTreeProjection.expansionDefaults(
+        sections: [section],
+        expandedNodeIDs: nil
+      ),
+      ["section:tracked", "folder:Sources"]
+    )
+    XCTAssertEqual(
+      GitPanelVisibleTreeProjection.expansionDefaults(
+        sections: [section],
+        expandedNodeIDs: ["section:tracked"]
+      ),
+      []
+    )
+  }
+
+  func testSectionProjectionCacheReusesDerivedTreeForUnchangedContent() {
+    let cache = GitPanelSectionProjectionCache()
+    let files = [
+      GitChangedFile(path: "Sources/App.swift", status: .modified, bucket: .unstaged)
+    ]
+
+    let first = cache.sections(files: files, pending: [:])
+    let second = cache.sections(files: files, pending: [:])
+
+    XCTAssertEqual(first, second)
+    XCTAssertEqual(cache.missCount, 1)
+
+    let pending = cache.sections(files: files, pending: ["Sources/App.swift": .stage])
+    XCTAssertEqual(pending.first?.rows.first?.pendingTitle, "Staging")
+    XCTAssertEqual(cache.missCount, 2)
+
+    _ = cache.sections(
+      files: files + [GitChangedFile(path: "README.md", status: .untracked, bucket: .untracked)],
+      pending: ["Sources/App.swift": .stage]
+    )
+    XCTAssertEqual(cache.missCount, 3)
+  }
+
+  private func changeRow(path: String) -> GitPanelChangeRow {
+    GitPanelChangeRow(
+      id: path,
+      path: path,
+      title: path,
+      detail: nil,
+      status: .modified,
+      statusTitle: "Unstaged",
+      pendingTitle: nil,
+      actionIDs: ["git.stage_file"],
+      canStage: true,
+      canUnstage: false
+    )
+  }
+}
