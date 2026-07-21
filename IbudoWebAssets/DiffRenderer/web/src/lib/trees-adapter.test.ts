@@ -198,8 +198,12 @@ describe('Trees rail adapter', () => {
 				anchorRect: {} as DOMRect
 			}
 		);
-		expect(menu?.querySelectorAll('button')).toHaveLength(2);
-		(menu?.querySelector('button') as HTMLButtonElement).click();
+		expect((menu as HTMLElement).style.position).toBe('absolute');
+		expect((menu as HTMLElement).style.top).toBe('calc(100% + 4px)');
+		expect((menu as HTMLElement).style.right).toBe('0px');
+		expect(menu?.querySelector('[role="menu"]')).toBeTruthy();
+		expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+		(menu?.querySelector('[role="menuitem"]') as HTMLElement).click();
 		expect(onFileAction).toHaveBeenCalledWith('stage-app');
 		expect(menu?.textContent).not.toMatch(/hunk/i);
 	});

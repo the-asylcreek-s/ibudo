@@ -178,9 +178,10 @@ select {
 
 .files-sidebar {
 	display: flex;
-	width: clamp(18rem, 28vw, 24rem);
-	min-width: 18rem;
+	min-width: 300px;
+	max-width: 1500px;
 	min-height: 0;
+	flex-shrink: 0;
 	flex-direction: column;
 	overflow: hidden;
 	overscroll-behavior: contain;

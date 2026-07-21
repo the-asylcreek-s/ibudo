@@ -1,6 +1,8 @@
 import type { FileTreeCompositionOptions, FileTreeOptions, GitStatusEntry } from '@pierre/trees';
 import { FileTree } from '@pierre/trees';
+import { mount, unmount } from 'svelte';
 
+import FileTreeActionMenu from './FileTreeActionMenu.svelte';
 import type { DiffFileRailRow, DiffFileRailSelectionOrigin } from './renderer';
 
 export interface TreesFileTreePort {
@@ -96,6 +98,7 @@ export class TreesRailAdapter {
 	private rows = new Map<string, DiffFileRailRow>();
 	private released = false;
 	private suppressEvents = false;
+	private actionMenuComponent: ReturnType<typeof mount> | null = null;
 
 	constructor(private readonly options: TreesRailAdapterOptions = {}) {}
 
@@ -158,6 +161,7 @@ export class TreesRailAdapter {
 	release() {
 		if (this.released) return;
 		this.released = true;
+		this.releaseActionMenu();
 		this.tree?.cleanUp();
 		this.tree = null;
 		this.rows.clear();
@@ -181,7 +185,8 @@ export class TreesRailAdapter {
 				enabled: rows.some((row) => row.stageActionID || row.unstageActionID),
 				triggerMode: 'button',
 				buttonVisibility: 'when-needed',
-				render: (item, context) => this.actionMenu(item.path, context.close)
+				render: (item, context) => this.actionMenu(item.path, context.close),
+				onClose: () => this.releaseActionMenu()
 			}
 		});
 	}
@@ -208,21 +213,39 @@ export class TreesRailAdapter {
 	private actionMenu(path: string, close: () => void) {
 		const row = this.rows.get(path);
 		if (!row) return null;
-		const menu = document.createElement('div');
-		for (const [label, actionID] of [
-			['Stage', row.stageActionID],
-			['Unstage', row.unstageActionID]
-		] as const) {
-			if (!actionID) continue;
-			const button = document.createElement('button');
-			button.type = 'button';
-			button.textContent = label;
-			button.addEventListener('click', () => {
-				this.options.onFileAction?.(actionID);
-				close();
-			});
-			menu.append(button);
-		}
-		return menu.childElementCount > 0 ? menu : null;
+		const actions = [
+			row.stageActionID
+				? { actionID: row.stageActionID, label: 'Stage', type: 'stage' as const }
+				: null,
+			row.unstageActionID
+				? { actionID: row.unstageActionID, label: 'Unstage', type: 'unstage' as const }
+				: null
+		].filter((action) => action !== null);
+		if (actions.length === 0) return null;
+
+		this.releaseActionMenu();
+		const host = document.createElement('div');
+		Object.assign(host.style, {
+			position: 'absolute',
+			top: 'calc(100% + 4px)',
+			right: '0'
+		});
+		this.actionMenuComponent = mount(FileTreeActionMenu, {
+			target: host,
+			props: {
+				actions,
+				onSelect: (actionID) => {
+					this.options.onFileAction?.(actionID);
+					close();
+				}
+			}
+		});
+		return host;
+	}
+
+	private releaseActionMenu() {
+		if (!this.actionMenuComponent) return;
+		void unmount(this.actionMenuComponent);
+		this.actionMenuComponent = null;
 	}
 }

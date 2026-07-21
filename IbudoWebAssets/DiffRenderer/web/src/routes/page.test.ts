@@ -291,6 +291,58 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Unified diff')).toBeNull();
 	});
 
+	it('resizes the visible Files rail from its left edge', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await window.ibudoDiffRenderer?.configure({
+			protocolVersion: 1,
+			buildIdentity: 'build-123',
+			runtime: fixtureRuntimeConfiguration()
+		});
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							fileRail: {
+								isVisible: true,
+								rows: [
+									{
+										rowID: 'app',
+										path: 'Sources/App.swift',
+										status: 'modified',
+										stagedState: 'unstaged',
+										additions: 1,
+										deletions: 1,
+										isConflicted: false,
+										isPending: false,
+										contentState: 'current',
+										stageActionID: null,
+										unstageActionID: null
+									}
+								]
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+
+		const sidebar = await waitFor(() => {
+			const element = page.container.querySelector<HTMLElement>('[data-files-sidebar]');
+			expect(element).toBeTruthy();
+			return element;
+		});
+		const handle = within(page.container).getByRole('separator', { name: 'Resize Files sidebar' });
+		expect(sidebar?.style.width).toBe('384px');
+
+		handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 600 }));
+		window.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 }));
+		window.dispatchEvent(new MouseEvent('mouseup'));
+
+		await waitFor(() => expect(sidebar?.style.width).toBe('484px'));
+	});
+
 	it('rejects duplicate file keys before Svelte renders them', async () => {
 		const previousBridge = (
 			window as unknown as { ibudoDiffRenderer?: { receive(request: unknown): boolean } }

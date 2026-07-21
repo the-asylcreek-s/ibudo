@@ -1,5 +1,23 @@
 [
   {
+    "name": "@floating-ui/core",
+    "version": "1.8.0",
+    "license": "MIT",
+    "licenseFile": "licenses/floating-ui__core-1.8.0.txt"
+  },
+  {
+    "name": "@floating-ui/dom",
+    "version": "1.8.0",
+    "license": "MIT",
+    "licenseFile": "licenses/floating-ui__dom-1.8.0.txt"
+  },
+  {
+    "name": "@floating-ui/utils",
+    "version": "0.2.12",
+    "license": "MIT",
+    "licenseFile": "licenses/floating-ui__utils-0.2.12.txt"
+  },
+  {
     "name": "@pierre/diffs",
     "version": "1.2.12",
     "license": "apache-2.0",
@@ -85,6 +103,12 @@
     "licenseFile": "licenses/sveltejs__kit-2.70.0.txt"
   },
   {
+    "name": "bits-ui",
+    "version": "2.18.1",
+    "license": "MIT",
+    "licenseFile": "licenses/bits-ui-2.18.1.txt"
+  },
+  {
     "name": "ccount",
     "version": "2.0.1",
     "license": "MIT",
@@ -101,6 +125,12 @@
     "version": "3.0.0",
     "license": "MIT",
     "licenseFile": "licenses/character-entities-legacy-3.0.0.txt"
+  },
+  {
+    "name": "clsx",
+    "version": "2.1.1",
+    "license": "MIT",
+    "licenseFile": "licenses/clsx-2.1.1.txt"
   },
   {
     "name": "comma-separated-tokens",
@@ -131,6 +161,12 @@
     "version": "3.0.0",
     "license": "MIT",
     "licenseFile": "licenses/html-void-elements-3.0.0.txt"
+  },
+  {
+    "name": "inline-style-parser",
+    "version": "0.2.7",
+    "license": "MIT",
+    "licenseFile": "licenses/inline-style-parser-0.2.7.txt"
   },
   {
     "name": "lru_map",
@@ -187,6 +223,12 @@
     "licenseFile": "licenses/regex-utilities-2.3.0.txt"
   },
   {
+    "name": "runed",
+    "version": "0.35.1",
+    "license": "MIT",
+    "licenseFile": "licenses/runed-0.35.1.txt"
+  },
+  {
     "name": "shiki",
     "version": "4.3.1",
     "license": "MIT",
@@ -205,10 +247,28 @@
     "licenseFile": "licenses/stringify-entities-4.0.4.txt"
   },
   {
+    "name": "style-to-object",
+    "version": "1.0.14",
+    "license": "MIT",
+    "licenseFile": "licenses/style-to-object-1.0.14.txt"
+  },
+  {
     "name": "svelte",
     "version": "5.56.6",
     "license": "MIT",
     "licenseFile": "licenses/svelte-5.56.6.txt"
+  },
+  {
+    "name": "svelte-toolbelt",
+    "version": "0.10.6",
+    "license": "SEE LICENSE TEXT",
+    "licenseFile": "licenses/svelte-toolbelt-0.10.6.txt"
+  },
+  {
+    "name": "tabbable",
+    "version": "6.5.0",
+    "license": "MIT",
+    "licenseFile": "licenses/tabbable-6.5.0.txt"
   },
   {
     "name": "zwitch",

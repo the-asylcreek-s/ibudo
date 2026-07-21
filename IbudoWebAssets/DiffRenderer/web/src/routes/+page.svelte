@@ -3,9 +3,13 @@
 
 	import FileRail from '$lib/FileRail.svelte';
 	import PierreRenderer from '$lib/PierreRenderer.svelte';
+	import ResizeHandle from '$lib/ResizeHandle.svelte';
 	import { RendererController } from '$lib/renderer';
 
 	const maximumEmittedEventCount = 10_000;
+	const defaultFilesSidebarWidth = 384;
+	const minimumFilesSidebarWidth = 300;
+	const maximumFilesSidebarWidth = 1_500;
 	let emittedEventCount = 0;
 	const controller = new RendererController((event) => {
 		emittedEventCount = Math.min(emittedEventCount + 1, maximumEmittedEventCount);
@@ -24,6 +28,7 @@
 	let pierreFocusCount = 0;
 	let treeSelectedPath = $state<string | null>(null);
 	let railFilter = $state('');
+	let filesSidebarWidth = $state(defaultFilesSidebarWidth);
 	let pane = $derived(snapshot.changesPane);
 	let orderedFiles = $derived(
 		[...snapshot.files].sort(
@@ -126,6 +131,12 @@
 	const retryChanges = () => controller.requestAction({ type: 'retryChangesPane' });
 	const setFileRailVisible = (isVisible: boolean) =>
 		controller.requestAction({ type: 'setChangesPaneFileRailVisibility', isVisible });
+	const resizeFilesSidebar = (width: number) => {
+		filesSidebarWidth = Math.min(
+			maximumFilesSidebarWidth,
+			Math.max(minimumFilesSidebarWidth, width)
+		);
+	};
 	const toggleAllFiles = () => {
 		if (hasCollapsedFiles) controller.expandAll();
 		else controller.collapseAll();
@@ -340,7 +351,15 @@
 		</section>
 
 		{#if snapshot.fileRail}
-			<div class="files-sidebar" data-files-sidebar hidden={snapshot.fileRail.isVisible === false}>
+			{#if snapshot.fileRail.isVisible !== false}
+				<ResizeHandle initialSize={filesSidebarWidth} onResize={resizeFilesSidebar} />
+			{/if}
+			<div
+				class="files-sidebar"
+				data-files-sidebar
+				hidden={snapshot.fileRail.isVisible === false}
+				style:width={`${filesSidebarWidth}px`}
+			>
 				<header class="files-sidebar-header">
 					<h2>Files</h2>
 					<span>{snapshot.fileRail.rows.length}</span>
