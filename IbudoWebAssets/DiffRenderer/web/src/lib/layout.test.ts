@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const stylesheet = readFileSync(join(process.cwd(), 'src/app.css'), 'utf8');
+const fileRailComponent = readFileSync(join(process.cwd(), 'src/lib/FileRail.svelte'), 'utf8');
 
 const declarationsFor = (selector: string) => {
 	const start = stylesheet.indexOf(`${selector} {`);
@@ -19,7 +20,11 @@ describe('changes pane layout', () => {
 		expect(declarationsFor('.changes-toolbar')).toContain('top: 0;');
 		expect(declarationsFor('.changes-workspace')).toContain('overflow: hidden;');
 		expect(declarationsFor('.changes-main')).toContain('overflow: auto;');
-		expect(declarationsFor('.files-sidebar')).toContain('overflow: auto;');
+		expect(declarationsFor('.files-sidebar')).toContain('display: flex;');
+		expect(declarationsFor('.files-sidebar')).toContain('flex-direction: column;');
+		expect(declarationsFor('.files-sidebar')).toContain('overflow: hidden;');
+		expect(fileRailComponent).toMatch(/aside\s*\{[^}]*flex:\s*1;/s);
+		expect(fileRailComponent).toMatch(/aside\s*\{[^}]*min-height:\s*0;/s);
 	});
 
 	it('allows each diff header to stick inside the changes scroller', () => {

@@ -140,12 +140,12 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
 
     coordinator.toggleChangesPaneRail(for: changesPane.id)
     let updatedRequest = try XCTUnwrap(surface.renderRequest(for: tabID, in: paneID))
-    XCTAssertEqual(updatedRequest.paneContent.changesContext?.fileRailState.isVisible, false)
+    XCTAssertEqual(updatedRequest.paneContent.changesContext?.fileRailState.isVisible, true)
     _ = render(updatedRequest)
 
-    XCTAssertEqual(coordinator.changesContext(for: changesPane.id)?.fileRailState.isVisible, false)
+    XCTAssertEqual(coordinator.changesContext(for: changesPane.id)?.fileRailState.isVisible, true)
     XCTAssertEqual(
-      tabStore.selectedTab?.paneContents.first?.changesContext?.fileRailState.isVisible, false)
+      tabStore.selectedTab?.paneContents.first?.changesContext?.fileRailState.isVisible, true)
   }
 
   func testWebProjectionOwnsVisibleStateAndRoutesCurrentIdentityIntents() async throws {
@@ -162,7 +162,9 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
       Self.request(paneID: "repo-one", repoRoot: "/repos/one"))
     await recorder.waitForRequestCount(1)
-    await Self.waitUntil { coordinator.changesPresentationState(for: "repo-one") == .ready }
+    await Self.waitUntil {
+      sessions.sessions.first?.renderedDocuments.last?.changesPane?.phase == .ready
+    }
     let document = try XCTUnwrap(sessions.sessions.first?.renderedDocuments.last)
     let projection = try XCTUnwrap(document.changesPane)
     let identity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
@@ -171,25 +173,30 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertFalse(projection.repositoryID.contains("/repos/one"))
     XCTAssertEqual(projection.sourceMode, .workingTreeCombined)
     XCTAssertEqual(projection.phase, .ready)
-    XCTAssertEqual(projection.fileRail?.isVisible, true)
+    XCTAssertEqual(projection.fileRail?.isVisible, false)
     XCTAssertEqual(
       coordinator.consumeRendererIntent(
         .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
         identity: identity),
       true)
+    await Self.waitUntil {
+      let projection = sessions.sessions.first?.renderedDocuments.last?.changesPane
+      return projection?.phase == .ready && projection?.sourceMode == .staged
+    }
+    let updatedIdentity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
     XCTAssertEqual(
       coordinator.consumeRendererIntent(
         .setChangesPaneFileRailVisibility(
-          ChangesPaneFileRailVisibilityIntent(isVisible: false)),
-        identity: identity),
+          ChangesPaneFileRailVisibilityIntent(isVisible: true)),
+        identity: updatedIdentity),
       true)
     XCTAssertEqual(coordinator.changesContext(for: "repo-one")?.diffMode, .staged)
     XCTAssertEqual(
-      coordinator.changesContext(for: "repo-one")?.fileRailState.isVisible, false)
+      coordinator.changesContext(for: "repo-one")?.fileRailState.isVisible, true)
 
     let staleIdentity = DiffRendererIdentity(
-      requestID: "stale", paneID: identity.paneID,
-      documentID: identity.documentID, generation: identity.generation)
+      requestID: "stale", paneID: updatedIdentity.paneID,
+      documentID: updatedIdentity.documentID, generation: updatedIdentity.generation)
     XCTAssertEqual(
       coordinator.consumeRendererIntent(.refreshChangesPane, identity: staleIdentity), false)
   }

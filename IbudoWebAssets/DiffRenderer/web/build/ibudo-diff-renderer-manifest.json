@@ -1,20 +1,20 @@
 {
   "protocolVersion": 1,
   "entryHTML": "index.html",
-  "buildIdentity": "8cf84d6e978b93e4dd83ab977c64b3191aeab65a942df04bb507ec12c26e5df3",
+  "buildIdentity": "0c647ad784e151fcf1eace5cfb2d4c89b4b68d782aed36fe273f60487869d473",
   "workers": [
     "_app/immutable/workers/worker-BZ8jz5AE.js"
   ],
   "resources": [
     {
-      "path": "_app/immutable/assets/0.BqSHpQWS.css",
-      "sha256": "10b53111192e6a01d556cef76a5533e43e54834274288c3b5af177f28ef56d00",
+      "path": "_app/immutable/assets/0.aR-YTFHH.css",
+      "sha256": "f4271049acb13d780449c0965d525f842208c70da38d32cc8ff845a5d4099a5c",
       "mime": "text/css",
       "role": "style"
     },
     {
-      "path": "_app/immutable/assets/2.Cpnw0rRK.css",
-      "sha256": "def1bb709a6fa8c4b6f4fd823352bf8cbc55aa4ac1c827c8f57f176328324fab",
+      "path": "_app/immutable/assets/2.Da-vCK3i.css",
+      "sha256": "1051fe8ee7c74dd28c28d7ea3fd53576751eb04056b37f5e492d993e6d82e12d",
       "mime": "text/css",
       "role": "style"
     },
@@ -1915,8 +1915,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/entry/app.CWB_61ST.js",
-      "sha256": "b710bb5b979c3bd4a44096e9140a0a6a276349f399753645eef26ee223a81f91",
+      "path": "_app/immutable/entry/app.CFj6WWNd.js",
+      "sha256": "3963c578ade5ece82370d30824a95ddd1b2b631ddbb24a0f8840bffed378380d",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1927,7 +1927,7 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/nodes/0.DlqGETSB.js",
+      "path": "_app/immutable/nodes/0.BV7S7ZhK.js",
       "sha256": "f2ebeacf49082a6f729f9d277af9ae74ace2805aab15b707ebc9c83799ba7061",
       "mime": "text/javascript",
       "role": "chunk"
@@ -1939,8 +1939,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/nodes/2.BlffWKmZ.js",
-      "sha256": "30d986a150d7693d153d21ce57b7c4838f8f59c8ab818891012ef129876f026d",
+      "path": "_app/immutable/nodes/2.CSXF0bGE.js",
+      "sha256": "f166e4719c703c6dcab9b1a5ce90a15b09a823f365e54d0bdeb2422933b85443",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1964,7 +1964,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "213eb11be221a7c18d41c3aa037432b28c8652ab3c42c9c75bfb3000a2b3a86e",
+      "sha256": "3526978ee5ff4469288cdb2945be2bae586624a46a56dd1aff92270aba69133e",
       "mime": "text/html",
       "role": "entry"
     },
@@ -2204,7 +2204,7 @@
     },
     {
       "path": "metadata/ibudo-production-graph.json",
-      "sha256": "991066fe36139af7792d031fe95c193f7d668017ee41eccc58c6c5c423c688b8",
+      "sha256": "cdee661437e3303dc40faf1456cbe06a4d3beef7a71cfd5efe63f05c3941358b",
       "mime": "application/json",
       "role": "metadata"
     },

@@ -80,16 +80,6 @@ const gitStatus = (status: DiffFileRailRow['status']): GitStatusEntry['status'] 
 	}
 };
 
-const decoration = (row: DiffFileRailRow) => {
-	const states = [
-		row.stagedState,
-		row.isConflicted ? 'conflict' : null,
-		row.isPending ? 'pending' : null,
-		row.contentState === 'current' ? null : row.contentState
-	].filter(Boolean);
-	return `+${row.additions} -${row.deletions} · ${states.join(' · ')}`;
-};
-
 const directoryPaths = (paths: readonly string[]) => {
 	const directories = new Set<string>();
 	for (const path of paths) {
@@ -122,11 +112,7 @@ export class TreesRailAdapter {
 			dragAndDrop: false,
 			renaming: false,
 			onSelectionChange: (paths) => this.selectionChanged(paths),
-			onSearchChange: (value) => this.searchChanged(value),
-			renderRowDecoration: ({ item }) => {
-				const row = this.rows.get(item.path);
-				return row ? { text: decoration(row) } : null;
-			}
+			onSearchChange: (value) => this.searchChanged(value)
 		};
 		this.tree =
 			this.options.createTree?.(treeOptions) ??

@@ -17,6 +17,7 @@ struct ChangesPaneContractSwiftPMTests {
     #expect(context.diffMode == .workingTreeCombined)
     #expect(context.displayMode == .unified)
     #expect(context.fileRailState == .default)
+    #expect(context.fileRailState.isVisible == false)
   }
 
   @Test

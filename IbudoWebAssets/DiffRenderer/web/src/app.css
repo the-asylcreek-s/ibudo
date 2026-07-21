@@ -177,10 +177,12 @@ select {
 }
 
 .files-sidebar {
+	display: flex;
 	width: clamp(18rem, 28vw, 24rem);
 	min-width: 18rem;
 	min-height: 0;
-	overflow: auto;
+	flex-direction: column;
+	overflow: hidden;
 	overscroll-behavior: contain;
 	border-left: 1px solid var(--ibudo-diff-separator);
 	background: var(--ibudo-surface);

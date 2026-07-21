@@ -24,7 +24,7 @@ public enum ChangesPaneFileRailStateError: Error, Sendable, Equatable {
 }
 
 public struct ChangesPaneFileRailState: Sendable, Codable, Equatable {
-  public static let `default` = ChangesPaneFileRailState(validatedIsVisible: true, filterText: "")
+  public static let `default` = ChangesPaneFileRailState(validatedIsVisible: false, filterText: "")
   public static let maximumFilterLength = 256
 
   public let isVisible: Bool

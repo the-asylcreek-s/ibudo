@@ -169,7 +169,7 @@ describe('Trees rail adapter', () => {
 		expect(onFilterChange).toHaveBeenCalledTimes(1);
 	});
 
-	it('decorates row state and exposes only opaque file actions', () => {
+	it('exposes only opaque file actions without row decorations', () => {
 		const fake = fakeTree();
 		const onFileAction = vi.fn();
 		const adapter = new TreesRailAdapter({ createTree: fake.createTree, onFileAction });
@@ -186,12 +186,7 @@ describe('Trees rail adapter', () => {
 		const options = fake.createTree.mock.calls[0][0];
 		expect(options.dragAndDrop).toBe(false);
 		expect(options.renaming).toBe(false);
-		expect(
-			options.renderRowDecoration?.({
-				item: { kind: 'file', name: 'App.swift', path: 'Sources/App.swift' },
-				row: {} as never
-			})
-		).toEqual({ text: '+2 -1 · partial · conflict · pending · fallback' });
+		expect(options.renderRowDecoration).toBeUndefined();
 
 		const composition = vi.mocked(fake.tree.setComposition).mock.calls.at(-1)?.[0];
 		const menu = composition?.contextMenu?.render?.(

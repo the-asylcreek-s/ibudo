@@ -109,9 +109,32 @@
 
 <style>
 	aside {
-		--trees-selected-bg-override: color-mix(in srgb, var(--color-zinc-700) 72%, transparent);
-		--trees-border-color-override: var(--color-zinc-700);
-		--trees-fg-override: var(--color-zinc-100);
-		min-height: 12rem;
+		--trees-accent-override: var(--ibudo-diff-selection);
+		--trees-bg-override: var(--ibudo-surface);
+		--trees-bg-muted-override: var(--ibudo-surface-hover);
+		--trees-input-bg-override: var(--ibudo-diff-background);
+		--trees-fg-override: var(--ibudo-diff-foreground);
+		--trees-fg-muted-override: var(--ibudo-muted);
+		--trees-border-color-override: var(--ibudo-diff-border);
+		--trees-indent-guide-bg-override: var(--ibudo-diff-border);
+		--trees-focus-ring-color-override: var(--ibudo-diff-selection);
+		--trees-search-bg-override: var(--ibudo-diff-background);
+		--trees-search-fg-override: var(--ibudo-diff-foreground);
+		--trees-selected-bg-override: var(--ibudo-diff-selection-background);
+		--trees-selected-fg-override: var(--ibudo-diff-foreground);
+		--trees-selected-focused-border-color-override: var(--ibudo-diff-selection);
+		--trees-scrollbar-thumb-override: var(--ibudo-muted-subtle);
+		--trees-status-added-override: var(--ibudo-diff-addition-bright);
+		--trees-status-untracked-override: var(--ibudo-diff-addition);
+		--trees-status-modified-override: var(--ibudo-diff-selection);
+		--trees-status-renamed-override: var(--ibudo-diff-selection);
+		--trees-status-deleted-override: var(--ibudo-diff-deletion);
+		--trees-status-ignored-override: var(--ibudo-muted);
+		--trees-file-icon-color: var(--ibudo-diff-gutter);
+		--trees-font-family-override: var(--ibudo-font-family);
+		box-sizing: border-box;
+		min-height: 0;
+		flex: 1;
+		padding-block: 8px;
 	}
 </style>
