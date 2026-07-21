@@ -4,6 +4,7 @@
 	import FileRail from '$lib/FileRail.svelte';
 	import PierreRenderer from '$lib/PierreRenderer.svelte';
 	import ResizeHandle from '$lib/ResizeHandle.svelte';
+	import { isPierreRenderable } from '$lib/pierre-adapter';
 	import { RendererController } from '$lib/renderer';
 
 	const maximumEmittedEventCount = 10_000;
@@ -93,6 +94,11 @@
 			const fileID = (payload as { fileID?: string } | undefined)?.fileID;
 			treeSelectedPath = snapshot.files.find((file) => file.fileID === fileID)?.displayPath ?? null;
 			controller.setFocusedTarget(payload as Parameters<RendererController['setFocusedTarget']>[0]);
+		}
+		if (type === 'fileCollapsedChanged') {
+			const change = payload as { fileID?: unknown; collapsed?: unknown } | undefined;
+			if (typeof change?.fileID === 'string' && typeof change.collapsed === 'boolean')
+				controller.setFileCollapsed(change.fileID, change.collapsed);
 		}
 		if (type === 'renderFailed') {
 			const message =
@@ -318,16 +324,16 @@
 				/>
 			{/if}
 
-			{#each orderedFiles.filter((file) => file.fallbackReason) as file (file.fileID)}
+			{#each orderedFiles.filter((file) => !isPierreRenderable(file) && file.fallbackReason) as file (file.fileID)}
 				<article class="fallback-card" aria-labelledby={`heading-${file.fileID}`}>
 					<button
 						type="button"
-						class="fallback-header"
+						class="diff-file-header"
 						aria-label={`${file.collapsed ? 'Expand' : 'Collapse'} fallback for ${file.displayPath}`}
 						aria-expanded={!file.collapsed}
 						onclick={() => toggleFallback(file.fileID)}
 					>
-						<span class="fallback-chevron" aria-hidden="true">›</span>
+						<span class="diff-file-chevron" aria-hidden="true">›</span>
 						<span
 							class="status-badge"
 							class:status-badge-added={file.status === 'added'}
@@ -335,7 +341,7 @@
 							>{file.status.slice(0, 1).toUpperCase()}</span
 						>
 						<strong id={`heading-${file.fileID}`}>{file.displayPath}</strong>
-						<span class="fallback-delta">
+						<span class="diff-file-delta">
 							<span class="summary-additions">+{file.stats.additions}</span>
 							<span class="summary-deletions">−{file.stats.deletions}</span>
 						</span>

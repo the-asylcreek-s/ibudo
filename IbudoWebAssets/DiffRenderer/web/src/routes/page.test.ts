@@ -291,6 +291,24 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Unified diff')).toBeNull();
 	});
 
+	it('keeps renderable large diffs out of the fallback-card path', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			bridge?.receive(
+				fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata('current') })
+			)
+		).toBe(true);
+		expect(
+			bridge?.receive(fixtureRequest('appendItems', { items: [rendererFixtures.large] }, 1))
+		).toBe(true);
+
+		await waitFor(() => expect(within(page.container).getByText('Rendering 1 files')).toBeTruthy());
+		expect(within(page.container).queryByRole('button', { name: /fallback/i })).toBeNull();
+		expect(page.container.querySelector('.fallback-card')).toBeNull();
+	});
+
 	it('resizes the visible Files rail from its left edge', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());

@@ -617,6 +617,29 @@ describe('renderer request lifecycle', () => {
 });
 
 describe('renderer presentation and event parity', () => {
+	it('keeps individual and toolbar collapse state controlled by the web renderer', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				1
+			)
+		);
+
+		expect(controller.setFileCollapsed('normal-file', false)).toBe(true);
+		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
+			false
+		);
+		expect(controller.setFileCollapsed('missing-file', false)).toBe(false);
+
+		controller.expandAll();
+		expect(controller.snapshot.files.every((file) => !file.collapsed)).toBe(true);
+		controller.collapseAll();
+		expect(controller.snapshot.files.every((file) => file.collapsed)).toBe(true);
+	});
+
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {
 		const emitted: RendererEvent[] = [];
 		const controller = new RendererController((event) => emitted.push(event));

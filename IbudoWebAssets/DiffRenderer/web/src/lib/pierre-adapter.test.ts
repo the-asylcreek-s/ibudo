@@ -11,18 +11,20 @@ import { RendererController } from './renderer';
 
 const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}) => {
 	const calls: Array<{ kind: string; value?: unknown }> = [];
-	const view: PierreViewPort = {
+	const updateItem = vi.fn(() => true);
+	const view = {
 		setup: vi.fn(),
 		addItems: vi.fn((items: readonly CodeViewItem[]) =>
 			calls.push({ kind: 'add', value: items.map((item) => item.id) })
 		),
+		updateItem,
 		setItems: vi.fn((items: readonly CodeViewItem[]) =>
 			calls.push({ kind: 'set', value: items.map((item) => item.id) })
 		),
 		scrollTo: vi.fn((target) => calls.push({ kind: 'scroll', value: target })),
 		setSelectedLines: vi.fn(),
 		cleanUp: vi.fn()
-	};
+	} satisfies PierreViewPort & { updateItem(item: CodeViewItem): boolean };
 	const terminate = vi.fn();
 	const events: Array<{ type: string; payload?: unknown }> = [];
 	let options: Record<string, unknown> = {};
@@ -41,7 +43,7 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 		emit: (type, payload) => events.push({ type, payload })
 	});
 	adapter.mount(document.createElement('div'));
-	return { adapter, calls, events, options, terminate, view };
+	return { adapter, calls, events, options, terminate, updateItem, view };
 };
 
 describe('production Pierre adapter', () => {
@@ -71,6 +73,37 @@ describe('production Pierre adapter', () => {
 			fileID: 'normal-file',
 			hunkID: 'normal-hunk',
 			lineID: 'added-line'
+		});
+	});
+
+	it('renders the approved controlled header and requests expansion', () => {
+		const { adapter, events, options, updateItem, view } = setup();
+		const file = { ...normalFixture(), collapsed: true, fallbackReason: null };
+		adapter.append([file]);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item.collapsed).toBe(true);
+		expect(item.version).toEqual(expect.any(Number));
+
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: CodeViewItem }
+		) => Element;
+		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
+
+		expect(header.className).toBe('diff-file-header');
+		expect(header.getAttribute('aria-label')).toBe('Expand diff for Sources/App.swift');
+		expect(header.getAttribute('aria-expanded')).toBe('false');
+		expect(header.textContent?.replaceAll(/\s/g, '')).toBe('›MSources/App.swift+1−1');
+
+		header.click();
+
+		expect(updateItem).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'normal-file', collapsed: false })
+		);
+		expect(events.at(-1)).toEqual({
+			type: 'fileCollapsedChanged',
+			payload: { fileID: 'normal-file', collapsed: false }
 		});
 	});
 
@@ -112,6 +145,7 @@ describe('production Pierre adapter', () => {
 		if (initialItem.type !== 'diff' || updatedItem.type !== 'diff')
 			throw new Error('Expected diff items');
 		expect(updatedItem.fileDiff.cacheKey).not.toBe(initialItem.fileDiff.cacheKey);
+		expect(updatedItem.version).toBeGreaterThan(initialItem.version ?? -1);
 		expect(view.cleanUp).not.toHaveBeenCalled();
 		expect(terminate).not.toHaveBeenCalled();
 		expect(adapter.selection).toEqual(selection);

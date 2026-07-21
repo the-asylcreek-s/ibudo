@@ -1306,9 +1306,7 @@ export class RendererController {
 	}
 
 	expandAll() {
-		for (const file of this.snapshot.files)
-			if (file.sizeClass === 'normal' && !file.isGenerated && !file.isBinary && file.hunks !== null)
-				file.collapsed = false;
+		for (const file of this.snapshot.files) file.collapsed = false;
 	}
 
 	collapseAll() {
@@ -1319,6 +1317,13 @@ export class RendererController {
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
 		if (!file || file.fallbackReason === null) return false;
 		file.collapsed = !file.collapsed;
+		return true;
+	}
+
+	setFileCollapsed(fileID: string, collapsed: boolean) {
+		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
+		if (!file) return false;
+		file.collapsed = collapsed;
 		return true;
 	}
 

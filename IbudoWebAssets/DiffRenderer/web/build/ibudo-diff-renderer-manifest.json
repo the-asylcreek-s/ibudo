@@ -1,14 +1,14 @@
 {
   "protocolVersion": 1,
   "entryHTML": "index.html",
-  "buildIdentity": "fa20f6809f6f54e3863cb76fc12594a3b7a745288ef315b61ab79046757e36da",
+  "buildIdentity": "9404a8f9fdce9fd21bbe368e343a070e58072a88017e3f1e646c399b3c68b4f0",
   "workers": [
     "_app/immutable/workers/worker-BZ8jz5AE.js"
   ],
   "resources": [
     {
-      "path": "_app/immutable/assets/0.D2WfBkPc.css",
-      "sha256": "e356d9d45818b8b9f1bfbd39f3c288d83d427de9b4909f19ba029a7e118bfd40",
+      "path": "_app/immutable/assets/0.B6k2PzmJ.css",
+      "sha256": "e1868ddeb7ac62ea7ab2f123a8f35f816cd8be2c2284eb301fbd3157e878ffaa",
       "mime": "text/css",
       "role": "style"
     },
@@ -1915,8 +1915,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/entry/app.DUsuMvsI.js",
-      "sha256": "593dcfdb4da40ddc76736ab3d518862db39046116de9f367e586b0df7bd92400",
+      "path": "_app/immutable/entry/app.9GJKU0cP.js",
+      "sha256": "db4f8f3481541f7d94dc756c6503460c5d32c3df6e7e470efb96b25b5757c77e",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1927,7 +1927,7 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/nodes/0.CjJk0akc.js",
+      "path": "_app/immutable/nodes/0.Bhku4rjW.js",
       "sha256": "dea65b3e1d5575b340642d94aca36b25a401884e7f3e489871f881a69155ac7a",
       "mime": "text/javascript",
       "role": "chunk"
@@ -1939,8 +1939,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/nodes/2.C7bKWQZH.js",
-      "sha256": "0d75131acb2c86e78d851ccc72be60f3aa4d9037ca737acce9093d8cf9822f40",
+      "path": "_app/immutable/nodes/2.TYJYHctv.js",
+      "sha256": "2e079b465d42465bc770ec6237a25a93480e9a730fbd7d590af075cc3220dc9e",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1964,7 +1964,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "baa69d89fb8448d99613e2732782514d809cb2327ef3e82ef1f10c7228ada378",
+      "sha256": "1d048972944f1aad571a18e199adcf18efe0096a1ffbcdf38dedcc4e844cf59a",
       "mime": "text/html",
       "role": "entry"
     },
@@ -2264,7 +2264,7 @@
     },
     {
       "path": "metadata/ibudo-production-graph.json",
-      "sha256": "7d31f60eb73165043a2ae0ad41411112a695e21ab53bb910c71910cb6eadd2ac",
+      "sha256": "256f1b17fcf9704ed5bf0dd09e06824365215f81812ba42c8973dbd38b1e34b1",
       "mime": "application/json",
       "role": "metadata"
     },

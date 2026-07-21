@@ -271,7 +271,8 @@ select {
 	margin-top: 8px;
 }
 
-.fallback-header {
+.diff-file-header {
+	appearance: none;
 	position: sticky;
 	top: 0;
 	z-index: 1;
@@ -289,23 +290,23 @@ select {
 	cursor: pointer;
 }
 
-.fallback-header:hover {
+.diff-file-header:hover {
 	background: var(--ibudo-surface-hover);
 }
 
-.fallback-header strong {
+.diff-file-header strong {
 	overflow: hidden;
 	font-weight: 500;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.fallback-chevron {
+.diff-file-chevron {
 	color: var(--ibudo-muted);
 	font-size: 16px;
 }
 
-.fallback-header[aria-expanded='true'] .fallback-chevron {
+.diff-file-header[aria-expanded='true'] .diff-file-chevron {
 	transform: rotate(90deg);
 }
 
@@ -334,7 +335,7 @@ select {
 	color: var(--ibudo-diff-deletion);
 }
 
-.fallback-delta {
+.diff-file-delta {
 	display: flex;
 	gap: 7px;
 	font-size: 10px;

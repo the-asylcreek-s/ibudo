@@ -29,7 +29,7 @@ describe('changes pane layout', () => {
 
 	it('allows each diff header to stick inside the changes scroller', () => {
 		expect(declarationsFor('.diff-host diffs-container')).toContain('overflow: clip;');
-		expect(declarationsFor('.fallback-header')).toContain('position: sticky;');
-		expect(declarationsFor('.fallback-header')).toContain('top: 0;');
+		expect(declarationsFor('.diff-file-header')).toContain('position: sticky;');
+		expect(declarationsFor('.diff-file-header')).toContain('top: 0;');
 	});
 });

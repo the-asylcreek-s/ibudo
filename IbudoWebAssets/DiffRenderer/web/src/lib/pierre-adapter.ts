@@ -24,6 +24,7 @@ import {
 export interface PierreViewPort {
 	setup(root: HTMLElement): void;
 	addItems(items: readonly CodeViewItem[]): void;
+	updateItem?(item: CodeViewItem): boolean;
 	setItems(items: readonly CodeViewItem[]): void;
 	scrollTo(target: CodeViewScrollTarget): void;
 	setSelectedLines(selection: { id: string; range: SelectedLineRange } | null): void;
@@ -39,6 +40,8 @@ interface HighlightInstance {
 	onHighlightError(error: unknown): unknown;
 }
 
+type PierreFile = DiffFile & { collapsed?: boolean };
+
 export interface PoolConfiguration {
 	workerFactory: () => Worker;
 	poolSize: number;
@@ -52,7 +55,12 @@ export interface PierreRendererAdapterOptions {
 	createPool?: (configuration: PoolConfiguration) => PoolPort;
 	createView?: (options: CodeViewOptions<undefined>, pool: PoolPort) => PierreViewPort;
 	emit?: (
-		type: 'renderProgress' | 'renderFailed' | 'selectionChanged' | 'focusedTargetChanged',
+		type:
+			| 'renderProgress'
+			| 'renderFailed'
+			| 'selectionChanged'
+			| 'focusedTargetChanged'
+			| 'fileCollapsedChanged',
 		payload?: unknown
 	) => void;
 }
@@ -108,6 +116,52 @@ const patchFor = (file: DiffFile) => {
 		`+++ b/${file.displayPath}`,
 		...lines
 	].join('\n');
+};
+
+export const isPierreRenderable = (file: DiffFile) =>
+	file.hunks !== null && file.sizeClass !== 'unrenderable';
+
+const createDiffFileHeader = (
+	file: DiffFile,
+	collapsed: boolean,
+	onCollapsedChange: (collapsed: boolean) => void
+) => {
+	const header = document.createElement('button');
+	header.type = 'button';
+	header.className = 'diff-file-header';
+	header.setAttribute(
+		'aria-label',
+		`${collapsed ? 'Expand' : 'Collapse'} diff for ${file.displayPath}`
+	);
+	header.setAttribute('aria-expanded', String(!collapsed));
+	header.addEventListener('click', () => onCollapsedChange(!collapsed));
+
+	const chevron = document.createElement('span');
+	chevron.className = 'diff-file-chevron';
+	chevron.setAttribute('aria-hidden', 'true');
+	chevron.textContent = '›';
+
+	const status = document.createElement('span');
+	status.className = 'status-badge';
+	if (file.status === 'added') status.classList.add('status-badge-added');
+	if (file.status === 'deleted') status.classList.add('status-badge-deleted');
+	status.textContent = file.status.slice(0, 1).toUpperCase();
+
+	const path = document.createElement('strong');
+	path.textContent = file.displayPath;
+
+	const delta = document.createElement('span');
+	delta.className = 'diff-file-delta';
+	const additions = document.createElement('span');
+	additions.className = 'summary-additions';
+	additions.textContent = `+${file.stats.additions}`;
+	const deletions = document.createElement('span');
+	deletions.className = 'summary-deletions';
+	deletions.textContent = `−${file.stats.deletions}`;
+	delta.append(additions, deletions);
+
+	header.append(chevron, status, path, delta);
+	return header;
 };
 
 const highlightErrorMessage = (error: unknown) => {
@@ -197,8 +251,8 @@ const observeHighlightErrors = (
 	});
 };
 
-const itemFor = (file: DiffFile): CodeViewItem | null => {
-	if (file.hunks === null || file.sizeClass === 'unrenderable') return null;
+const itemFor = (file: PierreFile, version: number): CodeViewItem | null => {
+	if (!isPierreRenderable(file)) return null;
 	const parsed = parsePatchFiles(patchFor(file))[0]?.files[0];
 	const renderable =
 		parsed && file.sizeClass === 'large' && file.sizeReasons.includes('sourceBytes')
@@ -209,7 +263,8 @@ const itemFor = (file: DiffFile): CodeViewItem | null => {
 				id: file.fileID,
 				type: 'diff',
 				fileDiff: { ...renderable, cacheKey: `${file.fileID}:${contentRevision(file)}` },
-				collapsed: true
+				collapsed: file.collapsed ?? true,
+				version
 			}
 		: null;
 };
@@ -336,13 +391,14 @@ export class PierreRendererAdapter {
 	private view: PierreViewPort | null = null;
 	private pool: PoolPort | null = null;
 	private host: HTMLElement | null = null;
-	private files: DiffFile[] = [];
+	private files: PierreFile[] = [];
 	private findResults: IndexedNativeMatch[] = [];
 	private findQuery = '';
 	private findCursor: IndexedNativeMatch | null = null;
 	private epoch = 0;
 	private active = false;
 	private highlightCompleted = 0;
+	private itemVersions = new Map<string, number>();
 
 	constructor(private readonly options: PierreRendererAdapterOptions) {}
 
@@ -357,7 +413,7 @@ export class PierreRendererAdapter {
 		this.files.push(...files);
 		this.index.append(files);
 		const items = files.flatMap((file) => {
-			const item = itemFor(file);
+			const item = itemFor(file, this.nextItemVersion(file.fileID));
 			return item ? [item] : [];
 		});
 		try {
@@ -373,7 +429,7 @@ export class PierreRendererAdapter {
 	update(files: readonly DiffFile[]) {
 		if (!this.active || !isMonotonicDiffGrowth(this.files, files)) return false;
 		const cursor = this.findCursor;
-		this.files = structuredClone(files) as DiffFile[];
+		this.files = structuredClone(files) as PierreFile[];
 		this.index.clear();
 		this.index.append(this.files);
 		if (this.findQuery) {
@@ -390,7 +446,7 @@ export class PierreRendererAdapter {
 				: null;
 		}
 		const items = this.files.flatMap((file) => {
-			const item = itemFor(file);
+			const item = itemFor(file, this.nextItemVersion(file.fileID));
 			return item ? [item] : [];
 		});
 		try {
@@ -406,6 +462,7 @@ export class PierreRendererAdapter {
 	replace(files: readonly DiffFile[]) {
 		this.stop();
 		this.files = [];
+		this.itemVersions.clear();
 		this.index.clear();
 		this.findResults = [];
 		this.findQuery = '';
@@ -459,6 +516,22 @@ export class PierreRendererAdapter {
 		}
 	}
 
+	private setFileCollapsed(fileID: string, collapsed: boolean) {
+		const fileIndex = this.files.findIndex((file) => file.fileID === fileID);
+		if (fileIndex < 0) return false;
+		const file = { ...this.files[fileIndex], collapsed };
+		const item = itemFor(file, this.nextItemVersion(fileID));
+		if (!item || this.view?.updateItem?.(item) !== true) return false;
+		this.files[fileIndex] = file;
+		return true;
+	}
+
+	private nextItemVersion(fileID: string) {
+		const version = (this.itemVersions.get(fileID) ?? 0) + 1;
+		this.itemVersions.set(fileID, version);
+		return version;
+	}
+
 	restore(hints: DiffRestoreHints) {
 		if (hints.selection) {
 			const start = this.index.lineByID(hints.selection.start.fileID, hints.selection.start.lineID);
@@ -504,6 +577,7 @@ export class PierreRendererAdapter {
 	release() {
 		this.stop();
 		this.files = [];
+		this.itemVersions.clear();
 		this.index.clear();
 		this.findResults = [];
 		this.findQuery = '';
@@ -551,6 +625,19 @@ export class PierreRendererAdapter {
 				disableErrorHandling: true,
 				enableLineSelection: true,
 				controlledSelection: true,
+				renderCustomHeader: (_fileDiff, context) => {
+					const file = this.files.find((candidate) => candidate.fileID === context.item.id);
+					if (!file) return null;
+					const collapsed = context.item.collapsed === true;
+					return createDiffFileHeader(file, collapsed, (nextCollapsed) => {
+						if (!this.active || epoch !== this.epoch) return;
+						if (!this.setFileCollapsed(file.fileID, nextCollapsed)) return;
+						this.options.emit?.('fileCollapsedChanged', {
+							fileID: file.fileID,
+							collapsed: nextCollapsed
+						});
+					});
+				},
 				onSelectedLinesChange: (value) => {
 					if (!this.active || epoch !== this.epoch) return;
 					this.selection = value ? this.index.nativeSelection(value.id, value.range) : null;
