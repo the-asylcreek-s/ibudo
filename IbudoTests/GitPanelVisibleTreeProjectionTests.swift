@@ -46,21 +46,50 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
     )
     XCTAssertEqual(
       collapsedFolderRows.map(\.id),
-      ["section:tracked", "folder:Sources", "README.md"]
+      ["section:tracked", "folder:tracked:Sources", "README.md"]
     )
     XCTAssertEqual(collapsedFolderRows.map(\.depth), [0, 0, 0])
 
     let expandedFolderRows = GitPanelVisibleTreeProjection.rows(
       sections: [section],
-      expandedNodeIDs: ["section:tracked", "folder:Sources"],
+      expandedNodeIDs: ["section:tracked", "folder:tracked:Sources"],
       checkboxRequest: { _, _ in nil },
       openRequest: { _ in nil }
     )
     XCTAssertEqual(
       expandedFolderRows.map(\.id),
-      ["section:tracked", "folder:Sources", "Sources/App.swift", "README.md"]
+      ["section:tracked", "folder:tracked:Sources", "Sources/App.swift", "README.md"]
     )
     XCTAssertEqual(expandedFolderRows.map(\.depth), [0, 0, 1, 0])
+  }
+
+  func testFolderExpansionIdentityIsScopedToSection() {
+    let trackedFile = changeRow(path: "Sources/Tracked.swift")
+    let untrackedFile = changeRow(path: "Sources/Untracked.swift")
+    let tracked = section(id: "tracked", file: trackedFile)
+    let untracked = section(id: "untracked", file: untrackedFile)
+
+    let rows = GitPanelVisibleTreeProjection.rows(
+      sections: [tracked, untracked],
+      expandedNodeIDs: [
+        "section:tracked",
+        "section:untracked",
+        "folder:tracked:Sources",
+      ],
+      checkboxRequest: { _, _ in nil },
+      openRequest: { _ in nil }
+    )
+
+    XCTAssertEqual(
+      rows.map(\.id),
+      [
+        "section:tracked",
+        "folder:tracked:Sources",
+        "Sources/Tracked.swift",
+        "section:untracked",
+        "folder:untracked:Sources",
+      ]
+    )
   }
 
   func testSectionEqualityDoesNotRecursivelyCompareDerivedTree() {
@@ -150,7 +179,7 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
         sections: [section],
         expandedNodeIDs: nil
       ),
-      ["section:tracked", "folder:Sources"]
+      ["section:tracked", "folder:tracked:Sources"]
     )
     XCTAssertEqual(
       GitPanelVisibleTreeProjection.expansionDefaults(
@@ -196,6 +225,31 @@ final class GitPanelVisibleTreeProjectionTests: XCTestCase {
       actionIDs: ["git.stage_file"],
       canStage: true,
       canUnstage: false
+    )
+  }
+
+  private func section(id: String, file: GitPanelChangeRow) -> GitPanelSection {
+    GitPanelSection(
+      id: id,
+      title: id,
+      rows: [file],
+      tree: [
+        GitPanelTreeNode(
+          id: "Sources",
+          title: "Sources",
+          row: nil,
+          children: [
+            GitPanelTreeNode(
+              id: file.path,
+              title: file.title,
+              row: file,
+              children: [],
+              checkboxState: .unchecked
+            )
+          ],
+          checkboxState: .unchecked
+        )
+      ]
     )
   }
 }

@@ -60,7 +60,11 @@ enum GitPanelVisibleTreeProjection {
       return []
     }
     return Set(sections.map { "section:\($0.id)" })
-      .union(sections.flatMap { expandableNodeIDs(in: $0.tree) })
+      .union(
+        sections.flatMap { section in
+          expandableNodeIDs(in: section.tree, sectionID: section.id)
+        }
+      )
   }
 
   static func rows(
@@ -127,7 +131,7 @@ enum GitPanelVisibleTreeProjection {
         continue
       }
 
-      let folderNodeID = "folder:\(node.id)"
+      let folderNodeID = folderNodeID(path: node.id, sectionID: sectionID)
       let folderIsExpanded = isExpanded(folderNodeID, expandedNodeIDs: expandedNodeIDs)
       visibleRows.append(
         .folder(
@@ -161,14 +165,21 @@ enum GitPanelVisibleTreeProjection {
     expandedNodeIDs?.contains(id) ?? true
   }
 
-  private static func expandableNodeIDs(in nodes: [GitPanelTreeNode]) -> [String] {
+  private static func expandableNodeIDs(
+    in nodes: [GitPanelTreeNode],
+    sectionID: String
+  ) -> [String] {
     nodes.reduce(into: []) { result, node in
       guard node.isFolder else {
         return
       }
-      result.append("folder:\(node.id)")
-      result.append(contentsOf: expandableNodeIDs(in: node.children))
+      result.append(folderNodeID(path: node.id, sectionID: sectionID))
+      result.append(contentsOf: expandableNodeIDs(in: node.children, sectionID: sectionID))
     }
+  }
+
+  private static func folderNodeID(path: String, sectionID: String) -> String {
+    "folder:\(sectionID):\(path)"
   }
 }
 
