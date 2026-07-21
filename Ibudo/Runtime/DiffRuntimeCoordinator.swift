@@ -478,15 +478,13 @@ private struct ChangesRuntimePaneBridge: View {
   let claimPaneFocus: @MainActor () -> Bool
 
   var body: some View {
-    ChangesPaneView(
-      model: ChangesPaneViewModel(
-        repositoryLabel: URL(fileURLWithPath: model.context.repoRoot).lastPathComponent,
-        selectedMode: model.context.diffMode,
-        isFileRailVisible: model.context.fileRailState.isVisible,
-        state: model.presentationState.viewState,
-        failureMessage: model.inlineFailure?.message
-      ),
-      renderer: {
+    Group {
+      if model.presentationState == .degraded {
+        VStack(spacing: 8) {
+          Text("Changes renderer is unavailable.")
+          Button("Retry", action: model.retry)
+        }
+      } else {
         DiffRendererNativeHost(
           runtimeView: model.hostView,
           isVisible: isVisible,
@@ -495,29 +493,10 @@ private struct ChangesRuntimePaneBridge: View {
           setRuntimeVisible: model.handle.setVisible,
           focusRuntime: { _ = model.handle.focus() },
           attachmentDidChange: model.handle.attachmentDidChange)
-      },
-      selectMode: model.selectMode,
-      refresh: model.refresh,
-      toggleFileRail: model.toggleFileRail,
-      retry: model.retry
-    )
+      }
+    }
     .onAppear { model.handle.setVisible(isVisible) }
     .onDisappear { model.handle.setVisible(false) }
-  }
-}
-
-extension ChangesPanePresentationState {
-  fileprivate var viewState: ChangesPaneViewState {
-    switch self {
-    case .loading: .loading
-    case .clean: .clean
-    case .ready: .ready
-    case .refreshing: .refreshing
-    case .pending: .pending
-    case .unavailable: .unavailable
-    case .failure: .failure
-    case .degraded: .degraded
-    }
   }
 }
 

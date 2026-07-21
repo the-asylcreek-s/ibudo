@@ -133,6 +133,37 @@ interface DocumentMetadata {
 	options: DiffRendererOptions;
 	fallback: DiffFallback | null;
 	fileRail: DiffFileRailSnapshot | null;
+	changesPane?: ChangesPaneProjection | null;
+}
+
+export type ChangesPaneSourceMode = 'working_tree_combined' | 'working_tree' | 'staged';
+export type ChangesPanePhase =
+	'loading' | 'clean' | 'ready' | 'refreshing' | 'pending' | 'unavailable' | 'failure' | 'degraded';
+
+export interface ChangesPaneProjection {
+	protocolVersion: 1;
+	paneContentID: string;
+	repositoryID: string;
+	repositoryDisplayLabel: string;
+	revision: number;
+	requestID: string;
+	documentID: string;
+	generation: number;
+	sourceMode: ChangesPaneSourceMode;
+	selectedRelativeFile?: string | null;
+	phase: ChangesPanePhase;
+	contentState: 'current' | 'stale';
+	summary: { filesChanged: number; additions: number; deletions: number };
+	fileRail?: DiffFileRailSnapshot | null;
+	capabilities: {
+		availableSourceModes: ChangesPaneSourceMode[];
+		canRefresh: boolean;
+		canRetry: boolean;
+		canToggleFileRail: boolean;
+	};
+	pendingOperation?: { operationID: string; family: string } | null;
+	failure?: { message: string; diagnosticCode: string } | null;
+	restoreValues: Record<string, string>;
 }
 
 export interface DiffRenderPolicy {
@@ -183,7 +214,11 @@ export type DiffRendererIntent =
 	| { type: 'changeFileRailFilter'; filterText: string; origin: DiffFileRailSelectionOrigin }
 	| { type: 'invokeFileAction'; actionID: string }
 	| { type: 'discardHunk'; fileID: string; hunkID: string }
-	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide };
+	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide }
+	| { type: 'refreshChangesPane' }
+	| { type: 'selectChangesPaneSourceMode'; mode: ChangesPaneSourceMode }
+	| { type: 'setChangesPaneFileRailVisibility'; isVisible: boolean }
+	| { type: 'retryChangesPane' };
 
 export interface RendererEvent {
 	protocolVersion: 1;
@@ -430,7 +465,7 @@ const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	exactKeys(
 		value,
 		['documentID', 'sourceKey', 'generation', 'summary', 'options'],
-		['fallback', 'fileRail']
+		['fallback', 'fileRail', 'changesPane']
 	) &&
 	identifier(value.documentID) &&
 	typeof value.sourceKey === 'string' &&
@@ -440,7 +475,99 @@ const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	Object.values(value.summary).every(integer) &&
 	parseOptions(value.options) &&
 	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback)) &&
-	(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail));
+	(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail)) &&
+	(value.changesPane === undefined ||
+		value.changesPane === null ||
+		parseChangesPane(value.changesPane));
+
+function parseChangesPane(value: unknown): value is ChangesPaneProjection {
+	if (
+		!object(value) ||
+		!exactKeys(
+			value,
+			[
+				'protocolVersion',
+				'paneContentID',
+				'repositoryID',
+				'repositoryDisplayLabel',
+				'revision',
+				'requestID',
+				'documentID',
+				'generation',
+				'sourceMode',
+				'phase',
+				'contentState',
+				'summary',
+				'capabilities',
+				'restoreValues'
+			],
+			['selectedRelativeFile', 'fileRail', 'pendingOperation', 'failure']
+		) ||
+		value.protocolVersion !== 1 ||
+		!identifier(value.paneContentID) ||
+		!identifier(value.repositoryID) ||
+		typeof value.repositoryDisplayLabel !== 'string' ||
+		!integer(value.revision) ||
+		!identifier(value.requestID) ||
+		!identifier(value.documentID) ||
+		!integer(value.generation) ||
+		!enumValue(value.sourceMode, ['working_tree_combined', 'working_tree', 'staged']) ||
+		!(
+			value.selectedRelativeFile === undefined ||
+			value.selectedRelativeFile === null ||
+			repositoryRelativePath(value.selectedRelativeFile)
+		) ||
+		!enumValue(value.phase, [
+			'loading',
+			'clean',
+			'ready',
+			'refreshing',
+			'pending',
+			'unavailable',
+			'failure',
+			'degraded'
+		]) ||
+		!enumValue(value.contentState, ['current', 'stale']) ||
+		!object(value.summary) ||
+		!exactKeys(value.summary, ['filesChanged', 'additions', 'deletions']) ||
+		!Object.values(value.summary).every(integer) ||
+		!(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail)) ||
+		!object(value.capabilities) ||
+		!exactKeys(value.capabilities, [
+			'availableSourceModes',
+			'canRefresh',
+			'canRetry',
+			'canToggleFileRail'
+		]) ||
+		!Array.isArray(value.capabilities.availableSourceModes) ||
+		!value.capabilities.availableSourceModes.every((mode) =>
+			enumValue(mode, ['working_tree_combined', 'working_tree', 'staged'])
+		) ||
+		typeof value.capabilities.canRefresh !== 'boolean' ||
+		typeof value.capabilities.canRetry !== 'boolean' ||
+		typeof value.capabilities.canToggleFileRail !== 'boolean' ||
+		!object(value.restoreValues) ||
+		!Object.values(value.restoreValues).every((entry) => typeof entry === 'string')
+	)
+		return false;
+	if (
+		value.pendingOperation !== undefined &&
+		value.pendingOperation !== null &&
+		(!object(value.pendingOperation) ||
+			!exactKeys(value.pendingOperation, ['operationID', 'family']) ||
+			!identifier(value.pendingOperation.operationID) ||
+			!identifier(value.pendingOperation.family))
+	)
+		return false;
+	return (
+		value.failure === undefined ||
+		value.failure === null ||
+		(object(value.failure) &&
+			exactKeys(value.failure, ['message', 'diagnosticCode']) &&
+			typeof value.failure.message === 'string' &&
+			identifier(value.failure.diagnosticCode))
+	);
+}
 
 const parseFocusedTarget = (value: unknown): value is DiffFocusedTargetAnchor =>
 	object(value) &&
@@ -548,6 +675,16 @@ const parseIntent = (value: unknown) => {
 				identifier(value.lineID) &&
 				enumValue(value.side, ['old', 'new'])
 			);
+		case 'refreshChangesPane':
+		case 'retryChangesPane':
+			return exactKeys(value, ['type']);
+		case 'selectChangesPaneSourceMode':
+			return (
+				exactKeys(value, ['type', 'mode']) &&
+				enumValue(value.mode, ['working_tree_combined', 'working_tree', 'staged'])
+			);
+		case 'setChangesPaneFileRailVisibility':
+			return exactKeys(value, ['type', 'isVisible']) && typeof value.isVisible === 'boolean';
 		default:
 			return false;
 	}
@@ -931,6 +1068,7 @@ export interface RendererSnapshot {
 	announcement: string;
 	files: RendererFileSnapshot[];
 	fileRail: DiffFileRailSnapshot | null;
+	changesPane: ChangesPaneProjection | null;
 	capabilities: DiffRendererCapabilities;
 	stale: boolean;
 	restoreHints: DiffRestoreHints | null;
@@ -963,6 +1101,7 @@ export class RendererController {
 		announcement: 'Loading diff',
 		files: [],
 		fileRail: null,
+		changesPane: null,
 		capabilities: disabledCapabilities,
 		stale: false,
 		restoreHints: null,
@@ -999,6 +1138,7 @@ export class RendererController {
 		this.snapshot.announcement = 'Renderer configured';
 		this.snapshot.files = [];
 		this.snapshot.fileRail = null;
+		this.snapshot.changesPane = null;
 		this.snapshot.capabilities = disabledCapabilities;
 		this.snapshot.stale = false;
 		this.snapshot.restoreHints = null;
@@ -1045,7 +1185,8 @@ export class RendererController {
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
 				this.snapshot.files = [];
-				this.snapshot.fileRail = metadata.fileRail ?? null;
+				this.snapshot.changesPane = metadata.changesPane ?? null;
+				this.snapshot.fileRail = metadata.changesPane?.fileRail ?? metadata.fileRail ?? null;
 				this.snapshot.restoreHints = null;
 				this.snapshot.renderRevision = 0;
 				this.resetRenderHandshake();
@@ -1103,6 +1244,7 @@ export class RendererController {
 				this.model.clear();
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
+				this.snapshot.changesPane = null;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.lifecycle = 'cancelled';
@@ -1114,6 +1256,7 @@ export class RendererController {
 				this.snapshot.documentID = null;
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
+				this.snapshot.changesPane = null;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.snapshot.stale = false;
@@ -1168,6 +1311,10 @@ export class RendererController {
 				file.collapsed = false;
 	}
 
+	collapseAll() {
+		for (const file of this.snapshot.files) file.collapsed = true;
+	}
+
 	toggleFallback(fileID: string) {
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
 		if (!file || file.fallbackReason === null) return false;
@@ -1177,6 +1324,26 @@ export class RendererController {
 
 	requestAction(intent: DiffRendererIntent) {
 		if (this.lifecycle !== 'active') return false;
+		if (
+			intent.type === 'refreshChangesPane' ||
+			intent.type === 'retryChangesPane' ||
+			intent.type === 'selectChangesPaneSourceMode' ||
+			intent.type === 'setChangesPaneFileRailVisibility'
+		) {
+			const pane = this.snapshot.changesPane;
+			if (!pane) return false;
+			const permitted =
+				intent.type === 'refreshChangesPane'
+					? pane.capabilities.canRefresh
+					: intent.type === 'retryChangesPane'
+						? pane.capabilities.canRetry
+						: intent.type === 'setChangesPaneFileRailVisibility'
+							? pane.capabilities.canToggleFileRail
+							: pane.capabilities.availableSourceModes.includes(intent.mode);
+			if (!permitted) return false;
+			this.emitEvent('actionRequested', { intent });
+			return true;
+		}
 		const capability: keyof DiffRendererCapabilities =
 			intent.type === 'navigate'
 				? 'navigation'

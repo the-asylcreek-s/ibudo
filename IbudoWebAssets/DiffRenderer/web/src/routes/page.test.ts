@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+	fixtureChangesPaneProjection,
 	fixtureMetadata,
 	fixtureRequest,
 	fixtureRuntimeConfiguration,
@@ -134,14 +135,160 @@ describe('diff renderer semantics', () => {
 		expect(postMessage).not.toHaveBeenCalled();
 	});
 
-	it('announces state and exposes labeled keyboard traversal controls', async () => {
+	it('announces state without redundant renderer actions', async () => {
 		render(Page);
 		expect(screen.getByRole('main', { name: 'Diff renderer' })).toBeTruthy();
 		expect(screen.getByRole('status').textContent).toMatch(/Loading|Receiving|Ready/);
-		const next = screen.getByRole('button', { name: 'Next file' });
-		expect((next as HTMLButtonElement).disabled).toBe(true);
-		expect(screen.getByText(/additions/)).toBeTruthy();
-		expect(screen.getByText(/deletions/)).toBeTruthy();
+		expect(screen.getByLabelText('Change summary').textContent?.replaceAll(/\s/g, '')).toBe(
+			'0files|+0−0'
+		);
+		for (const name of [
+			'Previous file',
+			'Next file',
+			'Previous hunk',
+			'Next hunk',
+			'Find',
+			'Next match',
+			'Copy selection'
+		])
+			expect(screen.queryByRole('button', { name })).toBeNull();
+		expect(screen.queryByRole('searchbox', { name: 'Find in diff' })).toBeNull();
+	});
+
+	it('renders native-owned pane controls and emits typed current-identity intents', async () => {
+		const user = userEvent.setup();
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await window.ibudoDiffRenderer?.configure({
+			protocolVersion: 1,
+			buildIdentity: 'build-123',
+			runtime: fixtureRuntimeConfiguration()
+		});
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection()
+					})
+				})
+			)
+		).toBe(true);
+
+		expect(await within(page.container).findByText('ibudo')).toBeTruthy();
+		await user.selectOptions(within(page.container).getByLabelText('Source'), 'staged');
+		await user.click(within(page.container).getByRole('button', { name: 'Refresh' }));
+		await user.click(within(page.container).getByRole('button', { name: 'Hide files' }));
+
+		const intents = postMessage.mock.calls
+			.map(([message]) => message)
+			.filter((message) => message?.event === 'actionRequested')
+			.map((message) => message.payload.intent)
+			.filter((intent) => intent.type.includes('ChangesPane'));
+		expect(intents).toEqual([
+			{ type: 'selectChangesPaneSourceMode', mode: 'staged' },
+			{ type: 'refreshChangesPane' },
+			{ type: 'setChangesPaneFileRailVisibility', isVisible: false }
+		]);
+		for (const [message] of postMessage.mock.calls.filter(
+			([candidate]) =>
+				candidate?.event === 'actionRequested' &&
+				candidate.payload.intent.type.includes('ChangesPane')
+		))
+			expect(message).toMatchObject({
+				requestID: 'request-1',
+				paneID: 'pane-1',
+				documentID: 'document-1',
+				generation: 1
+			});
+	});
+
+	it('accepts native loading projections with omitted optional values', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await window.ibudoDiffRenderer?.configure({
+			protocolVersion: 1,
+			buildIdentity: 'build-123',
+			runtime: fixtureRuntimeConfiguration()
+		});
+		const loadingProjection = fixtureChangesPaneProjection({
+			phase: 'loading',
+			contentState: 'stale',
+			summary: { filesChanged: 0, additions: 0, deletions: 0 },
+			capabilities: {
+				availableSourceModes: ['working_tree_combined', 'working_tree', 'staged'],
+				canRefresh: false,
+				canRetry: false,
+				canToggleFileRail: true
+			}
+		});
+		for (const field of ['selectedRelativeFile', 'fileRail', 'pendingOperation', 'failure'])
+			Reflect.deleteProperty(loadingProjection, field);
+
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('stale', { changesPane: loadingProjection })
+				})
+			)
+		).toBe(true);
+		expect(await within(page.container).findByText('Loading changes…')).toBeTruthy();
+		expect(within(page.container).getByText('Waiting for diff content')).toBeTruthy();
+		expect(within(page.container).queryByText('No changes to display')).toBeNull();
+	});
+
+	it('renders changes as the main view with the file rail on the right', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			await bridge?.configure({
+				protocolVersion: 1,
+				buildIdentity: 'build-123',
+				runtime: fixtureRuntimeConfiguration()
+			})
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						fileRail: {
+							isVisible: true,
+							rows: [
+								{
+									rowID: 'app',
+									path: 'Sources/App.swift',
+									status: 'modified',
+									stagedState: 'unstaged',
+									additions: 1,
+									deletions: 1,
+									isConflicted: false,
+									isPending: false,
+									contentState: 'current',
+									stageActionID: null,
+									unstageActionID: null
+								}
+							]
+						}
+					})
+				})
+			)
+		).toBe(true);
+		expect(bridge?.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1))).toBe(
+			true
+		);
+
+		const summary = await within(page.container).findByLabelText('Change summary');
+		const changes = page.container.querySelector<HTMLElement>('[data-changes-main]');
+		const files = page.container.querySelector<HTMLElement>('[data-files-sidebar]');
+		expect(summary.textContent?.replaceAll(/\s/g, '')).toBe('1file|+1−1');
+		expect(changes).toBeTruthy();
+		expect(files).toBeTruthy();
+		expect(
+			changes!.compareDocumentPosition(files!) & Node.DOCUMENT_POSITION_FOLLOWING
+		).toBeTruthy();
+		expect(within(page.container).queryByText('Unified diff')).toBeNull();
 	});
 
 	it('rejects duplicate file keys before Svelte renders them', async () => {
@@ -220,6 +367,49 @@ describe('diff renderer semantics', () => {
 		await user.click(toggle);
 		expect(toggle.getAttribute('aria-expanded')).toBe('false');
 		expect(within(page.container).queryByText('bounded')).toBeNull();
+	});
+
+	it('orders fallback diffs by filename and colors added and deleted badges', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			bridge?.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }))
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'appendItems',
+					{
+						items: [
+							{
+								...rendererFixtures.longLine,
+								fileID: 'zeta',
+								displayPath: 'Sources/Zeta.swift',
+								status: 'deleted'
+							},
+							{
+								...rendererFixtures.longLine,
+								fileID: 'alpha',
+								displayPath: 'Sources/Alpha.swift',
+								status: 'added'
+							}
+						]
+					},
+					1
+				)
+			)
+		).toBe(true);
+
+		const toggles = await within(page.container).findAllByRole('button', {
+			name: /fallback for Sources\//
+		});
+		expect(toggles.map((toggle) => toggle.textContent?.replaceAll(/\s/g, ''))).toEqual([
+			'›ASources/Alpha.swift+1−1',
+			'›DSources/Zeta.swift+1−1'
+		]);
+		expect(toggles[0].querySelector('.status-badge-added')).toBeTruthy();
+		expect(toggles[1].querySelector('.status-badge-deleted')).toBeTruthy();
 	});
 
 	it('newer native restore replaces local tree selection without echoing it', async () => {

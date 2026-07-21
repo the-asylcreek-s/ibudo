@@ -153,7 +153,8 @@ public actor DiffRendererBridge {
       summary: document.summary,
       options: options,
       fallback: nil,
-      fileRail: document.fileRail
+      fileRail: document.fileRail,
+      changesPane: document.changesPane
     )
     try await sendDelivery(
       operation: .beginDocument,
@@ -532,6 +533,9 @@ public actor DiffRendererBridge {
     case .invokeFileAction: capabilities.fileAction
     case .discardHunk: capabilities.discardHunk
     case .requestCommentChip: capabilities.commentChip
+    case .refreshChangesPane, .selectChangesPaneSourceMode,
+      .setChangesPaneFileRailVisibility, .retryChangesPane:
+      true
     }
   }
 
@@ -764,9 +768,11 @@ public actor DiffRendererBridge {
         sequence: startingSequence + result.count,
         fallbackBytes: existingFallbackBytes + remainingFallbackBytes
       )
-      remainingFallbackBytes -= max(0, safeFragments.reduce(0) {
-        $0 + contentNormalizer.fallbackContentBytes($1.fallback)
-      } - existingFallbackBytes)
+      remainingFallbackBytes -= max(
+        0,
+        safeFragments.reduce(0) {
+          $0 + contentNormalizer.fallbackContentBytes($1.fallback)
+        } - existingFallbackBytes)
       for fragment in safeFragments {
         let candidate = current + [fragment]
         let encodedBytes = try encoder.encode(

@@ -54,12 +54,14 @@ enum DiffBridgeRawSchemaValidator {
       value,
       allowed: [
         "documentID", "sourceKey", "generation", "summary", "options", "fallback", "fileRail",
+        "changesPane",
       ]
     ) {
       try validateObject($0["summary"], allowed: ["filesChanged", "additions", "deletions"])
       try validateOptions($0["options"])
       try validateFallback($0["fallback"])
       try validateFileRail($0["fileRail"])
+      try validateChangesPane($0["changesPane"])
     }
   }
 
@@ -255,6 +257,12 @@ enum DiffBridgeRawSchemaValidator {
       try validateIdentifier(object["actionID"])
     case "requestCommentChip":
       try validateKeys(object, allowed: ["type", "fileID", "lineID", "side"])
+    case "refreshChangesPane", "retryChangesPane":
+      try validateKeys(object, allowed: ["type"])
+    case "selectChangesPaneSourceMode":
+      try validateKeys(object, allowed: ["type", "mode"])
+    case "setChangesPaneFileRailVisibility":
+      try validateKeys(object, allowed: ["type", "isVisible"])
     default:
       return
     }
@@ -288,6 +296,34 @@ enum DiffBridgeRawSchemaValidator {
         try validateOptionalIdentifier(row["stageActionID"])
         try validateOptionalIdentifier(row["unstageActionID"])
       }
+    }
+  }
+
+  private static func validateChangesPane(_ value: Any?) throws {
+    try validateObject(
+      value,
+      allowed: [
+        "protocolVersion", "paneContentID", "repositoryID", "repositoryDisplayLabel",
+        "revision", "requestID", "documentID", "generation", "sourceMode",
+        "selectedRelativeFile", "phase", "contentState", "summary", "fileRail",
+        "capabilities", "pendingOperation", "failure", "restoreValues",
+      ]
+    ) {
+      try validateObject($0["summary"], allowed: ["filesChanged", "additions", "deletions"])
+      try validateFileRail($0["fileRail"])
+      try validateObject(
+        $0["capabilities"],
+        allowed: ["availableSourceModes", "canRefresh", "canRetry", "canToggleFileRail"])
+      try validateObject($0["pendingOperation"], allowed: ["operationID", "family"])
+      try validateObject($0["failure"], allowed: ["message", "diagnosticCode"])
+      try validateStringMap($0["restoreValues"])
+    }
+  }
+
+  private static func validateStringMap(_ value: Any?) throws {
+    guard let value else { return }
+    guard let values = value as? [String: Any], values.values.allSatisfy({ $0 is String }) else {
+      throw DiffBridgeRawSchemaError.invalidValue
     }
   }
 

@@ -57,6 +57,18 @@ public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
   }
 }
 
+public struct ChangesPaneSourceModeIntent: Sendable, Codable, Equatable {
+  public let mode: ChangesPaneDiffMode
+
+  public init(mode: ChangesPaneDiffMode) { self.mode = mode }
+}
+
+public struct ChangesPaneFileRailVisibilityIntent: Sendable, Codable, Equatable {
+  public let isVisible: Bool
+
+  public init(isVisible: Bool) { self.isVisible = isVisible }
+}
+
 public enum DiffRendererIntent: Sendable, Codable, Equatable {
   case navigate(DiffNavigationIntent)
   case copy(DiffCopyIntent)
@@ -65,6 +77,10 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
   case invokeFileAction(DiffFileActionIntent)
   case discardHunk(DiffHunkIntent)
   case requestCommentChip(DiffCommentChipIntent)
+  case refreshChangesPane
+  case selectChangesPaneSourceMode(ChangesPaneSourceModeIntent)
+  case setChangesPaneFileRailVisibility(ChangesPaneFileRailVisibilityIntent)
+  case retryChangesPane
 
   fileprivate enum Kind: String, Codable {
     case navigate
@@ -74,6 +90,10 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case invokeFileAction
     case discardHunk
     case requestCommentChip
+    case refreshChangesPane
+    case selectChangesPaneSourceMode
+    case setChangesPaneFileRailVisibility
+    case retryChangesPane
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -88,6 +108,8 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case origin
     case filterText
     case actionID
+    case mode
+    case isVisible
   }
 
   public init(from decoder: Decoder) throws {
@@ -139,6 +161,18 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
             side: try container.decode(DiffLineSide.self, forKey: .side)
           )
         )
+      case .refreshChangesPane:
+        self = .refreshChangesPane
+      case .selectChangesPaneSourceMode:
+        self = .selectChangesPaneSourceMode(
+          ChangesPaneSourceModeIntent(
+            mode: try container.decode(ChangesPaneDiffMode.self, forKey: .mode)))
+      case .setChangesPaneFileRailVisibility:
+        self = .setChangesPaneFileRailVisibility(
+          ChangesPaneFileRailVisibilityIntent(
+            isVisible: try container.decode(Bool.self, forKey: .isVisible)))
+      case .retryChangesPane:
+        self = .retryChangesPane
       }
     } catch {
       throw DiffBridgePayloadCodingError.invalidPayload
@@ -172,6 +206,16 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       try container.encode(intent.fileID, forKey: .fileID)
       try container.encode(intent.lineID, forKey: .lineID)
       try container.encode(intent.side, forKey: .side)
+    case .refreshChangesPane:
+      try container.encode(Kind.refreshChangesPane, forKey: .type)
+    case .selectChangesPaneSourceMode(let intent):
+      try container.encode(Kind.selectChangesPaneSourceMode, forKey: .type)
+      try container.encode(intent.mode, forKey: .mode)
+    case .setChangesPaneFileRailVisibility(let intent):
+      try container.encode(Kind.setChangesPaneFileRailVisibility, forKey: .type)
+      try container.encode(intent.isVisible, forKey: .isVisible)
+    case .retryChangesPane:
+      try container.encode(Kind.retryChangesPane, forKey: .type)
     }
   }
 
@@ -196,6 +240,9 @@ extension DiffRendererIntent.Kind {
     case .changeFileRailFilter: ["type", "filterText", "origin"]
     case .invokeFileAction: ["type", "actionID"]
     case .requestCommentChip: ["type", "fileID", "lineID", "side"]
+    case .refreshChangesPane, .retryChangesPane: ["type"]
+    case .selectChangesPaneSourceMode: ["type", "mode"]
+    case .setChangesPaneFileRailVisibility: ["type", "isVisible"]
     }
   }
 }

@@ -66,8 +66,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
     )
     let summary = DiffDocumentSummary(
       filesChanged: railAndActions.rail.rows.count,
-      additions: files.reduce(0) { $0 + $1.stats.additions },
-      deletions: files.reduce(0) { $0 + $1.stats.deletions }
+      additions: statusFiles.reduce(0) { $0 + $1.stats.additions },
+      deletions: statusFiles.reduce(0) { $0 + $1.stats.deletions }
     )
     let document = DiffDocument(
       documentID: request.documentID,
@@ -248,8 +248,14 @@ public final class GitChangesDiffService: @unchecked Sendable {
         }
       let file: DiffFile
       if let reason {
+        let stats = try untrackedLoader.statistics(repoRoot: request.repoRoot, path: status.path)
         file = untrackedLoader.boundedFallback(
-          path: status.path, generation: request.generation, fileIndex: index, reason: reason)
+          path: status.path,
+          generation: request.generation,
+          fileIndex: index,
+          reason: reason,
+          stats: stats
+        )
         appendUnique(reason, to: &reasons)
       } else {
         file = try untrackedLoader.load(
@@ -372,7 +378,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     for reason in forcedReasons { appendUnique(reason, to: &reasons) }
     if !forcedReasons.isEmpty {
       return (
-        [aggregateFallback(generation: generation, reasons: reasons)],
+        boundedFiles(files, generation: generation, reasons: reasons),
         .bounded(reasons)
       )
     }
@@ -386,8 +392,35 @@ public final class GitChangesDiffService: @unchecked Sendable {
       )
     case .unrenderable:
       return (
-        [aggregateFallback(generation: generation, reasons: classification.reasons)],
+        boundedFiles(files, generation: generation, reasons: classification.reasons),
         .bounded(classification.reasons)
+      )
+    }
+  }
+
+  private func boundedFiles(
+    _ files: [DiffFile],
+    generation: Int,
+    reasons: [DiffSizeReason]
+  ) -> [DiffFile] {
+    guard !reasons.contains(.fileCount), !files.isEmpty else {
+      return [aggregateFallback(generation: generation, reasons: reasons)]
+    }
+    return files.map { file in
+      DiffFile(
+        fileID: file.fileID,
+        displayPath: file.displayPath,
+        oldDisplayPath: file.oldDisplayPath,
+        status: file.status,
+        stats: file.stats,
+        language: file.language,
+        isBinary: file.isBinary,
+        isGenerated: file.isGenerated,
+        sizeClass: .unrenderable,
+        sizeReasons: reasons,
+        hunks: nil,
+        fallback: .metadataOnly(reason: "aggregate_bound"),
+        lane: file.lane
       )
     }
   }

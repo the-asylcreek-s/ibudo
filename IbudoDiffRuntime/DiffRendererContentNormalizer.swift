@@ -30,16 +30,18 @@ struct DiffRendererContentNormalizer {
       remainingFallbackBytes -= fallbackContentBytes(normalized.fallback)
       return normalized
     }
-    return try deliveredBounded(DiffDocument(
-      documentID: document.documentID,
-      sourceKey: document.sourceKey,
-      generation: document.generation,
-      files: files,
-      summary: document.summary,
-      renderPolicy: budgets.renderPolicy,
-      capabilities: document.capabilities,
-      fileRail: document.fileRail
-    ))
+    return try deliveredBounded(
+      DiffDocument(
+        documentID: document.documentID,
+        sourceKey: document.sourceKey,
+        generation: document.generation,
+        files: files,
+        summary: document.summary,
+        renderPolicy: budgets.renderPolicy,
+        capabilities: document.capabilities,
+        fileRail: document.fileRail,
+        changesPane: document.changesPane
+      ))
   }
 
   func fallback(for file: DiffFile, maximumBytes: Int) -> DiffFallback {
@@ -57,9 +59,10 @@ struct DiffRendererContentNormalizer {
       suppliedContent = nil
       suppliedTotalBytes = nil
     }
-    let bounded = suppliedContent.map {
-      boundedContent(segments: CollectionOfOne($0), separator: nil, maximumBytes: maximumBytes)
-    } ?? boundedContent(file: file, maximumBytes: maximumBytes)
+    let bounded =
+      suppliedContent.map {
+        boundedContent(segments: CollectionOfOne($0), separator: nil, maximumBytes: maximumBytes)
+      } ?? boundedContent(file: file, maximumBytes: maximumBytes)
     guard bounded.totalBytes > 0 else { return .metadataOnly(reason: "Content unavailable") }
     guard maximumBytes > 0 else {
       return .metadataOnly(reason: "Content omitted by document safety bound")
@@ -108,7 +111,8 @@ struct DiffRendererContentNormalizer {
       capabilities: DiffRendererCapabilities(
         fileAction: document.capabilities.fileAction && hasCurrentFileActions(document.fileRail)
       ),
-      fileRail: document.fileRail
+      fileRail: document.fileRail,
+      changesPane: document.changesPane
     )
     guard try encoder.encode(fallback).count <= hardLimit else {
       throw DiffRendererBridgeError.oversizedItem
@@ -155,7 +159,8 @@ struct DiffRendererContentNormalizer {
       summary: document.summary,
       renderPolicy: budgets.renderPolicy,
       capabilities: document.capabilities,
-      fileRail: document.fileRail
+      fileRail: document.fileRail,
+      changesPane: document.changesPane
     )
   }
 

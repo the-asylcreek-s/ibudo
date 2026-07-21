@@ -38,4 +38,10 @@ describe('Ibudo Pierre theme', () => {
 		);
 		expect(ibudoPierreUnsafeCSS).not.toContain('font-style: italic');
 	});
+
+	it('separates adjacent diff accordions without trailing space', () => {
+		const appCSS = readFileSync(join(process.cwd(), 'src/app.css'), 'utf8');
+		expect(appCSS).toContain('diffs-container:not(:last-child)');
+		expect(appCSS).toContain('margin-block-end: 0.5rem');
+	});
 });

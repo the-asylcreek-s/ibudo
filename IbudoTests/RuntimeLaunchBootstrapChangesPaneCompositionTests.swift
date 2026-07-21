@@ -148,6 +148,52 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
       tabStore.selectedTab?.paneContents.first?.changesContext?.fileRailState.isVisible, false)
   }
 
+  func testWebProjectionOwnsVisibleStateAndRoutesCurrentIdentityIntents() async throws {
+    let recorder = ChangesPaneCompositionRecorder()
+    let sessions = ChangesPaneCompositionSessionFactory()
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: DiffRendererRuntimeStore { paneID, provider in
+        DiffRendererRuntimeHandle(
+          paneID: paneID, sessionFactory: sessions, documentProvider: provider)
+      },
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: recorder.dependencies)
+    _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
+      Self.request(paneID: "repo-one", repoRoot: "/repos/one"))
+    await recorder.waitForRequestCount(1)
+    await Self.waitUntil { coordinator.changesPresentationState(for: "repo-one") == .ready }
+    let document = try XCTUnwrap(sessions.sessions.first?.renderedDocuments.last)
+    let projection = try XCTUnwrap(document.changesPane)
+    let identity = try XCTUnwrap(sessions.sessions.first?.renderedIdentities.last)
+
+    XCTAssertEqual(projection.repositoryDisplayLabel, "one")
+    XCTAssertFalse(projection.repositoryID.contains("/repos/one"))
+    XCTAssertEqual(projection.sourceMode, .workingTreeCombined)
+    XCTAssertEqual(projection.phase, .ready)
+    XCTAssertEqual(projection.fileRail?.isVisible, true)
+    XCTAssertEqual(
+      coordinator.consumeRendererIntent(
+        .selectChangesPaneSourceMode(ChangesPaneSourceModeIntent(mode: .staged)),
+        identity: identity),
+      true)
+    XCTAssertEqual(
+      coordinator.consumeRendererIntent(
+        .setChangesPaneFileRailVisibility(
+          ChangesPaneFileRailVisibilityIntent(isVisible: false)),
+        identity: identity),
+      true)
+    XCTAssertEqual(coordinator.changesContext(for: "repo-one")?.diffMode, .staged)
+    XCTAssertEqual(
+      coordinator.changesContext(for: "repo-one")?.fileRailState.isVisible, false)
+
+    let staleIdentity = DiffRendererIdentity(
+      requestID: "stale", paneID: identity.paneID,
+      documentID: identity.documentID, generation: identity.generation)
+    XCTAssertEqual(
+      coordinator.consumeRendererIntent(.refreshChangesPane, identity: staleIdentity), false)
+  }
+
   func testReconcileReleasesOnlyClosedChangesPaneRuntime() async throws {
     let workspaceStore = WorkspaceStore()
     let tabStore = workspaceStore.selectedTabStore
@@ -347,8 +393,13 @@ private final class ChangesPaneCompositionSession: DiffRendererRuntimeSession {
   let hostView = NSView()
   var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var releaseCount = 0
+  private(set) var renderedDocuments: [DiffDocument] = []
+  private(set) var renderedIdentities: [DiffRendererIdentity] = []
 
-  func render(_: DiffDocument, identity _: DiffRendererIdentity) async throws {}
+  func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
+    renderedDocuments.append(document)
+    renderedIdentities.append(identity)
+  }
   func setVisible(_: Bool) {}
   func focus() -> DiffRendererFocusOutcome { .focused }
   func release() async { releaseCount += 1 }

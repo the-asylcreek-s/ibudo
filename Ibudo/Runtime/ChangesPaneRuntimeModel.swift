@@ -91,6 +91,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   private var stateObservation: DiffRendererRuntimeStateObservation?
   private var hasLoaded = false
   private var isClosed = false
+  private var projectionRevision = 0
+  private let opaqueRepositoryID: String
 
   init(
     paneContentID: PaneContentID,
@@ -103,6 +105,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     context = capturedContext
     capturedRepoRoot = capturedContext.repoRoot
     capturedRepositoryID = capturedContext.repositoryID
+    opaqueRepositoryID = ChangesPaneProjectionBuilder.opaqueRepositoryID(
+      for: capturedContext.repoRoot)
     self.handle = handle
     self.dependencies = dependencies
     self.contextDidChange = contextDidChange
@@ -168,13 +172,19 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   }
 
   func toggleFileRail() {
+    _ = setFileRailVisible(!context.fileRailState.isVisible)
+  }
+
+  @discardableResult
+  func setFileRailVisible(_ isVisible: Bool) -> Bool {
     guard
       let state = try? ChangesPaneFileRailState(
-        isVisible: !context.fileRailState.isVisible,
-        filterText: context.fileRailState.filterText)
-    else { return }
+        isVisible: isVisible, filterText: context.fileRailState.filterText)
+    else { return false }
+    guard state != context.fileRailState else { return true }
     updateContext(context.replacingFileRailState(state))
     applyPaneRailState(render: true)
+    return true
   }
 
   @discardableResult
@@ -231,6 +241,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         presentationState =
           pendingFileOperations.isEmpty
           ? (lastSafeDocument == nil ? .failure : .ready) : .pending
+        publishProjection()
       }
     }
     return true
@@ -302,6 +313,21 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     case .invokeFileAction(let action):
       guard owns(identity: identity) else { return false }
       return invokeFileAction(action.actionID)
+    case .refreshChangesPane:
+      guard ownsPresentation(identity: identity), canRefresh else { return false }
+      refresh()
+      return true
+    case .selectChangesPaneSourceMode(let intent):
+      guard ownsPresentation(identity: identity) else { return false }
+      selectMode(intent.mode)
+      return true
+    case .setChangesPaneFileRailVisibility(let intent):
+      guard ownsPresentation(identity: identity) else { return false }
+      return setFileRailVisible(intent.isVisible)
+    case .retryChangesPane:
+      guard ownsPresentation(identity: identity), canRetry else { return false }
+      retry()
+      return true
     case .discardHunk, .requestCommentChip:
       return false
     }
@@ -367,11 +393,12 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     let refreshGeneration = generation
     let refreshRequestID = GitRequestID(UUID().uuidString)
     requestID = refreshRequestID
-    markRetainedContentStale(requestID: refreshRequestID)
+    markRetainedContentStale()
     presentationState =
       pendingFileOperations.isEmpty
       ? (lastSafeDocument == nil ? .loading : .refreshing) : .pending
     inlineFailure = nil
+    publishProjection()
     recordDiagnostic(
       phase: .acquisition, result: .started,
       requestID: refreshRequestID,
@@ -416,7 +443,8 @@ final class ChangesPaneRuntimeModel: ObservableObject {
           ? .native(restoreHints(for: snapshot.document)) : .preserveSession
         do {
           try await handle.render(
-            snapshot.document, requestID: refreshRequestID.rawValue, restoreIntent: restoreIntent)
+            projectedDocument(snapshot.document), requestID: refreshRequestID.rawValue,
+            restoreIntent: restoreIntent)
         } catch is CancellationError {
           throw CancellationError()
         } catch DiffRendererBridgeError.superseded {
@@ -485,6 +513,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     inlineFailure = ChangesPaneInlineFailure(
       message: "Changes could not be refreshed.", diagnosticCode: code)
     presentationState = .failure
+    publishProjection()
     if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
       phase: .acquisition, result: .failed,
@@ -504,6 +533,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       message: "The captured repository is unavailable.",
       diagnosticCode: "git_changes_repository_unavailable")
     presentationState = .unavailable
+    publishProjection()
     if trigger.recordsFailureActivity { dependencies.recordAcquisitionFailure() }
     recordDiagnostic(
       phase: .acquisition, result: .failed,
@@ -640,7 +670,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     pendingProjectionTask = Task { @MainActor [weak self] in
       guard let self else { return }
       try? await handle.render(
-        document, requestID: requestID.rawValue, restoreIntent: restoreIntent)
+        projectedDocument(document), requestID: requestID.rawValue, restoreIntent: restoreIntent)
     }
   }
 
@@ -702,6 +732,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     projectPendingFileOperations(render: !pendingFileOperations.isEmpty)
     if pendingFileOperations.isEmpty {
       presentationState = newPaths.isEmpty ? .clean : .ready
+      publishProjection()
     }
   }
 
@@ -807,7 +838,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     pendingProjectionTask = Task { @MainActor [weak self] in
       guard let self else { return }
       try? await handle.render(
-        document, requestID: requestID.rawValue)
+        projectedDocument(document), requestID: requestID.rawValue)
     }
   }
 
@@ -832,7 +863,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       actions: snapshot.fileActionsByID)
   }
 
-  private func markRetainedContentStale(requestID: GitRequestID?) {
+  private func markRetainedContentStale() {
     guard let retainedSnapshot = currentSnapshot ?? baseSnapshot,
       let rail = retainedSnapshot.document.fileRail,
       let rows = try? rail.rows.map({ row in
@@ -866,12 +897,53 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     self.baseSnapshot = stale
     currentSnapshot = stale
     lastSafeDocument = document
-    guard let requestID else { return }
+  }
+
+  private var canRefresh: Bool {
+    presentationState == .clean || presentationState == .ready
+  }
+
+  private var canRetry: Bool {
+    presentationState == .unavailable || presentationState == .failure
+  }
+
+  private func publishProjection() {
+    guard !isClosed, let requestID else { return }
+    let document = lastSafeDocument ?? placeholderDocument()
+    let restoreIntent: DiffRendererRestoreIntent =
+      lastSafeDocument == nil ? .native(nil) : .preserveSession
+    pendingProjectionTask?.cancel()
     pendingProjectionTask = Task { @MainActor [weak self] in
       guard let self else { return }
       try? await handle.render(
-        document, requestID: requestID.rawValue)
+        projectedDocument(document), requestID: requestID.rawValue,
+        restoreIntent: restoreIntent)
     }
+  }
+
+  private func projectedDocument(_ document: DiffDocument) -> DiffDocument {
+    projectionRevision += 1
+    return ChangesPaneProjectionBuilder.projectedDocument(
+      document,
+      paneContentID: paneContentID,
+      repositoryID: opaqueRepositoryID,
+      repositoryDisplayLabel: statusSnapshot?.displayName
+        ?? URL(fileURLWithPath: capturedRepoRoot).lastPathComponent,
+      revision: projectionRevision,
+      requestID: requestID ?? GitRequestID("unavailable"),
+      context: context,
+      phase: presentationState,
+      canRefresh: canRefresh,
+      canRetry: canRetry,
+      pendingOperation: orderedPendingFileOperations.first,
+      failure: inlineFailure)
+  }
+
+  private func placeholderDocument() -> DiffDocument {
+    ChangesPaneProjectionBuilder.placeholderDocument(
+      paneContentID: paneContentID,
+      generation: generation,
+      fileRailState: context.fileRailState)
   }
 
   private func selectedRailPath(in rows: [DiffFileRailRow]) -> RepositoryRelativePath? {
@@ -918,25 +990,6 @@ private enum ChangesPaneRefreshTrigger {
     switch self {
     case .automaticRestore: false
     case .userAction: true
-    }
-  }
-}
-
-extension ChangesPaneDiffMode {
-  fileprivate var gitChangesSourceMode: GitChangesDiffSourceMode {
-    switch self {
-    case .workingTreeCombined: .workingTreeCombined
-    case .workingTree: .workingTree
-    case .staged: .staged
-    }
-  }
-}
-
-extension GitChangesFileActionOperation {
-  fileprivate var operationFamily: GitOperationFamily {
-    switch self {
-    case .stage: .stage
-    case .unstage: .unstage
     }
   }
 }

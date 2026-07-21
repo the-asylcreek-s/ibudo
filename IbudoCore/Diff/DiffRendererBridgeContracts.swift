@@ -89,6 +89,7 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
   public let options: DiffRendererOptions
   public let fallback: DiffFallback?
   public let fileRail: DiffFileRailSnapshot?
+  public let changesPane: ChangesPaneProjection?
 
   public init(
     documentID: String,
@@ -105,7 +106,8 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
       summary: summary,
       options: options,
       fallback: fallback,
-      fileRail: nil
+      fileRail: nil,
+      changesPane: nil
     )
   }
 
@@ -116,7 +118,8 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
     summary: DiffDocumentSummary,
     options: DiffRendererOptions,
     fallback: DiffFallback?,
-    fileRail: DiffFileRailSnapshot?
+    fileRail: DiffFileRailSnapshot?,
+    changesPane: ChangesPaneProjection? = nil
   ) {
     self.documentID = documentID
     self.sourceKey = sourceKey
@@ -125,6 +128,7 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
     self.options = options
     self.fallback = fallback
     self.fileRail = fileRail
+    self.changesPane = changesPane
   }
 }
 
@@ -792,6 +796,9 @@ public enum DiffBridgeValidator {
       return state.origin == .tree
     case .invokeFileAction(let action):
       return currentFileActionIDs.contains(action.actionID)
+    case .refreshChangesPane, .selectChangesPaneSourceMode,
+      .setChangesPaneFileRailVisibility, .retryChangesPane:
+      return true
     case .discardHunk, .requestCommentChip:
       return false
     }

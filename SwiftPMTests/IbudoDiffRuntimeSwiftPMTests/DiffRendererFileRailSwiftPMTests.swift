@@ -23,6 +23,7 @@ struct DiffRendererFileRailSwiftPMTests {
     #expect(metadata.fileRail?.isVisible == true)
     #expect(metadata.fileRail?.filterText == "")
     #expect(metadata.fileRail?.rows.first?.stageActionID?.rawValue == "action-1")
+    #expect(metadata.changesPane == document.changesPane)
     #expect(
       transport.envelopes.first { $0.operation == .appendItems }?
         .payload?.items?.first?.lane == .unstaged
@@ -220,6 +221,30 @@ struct DiffRendererFileRailSwiftPMTests {
       stageActionID: DiffOpaqueActionID(actionID),
       unstageActionID: nil
     )
+    let rail = try DiffFileRailSnapshot(rows: [row])
+    let projection = ChangesPaneProjection(
+      protocolVersion: .current,
+      paneContentID: identity.paneID,
+      repositoryID: "repository-opaque-1",
+      repositoryDisplayLabel: "ibudo",
+      revision: 1,
+      requestID: identity.requestID,
+      documentID: identity.documentID,
+      generation: identity.generation,
+      sourceMode: .workingTreeCombined,
+      selectedRelativeFile: nil,
+      phase: .ready,
+      contentState: .current,
+      summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
+      fileRail: rail,
+      capabilities: ChangesPaneProjectionCapabilities(
+        availableSourceModes: ChangesPaneDiffMode.allCases,
+        canRefresh: true,
+        canRetry: false,
+        canToggleFileRail: true),
+      pendingOperation: nil,
+      failure: nil,
+      restoreValues: [:])
     return DiffDocument(
       documentID: identity.documentID,
       sourceKey: sourceKey,
@@ -228,7 +253,8 @@ struct DiffRendererFileRailSwiftPMTests {
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
       renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
       capabilities: DiffRendererCapabilities(fileAction: true),
-      fileRail: try DiffFileRailSnapshot(rows: [row])
+      fileRail: rail,
+      changesPane: projection
     )
   }
 

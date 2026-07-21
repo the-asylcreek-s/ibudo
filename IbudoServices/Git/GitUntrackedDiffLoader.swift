@@ -72,7 +72,12 @@ public struct GitUntrackedDiffLoader: Sendable {
       data.append(chunk)
       if data.count > byteLimit {
         return fallback(
-          fileID: fileID, path: path.value, reason: "bounded", reasons: [.sourceBytes])
+          fileID: fileID,
+          path: path.value,
+          reason: "bounded",
+          reasons: [.sourceBytes],
+          stats: try statistics(repoRoot: repoRoot, path: path.value)
+        )
       }
       for byte in chunk {
         lastByte = byte
@@ -81,21 +86,32 @@ public struct GitUntrackedDiffLoader: Sendable {
           currentLineBytes = 0
           if completedLines > hardLineLimit {
             return fallback(
-              fileID: fileID, path: path.value, reason: "bounded", reasons: [.lineCount])
+              fileID: fileID,
+              path: path.value,
+              reason: "bounded",
+              reasons: [.lineCount],
+              stats: try statistics(repoRoot: repoRoot, path: path.value)
+            )
           }
         } else {
           currentLineBytes += 1
           if currentLineBytes > hardMaximumLineBytes {
             return fallback(
               fileID: fileID, path: path.value, reason: "bounded",
-              reasons: [.maximumLineBytes])
+              reasons: [.maximumLineBytes],
+              stats: try statistics(repoRoot: repoRoot, path: path.value))
           }
         }
       }
     }
     if !data.isEmpty, lastByte != 10, completedLines + 1 > hardLineLimit {
       return fallback(
-        fileID: fileID, path: path.value, reason: "bounded", reasons: [.lineCount])
+        fileID: fileID,
+        path: path.value,
+        reason: "bounded",
+        reasons: [.lineCount],
+        stats: try statistics(repoRoot: repoRoot, path: path.value)
+      )
     }
     guard let source = String(data: data, encoding: .utf8),
       !source.contains("\0")
@@ -116,7 +132,12 @@ public struct GitUntrackedDiffLoader: Sendable {
     let classification = renderPolicy.budget.classify(measurements)
     guard classification.sizeClass != .unrenderable else {
       return fallback(
-        fileID: fileID, path: path.value, reason: "bounded", reasons: classification.reasons)
+        fileID: fileID,
+        path: path.value,
+        reason: "bounded",
+        reasons: classification.reasons,
+        stats: DiffStats(additions: lines.count, deletions: 0)
+      )
     }
     let hunkID = "\(fileID):hunk:0"
     let diffLines = lines.enumerated().map { index, line in
@@ -158,17 +179,65 @@ public struct GitUntrackedDiffLoader: Sendable {
     return fileURL.path.hasPrefix(root)
   }
 
+  func statistics(repoRoot: String, path rawPath: String) throws -> DiffStats {
+    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+    guard let path = RepositoryRelativePath(rawValue: rawPath) else {
+      return DiffStats(additions: 0, deletions: 0)
+    }
+    let rootURL = URL(fileURLWithPath: repoRoot).resolvingSymlinksInPath().standardizedFileURL
+    let candidateURL = rootURL.appendingPathComponent(path.value).standardizedFileURL
+    guard contains(candidateURL, in: rootURL),
+      let values = try? candidateURL.resourceValues(
+        forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+      values.isSymbolicLink != true
+    else {
+      return DiffStats(additions: 0, deletions: 0)
+    }
+    let fileURL = candidateURL.resolvingSymlinksInPath().standardizedFileURL
+    guard contains(fileURL, in: rootURL), values.isRegularFile == true,
+      let handle = try? FileHandle(forReadingFrom: fileURL)
+    else {
+      return DiffStats(additions: 0, deletions: 0)
+    }
+    defer { try? handle.close() }
+    var additions = 0
+    var hasContent = false
+    var lastByte: UInt8?
+    while true {
+      guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
+      let chunk = (try? handle.read(upToCount: 65_536)) ?? Data()
+      if chunk.isEmpty { break }
+      for byte in chunk {
+        if byte == 0 { return DiffStats(additions: 0, deletions: 0) }
+        hasContent = true
+        lastByte = byte
+        guard byte == 10 else { continue }
+        let result = additions.addingReportingOverflow(1)
+        guard !result.overflow else { return DiffStats(additions: 0, deletions: 0) }
+        additions = result.partialValue
+      }
+    }
+    if hasContent, lastByte != 10 {
+      let result = additions.addingReportingOverflow(1)
+      guard !result.overflow else { return DiffStats(additions: 0, deletions: 0) }
+      additions = result.partialValue
+    }
+    return DiffStats(additions: additions, deletions: 0)
+  }
+
   func boundedFallback(
     path: String,
     generation: Int,
     fileIndex: Int,
-    reason: DiffSizeReason
+    reason: DiffSizeReason,
+    stats: DiffStats = DiffStats(additions: 0, deletions: 0)
   ) -> DiffFile {
     fallback(
       fileID: "unstaged:\(generation):untracked:\(fileIndex)",
       path: path,
       reason: "bounded",
-      reasons: [reason]
+      reasons: [reason],
+      stats: stats
     )
   }
 
@@ -176,14 +245,15 @@ public struct GitUntrackedDiffLoader: Sendable {
     fileID: String,
     path: String,
     reason: String,
-    reasons: [DiffSizeReason] = []
+    reasons: [DiffSizeReason] = [],
+    stats: DiffStats = DiffStats(additions: 0, deletions: 0)
   ) -> DiffFile {
     DiffFile(
       fileID: fileID,
       displayPath: path,
       oldDisplayPath: nil,
       status: .added,
-      stats: DiffStats(additions: 0, deletions: 0),
+      stats: stats,
       language: nil,
       isBinary: false,
       isGenerated: false,

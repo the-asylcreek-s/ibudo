@@ -351,11 +351,12 @@ struct GitChangesDiffServiceSwiftPMTests {
     #expect(snapshot.document.files.first?.fallback != nil)
     #expect(snapshot.document.fileRail?.rows.count == 2)
     #expect(snapshot.document.fileRail?.rows.allSatisfy { $0.contentState == .fallback } == true)
+    #expect(snapshot.document.summary.additions == 4)
     #expect(snapshot.fileActionsByID.count == 2)
   }
 
   @Test
-  func aggregateHardLineBoundProducesOneTypedFallback() async throws {
+  func aggregateHardLineBoundPreservesPerFileFallbackAccordions() async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "one.txt", unstagedState: .modified),
       GitChangedFile(path: "two.txt", unstagedState: .modified),
@@ -373,8 +374,12 @@ struct GitChangesDiffServiceSwiftPMTests {
     ).acquire(Self.request(mode: .workingTree, status: status))
 
     #expect(snapshot.classification == .bounded([.lineCount]))
-    #expect(snapshot.document.files.count == 1)
-    #expect(snapshot.document.files.first?.fallback != nil)
+    #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
+    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil })
+    #expect(
+      snapshot.document.files.allSatisfy {
+        $0.fallback == .metadataOnly(reason: "aggregate_bound")
+      })
   }
 
   func untrackedContentBetweenNormalAndHardLimitsIsLargeButStructured() async throws {
@@ -412,8 +417,11 @@ struct GitChangesDiffServiceSwiftPMTests {
     ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
     #expect(snapshot.classification == .bounded([.sourceBytes]))
-    #expect(snapshot.document.files.map(\.fileID) == ["aggregate:4"])
+    #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt", "three.txt"])
+    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback != nil })
     #expect(snapshot.document.fileRail?.rows.count == 3)
+    #expect(snapshot.document.fileRail?.rows.map(\.additions) == [1, 1, 1])
+    #expect(snapshot.document.summary.additions == 3)
     #expect(snapshot.fileActionsByID.count == 3)
   }
 
@@ -642,7 +650,8 @@ struct GitChangesDiffServiceSwiftPMTests {
     ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
     #expect(snapshot.classification == .bounded([.lineCount]))
-    #expect(snapshot.document.files.count == 1)
+    #expect(snapshot.document.files.map(\.displayPath).sorted() == paths.sorted())
+    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback != nil })
   }
 
   @Test
@@ -668,7 +677,8 @@ struct GitChangesDiffServiceSwiftPMTests {
 
     #expect(snapshot.classification == .bounded([.sourceBytes]))
     #expect(snapshot.document.files.count == 1)
-    #expect(snapshot.document.files.first?.fileID == "aggregate:4")
+    #expect(snapshot.document.files.first?.displayPath == "image.bin")
+    #expect(snapshot.document.files.first?.fallback == .metadataOnly(reason: "aggregate_bound"))
     #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
     #expect(snapshot.fileActionsByID.count == 1)
   }
@@ -695,7 +705,8 @@ struct GitChangesDiffServiceSwiftPMTests {
     ).acquire(Self.request(mode: .workingTree, status: status))
 
     #expect(snapshot.classification == .bounded([.maximumLineBytes]))
-    #expect(snapshot.document.files.first?.fileID == "aggregate:4")
+    #expect(snapshot.document.files.first?.displayPath == "image.bin")
+    #expect(snapshot.document.files.first?.fallback == .metadataOnly(reason: "aggregate_bound"))
     #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
     #expect(snapshot.fileActionsByID.count == 1)
   }

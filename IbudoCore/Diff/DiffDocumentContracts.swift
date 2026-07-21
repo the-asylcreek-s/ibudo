@@ -431,6 +431,7 @@ public struct DiffDocument: Sendable, Codable, Equatable {
   public let renderPolicy: DiffRenderPolicy
   public let capabilities: DiffRendererCapabilities
   public let fileRail: DiffFileRailSnapshot?
+  public let changesPane: ChangesPaneProjection?
 
   public init(
     documentID: String,
@@ -449,7 +450,8 @@ public struct DiffDocument: Sendable, Codable, Equatable {
       summary: summary,
       renderPolicy: renderPolicy,
       capabilities: capabilities,
-      fileRail: nil
+      fileRail: nil,
+      changesPane: nil
     )
   }
 
@@ -461,7 +463,8 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     summary: DiffDocumentSummary,
     renderPolicy: DiffRenderPolicy,
     capabilities: DiffRendererCapabilities,
-    fileRail: DiffFileRailSnapshot?
+    fileRail: DiffFileRailSnapshot?,
+    changesPane: ChangesPaneProjection? = nil
   ) {
     self.documentID = documentID
     self.sourceKey = sourceKey
@@ -471,6 +474,7 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     self.renderPolicy = renderPolicy
     self.capabilities = capabilities
     self.fileRail = fileRail
+    self.changesPane = changesPane
   }
 }
 

@@ -137,6 +137,33 @@ export const fixtureRuntimeConfiguration = (overrides: Record<string, unknown> =
 	...overrides
 });
 
+export const fixtureChangesPaneProjection = (overrides: Record<string, unknown> = {}) => ({
+	protocolVersion: 1,
+	paneContentID: 'pane-1',
+	repositoryID: 'repository-opaque-1',
+	repositoryDisplayLabel: 'ibudo',
+	revision: 1,
+	requestID: 'request-1',
+	documentID: 'document-1',
+	generation: 1,
+	sourceMode: 'working_tree_combined',
+	selectedRelativeFile: null,
+	phase: 'ready',
+	contentState: 'current',
+	summary: { filesChanged: 1, additions: 1, deletions: 1 },
+	fileRail: { rows: [], isVisible: true, filterText: '', selectedPath: null },
+	capabilities: {
+		availableSourceModes: ['working_tree_combined', 'working_tree', 'staged'],
+		canRefresh: true,
+		canRetry: false,
+		canToggleFileRail: true
+	},
+	pendingOperation: null,
+	failure: null,
+	restoreValues: {},
+	...overrides
+});
+
 export const fixtureMetadata = (
 	contentState: 'current' | 'stale' = 'current',
 	overrides: Record<string, unknown> = {}
