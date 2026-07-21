@@ -119,11 +119,12 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
 
     let invocation = try SSHArgvBuilder().buildInvocation(for: identity)
 
-    #expect(invocation.arguments == [
-      "-l", "deploy user",
-      "-o", "ProxyCommand=printf '%s' safe",
-      "prod-alias",
-    ])
+    #expect(
+      invocation.arguments == [
+        "-l", "deploy user",
+        "-o", "ProxyCommand=printf '%s' safe",
+        "prod-alias",
+      ])
     #expect(!invocation.arguments.contains("-F"))
   }
 
@@ -145,7 +146,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
         addKeysToAgent: .confirm,
         setEnv: [
           try SSHEnvironmentAssignment(name: "REGION", value: "west coast"),
-          try SSHEnvironmentAssignment(name: "ROLE", value: "api"),
+          try SSHEnvironmentAssignment(name: "ROLE", value: "api\"v2\\stable"),
         ],
         permitLocalCommand: .yes,
         localCommand: "printf '%s' ready"
@@ -157,21 +158,21 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
 
     let invocation = try SSHArgvBuilder().buildInvocation(for: identity)
 
-    #expect(invocation.arguments == [
-      "-F", "/dev/null",
-      "-l", "deploy",
-      "-p", "2222",
-      "-i", "~/.ssh/first key",
-      "-i", "~/.ssh/second",
-      "-o", "SendEnv=LC_CTYPE",
-      "-o", "IdentitiesOnly=yes",
-      "-o", "AddKeysToAgent=confirm",
-      "-o", "SetEnv=REGION=west coast",
-      "-o", "SetEnv=ROLE=api",
-      "-o", "PermitLocalCommand=yes",
-      "-o", "LocalCommand=printf '%s' ready",
-      "prod.example.com",
-    ])
+    #expect(
+      invocation.arguments == [
+        "-F", "/dev/null",
+        "-l", "deploy",
+        "-p", "2222",
+        "-i", "~/.ssh/first key",
+        "-i", "~/.ssh/second",
+        "-o", "SendEnv=LC_CTYPE",
+        "-o", "IdentitiesOnly=yes",
+        "-o", "AddKeysToAgent=confirm",
+        "-o", "SetEnv=\"REGION=west coast\" \"ROLE=api\\\"v2\\\\stable\"",
+        "-o", "PermitLocalCommand=yes",
+        "-o", "LocalCommand=printf '%s' ready",
+        "prod.example.com",
+      ])
   }
 
   @Test
@@ -187,12 +188,13 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
       for: SSHPaneLaunchIdentity(profile: profile)
     )
 
-    #expect(invocation.arguments == [
-      "-F", "/dev/null",
-      "-p", "22",
-      "-o", "SendEnv=LC_CTYPE",
-      "prod.example.com",
-    ])
+    #expect(
+      invocation.arguments == [
+        "-F", "/dev/null",
+        "-p", "22",
+        "-o", "SendEnv=LC_CTYPE",
+        "prod.example.com",
+      ])
     #expect(!invocation.arguments.contains("-l"))
   }
 
@@ -216,7 +218,7 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
       )
 
       #expect(!invocation.arguments.contains("SendEnv=LC_CTYPE"))
-      #expect(invocation.arguments.contains("SetEnv=\(localeName)=en_US.UTF-8"))
+      #expect(invocation.arguments.contains("SetEnv=\"\(localeName)=en_US.UTF-8\""))
     }
   }
 

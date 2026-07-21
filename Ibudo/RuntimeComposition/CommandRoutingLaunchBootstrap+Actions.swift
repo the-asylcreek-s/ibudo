@@ -471,6 +471,58 @@ extension CommandRoutingLaunchBootstrap {
           }
         )
         return actions.openURL(request, context: context)
+      },
+      paneActionAvailability: { request, context in
+        guard Thread.isMainThread else {
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Browser action availability requires the main thread.",
+              diagnosticCode: "browser_off_main_thread"))
+        }
+        return MainActor.assumeIsolated {
+          BrowserPaneRuntimeActions(
+            workspaceStore: workspaceStore(),
+            runtimeStore: browser.runtimeStore,
+            copyToPasteboard: browser.pasteboardCopyResult,
+            externalOpener: browser.externalURLOpener.open,
+            surfaceForTab: surfaceRegistry.surface(for:),
+            focusPane: { paneID, tabID, actionContext in
+              runtimeReference.runtime?.focusPaneKeyboardOwner(
+                paneID, tabID: tabID, context: actionContext, reason: .paneFocusAction)
+                ?? .unavailable(
+                  ActionUnavailable(
+                    reason: "Browser pane focus is unavailable.",
+                    diagnosticCode: "pane_focus_target_missing"))
+            },
+            webViewMatchesWindow: { handle, windowID in
+              browser.addressFocusRegistry.matches(
+                handle.webView.hostView.window, intendedWindowID: windowID)
+            },
+            addressFocusRegistry: browser.addressFocusRegistry
+          ).availability(request, context: context)
+        }
+      },
+      paneAction: { request, context in
+        BrowserPaneRuntimeActions(
+          workspaceStore: workspaceStore(),
+          runtimeStore: browser.runtimeStore,
+          copyToPasteboard: browser.pasteboardCopyResult,
+          externalOpener: browser.externalURLOpener.open,
+          surfaceForTab: surfaceRegistry.surface(for:),
+          focusPane: { paneID, tabID, actionContext in
+            runtimeReference.runtime?.focusPaneKeyboardOwner(
+              paneID, tabID: tabID, context: actionContext, reason: .paneFocusAction)
+              ?? .unavailable(
+                ActionUnavailable(
+                  reason: "Browser pane focus is unavailable.",
+                  diagnosticCode: "pane_focus_target_missing"))
+          },
+          webViewMatchesWindow: { handle, windowID in
+            browser.addressFocusRegistry.matches(
+              handle.webView.hostView.window, intendedWindowID: windowID)
+          },
+          addressFocusRegistry: browser.addressFocusRegistry
+        ).perform(request, context: context)
       }
     )
   }

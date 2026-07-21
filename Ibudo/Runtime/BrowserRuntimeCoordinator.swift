@@ -1,3 +1,4 @@
+import AppKit
 import IbudoAppShell
 import IbudoBrowserRuntime
 import IbudoCommands
@@ -6,35 +7,72 @@ import IbudoCore
 import SwiftUI
 
 @MainActor
+struct BrowserPaneRendererActionEndpoint {
+  let paneID: PaneContentID
+  let runtimeHandle: BrowserRuntimeHandle?
+  let addressFocusRegistry: BrowserAddressFieldFocusRegistry
+
+  var focusedWindowID: String? {
+    if let runtimeHandle {
+      guard let window = runtimeHandle.webView.hostView.window else { return nil }
+      return String(window.windowNumber)
+    }
+    return addressFocusRegistry.windowID(for: paneID)
+  }
+
+  func canDispatch(
+    _ request: ActionRequest,
+    using availability: (ActionRequest, String) -> Bool
+  ) -> Bool {
+    guard let focusedWindowID else { return false }
+    return availability(request, focusedWindowID)
+  }
+
+  func dispatch(
+    _ request: ActionRequest,
+    using actionDispatch: (ActionRequest, String) -> ActionDispatchResult
+  ) -> ActionDispatchResult {
+    guard let focusedWindowID else {
+      return .unavailable(
+        ActionUnavailable(
+          reason: "Browser renderer is no longer attached to a window.",
+          diagnosticCode: "browser_renderer_window_missing"))
+    }
+    return actionDispatch(request, focusedWindowID)
+  }
+}
+
+@MainActor
 final class BrowserRuntimeCoordinator {
   private let workspaceStore: WorkspaceStore
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry
   private let browserRuntimeStore: BrowserRuntimeStore
-  private let browserExternalURLOpener: BrowserExternalURLOpener
-  private let searchEngine: BrowserSearchEngine
   private let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
+  private let addressFocusRegistry: BrowserAddressFieldFocusRegistry
   private let sessionPersistenceCoordinator: SessionPersistenceCoordinator?
 
   init(
     workspaceStore: WorkspaceStore,
     bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry,
     browserRuntimeStore: BrowserRuntimeStore,
-    browserExternalURLOpener: BrowserExternalURLOpener,
-    searchEngine: BrowserSearchEngine,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
+    addressFocusRegistry: BrowserAddressFieldFocusRegistry,
     sessionPersistenceCoordinator: SessionPersistenceCoordinator?
   ) {
     self.workspaceStore = workspaceStore
     self.bonsplitWorkspaceTabSurfaceRegistry = bonsplitWorkspaceTabSurfaceRegistry
     self.browserRuntimeStore = browserRuntimeStore
-    self.browserExternalURLOpener = browserExternalURLOpener
-    self.searchEngine = searchEngine
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
+    self.addressFocusRegistry = addressFocusRegistry
     self.sessionPersistenceCoordinator = sessionPersistenceCoordinator
   }
 
   func hasPendingWebViewFocus(for paneID: PaneContentID) -> Bool {
     pendingWebViewFocusRequests.contains(paneID)
+  }
+
+  func bindMainWindow(_ window: NSWindow) {
+    addressFocusRegistry.bindMainWindow(window)
   }
 
   func attemptPendingWebViewFocus(
@@ -72,12 +110,8 @@ final class BrowserRuntimeCoordinator {
   }
 
   func paneContentRenderer(
-    navigatePane:
-      @escaping @MainActor (
-        PaneContentID,
-        BrowserPaneNavigationRequest
-      ) -> Void,
-    focusPane: @escaping @MainActor (PaneContentID) -> Void,
+    dispatch: @escaping @MainActor (ActionRequest, String) -> ActionDispatchResult,
+    canDispatch: @escaping @MainActor (ActionRequest, String) -> Bool,
     attemptPendingFocus: @escaping @MainActor (PaneContentID) -> BrowserWebViewFocusOutcome?
   ) -> (PaneContentRenderRequest) -> AnyView {
     { [weak self] request in
@@ -86,8 +120,13 @@ final class BrowserRuntimeCoordinator {
           BrowserRuntimePaneBridge(
             request: request,
             runtimeHandle: nil,
-            searchEngine: self?.searchEngine ?? .default,
-            navigate: { _ in }
+            dispatch: { _ in
+              .unavailable(
+                ActionUnavailable(
+                  reason: "Browser runtime is not available.",
+                  diagnosticCode: "missing_browser_runtime"))
+            },
+            canDispatch: { _ in false }
           ))
       }
       let context = request.paneContent.browserContext ?? BrowserPaneContext()
@@ -104,62 +143,25 @@ final class BrowserRuntimeCoordinator {
           )
         }
       }
+      let endpoint = BrowserPaneRendererActionEndpoint(
+        paneID: request.paneContentID,
+        runtimeHandle: result.handle,
+        addressFocusRegistry: addressFocusRegistry)
       return AnyView(
         BrowserRuntimePaneBridge(
           request: request,
           runtimeHandle: result.handle,
-          searchEngine: searchEngine,
-          navigate: { navigation in
-            navigatePane(request.paneContentID, navigation)
-          },
-          claimPaneFocus: {
-            focusPane(request.paneContentID)
+          dispatch: { endpoint.dispatch($0, using: dispatch) },
+          canDispatch: { endpoint.canDispatch($0, using: canDispatch) },
+          navigationSnapshot: { [weak self] in
+            self?.browserRuntimeStore.handle(for: request.paneContentID)?.navigationSnapshot
           },
           attemptPendingFocus: {
             attemptPendingFocus(request.paneContentID)
-          }
+          },
+          addressFocusRegistry: addressFocusRegistry
         ))
     }
-  }
-
-  func navigate(
-    _ paneContentID: PaneContentID,
-    navigation: BrowserPaneNavigationRequest,
-    focusPane:
-      @escaping @MainActor (
-        PaneContentID,
-        WorkspaceTabID,
-        ActionContextSnapshot
-      ) -> Void
-  ) {
-    openURLRuntimeActions(focusPane: focusPane).navigate(
-      navigation,
-      paneContentID: paneContentID
-    )
-  }
-
-  private func openURLRuntimeActions(
-    focusPane:
-      @escaping @MainActor (
-        PaneContentID,
-        WorkspaceTabID,
-        ActionContextSnapshot
-      ) -> Void
-  ) -> BrowserOpenURLRuntimeActions {
-    BrowserOpenURLRuntimeActions(
-      workspaceStore: workspaceStore,
-      surfaceForTab: bonsplitWorkspaceTabSurfaceRegistry.surface(for:),
-      runtimeStore: browserRuntimeStore,
-      externalOpener: browserExternalURLOpener.open,
-      searchEngine: searchEngine,
-      focusPane: focusPane,
-      scheduleReconcile: { [weak self] in
-        self?.scheduleRuntimeReconcile()
-      },
-      scheduleSessionPersistence: { [weak self] reason in
-        self?.sessionPersistenceCoordinator?.scheduleDebouncedWrite(reason: reason)
-      }
-    )
   }
 
   private func liveBrowserPaneContentIDs() -> Set<PaneContentID> {
@@ -202,6 +204,9 @@ final class BrowserRuntimeCoordinator {
 }
 
 extension IbudoRuntime {
+  func bindBrowserMainWindow(_ window: NSWindow) {
+    browserRuntimeCoordinator.bindMainWindow(window)
+  }
   func reconcileBrowserRuntimes() {
     browserRuntimeCoordinator.reconcileRuntimes()
   }
@@ -216,18 +221,28 @@ extension IbudoRuntime {
 
   func browserPaneContentRenderer() -> (PaneContentRenderRequest) -> AnyView {
     browserRuntimeCoordinator.paneContentRenderer(
-      navigatePane: { [weak self] paneID, navigation in
-        self?.navigateBrowserPane(paneID, navigation: navigation)
-      },
-      focusPane: { [weak self] paneID in
+      dispatch: { [weak self] request, focusedWindowID in
         guard let self else {
-          return
+          return .unavailable(
+            ActionUnavailable(
+              reason: "Browser runtime is not available.",
+              diagnosticCode: "missing_browser_runtime"))
         }
-        _ = focusPaneKeyboardOwner(
-          paneID,
-          context: currentActionContext(),
-          reason: .paneFocusAction
+        let context = currentActionContext(focusedWindowID: focusedWindowID)
+        return CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+          request,
+          context: context,
+          runtime: commandRoutingRuntime,
+          source: "browser_pane",
+          tracing: ActionDispatchTraceContext(runtimeTraceRecorder: runtimeTraceRecorder),
+          postDispatchObserver: postDispatchObserver
         )
+      },
+      canDispatch: { [weak self] request, focusedWindowID in
+        guard let self else { return false }
+        return actionDispatcher.canDispatch(
+          request,
+          context: currentActionContext(focusedWindowID: focusedWindowID))
       },
       attemptPendingFocus: { [weak self] paneID in
         self?.attemptPendingBrowserWebViewFocus(for: paneID)
@@ -235,24 +250,4 @@ extension IbudoRuntime {
     )
   }
 
-  func navigateBrowserPane(
-    _ paneContentID: PaneContentID,
-    navigation: BrowserPaneNavigationRequest
-  ) {
-    browserRuntimeCoordinator.navigate(
-      paneContentID,
-      navigation: navigation,
-      focusPane: { [weak self] paneID, tabID, context in
-        guard let self else {
-          return
-        }
-        _ = focusPaneKeyboardOwner(
-          paneID,
-          tabID: tabID,
-          context: context,
-          reason: .paneFocusAction
-        )
-      }
-    )
-  }
 }

@@ -4,6 +4,7 @@ import IbudoPaneRuntime
 import SwiftUI
 
 public struct PaneContentRenderRequest: Equatable, Sendable {
+  public var workspaceTabID: WorkspaceTabID
   public var paneContentID: PaneContentID
   public var displayIndex: Int
   public var title: String
@@ -13,6 +14,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
   public var isKeyboardFocused: Bool
 
   public init(
+    workspaceTabID: WorkspaceTabID = "",
     paneContentID: PaneContentID,
     displayIndex: Int,
     title: String,
@@ -21,6 +23,7 @@ public struct PaneContentRenderRequest: Equatable, Sendable {
     isVisible: Bool = true,
     isKeyboardFocused: Bool
   ) {
+    self.workspaceTabID = workspaceTabID
     self.paneContentID = paneContentID
     self.displayIndex = displayIndex
     self.title = title

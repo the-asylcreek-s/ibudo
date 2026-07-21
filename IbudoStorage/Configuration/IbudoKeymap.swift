@@ -114,6 +114,18 @@ extension IbudoKeymap {
       context: .terminalPane, shortcut: Shortcut("cmd-w"),
       value: .action("pane.close", payload: [:])),
     KeymapBinding(
+      context: .browserPane, shortcut: Shortcut("cmd-["),
+      value: .action("browser.back", payload: [:])),
+    KeymapBinding(
+      context: .browserPane, shortcut: Shortcut("cmd-]"),
+      value: .action("browser.forward", payload: [:])),
+    KeymapBinding(
+      context: .browserPane, shortcut: Shortcut("cmd-r"),
+      value: .action("browser.reload", payload: [:])),
+    KeymapBinding(
+      context: .browserPane, shortcut: Shortcut("cmd-l"),
+      value: .action("browser.focus_address_bar", payload: [:])),
+    KeymapBinding(
       context: .gitPanel, shortcut: Shortcut("cmd-return"),
       value: .action("git.commit", payload: [:])),
     KeymapBinding(

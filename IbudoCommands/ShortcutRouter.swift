@@ -440,6 +440,7 @@ public struct ShortcutRouter: Sendable {
   private static let nativeInputOwnedShortcuts = ShortcutKeyName.nativeTextInputOwnedShortcuts
 
   private static let paneKeymapContexts: Set<KeymapContext> = [
+    .browserPane,
     .changesPane,
     .filePreviewPane,
     .sshPane,

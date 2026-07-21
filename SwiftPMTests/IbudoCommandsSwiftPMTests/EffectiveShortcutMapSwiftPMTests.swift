@@ -155,6 +155,7 @@ struct EffectiveShortcutMapSwiftPMTests {
     let inheritedContexts: [[KeymapContext]] = [
       [.terminalPane, .workspaceTab, .workspace],
       [.sshPane, .terminalPane, .workspaceTab, .workspace],
+      [.browserPane, .workspaceTab, .workspace],
       [.filePreviewPane, .workspaceTab, .workspace],
       [.changesPane, .workspaceTab, .workspace],
     ]

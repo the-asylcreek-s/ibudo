@@ -7,6 +7,69 @@ import Testing
 @Suite("BrowserRuntimeDiagnosticsSwiftPMTests")
 struct BrowserRuntimeDiagnosticsSwiftPMTests {
   @Test
+  func externalHandoffTraceIncludesBoundedRequestEvidence() throws {
+    let lines = InMemoryTraceLineSink()
+    let diagnostics = BrowserRuntimeDiagnostics(
+      traceRecorder: RuntimeTraceRecorder(lineSink: lines.enqueue)
+    )
+    let url = try #require(
+      URL(string: "https://user:pass@example.com/private?token=query-sentinel#fragment-sentinel"))
+
+    diagnostics.recordExternalHandoff(
+      BrowserExternalOpenRequest(
+        url: url,
+        source: .browserPane("browser-pane"),
+        disposition: .systemBrowser
+      ),
+      result: .declined
+    )
+    diagnostics.recordExternalHandoff(
+      BrowserExternalOpenRequest(
+        url: url,
+        source: .browserPane("browser-pane"),
+        disposition: .systemBrowser
+      ),
+      result: .accepted
+    )
+
+    let output = lines.lines.joined(separator: "\n")
+    #expect(output.contains("browser.external_handoff"))
+    #expect(output.contains("browser-pane"))
+    #expect(output.contains("system_browser"))
+    #expect(output.contains("declined"))
+    #expect(output.contains("accepted"))
+    #expect(output.contains("https"))
+    #expect(output.contains("example.com"))
+    #expect(!output.contains("user:pass"))
+    #expect(!output.contains("query-sentinel"))
+    #expect(!output.contains("fragment-sentinel"))
+    for forbidden in [
+      "https://user:pass@example.com/private",
+      "address_input", "address-input-sentinel",
+      "clipboard", "clipboard-sentinel",
+      "page_content", "page-content-sentinel",
+      "dom", "dom-sentinel",
+      "screenshot", "screenshot-sentinel",
+    ] {
+      #expect(!output.contains(forbidden))
+    }
+    let allowedAttributeKeys: Set<String> = [
+      "browser.external.source",
+      "browser.external.disposition",
+      "browser.external.result",
+      "browser.url.scheme",
+      "browser.url.host",
+      "browser.pane_content_id",
+    ]
+    for object in try lines.traceObjects() {
+      let attributes = try #require(object["attributes"] as? [String: Any])
+      #expect(Set(attributes.keys) == allowedAttributeKeys)
+      #expect(attributes["browser.url"] == nil)
+      #expect(attributes["url"] == nil)
+    }
+  }
+
+  @Test
   func recordsRequiredTraceNamesWithRedactedURLAttributesOnly() throws {
     let sink = InMemoryTraceLineSink()
     let diagnostics = BrowserRuntimeDiagnostics(

@@ -561,6 +561,8 @@ public struct EffectiveShortcutMap: Equatable, Sendable {
       return [.terminalPane, .workspaceTab, .workspace]
     case .sshPane:
       return [.sshPane, .terminalPane, .workspaceTab, .workspace]
+    case .browserPane:
+      return [.browserPane, .workspaceTab, .workspace]
     case .filePreviewPane:
       return [.filePreviewPane, .workspaceTab, .workspace]
     case .changesPane:

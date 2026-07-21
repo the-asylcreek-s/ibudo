@@ -1,6 +1,7 @@
 import AppKit
 import IbudoAppShell
 import IbudoBrowserRuntime
+import IbudoCommands
 import IbudoCore
 import SwiftUI
 
@@ -10,30 +11,34 @@ protocol BrowserAddressTextInputResponder: AnyObject {}
 struct BrowserRuntimePaneBridge: View {
   let request: PaneContentRenderRequest
   let runtimeHandle: BrowserRuntimeHandle?
-  let searchEngine: BrowserSearchEngine
-  let navigate: (BrowserPaneNavigationRequest) -> Void
-  let claimPaneFocus: () -> Void
+  let dispatch: (ActionRequest) -> ActionDispatchResult
+  let canDispatch: (ActionRequest) -> Bool
+  let navigationSnapshot: () -> BrowserRuntimeNavigationSnapshot?
   let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
+  let addressFocusRegistry: BrowserAddressFieldFocusRegistry
   @State private var viewModel: BrowserPaneViewModel
   @State private var isAddressFocused = false
   @State private var addressFocusRequest = 0
+  @State private var rendererWindowRevision = 0
 
   init(
     request: PaneContentRenderRequest,
     runtimeHandle: BrowserRuntimeHandle?,
-    searchEngine: BrowserSearchEngine = .default,
-    navigate: @escaping (BrowserPaneNavigationRequest) -> Void,
-    claimPaneFocus: @escaping () -> Void = {},
-    attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome? = { nil }
+    dispatch: @escaping (ActionRequest) -> ActionDispatchResult,
+    canDispatch: @escaping (ActionRequest) -> Bool,
+    navigationSnapshot: (() -> BrowserRuntimeNavigationSnapshot?)? = nil,
+    attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome? = { nil },
+    addressFocusRegistry: BrowserAddressFieldFocusRegistry = BrowserAddressFieldFocusRegistry()
   ) {
     self.request = request
     self.runtimeHandle = runtimeHandle
-    self.searchEngine = searchEngine
-    self.navigate = navigate
-    self.claimPaneFocus = claimPaneFocus
+    self.dispatch = dispatch
+    self.canDispatch = canDispatch
+    self.navigationSnapshot = navigationSnapshot ?? { runtimeHandle?.navigationSnapshot }
     self.attemptPendingFocus = attemptPendingFocus
+    self.addressFocusRegistry = addressFocusRegistry
     _viewModel = State(
-      initialValue: BrowserPaneViewModel(request: request, searchEngine: searchEngine))
+      initialValue: BrowserPaneViewModel(request: request))
   }
 
   var body: some View {
@@ -51,8 +56,17 @@ struct BrowserRuntimePaneBridge: View {
     }
     .onChange(of: request) { _, newRequest in
       let previousRequest = viewModel.request
-      viewModel.update(request: newRequest)
+      viewModel.update(
+        request: newRequest,
+        runtimeSnapshot: navigationSnapshot(),
+        isAddressEditing: isAddressFocused)
       requestAddressFocusIfNeeded(previousRequest: previousRequest)
+    }
+    .onChange(of: isAddressFocused) { wasFocused, isFocused in
+      guard wasFocused, !isFocused else {
+        return
+      }
+      reconcileAddressAfterEditing()
     }
   }
 
@@ -60,21 +74,35 @@ struct BrowserRuntimePaneBridge: View {
     VStack(alignment: .leading, spacing: 0) {
       ZStack(alignment: .bottomLeading) {
         HStack(spacing: 8) {
-          Text("⌕")
-            .font(BrowserPaneChrome.font(size: 12, weight: .medium))
-            .foregroundStyle(BrowserPaneChrome.accent)
+          BrowserPaneChromeControls(
+            request: request,
+            availabilityRevision: rendererWindowRevision,
+            dispatch: dispatch,
+            canDispatch: canDispatch
+          )
 
           BrowserAddressField(
+            paneID: request.paneContentID,
+            registry: addressFocusRegistry,
             text: $viewModel.addressText,
             placeholder: "Search or enter URL",
             isFocused: $isAddressFocused,
             focusRequest: addressFocusRequest,
+            canonicalAddressRevision: viewModel.canonicalAddressRevision,
+            onWindowChanged: rendererWindowDidChange,
             claimPaneFocus: claimPaneFocus,
             onSubmit: {
-              viewModel.submitAddress(navigate: navigate)
+              submitAddress()
             }
           )
           .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+
+          BrowserPaneTrailingMenu(
+            request: request,
+            availabilityRevision: rendererWindowRevision,
+            dispatch: dispatch,
+            canDispatch: canDispatch
+          )
         }
         .frame(height: 26)
         .padding(.horizontal, 9)
@@ -117,6 +145,7 @@ struct BrowserRuntimePaneBridge: View {
         hostView: runtimeHandle.webView.hostView,
         allowsImplicitFocus: request.isKeyboardFocused,
         setAllowsImplicitFocus: runtimeHandle.webView.setAllowsImplicitFocus,
+        onWindowChanged: rendererWindowDidChange,
         claimPaneFocus: claimPaneFocus,
         attemptPendingFocus: attemptPendingFocus
       )
@@ -149,13 +178,58 @@ struct BrowserRuntimePaneBridge: View {
     }
     addressFocusRequest += 1
   }
+
+  private func claimPaneFocus() {
+    _ = BrowserPaneInteractionModel.claimPaneFocus(
+      renderRequest: request,
+      dispatch: dispatch
+    )
+  }
+
+  private func rendererWindowDidChange() {
+    DispatchQueue.main.async {
+      rendererWindowRevision &+= 1
+    }
+  }
+
+  private func reconcileAddressAfterEditing() {
+    let snapshot = navigationSnapshot()
+    guard request.paneContent.browserContext?.currentURL == snapshot?.currentURL else {
+      return
+    }
+    viewModel.update(
+      request: request,
+      runtimeSnapshot: snapshot,
+      isAddressEditing: false)
+  }
+
+  private func submitAddress() {
+    let previousSnapshot = navigationSnapshot()
+    var unchangedNavigationCanonicalURL: URL?
+    viewModel.submitAddress(dispatch: dispatch) {
+      guard let snapshot = navigationSnapshot() else {
+        return nil
+      }
+      guard snapshot.navigationGeneration != previousSnapshot?.navigationGeneration else {
+        unchangedNavigationCanonicalURL = snapshot.currentURL
+        return nil
+      }
+      return snapshot
+    } unchangedNavigationCanonicalURL: {
+      unchangedNavigationCanonicalURL
+    }
+  }
 }
 
 struct BrowserAddressField: NSViewRepresentable {
+  let paneID: PaneContentID
+  let registry: BrowserAddressFieldFocusRegistry
   @Binding var text: String
   let placeholder: String
   @Binding var isFocused: Bool
   let focusRequest: Int
+  let canonicalAddressRevision: Int
+  let onWindowChanged: () -> Void
   let claimPaneFocus: () -> Void
   let onSubmit: () -> Void
 
@@ -190,8 +264,17 @@ struct BrowserAddressField: NSViewRepresentable {
       }
       coordinator.requestPendingFocus(from: textField)
     }
+    textField.onWindowChanged = onWindowChanged
     context.coordinator.configure(textField)
+    textField.updateFocusRegistration(paneID: paneID, registry: registry)
     return textField
+  }
+
+  static func dismantleNSView(_ textField: BrowserAddressTextField, coordinator _: Coordinator) {
+    guard let registry = textField.focusRegistry, let paneID = textField.registeredPaneID else {
+      return
+    }
+    registry.unregister(paneID: paneID, generation: textField.rendererGeneration)
   }
 
   func updateNSView(_ textField: BrowserAddressTextField, context: Context) {
@@ -206,7 +289,10 @@ struct BrowserAddressField: NSViewRepresentable {
       }
       coordinator.requestPendingFocus(from: textField)
     }
+    textField.onWindowChanged = onWindowChanged
     context.coordinator.configure(textField)
+    textField.updateFocusRegistration(paneID: paneID, registry: registry)
+    context.coordinator.applyCanonicalAddressRevision(canonicalAddressRevision, to: textField)
     if textField.currentEditor() == nil, textField.stringValue != text {
       textField.stringValue = text
     }
@@ -224,6 +310,7 @@ struct BrowserAddressField: NSViewRepresentable {
     var onSubmit: () -> Void
     private var lastAppliedFocusRequest = 0
     private var pendingFocusRequest: Int?
+    private var lastAppliedCanonicalAddressRevision = 0
 
     init(
       text: Binding<String>,
@@ -256,6 +343,16 @@ struct BrowserAddressField: NSViewRepresentable {
       lastAppliedFocusRequest = request
       pendingFocusRequest = request
       requestPendingFocus(from: textField)
+    }
+
+    func applyCanonicalAddressRevision(
+      _ revision: Int,
+      to textField: BrowserAddressTextField
+    ) {
+      guard revision > lastAppliedCanonicalAddressRevision else { return }
+      lastAppliedCanonicalAddressRevision = revision
+      textField.stringValue = text.wrappedValue
+      textField.currentEditor()?.string = text.wrappedValue
     }
 
     func requestPendingFocus(from textField: BrowserAddressTextField) {
@@ -307,9 +404,29 @@ final class BrowserAddressTextField: NSTextField, BrowserOwnedTextInputResponder
   BrowserAddressTextInputResponder
 {
   var onWindowAttached: () -> Void = {}
+  var onWindowChanged: () -> Void = {}
+  var focusRegistry: BrowserAddressFieldFocusRegistry?
+  var registeredPaneID: PaneContentID?
+  var rendererGeneration = 0
+
+  func updateFocusRegistration(
+    paneID: PaneContentID,
+    registry: BrowserAddressFieldFocusRegistry
+  ) {
+    if focusRegistry === registry, registeredPaneID == paneID {
+      return
+    }
+    if let oldRegistry = focusRegistry, let oldPaneID = registeredPaneID {
+      oldRegistry.unregister(paneID: oldPaneID, generation: rendererGeneration)
+    }
+    focusRegistry = registry
+    registeredPaneID = paneID
+    rendererGeneration = registry.register(self, for: paneID)
+  }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    onWindowChanged()
     guard window != nil else {
       return
     }
@@ -368,7 +485,7 @@ private struct BrowserLoadingProgressView: View {
   }
 }
 
-private enum BrowserPaneChrome {
+enum BrowserPaneChrome {
   static let background = Color(red: 0.114, green: 0.125, blue: 0.129)
   static let foreground = Color(red: 0.922, green: 0.859, blue: 0.698)
   static let accent = Color(red: 0.271, green: 0.522, blue: 0.533)
@@ -401,6 +518,7 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
   let hostView: NSView
   let allowsImplicitFocus: Bool
   let setAllowsImplicitFocus: (Bool) -> Void
+  let onWindowChanged: () -> Void
   let claimPaneFocus: () -> Void
   let attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
 
@@ -408,6 +526,7 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
     setAllowsImplicitFocus(allowsImplicitFocus)
     return BrowserNativeContainerView(
       hostView: hostView,
+      onWindowChanged: onWindowChanged,
       claimPaneFocus: claimPaneFocus,
       attemptPendingFocus: attemptPendingFocus
     )
@@ -417,6 +536,7 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
     setAllowsImplicitFocus(allowsImplicitFocus)
     nsView.claimPaneFocus = claimPaneFocus
     nsView.attemptPendingFocus = attemptPendingFocus
+    nsView.onWindowChanged = onWindowChanged
     nsView.host(hostView)
   }
 
@@ -425,7 +545,8 @@ private struct BrowserNativeViewHost: NSViewRepresentable {
   }
 }
 
-private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
+final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputResponder {
+  var onWindowChanged: () -> Void
   var claimPaneFocus: () -> Void
   var attemptPendingFocus: () -> BrowserWebViewFocusOutcome?
   private var hostedView: NSView?
@@ -434,9 +555,11 @@ private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputRes
 
   init(
     hostView: NSView,
+    onWindowChanged: @escaping () -> Void,
     claimPaneFocus: @escaping () -> Void,
     attemptPendingFocus: @escaping () -> BrowserWebViewFocusOutcome?
   ) {
+    self.onWindowChanged = onWindowChanged
     self.claimPaneFocus = claimPaneFocus
     self.attemptPendingFocus = attemptPendingFocus
     super.init(frame: .zero)
@@ -458,6 +581,7 @@ private final class BrowserNativeContainerView: NSView, BrowserOwnedTextInputRes
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    onWindowChanged()
     guard window != nil else {
       return
     }

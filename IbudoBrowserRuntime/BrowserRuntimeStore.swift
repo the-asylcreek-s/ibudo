@@ -79,7 +79,8 @@ public final class BrowserRuntimeStore {
 
     guard
       case .available(let dataStore) = profileDataStoreProvider.dataStore(
-        for: request.context.profileID)
+        for: request.context.profileID),
+      dataStore.profileID == request.context.profileID
     else {
       record(
         .profileUnavailable, request: request,

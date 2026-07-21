@@ -1,5 +1,6 @@
-@testable import IbudoTerminalRuntime
 import Testing
+
+@testable import IbudoTerminalRuntime
 
 @Suite("SSHLaunchEnvironmentSwiftPMTests")
 struct SSHLaunchEnvironmentSwiftPMTests {
@@ -21,6 +22,6 @@ struct SSHLaunchEnvironmentSwiftPMTests {
     )
 
     #expect(environment[localeName] == "en_US.UTF-8")
-    #expect(environment["LC_CTYPE"] == (localeName == "LC_CTYPE" ? "en_US.UTF-8" : nil))
+    #expect(environment["LC_CTYPE"] == "en_US.UTF-8")
   }
 }

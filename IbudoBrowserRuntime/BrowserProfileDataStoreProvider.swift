@@ -14,21 +14,35 @@ public enum BrowserProfileDataStoreResult: Sendable {
 public struct BrowserProfileDataStore: @unchecked Sendable {
   public let profileID: BrowserProfileID
   let websiteDataStore: WKWebsiteDataStore
+
+  public init(profileID: BrowserProfileID, websiteDataStore: WKWebsiteDataStore) {
+    self.profileID = profileID
+    self.websiteDataStore = websiteDataStore
+  }
 }
 @MainActor
 public struct BrowserProfileDataStoreProvider {
-  public init() {}
+  private let resolve: @MainActor (BrowserProfileID) -> BrowserProfileDataStoreResult
+
+  public init(
+    resolve: @escaping @MainActor (BrowserProfileID) -> BrowserProfileDataStoreResult
+  ) {
+    self.resolve = resolve
+  }
+
+  public init() {
+    resolve = { profileID in
+      guard profileID == .default else {
+        return .failure(.profileUnavailable)
+      }
+
+      return .available(BrowserProfileDataStore(
+        profileID: profileID,
+        websiteDataStore: WKWebsiteDataStore.default()))
+    }
+  }
 
   public func dataStore(for profileID: BrowserProfileID) -> BrowserProfileDataStoreResult {
-    guard profileID == .default else {
-      return .failure(.profileUnavailable)
-    }
-
-    return .available(
-      BrowserProfileDataStore(
-        profileID: profileID,
-        websiteDataStore: WKWebsiteDataStore.default()
-      )
-    )
+    resolve(profileID)
   }
 }

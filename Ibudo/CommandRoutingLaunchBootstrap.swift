@@ -402,6 +402,12 @@ enum CommandRoutingLaunchBootstrap {
       return decision
     }
 
+    if request.id.rawValue.hasPrefix("browser."),
+      !runtime.dispatcher.canDispatch(request, context: context)
+    {
+      return .appKitPassthrough
+    }
+
     guard runtime.keyboardDispatchDeduplicator.claim(event: event, keyEvent: keyEvent) else {
       return decision
     }

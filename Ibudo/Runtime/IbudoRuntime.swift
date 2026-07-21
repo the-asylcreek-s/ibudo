@@ -104,6 +104,7 @@ final class IbudoRuntime {
     terminalContextProviderStore: TerminalContextProviderStore = TerminalContextProviderStore(),
     paneKeyboardFocusState: PaneKeyboardFocusState,
     pendingBrowserWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
+    browserAddressFocusRegistry: BrowserAddressFieldFocusRegistry,
     tmuxIdentityRegistry: TmuxIdentityRegistry = TmuxIdentityRegistry(),
     tmuxContextProvider: TmuxContextProvider = TmuxContextProvider(),
     tmuxNow: @escaping @MainActor @Sendable () -> Date = { Date() },
@@ -173,9 +174,9 @@ final class IbudoRuntime {
     self.browserRuntimeCoordinator = BrowserRuntimeCoordinator(
       workspaceStore: workspaceStore,
       bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry,
-      browserRuntimeStore: browserRuntimeStore, browserExternalURLOpener: browserExternalURLOpener,
-      searchEngine: browserSearchEngine,
+      browserRuntimeStore: browserRuntimeStore,
       pendingWebViewFocusRequests: pendingBrowserWebViewFocusRequests,
+      addressFocusRegistry: browserAddressFocusRegistry,
       sessionPersistenceCoordinator: sessionPersistenceCoordinator
     )
     self.diffRuntimeCoordinator = DiffRuntimeCoordinator(

@@ -1,0 +1,107 @@
+import AppKit
+import IbudoCore
+
+@MainActor
+final class BrowserAddressFieldFocusRegistry {
+  enum EndpointStatus {
+    case missing
+    case installed
+    case stale
+  }
+
+  enum FocusResult {
+    case focused
+    case missing
+    case stale
+    case rejected
+  }
+
+  private final class Entry {
+    weak var field: NSTextField?
+    let generation: Int
+
+    init(field: NSTextField, generation: Int) {
+      self.field = field
+      self.generation = generation
+    }
+  }
+
+  private var entries: [PaneContentID: Entry] = [:]
+  private var generations: [PaneContentID: Int] = [:]
+  private weak var mainWindow: NSWindow?
+
+  func bindMainWindow(_ window: NSWindow) {
+    mainWindow = window
+  }
+
+  func register(_ field: NSTextField, for paneID: PaneContentID) -> Int {
+    let generation = (generations[paneID] ?? 0) + 1
+    generations[paneID] = generation
+    entries[paneID] = Entry(field: field, generation: generation)
+    return generation
+  }
+
+  func unregister(paneID: PaneContentID, generation: Int) {
+    guard entries[paneID]?.generation == generation else { return }
+    entries[paneID] = nil
+  }
+
+  func status(for paneID: PaneContentID) -> EndpointStatus {
+    guard generations[paneID] != nil else { return .missing }
+    guard let field = entries[paneID]?.field, field.window != nil else { return .stale }
+    return .installed
+  }
+
+  func status(for paneID: PaneContentID, intendedWindowID: String?) -> EndpointStatus {
+    guard generations[paneID] != nil else { return .missing }
+    guard let field = entries[paneID]?.field, let window = field.window,
+      matches(window, intendedWindowID: intendedWindowID)
+    else {
+      return .stale
+    }
+    return .installed
+  }
+
+  func windowID(for paneID: PaneContentID) -> String? {
+    guard let window = entries[paneID]?.field?.window else { return nil }
+    return String(window.windowNumber)
+  }
+
+  func focus(paneID: PaneContentID, intendedWindowID: String?) -> FocusResult {
+    guard generations[paneID] != nil else { return .missing }
+    guard let entry = entries[paneID], let field = entry.field, let window = field.window,
+      matches(window, intendedWindowID: intendedWindowID)
+    else {
+      return .stale
+    }
+    let accepted = window.firstResponder === field || window.makeFirstResponder(field)
+    guard accepted, represents(field, responder: window.firstResponder) else {
+      return .rejected
+    }
+    if let editor = field.currentEditor() {
+      editor.selectAll(nil)
+    } else {
+      field.selectText(nil)
+    }
+    return .focused
+  }
+
+  func matches(_ window: NSWindow?, intendedWindowID: String?) -> Bool {
+    guard let window else { return false }
+    return matches(window, intendedWindowID: intendedWindowID)
+  }
+
+  private func matches(_ window: NSWindow, intendedWindowID: String?) -> Bool {
+    guard let intendedWindowID else { return false }
+    if intendedWindowID == "main-window" {
+      return window === mainWindow
+    }
+    return intendedWindowID == String(window.windowNumber)
+  }
+
+  private func represents(_ field: NSTextField, responder: NSResponder?) -> Bool {
+    if responder === field { return true }
+    guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
+    return editor.delegate === field
+  }
+}

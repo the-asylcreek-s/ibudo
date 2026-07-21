@@ -54,6 +54,48 @@ struct ShortcutRouterSwiftPMTests {
   }
 
   @Test
+  func browserDefaultsDispatchOnlyWithBrowserPaneKeyboardFocus() throws {
+    let router = try defaultRouter()
+    let expected: [(String, ActionID)] = [
+      ("cmd-[", "browser.back"),
+      ("cmd-]", "browser.forward"),
+      ("cmd-r", "browser.reload"),
+      ("cmd-l", "browser.focus_address_bar"),
+    ]
+
+    for (shortcut, actionID) in expected {
+      expectEqual(
+        router.route(
+          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: .browserPaneFocused),
+        .dispatch(
+          ActionRequest(id: actionID), ShortcutRouteContext.browserPaneFocused.actionContext))
+      expectEqual(
+        router.route(
+          ShortcutKeyEvent(shortcut: Shortcut(shortcut), isTextInput: false),
+          context: .workspaceOnly),
+        .appKitPassthrough)
+    }
+  }
+
+  @Test
+  func browserAddressOwnedContextAllowsRepeatedFocusAddressShortcut() throws {
+    let router = try defaultRouter()
+    let event = ShortcutKeyEvent(shortcut: Shortcut("cmd-l"), isTextInput: false)
+
+    expectEqual(
+      router.route(event, context: .browserPaneFocused),
+      .dispatch(
+        ActionRequest(id: "browser.focus_address_bar"),
+        ShortcutRouteContext.browserPaneFocused.actionContext))
+    expectEqual(
+      router.route(event, context: .browserPaneFocused),
+      .dispatch(
+        ActionRequest(id: "browser.focus_address_bar"),
+        ShortcutRouteContext.browserPaneFocused.actionContext))
+  }
+
+  @Test
   func sSHPaneInheritsTerminalShortcutContext() throws {
     let router = ShortcutRouter(
       map: EffectiveShortcutMap.build(

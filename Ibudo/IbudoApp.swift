@@ -615,6 +615,7 @@ struct IbudoApp: App {
       let onWindowResolved: (NSWindow) -> Void = { window in
         runtime?.focusTransitionCoordinator.bindMainWindow(window)
         runtime?.terminalRuntimeRegistry.bindMainWindow(window)
+        runtime?.bindBrowserMainWindow(window)
         #if DEBUG
           if let runtime {
             SSHSecretInsertionUIEvidenceHarness.activate(runtime: runtime, window: window)

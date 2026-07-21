@@ -38,6 +38,15 @@ extension ShortcutRouteContext {
     actionContext: ActionContextSnapshot()
   )
 
+  static let browserPaneFocused = ShortcutRouteContext(
+    activeContexts: [.browserPane, .workspaceTab, .workspace],
+    paneKeyboardFocused: true,
+    actionContext: ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+      keyboardOwnerPane: PaneActionContext(
+        id: "browser-1", index: 0, kind: .browser, title: "Browser"))
+  )
+
   static let markedTextInTerminal = ShortcutRouteContext(
     activeContexts: [.terminalPane, .workspaceTab, .workspace],
     nativeTextInputFocused: true,

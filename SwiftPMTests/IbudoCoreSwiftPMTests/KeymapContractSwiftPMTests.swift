@@ -12,6 +12,7 @@ struct KeymapContractSwiftPMTests {
           "WorkspaceTab",
           "TerminalPane",
           "SshPane",
+          "BrowserPane",
           "FilePreviewPane",
           "ChangesPane",
           "GitPanel",

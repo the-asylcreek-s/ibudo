@@ -449,12 +449,11 @@ final class FoundationHostManagedSSHTerminalSession: HostManagedSSHTerminalSessi
     overrides: [String: String]
   ) -> [String: String] {
     var environment = processEnvironment.merging(overrides) { _, override in override }
-    let hasLocale = ["LC_ALL", "LC_CTYPE", "LANG"].contains {
-      environment[$0]?.isEmpty == false
-    }
-    if !hasLocale {
-      environment["LC_CTYPE"] = "C.UTF-8"
-    }
+    environment["LC_CTYPE"] =
+      [environment["LC_CTYPE"], environment["LC_ALL"], environment["LANG"]]
+      .compactMap { $0 }
+      .first { !$0.isEmpty }
+      ?? "C.UTF-8"
     environment["TERM"] = environment["TERM"] ?? "xterm-256color"
     environment["COLORTERM"] = environment["COLORTERM"] ?? "truecolor"
     environment["TERM_PROGRAM"] = environment["TERM_PROGRAM"] ?? "ghostty"
