@@ -152,6 +152,54 @@ public struct BrowserRuntimeDiagnostics: Sendable {
     span.finish(status: .succeeded)
   }
 
+  public func recordExternalHandoff(
+    _ request: BrowserExternalOpenRequest,
+    result: BrowserExternalOpenResult
+  ) {
+    var attributes: [String: RuntimeTraceAttributeValue] = [
+      "browser.external.source": .string(Self.sourceName(request.source)),
+      "browser.external.disposition": .string(Self.dispositionName(request.disposition)),
+      "browser.external.result": .string(Self.resultName(result)),
+      "browser.url.scheme": .string(request.url.scheme?.lowercased() ?? "none"),
+      "browser.url.host": .string(
+        request.url.host(percentEncoded: false)?.lowercased() ?? "none"),
+    ]
+    if case .browserPane(let paneID) = request.source {
+      attributes["browser.pane_content_id"] = .string(paneID.rawValue)
+    }
+    let span = traceRecorder.startSpan(
+      name: "browser.external_handoff",
+      category: .paneLifecycle,
+      attributes: attributes
+    )
+    span.finish(status: result == .accepted ? .succeeded : .failed)
+  }
+
+  private static func sourceName(_ source: BrowserExternalOpenSource) -> String {
+    switch source {
+    case .browserPane: "browser_pane"
+    case .action(let actionID): "action:\(actionID.rawValue)"
+    }
+  }
+
+  private static func dispositionName(
+    _ disposition: BrowserExternalNavigationDisposition
+  ) -> String {
+    switch disposition {
+    case .scriptedPopup: "scripted_popup"
+    case .newWindow: "new_window"
+    case .externalScheme: "external_scheme"
+    case .systemBrowser: "system_browser"
+    }
+  }
+
+  private static func resultName(_ result: BrowserExternalOpenResult) -> String {
+    switch result {
+    case .accepted: "accepted"
+    case .declined: "declined"
+    }
+  }
+
   private func attributes(
     for event: BrowserRuntimeDiagnosticEvent
   ) -> [String: RuntimeTraceAttributeValue] {

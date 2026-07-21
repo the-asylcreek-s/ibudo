@@ -506,6 +506,10 @@ targets:
           - PaneRuntime/WorkspaceTabActionContextTests.swift
           - RuntimeLaunchBootstrapTests.swift
           - RuntimeLaunchBootstrapBrowserTests.swift
+          - RuntimeLaunchBootstrapBrowserTests+Actions.swift
+          - RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
+          - RuntimeLaunchBootstrapBrowserTests+Renderer.swift
+          - RuntimeLaunchBootstrapBrowserTests+Tracing.swift
           - RuntimeLaunchBootstrapFilePreviewTests.swift
           - RuntimeLaunchBootstrapFilePreviewTests+LoadLifecycle.swift
           - RuntimeLaunchBootstrapFilePreviewTests+Watching.swift
@@ -682,6 +686,10 @@ targets:
       - IbudoTests/LocalPortScannerEnvironmentTests.swift
       - IbudoTests/NativeShortcutBridgeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapBrowserTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Actions.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+ExternalHandoff.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Renderer.swift
+      - IbudoTests/RuntimeLaunchBootstrapBrowserTests+Tracing.swift
       - IbudoTests/RuntimeLaunchBootstrapTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests.swift
       - IbudoTests/RuntimeLaunchBootstrapFileTreeTests+ActionsAndFilters.swift

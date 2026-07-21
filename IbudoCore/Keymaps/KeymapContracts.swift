@@ -146,6 +146,7 @@ public enum KeymapContext: String, CaseIterable, Sendable {
   case workspaceTab = "WorkspaceTab"
   case terminalPane = "TerminalPane"
   case sshPane = "SshPane"
+  case browserPane = "BrowserPane"
   case filePreviewPane = "FilePreviewPane"
   case changesPane = "ChangesPane"
   case gitPanel = "GitPanel"

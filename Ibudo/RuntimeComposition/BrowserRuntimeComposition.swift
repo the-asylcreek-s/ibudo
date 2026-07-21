@@ -107,6 +107,8 @@ struct BrowserRuntimeAssembly {
   let runtimeStore: BrowserRuntimeStore
   let searchEngine: BrowserSearchEngine
   let pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests
+  let addressFocusRegistry: BrowserAddressFieldFocusRegistry
+  let pasteboardCopyResult: @Sendable (String) -> Bool
   private let runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?
   private let focusRetryScheduler: any BrowserFocusRetryScheduling
   private let runtimeTraceRecorder: RuntimeTraceRecorder
@@ -123,6 +125,8 @@ struct BrowserRuntimeAssembly {
     runtimeStore: BrowserRuntimeStore,
     searchEngine: BrowserSearchEngine,
     pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests,
+    addressFocusRegistry: BrowserAddressFieldFocusRegistry,
+    pasteboardCopyResult: @escaping @Sendable (String) -> Bool,
     runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?,
     focusRetryScheduler: any BrowserFocusRetryScheduling,
     runtimeTraceRecorder: RuntimeTraceRecorder
@@ -131,6 +135,8 @@ struct BrowserRuntimeAssembly {
     self.runtimeStore = runtimeStore
     self.searchEngine = searchEngine
     self.pendingWebViewFocusRequests = pendingWebViewFocusRequests
+    self.addressFocusRegistry = addressFocusRegistry
+    self.pasteboardCopyResult = pasteboardCopyResult
     self.runtimeFocusSuppressionOverride = runtimeFocusSuppressionOverride
     self.focusRetryScheduler = focusRetryScheduler
     self.runtimeTraceRecorder = runtimeTraceRecorder
@@ -300,9 +306,13 @@ enum BrowserRuntimeComposition {
     inputs: RuntimeLaunchInputs.Browser,
     foundation: RuntimeLaunchFoundationAssembly
   ) -> BrowserRuntimeAssembly {
-    let externalURLOpener = BrowserExternalURLOpener()
+    let diagnostics = BrowserRuntimeDiagnostics(traceRecorder: foundation.traceRecorder)
+    let externalURLOpener = BrowserExternalURLOpener(
+      openURL: inputs.externalOpenURL,
+      record: diagnostics.recordExternalHandoff)
     let runtimeStore = BrowserRuntimeStore(
       webViewFactory: inputs.webViewFactory,
+      profileDataStoreProvider: inputs.profileDataStoreProvider,
       externalNavigationPolicy: BrowserExternalNavigationPolicy(
         externalOpener: externalURLOpener.open
       ),
@@ -322,6 +332,8 @@ enum BrowserRuntimeComposition {
       runtimeStore: runtimeStore,
       searchEngine: inputs.searchEngine,
       pendingWebViewFocusRequests: PendingBrowserWebViewFocusRequests(),
+      addressFocusRegistry: inputs.addressFocusRegistry,
+      pasteboardCopyResult: inputs.pasteboardCopyResult,
       runtimeFocusSuppressionOverride: inputs.runtimeFocusSuppressionOverride,
       focusRetryScheduler: inputs.focusRetryScheduler,
       runtimeTraceRecorder: foundation.traceRecorder
@@ -342,6 +354,11 @@ enum BrowserRuntimeComposition {
     else {
       return
     }
+    let refreshesViewMenu =
+      pane.browserContext?.canGoBack != browserContext.canGoBack
+      || pane.browserContext?.canGoForward != browserContext.canGoForward
+      || pane.browserContext?.currentURL != browserContext.currentURL
+      || pane.browserContext?.isLoading != browserContext.isLoading
     var updatedPane = pane
     updatedPane.browserContext = browserContext
     guard
@@ -350,6 +367,9 @@ enum BrowserRuntimeComposition {
       return
     }
     foundation.surfaceRegistry.surface(for: tabID)?.updatePaneContent(updatedPane)
+    if refreshesViewMenu {
+      foundation.surfaceRegistry.refreshViewMenuAvailability()
+    }
     foundation.persistenceSchedulingReference.coordinator?.scheduleDebouncedWrite(
       reason: "browser.metadata"
     )

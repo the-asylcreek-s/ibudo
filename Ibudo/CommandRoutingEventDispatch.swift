@@ -304,7 +304,8 @@ extension CommandRoutingLaunchBootstrap {
       AppShellRouteContextProvider.routeContext,
     windowNumberProvider: @escaping CommandRoutingWindowNumberProvider = {
       MainActor.assumeIsolated {
-        (NSApp.mainWindow ?? NSApp.keyWindow)?.windowNumber
+        let application = NSApplication.shared
+        return (application.mainWindow ?? application.keyWindow)?.windowNumber
       }
     },
     makeMonitor: CommandRoutingMonitorFactory = { route, eventFilter in

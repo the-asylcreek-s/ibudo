@@ -212,6 +212,54 @@ struct BrowserRuntimeStoreSwiftPMTests {
   }
 
   @Test
+  func navigationSnapshotAdvancesCoherentlyAndRejectsStaleMetadata() throws {
+    let factory = FakeBrowserWebViewFactory()
+    let store = BrowserRuntimeStore(
+      webViewFactory: factory,
+      profileDataStoreProvider: BrowserProfileDataStoreProvider())
+    let paneID = PaneContentID("browser-pane")
+    let startURL = try #require(URL(string: "https://example.com/start"))
+    let nextURL = try #require(URL(string: "https://example.com/next"))
+    let staleURL = try #require(URL(string: "https://stale.example"))
+    let committedURL = try #require(URL(string: "https://example.com/committed"))
+    let handle = try #require(store.prepareHandle(BrowserRuntimeRequest(
+      paneContentID: paneID,
+      context: BrowserPaneContext(currentURL: startURL))).handle)
+    let initialSnapshot = handle.navigationSnapshot
+
+    handle.navigate(to: nextURL)
+    let navigatedSnapshot = handle.navigationSnapshot
+
+    #expect(navigatedSnapshot.navigationGeneration == initialSnapshot.navigationGeneration + 1)
+    #expect(navigatedSnapshot.currentURL == nextURL)
+
+    let webView = try #require(factory.createdWebViews.first)
+    webView.emitMetadata(
+      url: staleURL,
+      title: nil,
+      isLoading: false,
+      estimatedProgress: 1,
+      canGoBack: false,
+      canGoForward: false,
+      committed: true,
+      generation: initialSnapshot.navigationGeneration)
+    #expect(handle.navigationSnapshot == navigatedSnapshot)
+
+    webView.emitMetadata(
+      url: committedURL,
+      title: nil,
+      isLoading: false,
+      estimatedProgress: 1,
+      canGoBack: true,
+      canGoForward: false,
+      committed: true,
+      generation: navigatedSnapshot.navigationGeneration)
+    #expect(handle.navigationSnapshot == BrowserRuntimeNavigationSnapshot(
+      navigationGeneration: navigatedSnapshot.navigationGeneration,
+      currentURL: committedURL))
+  }
+
+  @Test
   func partialMetadataPreservesCurrentURLAndTitle() throws {
     let factory = FakeBrowserWebViewFactory()
     var updates: [BrowserPaneContext] = []
@@ -566,27 +614,35 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let policy = BrowserExternalNavigationPolicy(externalOpener: opened.open)
     let newWindowURL = try #require(URL(string: "https://example.com/new"))
     let mailURL = try #require(URL(string: "mailto:person@example.com"))
+    let source = BrowserExternalOpenSource.browserPane("browser-pane")
 
     #expect(policy.decideScriptedPopup(url: newWindowURL) == .deny)
     #expect(
-      policy.decideNavigation(url: newWindowURL, opensNewWindow: false, isMainFrame: true)
+      policy.decideNavigation(
+        url: newWindowURL, opensNewWindow: false, isMainFrame: true, source: source)
         == .allow
     )
     #expect(
-      policy.decideNavigation(url: mailURL, opensNewWindow: false, isMainFrame: true)
+      policy.decideNavigation(
+        url: mailURL, opensNewWindow: false, isMainFrame: true, source: source)
         == .externalHandoffAccepted
     )
     #expect(
       policy.decideNavigation(
         url: URL(string: "javascript:alert(1)"),
         opensNewWindow: false,
-        isMainFrame: true
+        isMainFrame: true,
+        source: source
       ) == .deny
     )
-    #expect(policy.decideNewWindow(url: newWindowURL) == .externalHandoffAccepted)
-    #expect(policy.decideExternalScheme(url: mailURL) == .externalHandoffAccepted)
-    #expect(policy.decideNewWindow(url: URL(string: "file:///tmp/secret.txt")!) == .deny)
-    #expect(policy.decideNewWindow(url: URL(string: "javascript:alert(1)")!) == .deny)
+    #expect(policy.decideNewWindow(url: newWindowURL, source: source) == .externalHandoffAccepted)
+    #expect(policy.decideExternalScheme(url: mailURL, source: source) == .externalHandoffAccepted)
+    #expect(
+      policy.decideNewWindow(url: URL(string: "file:///tmp/secret.txt")!, source: source)
+        == .deny)
+    #expect(
+      policy.decideNewWindow(url: URL(string: "javascript:alert(1)")!, source: source)
+        == .deny)
     #expect(opened.requests.map(\.disposition) == [.externalScheme, .newWindow, .externalScheme])
     #expect(BrowserPermissionPolicy.decision(for: .camera) == .deny)
     #expect(BrowserPermissionPolicy.decision(for: .microphone) == .deny)
@@ -602,38 +658,45 @@ struct BrowserRuntimeStoreSwiftPMTests {
     let policy = BrowserExternalNavigationPolicy(externalOpener: opened.open)
     let embeddedURL = try #require(URL(string: "https://example.com/frame"))
     let mailURL = try #require(URL(string: "mailto:person@example.com"))
+    let source = BrowserExternalOpenSource.browserPane("browser-pane")
 
     #expect(
-      policy.decideNavigation(url: embeddedURL, opensNewWindow: false, isMainFrame: false)
+      policy.decideNavigation(
+        url: embeddedURL, opensNewWindow: false, isMainFrame: false, source: source)
         == .allow
     )
     #expect(
       policy.decideNavigation(
         url: URL(string: "about:blank"),
         opensNewWindow: false,
-        isMainFrame: false
+        isMainFrame: false,
+        source: source
       ) == .allow
     )
     #expect(
       policy.decideNavigation(
         url: URL(string: "javascript:alert(1)"),
         opensNewWindow: false,
-        isMainFrame: false
+        isMainFrame: false,
+        source: source
       ) == .allow
     )
     #expect(
       policy.decideNavigation(
         url: URL(string: "file:///tmp/secret.txt"),
         opensNewWindow: false,
-        isMainFrame: false
+        isMainFrame: false,
+        source: source
       ) == .allow
     )
     #expect(
-      policy.decideNavigation(url: mailURL, opensNewWindow: false, isMainFrame: false)
+      policy.decideNavigation(
+        url: mailURL, opensNewWindow: false, isMainFrame: false, source: source)
         == .allow
     )
     #expect(
-      policy.decideNavigation(url: mailURL, opensNewWindow: true, isMainFrame: false)
+      policy.decideNavigation(
+        url: mailURL, opensNewWindow: true, isMainFrame: false, source: source)
         == .externalHandoffAccepted
     )
     #expect(opened.requests.map(\.disposition) == [.newWindow])
@@ -658,6 +721,7 @@ private final class FakeBrowserWebView: BrowserWebView {
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
   var navigationGeneration = 0
+  var liveNavigationState = BrowserWebViewNavigationState()
   private(set) var loadedURLs: [URL] = []
   private(set) var didStopLoading = false
   private(set) var didDetachRuntimeObservers = false
@@ -668,11 +732,18 @@ private final class FakeBrowserWebView: BrowserWebView {
 
   func load(_ url: URL) {
     loadedURLs.append(url)
+    liveNavigationState.currentURL = url
   }
 
   func focus() -> BrowserWebViewFocusOutcome {
     .focused
   }
+
+  func goBack() {}
+
+  func goForward() {}
+
+  func reload() {}
 
   func stopLoading() {
     didStopLoading = true

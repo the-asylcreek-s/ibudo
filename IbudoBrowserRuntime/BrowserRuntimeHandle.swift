@@ -89,6 +89,8 @@ public struct BrowserWebViewConfiguration: Sendable {
   let dataStore: BrowserProfileDataStore
   let externalNavigationPolicy: BrowserExternalNavigationPolicy
 
+  public var dataStoreProfileID: BrowserProfileID { dataStore.profileID }
+
   public init(
     paneContentID: PaneContentID,
     profileID: BrowserProfileID,
@@ -108,14 +110,37 @@ public enum BrowserWebViewFocusOutcome: String, Equatable, Sendable {
   case focusRejected = "focus_rejected"
 }
 
+public struct BrowserWebViewNavigationState: Equatable, Sendable {
+  public var currentURL: URL?
+  public var canGoBack: Bool
+  public var canGoForward: Bool
+  public var isLoading: Bool
+
+  public init(
+    currentURL: URL? = nil,
+    canGoBack: Bool = false,
+    canGoForward: Bool = false,
+    isLoading: Bool = false
+  ) {
+    self.currentURL = currentURL
+    self.canGoBack = canGoBack
+    self.canGoForward = canGoForward
+    self.isLoading = isLoading
+  }
+}
+
 @MainActor
 public protocol BrowserWebView: AnyObject {
   var hostView: NSView { get }
   var metadataHandler: BrowserRuntimeMetadataHandler? { get set }
   var lifecycleHandler: BrowserRuntimeLifecycleHandler? { get set }
   var navigationGeneration: Int { get set }
+  var liveNavigationState: BrowserWebViewNavigationState { get }
   func load(_ url: URL)
   func focus() -> BrowserWebViewFocusOutcome
+  func goBack()
+  func goForward()
+  func reload()
   func setAllowsImplicitFocus(_ allowed: Bool)
   func stopLoading()
   func detachRuntimeObservers()
@@ -151,6 +176,15 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
 
   var hostView: NSView {
     webView
+  }
+
+  var liveNavigationState: BrowserWebViewNavigationState {
+    BrowserWebViewNavigationState(
+      currentURL: webView.url,
+      canGoBack: webView.canGoBack,
+      canGoForward: webView.canGoForward,
+      isLoading: webView.isLoading
+    )
   }
 
   init(configuration: BrowserWebViewConfiguration) {
@@ -215,6 +249,18 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     return .focused
   }
 
+  func goBack() {
+    webView.goBack()
+  }
+
+  func goForward() {
+    webView.goForward()
+  }
+
+  func reload() {
+    webView.reload()
+  }
+
   func setAllowsImplicitFocus(_ allowed: Bool) {
     webView.allowsImplicitFocus = allowed
   }
@@ -240,7 +286,8 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     let decision = externalNavigationPolicy.decideNavigation(
       url: navigationAction.request.url,
       opensNewWindow: navigationAction.targetFrame == nil,
-      isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
+      isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+      source: .browserPane(runtimeConfiguration.paneContentID)
     )
 
     switch decision {
@@ -326,7 +373,10 @@ final class WKBrowserWebView: NSObject, BrowserWebView, WKNavigationDelegate, WK
     }
 
     if let url = navigationAction.request.url {
-      _ = externalNavigationPolicy.decideNewWindow(url: url)
+      _ = externalNavigationPolicy.decideNewWindow(
+        url: url,
+        source: .browserPane(runtimeConfiguration.paneContentID)
+      )
     }
     return nil
   }
@@ -447,6 +497,16 @@ final class FocusManagedWKWebView: WKWebView {
   }
 }
 
+public struct BrowserRuntimeNavigationSnapshot: Equatable, Sendable {
+  public let navigationGeneration: Int
+  public let currentURL: URL?
+
+  public init(navigationGeneration: Int, currentURL: URL?) {
+    self.navigationGeneration = navigationGeneration
+    self.currentURL = currentURL
+  }
+}
+
 @MainActor
 public final class BrowserRuntimeHandle {
   public let paneContentID: PaneContentID
@@ -487,6 +547,66 @@ public final class BrowserRuntimeHandle {
     navigate(to: url)
   }
 
+  public var canGoBack: Bool {
+    webView.liveNavigationState.canGoBack
+  }
+
+  public var canGoForward: Bool {
+    webView.liveNavigationState.canGoForward
+  }
+
+  public var canReload: Bool {
+    guard let currentURL = webView.liveNavigationState.currentURL else {
+      return false
+    }
+    guard case .embeddedLoad = BrowserURLPolicy.resolve(
+      currentURL.absoluteString,
+      isEmptyNewPane: currentURL.absoluteString == "about:blank"
+    ) else {
+      return false
+    }
+    return true
+  }
+
+  public var navigationSnapshot: BrowserRuntimeNavigationSnapshot {
+    BrowserRuntimeNavigationSnapshot(
+      navigationGeneration: navigationGeneration,
+      currentURL: context.currentURL)
+  }
+
+  @discardableResult
+  public func goBack() -> Bool {
+    guard webView.liveNavigationState.canGoBack else {
+      return false
+    }
+    navigationGeneration += 1
+    webView.navigationGeneration = navigationGeneration
+    webView.goBack()
+    return true
+  }
+
+  @discardableResult
+  public func goForward() -> Bool {
+    guard webView.liveNavigationState.canGoForward else {
+      return false
+    }
+    navigationGeneration += 1
+    webView.navigationGeneration = navigationGeneration
+    webView.goForward()
+    return true
+  }
+
+  @discardableResult
+  public func reload() -> Bool {
+    guard canReload else {
+      return false
+    }
+    navigationGeneration += 1
+    webView.navigationGeneration = navigationGeneration
+    webView.reload()
+    return true
+  }
+
   public func navigate(to url: URL) {
     let resolvedURL = BrowserURLPolicy.resolve(
       url.absoluteString,
@@ -513,6 +633,10 @@ public final class BrowserRuntimeHandle {
     context.lastError = nil
     record(.navigate, url: loadURL, classification: classification)
     webView.load(loadURL)
+  }
+
+  public func synchronizeTransientError(_ error: BrowserPaneError) {
+    context.lastError = error
   }
 
   public func receiveMetadata(_ metadata: BrowserRuntimeMetadata) {

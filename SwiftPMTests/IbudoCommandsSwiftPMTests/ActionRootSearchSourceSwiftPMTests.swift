@@ -285,6 +285,49 @@ struct ActionRootSearchSourceSwiftPMTests {
     expectEqual(rows.map(\.id), ["action:diagnostics.copy_action_context"])
   }
 
+  @MainActor @Test
+  func browserRowsRequireFreshBrowserKeyboardOwnerAndLiveAvailability() throws {
+    let handlers = BrowserActionHandlers(
+      openURL: { _, _ in .succeeded },
+      paneActionAvailability: { request, context in
+        guard context.keyboardOwnerPane?.kind == .browser else {
+          return .unavailable(
+            ActionUnavailable(reason: "No browser owner.", diagnosticCode: "missing_browser"))
+        }
+        return request.actionID == "browser.forward"
+          ? .unavailable(
+            ActionUnavailable(reason: "Cannot go forward.", diagnosticCode: "forward_unavailable"))
+          : .available
+      })
+    let registry = try ActionRegistry.builtIns(browserActions: handlers)
+    let source = ActionRootSearchSource(registry: registry, shortcutLabels: [:])
+    let browserContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+      keyboardOwnerPane: PaneActionContext(
+        id: "browser-1", index: 0, kind: .browser, title: "Browser"))
+
+    let rows = source.rows(
+      context: RootSearchContext(
+        capturedActionContext: browserContext,
+        activeContexts: [.browserPane, .workspaceTab, .workspace],
+        paletteOpen: false))
+    let actionIDs = Set(rows.compactMap(\.actionID))
+
+    expectTrue(actionIDs.contains("browser.back"))
+    expectTrue(actionIDs.contains("browser.reload"))
+    expectFalse(actionIDs.contains("browser.forward"))
+    let outsideBrowserActionIDs = Set(
+      source.rows(
+        context: RootSearchContext(
+          capturedActionContext: ActionContextSnapshot(),
+          activeContexts: [.workspaceTab, .workspace],
+          paletteOpen: false))
+        .compactMap(\.actionID))
+    expectFalse(outsideBrowserActionIDs.contains("browser.back"))
+    expectFalse(outsideBrowserActionIDs.contains("browser.forward"))
+    expectFalse(outsideBrowserActionIDs.contains("browser.reload"))
+  }
+
   @Test
   func payloadFreeWorkspaceTabCreateIsVisibleWithUnavailablePaneRuntime() throws {
     let registry = try ActionRegistry.builtIns()

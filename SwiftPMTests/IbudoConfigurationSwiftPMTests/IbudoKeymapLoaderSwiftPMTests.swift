@@ -7,6 +7,23 @@ import Testing
 @Suite("IbudoKeymapLoader")
 struct IbudoKeymapLoaderSwiftPMTests {
   @Test
+  func defaultBrowserBindingsAreExactAndDoNotClaimCopy() {
+    let browserBindings = IbudoKeymap.defaults.bindings.filter { $0.context == .browserPane }
+
+    #expect(browserBindings.count == 4)
+    #expect(
+      Dictionary(uniqueKeysWithValues: browserBindings.map {
+        ($0.shortcut.normalized, $0.value.actionID?.rawValue)
+      }) == [
+        "cmd-[": "browser.back",
+        "cmd-]": "browser.forward",
+        "cmd-r": "browser.reload",
+        "cmd-l": "browser.focus_address_bar",
+      ])
+    #expect(browserBindings.allSatisfy { $0.shortcut.normalized != "cmd-c" })
+  }
+
+  @Test
   func loadsDefaultKeymapWhenFileIsMissing() {
     let result = IbudoKeymapLoader().loadKeymap(
       from: URL(fileURLWithPath: "/tmp/missing-\(UUID().uuidString).jsonc"))

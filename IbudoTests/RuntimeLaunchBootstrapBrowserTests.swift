@@ -289,7 +289,10 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
       runtime.browserPanes().first?.browserContext?.currentURL?.absoluteString,
       "https://duckduckgo.com/?q=search%20terms"
     )
-    XCTAssertFailureDiagnostic(nonBrowserTargetResult, "browser_target_not_browser")
+    guard case .unavailable(let unavailable) = nonBrowserTargetResult else {
+      return XCTFail("Expected unavailable result, got \(nonBrowserTargetResult)")
+    }
+    XCTAssertEqual(unavailable.diagnosticCode, "browser_target_not_browser")
     XCTAssertEqual(runtime.browserPanes().count, 1)
   }
 
@@ -401,19 +404,33 @@ final class RuntimeLaunchBootstrapBrowserTests: XCTestCase {
     XCTAssertFalse(lines.lines.contains { $0.contains("fragment") })
   }
 
-  private static func runtime(
+  static func runtime(
     configuration: ConfigurationBootstrapResult? = nil,
     browserWebViewFactory: TestBrowserWebViewFactory = TestBrowserWebViewFactory(),
+    browserProfileDataStoreProvider: BrowserProfileDataStoreProvider =
+      BrowserProfileDataStoreProvider(),
+    browserAddressFocusRegistry: BrowserAddressFieldFocusRegistry =
+      BrowserAddressFieldFocusRegistry(),
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
-      BrowserFocusDispatchRetryScheduler()
+      BrowserFocusDispatchRetryScheduler(),
+    pasteboardCopyResult: @escaping @Sendable (String) -> Bool = { _ in true },
+    browserExternalOpenURL: @escaping @MainActor (URL) -> Bool = { _ in true },
+    runtimeTraceRecorder: RuntimeTraceRecorder? = nil,
+    sessionPersistenceScheduler: SessionPersistenceScheduling =
+      SessionPersistenceDispatchScheduler()
   ) throws -> IbudoRuntime {
     try RuntimeLaunchBootstrap.runtime(
       configuration: configuration,
       database: StorageTestFixture.migratedDatabase(),
-      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      runtimeTraceRecorder: runtimeTraceRecorder ?? RuntimeTraceRecorder(lineSink: { _ in }),
       copyToPasteboard: { _ in },
+      pasteboardCopyResult: pasteboardCopyResult,
+      sessionPersistenceScheduler: sessionPersistenceScheduler,
       browserWebViewFactory: browserWebViewFactory,
+      browserProfileDataStoreProvider: browserProfileDataStoreProvider,
+      browserAddressFocusRegistry: browserAddressFocusRegistry,
+      browserExternalOpenURL: browserExternalOpenURL,
       browserRuntimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
       browserFocusRetryScheduler: browserFocusRetryScheduler
     )
@@ -547,7 +564,7 @@ private final class ManualBrowserFocusRetryScheduler: BrowserFocusRetrySchedulin
   }
 }
 
-private func XCTAssertFailureDiagnostic(
+func XCTAssertFailureDiagnostic(
   _ result: ActionDispatchResult,
   _ diagnosticCode: String,
   file: StaticString = #filePath,
@@ -561,43 +578,86 @@ private func XCTAssertFailureDiagnostic(
 }
 
 extension IbudoRuntime {
-  fileprivate func browserPanes() -> [PaneContentRecord] {
+  func browserPanes() -> [PaneContentRecord] {
     workspaceTabStore.selectedTab?.paneContents.filter { $0.kind == .browser } ?? []
   }
 }
 
 @MainActor
-private final class TestBrowserWebViewFactory: BrowserWebViewFactory {
+final class TestBrowserWebViewFactory: BrowserWebViewFactory {
   private(set) var webViews: [TestBrowserWebView] = []
+  private(set) var configurations: [BrowserWebViewConfiguration] = []
 
-  func makeWebView(configuration _: BrowserWebViewConfiguration) -> any BrowserWebView {
+  func makeWebView(configuration: BrowserWebViewConfiguration) -> any BrowserWebView {
     let webView = TestBrowserWebView()
+    configurations.append(configuration)
     webViews.append(webView)
     return webView
   }
 }
 
 @MainActor
-private final class TestBrowserWebView: BrowserWebView {
-  let testHostView = NSView()
+final class TestBrowserWebView: BrowserWebView {
+  let testHostView = TestBrowserFocusableHostView()
   var metadataHandler: BrowserRuntimeMetadataHandler?
   var lifecycleHandler: BrowserRuntimeLifecycleHandler?
   var navigationGeneration = 0
+  private var navigationState = BrowserWebViewNavigationState()
+  private(set) var navigationStateReadCount = 0
+  var navigationStateRead: ((Int) -> Void)?
   private(set) var focusRequestCount = 0
+  private(set) var backCount = 0
+  private(set) var forwardCount = 0
+  private(set) var reloadCount = 0
+  private(set) var loadCount = 0
   var focusOutcome = BrowserWebViewFocusOutcome.focused
+
+  var liveNavigationState: BrowserWebViewNavigationState {
+    get {
+      navigationStateReadCount += 1
+      navigationStateRead?(navigationStateReadCount)
+      return navigationState
+    }
+    set { navigationState = newValue }
+  }
 
   var hostView: NSView {
     testHostView
   }
 
-  func load(_: URL) {}
+  func load(_ url: URL) {
+    loadCount += 1
+    liveNavigationState.currentURL = url
+  }
   func focus() -> BrowserWebViewFocusOutcome {
     focusRequestCount += 1
-    return focusOutcome
+    guard focusOutcome == .focused, let window = testHostView.window else {
+      return focusOutcome
+    }
+    guard window.makeFirstResponder(testHostView), window.firstResponder === testHostView else {
+      return .focusRejected
+    }
+    return .focused
   }
+  func goBack() { backCount += 1 }
+  func goForward() { forwardCount += 1 }
+  func reload() { reloadCount += 1 }
+  func setCanGoBack(_ canGoBack: Bool) { navigationState.canGoBack = canGoBack }
+  func setCanGoForward(_ canGoForward: Bool) { navigationState.canGoForward = canGoForward }
+  func resetNavigationStateReads() { navigationStateReadCount = 0 }
   func stopLoading() {}
   func detachRuntimeObservers() {
     metadataHandler = nil
     lifecycleHandler = nil
+  }
+}
+
+final class TestBrowserFocusableHostView: NSView {
+  override var acceptsFirstResponder: Bool { true }
+}
+
+final class RejectingBrowserWebViewWindow: NSWindow {
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    false
   }
 }

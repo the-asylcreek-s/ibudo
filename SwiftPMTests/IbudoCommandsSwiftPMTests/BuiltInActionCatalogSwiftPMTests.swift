@@ -112,14 +112,25 @@ struct BuiltInActionCatalogSwiftPMTests {
   }
 
   @Test
-  func browserActionsRegisterOnlyOpenURLWithExpectedPayloadAndSideEffects() throws {
+  func browserActionsRegisterExpectedFamily() throws {
     let registry = try ActionRegistry.builtIns()
     let openURL = try #require(registry.descriptor(for: "browser.open_url"))
     let browserActionIDs = registry.allDescriptors().map(\.id).filter {
       $0.rawValue.hasPrefix("browser.")
     }
 
-    expectEqual(browserActionIDs, ["browser.open_url"])
+    expectEqual(
+      browserActionIDs,
+      [
+        "browser.open_url",
+        "browser.back",
+        "browser.forward",
+        "browser.reload",
+        "browser.copy_url",
+        "browser.open_externally",
+        "browser.focus_webview",
+        "browser.focus_address_bar",
+      ])
     expectEqual(openURL.category, .browser)
     expectEqual(openURL.context, .workspaceTab)
     expectEqual(openURL.payloadSchema.fields["url"], ActionPayloadField(.string, required: false))
@@ -618,6 +629,29 @@ struct BuiltInActionCatalogSwiftPMTests {
 
     expectEqual(contexts, [.workspace])
     expectFalse(KeymapContext.allCases.map(\.rawValue).contains("WorkspaceAction"))
+  }
+
+  @Test
+  func browserPaneContextRequiresBrowserKeyboardOwner() {
+    let browserPane = PaneActionContext(id: "browser-1", index: 0, kind: .browser, title: "Browser")
+
+    expectEqual(
+      ActionContextDeriver.activeContexts(
+        for: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+          keyboardOwnerPane: browserPane,
+          selectedPane: browserPane
+        )),
+      [.browserPane, .workspaceTab, .workspace]
+    )
+    expectEqual(
+      ActionContextDeriver.activeContexts(
+        for: ActionContextSnapshot(
+          workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Tab"),
+          selectedPane: browserPane
+        )),
+      [.workspaceTab, .workspace]
+    )
   }
 
   @Test

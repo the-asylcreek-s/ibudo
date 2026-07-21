@@ -256,6 +256,12 @@ enum RuntimeLaunchBootstrap {
       NSWorkspace.shared.open(url)
     },
     browserWebViewFactory: any BrowserWebViewFactory = WKBrowserWebViewFactory(),
+    browserProfileDataStoreProvider: BrowserProfileDataStoreProvider = .init(),
+    browserAddressFocusRegistry: BrowserAddressFieldFocusRegistry =
+      BrowserAddressFieldFocusRegistry(),
+    browserExternalOpenURL: @escaping @MainActor (URL) -> Bool = { url in
+      NSWorkspace.shared.open(url)
+    },
     browserRuntimeFocusSuppressionOverride: (@MainActor () -> Bool)? = nil,
     browserFocusRetryScheduler: any BrowserFocusRetryScheduling =
       BrowserFocusDispatchRetryScheduler(),
@@ -369,7 +375,11 @@ enum RuntimeLaunchBootstrap {
       ),
       browser: RuntimeLaunchInputs.Browser(
         webViewFactory: browserWebViewFactory,
+        profileDataStoreProvider: browserProfileDataStoreProvider,
         searchEngine: configuration?.config.browser.defaultSearchEngine ?? .default,
+        addressFocusRegistry: browserAddressFocusRegistry,
+        pasteboardCopyResult: pasteboardCopyResult,
+        externalOpenURL: browserExternalOpenURL,
         runtimeFocusSuppressionOverride: browserRuntimeFocusSuppressionOverride,
         focusRetryScheduler: browserFocusRetryScheduler
       ),
@@ -668,7 +678,7 @@ extension RuntimeLaunchBootstrap {
     }
     span?.finish(
       status: RuntimeLaunchBootstrap.traceStatus(for: result),
-      attributes: traceAttributes(for: result)
+      attributes: completionTraceAttributes(for: result, request: request, context: context)
     )
 
     return result
@@ -719,7 +729,7 @@ extension RuntimeLaunchBootstrap {
       }
       span?.finish(
         status: RuntimeLaunchBootstrap.traceStatus(for: result),
-        attributes: traceAttributes(for: result)
+        attributes: completionTraceAttributes(for: result, request: request, context: context)
       )
       return result
     } catch is CancellationError {
@@ -764,6 +774,74 @@ extension RuntimeLaunchBootstrap {
     return attributes
   }
 
+  private static func browserDispatchTraceAttributes(
+    request: ActionRequest,
+    context: ActionContextSnapshot,
+    result: ActionDispatchResult
+  ) -> [String: RuntimeTraceAttributeValue] {
+    let paneActionIDs: Set<ActionID> = [
+      "browser.back", "browser.forward", "browser.reload", "browser.copy_url",
+      "browser.focus_webview", "browser.focus_address_bar", "browser.open_externally",
+    ]
+    guard
+      paneActionIDs.contains(request.id) || request.id == "browser.open_url",
+      browserTargetWasResolved(request: request, result: result)
+    else {
+      return [:]
+    }
+
+    let target: (WorkspaceTabID, PaneContentID)
+    if request.payload["workspace_tab_id"] != nil || request.payload["pane_id"] != nil {
+      guard
+        case .string(let rawTabID) = request.payload["workspace_tab_id"],
+        case .string(let rawPaneID) = request.payload["pane_id"],
+        !rawTabID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        !rawPaneID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else {
+        return [:]
+      }
+      target = (
+        WorkspaceTabID(rawTabID.trimmingCharacters(in: .whitespacesAndNewlines)),
+        PaneContentID(rawPaneID.trimmingCharacters(in: .whitespacesAndNewlines))
+      )
+    } else {
+      guard
+        paneActionIDs.contains(request.id),
+        let workspaceTabID = context.workspaceTab?.id,
+        let pane = context.keyboardOwnerPane,
+        pane.kind == .browser
+      else {
+        return [:]
+      }
+      target = (workspaceTabID, pane.id)
+    }
+    return [
+      "context.workspace_tab_id": .string(target.0.rawValue),
+      "context.pane_id": .string(target.1.rawValue),
+      "context.pane_kind": .string(PaneKind.browser.rawValue),
+    ]
+  }
+
+  private static func browserTargetWasResolved(
+    request: ActionRequest,
+    result: ActionDispatchResult
+  ) -> Bool {
+    let diagnosticCode: String?
+    switch result {
+    case .failed(let failure): diagnosticCode = failure.diagnostic.diagnosticCode
+    case .unavailable(let unavailable): diagnosticCode = unavailable.diagnosticCode
+    case .succeeded, .requiresConfirmation: diagnosticCode = nil
+    }
+    guard let diagnosticCode else { return true }
+    if diagnosticCode.hasPrefix("browser_target_")
+      || diagnosticCode == "invalid_browser_open_url_payload"
+      || diagnosticCode == "invalid_browser_pane_action_payload"
+    {
+      return false
+    }
+    return request.id != "browser.open_url" || !diagnosticCode.hasPrefix("browser_url_")
+  }
+
   private nonisolated static func boundedContextPath(_ path: String) -> String {
     let value = path.hasPrefix("/") ? URL(fileURLWithPath: path).standardizedFileURL.path : path
     guard value.count > 160 else {
@@ -803,6 +881,16 @@ extension RuntimeLaunchBootstrap {
         "diagnostic.code": .string("requires_confirmation"),
       ]
     }
+  }
+
+  private static func completionTraceAttributes(
+    for result: ActionDispatchResult,
+    request: ActionRequest,
+    context: ActionContextSnapshot
+  ) -> [String: RuntimeTraceAttributeValue] {
+    traceAttributes(for: result).merging(
+      browserDispatchTraceAttributes(request: request, context: context, result: result),
+      uniquingKeysWith: { _, browserTarget in browserTarget })
   }
 }
 

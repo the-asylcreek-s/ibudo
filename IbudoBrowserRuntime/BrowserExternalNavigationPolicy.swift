@@ -5,14 +5,26 @@ public enum BrowserExternalNavigationDisposition: Equatable, Sendable {
   case scriptedPopup
   case newWindow
   case externalScheme
+  case systemBrowser
+}
+
+public enum BrowserExternalOpenSource: Equatable, Sendable {
+  case browserPane(PaneContentID)
+  case action(ActionID)
 }
 
 public struct BrowserExternalOpenRequest: Equatable, Sendable {
   public var url: URL
+  public var source: BrowserExternalOpenSource
   public var disposition: BrowserExternalNavigationDisposition
 
-  public init(url: URL, disposition: BrowserExternalNavigationDisposition) {
+  public init(
+    url: URL,
+    source: BrowserExternalOpenSource,
+    disposition: BrowserExternalNavigationDisposition
+  ) {
     self.url = url
+    self.source = source
     self.disposition = disposition
   }
 }
@@ -43,7 +55,8 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
   public func decideNavigation(
     url: URL?,
     opensNewWindow: Bool,
-    isMainFrame: Bool
+    isMainFrame: Bool,
+    source: BrowserExternalOpenSource
   ) -> BrowserNavigationDecision {
     if !isMainFrame && !opensNewWindow {
       return .allow
@@ -54,7 +67,7 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
     }
 
     if opensNewWindow {
-      return decideNewWindow(url: url)
+      return decideNewWindow(url: url, source: source)
     }
 
     let result = BrowserURLPolicy.resolve(
@@ -67,7 +80,7 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
     case .emptyNewPane:
       return isMainFrame ? .allow : .deny
     case .externalHandoff:
-      return decideExternalScheme(url: url)
+      return decideExternalScheme(url: url, source: source)
     case .denied:
       return .deny
     }
@@ -77,29 +90,38 @@ public struct BrowserExternalNavigationPolicy: @unchecked Sendable {
     .deny
   }
 
-  public func decideNewWindow(url: URL) -> BrowserNavigationDecision {
+  public func decideNewWindow(
+    url: URL,
+    source: BrowserExternalOpenSource
+  ) -> BrowserNavigationDecision {
     switch BrowserURLPolicy.resolve(
       url.absoluteString,
       isEmptyNewPane: url.absoluteString == "about:blank"
     ) {
     case .embeddedLoad(let normalizedURL, _):
-      return handoff(url: normalizedURL, disposition: .newWindow)
+      return handoff(url: normalizedURL, source: source, disposition: .newWindow)
     case .externalHandoff(let externalURL, _):
-      return handoff(url: externalURL, disposition: .newWindow)
+      return handoff(url: externalURL, source: source, disposition: .newWindow)
     case .emptyNewPane, .denied:
       return .deny
     }
   }
 
-  public func decideExternalScheme(url: URL) -> BrowserNavigationDecision {
-    handoff(url: url, disposition: .externalScheme)
+  public func decideExternalScheme(
+    url: URL,
+    source: BrowserExternalOpenSource
+  ) -> BrowserNavigationDecision {
+    handoff(url: url, source: source, disposition: .externalScheme)
   }
 
   private func handoff(
     url: URL,
+    source: BrowserExternalOpenSource,
     disposition: BrowserExternalNavigationDisposition
   ) -> BrowserNavigationDecision {
-    switch externalOpener(BrowserExternalOpenRequest(url: url, disposition: disposition)) {
+    switch externalOpener(
+      BrowserExternalOpenRequest(url: url, source: source, disposition: disposition)
+    ) {
     case .accepted:
       .externalHandoffAccepted
     case .declined:

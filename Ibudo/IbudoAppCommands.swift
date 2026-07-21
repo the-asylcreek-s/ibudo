@@ -13,6 +13,7 @@ import SwiftUI
     static func shouldRefreshViewMenuAvailability(after actionID: ActionID) -> Bool {
       actionID.rawValue.hasPrefix("pane.") || actionID.rawValue.hasPrefix("workspace.")
         || actionID.rawValue.hasPrefix("workspace_tab.")
+        || actionID.rawValue.hasPrefix("browser.")
     }
 
     struct NativeMenuShortcutDescriptor: Equatable {
@@ -404,11 +405,10 @@ import SwiftUI
       } else {
         request = Self.viewMenuActionRequest(for: item, context: context)
       }
-      _ = CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+      _ = Self.dispatchViewMenuAction(
         request,
         context: context,
         runtime: runtime.commandRoutingRuntime,
-        source: "menu",
         tracing: appActionTraceContext(runtime: runtime, recorder: lifecycleRecorder),
         confirmAction: { prompt, _, _ in
           RuntimeLaunchBootstrap.confirmAction(prompt)
@@ -457,8 +457,61 @@ import SwiftUI
         return false
       }
       let context = AppShellRouteContextProvider.currentActionContext()
-      let request = Self.viewMenuActionRequest(for: item, context: context)
-      return runtime.actionDispatcher.canDispatch(request, context: context)
+      return Self.isViewMenuActionAvailable(
+        item,
+        runtime: runtime.commandRoutingRuntime,
+        context: context
+      )
+    }
+
+    static func isViewMenuActionAvailable(
+      _ item: AppShellViewMenuDescriptor.Item,
+      runtime: CommandRoutingRuntime,
+      context: ActionContextSnapshot
+    ) -> Bool {
+      runtime.dispatcher.canDispatch(
+        viewMenuActionRequest(for: item, context: context),
+        context: context
+      )
+    }
+
+    @discardableResult
+    static func dispatchViewMenuAction(
+      _ item: AppShellViewMenuDescriptor.Item,
+      context: ActionContextSnapshot,
+      runtime: CommandRoutingRuntime,
+      tracing: ActionDispatchTraceContext = ActionDispatchTraceContext(),
+      confirmAction: CommandRoutingConfirmationRequester = { _, _, _ in false },
+      postDispatchObserver: ActionPostDispatchObserver? = nil
+    ) -> ActionDispatchResult {
+      dispatchViewMenuAction(
+        viewMenuActionRequest(for: item, context: context),
+        context: context,
+        runtime: runtime,
+        tracing: tracing,
+        confirmAction: confirmAction,
+        postDispatchObserver: postDispatchObserver
+      )
+    }
+
+    @discardableResult
+    private static func dispatchViewMenuAction(
+      _ request: ActionRequest,
+      context: ActionContextSnapshot,
+      runtime: CommandRoutingRuntime,
+      tracing: ActionDispatchTraceContext,
+      confirmAction: CommandRoutingConfirmationRequester,
+      postDispatchObserver: ActionPostDispatchObserver?
+    ) -> ActionDispatchResult {
+      CommandRoutingLaunchBootstrap.dispatchUserActionWithConfirmation(
+        request,
+        context: context,
+        runtime: runtime,
+        source: "menu",
+        tracing: tracing,
+        confirmAction: confirmAction,
+        postDispatchObserver: postDispatchObserver
+      )
     }
 
     static func viewMenuActionRequest(
@@ -475,6 +528,21 @@ import SwiftUI
       for actionID: ActionID,
       context: ActionContextSnapshot
     ) -> ActionRequest {
+      if actionID.rawValue.hasPrefix("browser.") {
+        guard
+          let tabID = context.workspaceTab?.id,
+          let pane = context.keyboardOwnerPane,
+          pane.kind == .browser
+        else {
+          return ActionRequest(id: actionID)
+        }
+        return ActionRequest(
+          id: actionID,
+          payload: [
+            "workspace_tab_id": .string(tabID.rawValue),
+            "pane_id": .string(pane.id.rawValue),
+          ])
+      }
       guard actionID.rawValue.hasPrefix("pane.") else {
         return ActionRequest(id: actionID)
       }

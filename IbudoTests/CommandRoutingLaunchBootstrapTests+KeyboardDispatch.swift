@@ -10,6 +10,55 @@ import XCTest
 @testable import IbudoAppShell
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testUnavailableBrowserShortcutPassesThroughToAppKit() throws {
+    let actionID = ActionID("browser.back")
+    let dispatchCount = DispatchCounter()
+    let descriptor = ActionDescriptor(
+      id: actionID,
+      title: "Back",
+      category: .browser,
+      context: .browserPane,
+      payloadSchema: .empty,
+      sideEffects: [],
+      requiresConfirmation: false,
+      recordsActivity: false,
+      availability: { _, _ in
+        .unavailable(
+          ActionUnavailable(
+            reason: "Browser action is unavailable.",
+            diagnosticCode: "browser_action_unavailable"))
+      },
+      handler: { request, _, _ in
+        dispatchCount.increment()
+        return .succeeded(ActionDispatchReceipt(actionID: request.id))
+      })
+    let runtime = CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(
+        keymap: IbudoKeymap(bindings: [
+          KeymapBinding(
+            context: .browserPane,
+            shortcut: Shortcut("cmd-["),
+            value: .action(actionID, payload: [:]))
+        ])),
+      registry: try ActionRegistry(descriptors: [descriptor]))
+    let pane = PaneActionContext(id: "browser-pane", index: 0, kind: .browser, title: "Browser")
+
+    let decision = CommandRoutingLaunchBootstrap.dispatchShortcutEvent(
+      event: keyEvent(characters: "[", modifierFlags: [.command], keyCode: 33),
+      keyEvent: ShortcutKeyEvent(shortcut: Shortcut("cmd-["), isTextInput: false),
+      runtime: runtime,
+      routeContext: ShortcutRouteContext(
+        activeContexts: [.browserPane],
+        paneKeyboardFocused: true,
+        actionContext: ActionContextSnapshot(
+          keyboardOwnerPane: pane,
+          selectedPane: pane,
+          deliveryTargetPane: pane)))
+
+    XCTAssertEqual(decision, .appKitPassthrough)
+    XCTAssertEqual(dispatchCount.count, 0)
+  }
+
   func testRegularShortcutDispatchesNonSSHAsyncDescriptorOnce() async throws {
     let counter = AsyncDispatchCounter()
     let observed = expectation(description: "final async result")

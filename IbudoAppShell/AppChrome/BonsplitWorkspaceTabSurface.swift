@@ -246,6 +246,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       && selectedTabID == tabID
 
     return PaneContentRenderRequest(
+      workspaceTabID: workspaceTabID,
       paneContentID: content.id,
       displayIndex: content.displayIndex,
       title: content.effectiveTitle,

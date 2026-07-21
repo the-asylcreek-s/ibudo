@@ -143,6 +143,7 @@ enum RuntimeLaunchComposition {
       terminalContextProviderStore: TerminalContextProviderStore(),
       paneKeyboardFocusState: persistence.paneKeyboardFocusState,
       pendingBrowserWebViewFocusRequests: browser.pendingWebViewFocusRequests,
+      browserAddressFocusRegistry: browser.addressFocusRegistry,
       tmuxIdentityRegistry: terminal.tmuxIdentityRegistry,
       tmuxContextProvider: terminal.tmuxContextProvider,
       tmuxNow: inputs.tools.tmuxNow,

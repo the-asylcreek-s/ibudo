@@ -2,13 +2,176 @@ import AppKit
 import Foundation
 import IbudoCommands
 import IbudoCore
+import IbudoDiagnostics
 import IbudoPaneRuntime
+import IbudoStorage
 import XCTest
 
 @testable import IbudoAppShell
 @testable import IbudoDebug
 
 extension CommandRoutingLaunchBootstrapTests {
+  func testViewMenuContainsFixedBrowserSectionInRequiredOrder() throws {
+    let section = try XCTUnwrap(
+      AppShellViewMenuDescriptor.sections.first { $0.title == "Browser" })
+
+    XCTAssertEqual(
+      section.items.map(\.title),
+      [
+        "Back", "Forward", "Reload", "Copy URL", "Focus Address Bar", "Focus WebView",
+        "Open Externally",
+      ])
+    XCTAssertEqual(
+      section.items.map(\.actionID.rawValue),
+      [
+        "browser.back", "browser.forward", "browser.reload", "browser.copy_url",
+        "browser.focus_address_bar", "browser.focus_webview", "browser.open_externally",
+      ])
+  }
+
+  func testBrowserViewMenuRequestUsesOnlyCapturedKeyboardOwner() {
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: "tab-1", index: 0, title: "Main"),
+      keyboardOwnerPane: PaneActionContext(
+        id: "keyboard", index: 2, kind: .browser, title: "Keyboard"),
+      selectedPane: PaneActionContext(id: "selected", index: 0, kind: .browser, title: "Selected"),
+      deliveryTargetPane: PaneActionContext(
+        id: "delivery", index: 1, kind: .browser, title: "Delivery")
+    )
+
+    XCTAssertEqual(
+      IbudoApp.viewMenuActionRequest(for: "browser.back", context: context),
+      ActionRequest(
+        id: "browser.back",
+        payload: [
+          "workspace_tab_id": .string("tab-1"),
+          "pane_id": .string("keyboard"),
+        ]))
+  }
+
+  func testBrowserViewMenuUsesEffectiveDefaultShortcutLabels() throws {
+    let runtime = try CommandRoutingLaunchBootstrap.runtime(
+      configuration: bootstrapResult(keymap: .defaults))
+
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "browser.back", shortcutMap: runtime.shortcutMap),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("["), modifiers: .command))
+    XCTAssertEqual(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "browser.focus_address_bar", shortcutMap: runtime.shortcutMap),
+      IbudoApp.NativeMenuShortcutDescriptor(key: .character("l"), modifiers: .command))
+    XCTAssertNil(
+      IbudoApp.nativeMenuShortcutDescriptor(
+        for: "browser.copy_url", shortcutMap: runtime.shortcutMap))
+  }
+
+  func testBrowserViewMenuAvailabilityUsesKeyboardOwnerAndLiveCapability() throws {
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: RuntimeTraceRecorder(lineSink: { _ in }),
+      copyToPasteboard: { _ in })
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
+      context: runtime.currentActionContext())
+    let pane = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let item = try XCTUnwrap(
+      AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == "browser.copy_url" })
+    let browserContext = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Main"),
+      keyboardOwnerPane: PaneActionContext(
+        id: pane.id, index: pane.displayIndex, kind: .browser, title: pane.effectiveTitle),
+      selectedPane: PaneActionContext(id: "selected", index: 1, kind: .terminal, title: "Shell"))
+
+    XCTAssertTrue(
+      IbudoApp.isViewMenuActionAvailable(
+        item, runtime: runtime.commandRoutingRuntime, context: browserContext))
+    var outsideContext = browserContext
+    outsideContext.keyboardOwnerPane = PaneActionContext(
+      id: "terminal", index: 0, kind: .terminal, title: "Shell")
+    XCTAssertFalse(
+      IbudoApp.isViewMenuActionAvailable(
+        item, runtime: runtime.commandRoutingRuntime, context: outsideContext))
+
+    var unavailablePane = pane
+    unavailablePane.browserContext = BrowserPaneContext()
+    _ = runtime.workspaceTabStore.replacePaneContent(pane.id, with: unavailablePane, in: tabID)
+    XCTAssertFalse(
+      IbudoApp.isViewMenuActionAvailable(
+        item, runtime: runtime.commandRoutingRuntime, context: browserContext))
+  }
+
+  func testBrowserViewMenuDispatchUsesTracedMenuRouteAndExactKeyboardOwner() throws {
+    let copied = BrowserMenuCopiedURLs()
+    let lines = InMemoryTraceLineSink()
+    let traceRecorder = RuntimeTraceRecorder(lineSink: lines.enqueue)
+    let runtime = try RuntimeLaunchBootstrap.runtime(
+      configuration: nil,
+      database: StorageTestFixture.migratedDatabase(),
+      runtimeTraceRecorder: traceRecorder,
+      copyToPasteboard: { _ in },
+      pasteboardCopyResult: { value in
+        copied.append(value)
+        return true
+      })
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("first.example")]),
+      context: runtime.currentActionContext())
+    let first = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first { $0.kind == .browser })
+    _ = runtime.actionDispatcher.dispatch(
+      ActionRequest(id: "browser.open_url", payload: ["url": .string("second.example")]),
+      context: runtime.currentActionContext())
+    let second = try XCTUnwrap(
+      runtime.workspaceTabStore.selectedTab?.paneContents.first {
+        $0.kind == .browser && $0.id != first.id
+      })
+    let tabID = runtime.workspaceTabStore.selectedTabID
+    let context = ActionContextSnapshot(
+      workspaceTab: WorkspaceTabContext(id: tabID, index: 0, title: "Main"),
+      keyboardOwnerPane: PaneActionContext(
+        id: first.id, index: first.displayIndex, kind: .browser, title: first.effectiveTitle),
+      selectedPane: PaneActionContext(
+        id: second.id, index: second.displayIndex, kind: .browser, title: second.effectiveTitle),
+      deliveryTargetPane: PaneActionContext(
+        id: second.id, index: second.displayIndex, kind: .browser, title: second.effectiveTitle))
+    let item = try XCTUnwrap(
+      AppShellViewMenuDescriptor.paneOperations.first { $0.actionID == "browser.copy_url" })
+    var observedRequest: ActionRequest?
+    var observedResult: ActionDispatchResult?
+
+    let result = IbudoApp.dispatchViewMenuAction(
+      item,
+      context: context,
+      runtime: runtime.commandRoutingRuntime,
+      tracing: ActionDispatchTraceContext(
+        runtimeTraceRecorder: traceRecorder,
+        recorder: InMemoryLifecycleRecorder()),
+      postDispatchObserver: { request, result in
+        observedRequest = request
+        observedResult = result
+      })
+
+    let expectedRequest = ActionRequest(
+      id: "browser.copy_url",
+      payload: [
+        "workspace_tab_id": .string(tabID.rawValue),
+        "pane_id": .string(first.id.rawValue),
+      ])
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "browser.copy_url")))
+    XCTAssertEqual(observedRequest, expectedRequest)
+    XCTAssertEqual(observedResult, result)
+    XCTAssertEqual(copied.values, ["https://first.example"])
+    let dispatchRecord = try Self.parseTraceObject(from: lines.lines, named: "action.dispatch")
+    let attributes = try XCTUnwrap(dispatchRecord["attributes"] as? [String: Any])
+    XCTAssertEqual(attributes["action.id"] as? String, "browser.copy_url")
+    XCTAssertEqual(attributes["action.source"] as? String, "menu")
+    XCTAssertEqual(attributes["action.result"] as? String, "succeeded")
+  }
+
   func testViewMenuPaneCommandsAreOrdered() {
     let menu = AppShellViewMenuDescriptor.paneOperations
 
@@ -30,6 +193,13 @@ extension CommandRoutingLaunchBootstrapTests {
         "pane.rename",
         "pane.clear_title",
         "pane.close",
+        "browser.back",
+        "browser.forward",
+        "browser.reload",
+        "browser.copy_url",
+        "browser.focus_address_bar",
+        "browser.focus_webview",
+        "browser.open_externally",
         "workspace_tab.goto.1",
         "workspace_tab.goto.2",
         "workspace_tab.goto.3",
@@ -54,6 +224,7 @@ extension CommandRoutingLaunchBootstrapTests {
         "Maximize Pane",
         "Rename Pane",
         "Close Pane",
+        "Browser",
         "Workspace Tab",
       ]
     )
@@ -741,5 +912,22 @@ extension CommandRoutingLaunchBootstrapTests {
       AppShellViewMenuDescriptor.paneOperations.map(\.actionID.rawValue).contains("pane.move_left"),
       true
     )
+  }
+}
+
+private final class BrowserMenuCopiedURLs: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String] = []
+
+  var values: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func append(_ value: String) {
+    lock.lock()
+    storage.append(value)
+    lock.unlock()
   }
 }

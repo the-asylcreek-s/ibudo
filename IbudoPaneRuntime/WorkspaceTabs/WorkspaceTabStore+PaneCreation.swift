@@ -141,6 +141,9 @@ extension WorkspaceTabStore {
     }
 
     if let paneContentID {
+      guard let tabIndex = tabs.firstIndex(where: { $0.id == targetTabID }) else {
+        return .tabNotFound(targetTabID)
+      }
       guard let existingPane = tab.paneContents.first(where: { $0.id == paneContentID }) else {
         return .layoutRejected("browser_target_missing")
       }
@@ -148,9 +151,17 @@ extension WorkspaceTabStore {
         return .invalidContext
       }
 
-      _ = updateBrowserPaneContext(context, for: paneContentID)
+      let contextIsUnchanged = existingPane.browserContext == context
+      let previousFocusState = tabs[tabIndex].focusState
       switch selectPaneContent(paneContentID, in: targetTabID, now: now) {
       case .focused, .unchanged:
+        if contextIsUnchanged {
+          return .focusedExisting(paneContentID)
+        }
+        guard updateBrowserPaneContext(context, for: paneContentID) else {
+          tabs[tabIndex].focusState = previousFocusState
+          return .invalidContext
+        }
         return .focusedExisting(paneContentID)
       case .tabNotFound(let tabID):
         return .tabNotFound(tabID)

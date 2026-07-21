@@ -90,7 +90,11 @@ struct RuntimeLaunchInputs {
 
   struct Browser {
     let webViewFactory: any BrowserWebViewFactory
+    let profileDataStoreProvider: BrowserProfileDataStoreProvider
     let searchEngine: BrowserSearchEngine
+    let addressFocusRegistry: BrowserAddressFieldFocusRegistry
+    let pasteboardCopyResult: @Sendable (String) -> Bool
+    let externalOpenURL: @MainActor (URL) -> Bool
     let runtimeFocusSuppressionOverride: (@MainActor () -> Bool)?
     let focusRetryScheduler: any BrowserFocusRetryScheduling
   }
