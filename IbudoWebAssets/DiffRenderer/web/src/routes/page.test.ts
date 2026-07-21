@@ -97,18 +97,20 @@ describe('diff renderer semantics', () => {
 
 		for (let sequence = 1; sequence <= 20_000; sequence += 1)
 			window.ibudoDiffRenderer?.receive(
-				fixtureRequest(
-					'restoreHints',
-					{ restoreHints: { focusedTarget: null, selection: null } },
-					sequence
-				)
+				fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }, sequence)
 			);
 
 		expect(window.ibudoDiffRenderer?.lifecycleSnapshot()).toEqual({
 			workerPoolReleaseCount: 0,
+			treeCleanupCount: 0,
+			treeMountCount: 0,
+			pierreMountCount: 1,
+			treeFocusCount: 0,
+			pierreFocusCount: 0,
 			incrementalUpdateCount: 0,
 			emittedEventCount: 10_000
 		});
+		expect(document.querySelector('file-tree-container')).toBeNull();
 
 		cleanup();
 		render(Page);
@@ -218,5 +220,219 @@ describe('diff renderer semantics', () => {
 		await user.click(toggle);
 		expect(toggle.getAttribute('aria-expanded')).toBe('false');
 		expect(within(page.container).queryByText('bounded')).toBeNull();
+	});
+
+	it('newer native restore replaces local tree selection without echoing it', async () => {
+		const user = userEvent.setup();
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const fileRail = {
+			isVisible: true,
+			filterText: '',
+			selectedPath: 'Sources/App.swift',
+			rows: ['App', 'Other'].map((name) => ({
+				rowID: name.toLowerCase(),
+				path: `Sources/${name}.swift`,
+				status: 'modified',
+				stagedState: 'unstaged',
+				additions: 1,
+				deletions: 0,
+				isConflicted: false,
+				isPending: false,
+				contentState: 'current',
+				stageActionID: null,
+				unstageActionID: null
+			}))
+		};
+		render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			await bridge?.configure({
+				protocolVersion: 1,
+				buildIdentity: 'build-123',
+				runtime: fixtureRuntimeConfiguration()
+			})
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', { fileRail })
+				})
+			)
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'appendItems',
+					{
+						items: [normalFixture({ fileID: 'aggregate-file', displayPath: 'Combined patch' })]
+					},
+					1
+				)
+			)
+		).toBe(true);
+		await waitFor(() => expect(document.querySelector('file-tree-container')).toBeTruthy());
+		const tree = document.querySelector('file-tree-container') as HTMLElement;
+		const row = (path: string) =>
+			tree.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`) ?? null;
+		const otherRow = await waitFor(() => {
+			const value = row('Sources/Other.swift');
+			expect(value).toBeTruthy();
+			return value!;
+		});
+		await user.click(otherRow);
+		await waitFor(() =>
+			expect(row('Sources/Other.swift')?.getAttribute('aria-selected')).toBe('true')
+		);
+		const localSelectionCount = postMessage.mock.calls.filter(
+			([event]) => event.event === 'actionRequested' && event.intent?.type === 'selectFile'
+		).length;
+
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'restoreHints',
+					{
+						restoreHints: {
+							focusedTarget: { fileID: 'aggregate-file', hunkID: null, lineID: null },
+							selection: null
+						}
+					},
+					2
+				)
+			)
+		).toBe(true);
+		await waitFor(() =>
+			expect(row('Sources/App.swift')?.getAttribute('aria-selected')).toBe('true')
+		);
+		expect(row('Sources/Other.swift')?.getAttribute('aria-selected')).toBe('false');
+		expect(
+			postMessage.mock.calls.filter(
+				([event]) => event.event === 'actionRequested' && event.intent?.type === 'selectFile'
+			).length
+		).toBe(localSelectionCount);
+		expect(bridge?.lifecycleSnapshot().treeFocusCount).toBeGreaterThan(0);
+	});
+
+	it('keeps both renderer adapters alive across ordinary generations and releases once', async () => {
+		const fileRail = {
+			rows: [
+				{
+					rowID: 'app',
+					path: 'Sources/App.swift',
+					status: 'modified',
+					stagedState: 'unstaged',
+					additions: 1,
+					deletions: 1,
+					isConflicted: false,
+					isPending: false,
+					contentState: 'current',
+					stageActionID: null,
+					unstageActionID: null
+				}
+			]
+		};
+		render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			await bridge?.configure({
+				protocolVersion: 1,
+				buildIdentity: 'build-123',
+				runtime: fixtureRuntimeConfiguration()
+			})
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', { fileRail })
+				})
+			)
+		).toBe(true);
+		expect(bridge?.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1))).toBe(
+			true
+		);
+		await waitFor(() => expect(document.querySelector('file-tree-container')).toBeTruthy());
+		const firstTree = document.querySelector('file-tree-container');
+		const firstPierre = screen.getByRole('region', { name: 'Highlighted diff interactions' });
+
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('current', {
+							generation: 2,
+							fileRail: { ...fileRail, isVisible: false, filterText: '' }
+						})
+					},
+					0,
+					{ requestID: 'request-rail', generation: 2 }
+				)
+			)
+		).toBe(true);
+		await waitFor(() =>
+			expect(screen.queryByRole('complementary', { name: 'Changed files' })).toBeNull()
+		);
+		expect(document.querySelector('file-tree-container')).toBe(firstTree);
+		expect(screen.getByRole('region', { name: 'Highlighted diff interactions' })).toBe(firstPierre);
+
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'beginDocument',
+					{
+						documentMetadata: fixtureMetadata('current', {
+							documentID: 'document-2',
+							generation: 3,
+							fileRail
+						})
+					},
+					0,
+					{
+						requestID: 'request-2',
+						documentID: 'document-2',
+						generation: 3
+					}
+				)
+			)
+		).toBe(true);
+		await waitFor(() => {
+			expect(document.querySelector('file-tree-container')).toBe(firstTree);
+			expect(screen.getByRole('region', { name: 'Highlighted diff interactions' })).toBe(
+				firstPierre
+			);
+		});
+		await waitFor(() =>
+			expect(bridge?.lifecycleSnapshot()).toEqual(
+				expect.objectContaining({
+					workerPoolReleaseCount: 0,
+					treeCleanupCount: 0,
+					treeMountCount: 1,
+					pierreMountCount: 1
+				})
+			)
+		);
+
+		expect(
+			bridge?.receive(
+				fixtureRequest('release', null, 1, {
+					requestID: 'request-2',
+					documentID: 'document-2',
+					generation: 3
+				})
+			)
+		).toBe(true);
+		await waitFor(() =>
+			expect(bridge?.lifecycleSnapshot()).toEqual(
+				expect.objectContaining({
+					workerPoolReleaseCount: 1,
+					treeCleanupCount: 1,
+					treeMountCount: 1,
+					pierreMountCount: 1
+				})
+			)
+		);
 	});
 });

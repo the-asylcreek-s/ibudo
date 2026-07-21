@@ -55,6 +55,37 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
     }
   }
 
+  @Test("the hard delivered-document fallback retains only actionable file rail capability")
+  func hardDeliveredDocumentFallbackRetainsFileAction() async throws {
+    let identity = identity()
+    let transport = RecordingDiffRendererTransport()
+    let bridge = DiffRendererBridge(
+      identity: identity,
+      transport: transport,
+      budgets: DiffRendererBridgeBudgets(hardDeliveredDocumentBytes: 4_096)
+    )
+    _ = await bridge.receiveReady(identity, isMainFrame: true)
+    let actionID = try DiffOpaqueActionID("stage-file")
+    let row = try DiffFileRailRow(
+      rowID: "row", path: RepositoryRelativePath("file.txt"), status: .modified,
+      stagedState: .unstaged, additions: 0, deletions: 0, isConflicted: false,
+      isPending: false, contentState: .fallback, stageActionID: actionID,
+      unstageActionID: nil)
+    let source = document(identity: identity, file: metadataFile(String(repeating: "meta", count: 1_000)))
+    let actionable = DiffDocument(
+      documentID: source.documentID, sourceKey: source.sourceKey, generation: source.generation,
+      files: source.files, summary: source.summary, renderPolicy: source.renderPolicy,
+      capabilities: DiffRendererCapabilities(navigation: true, copy: true, fileAction: true),
+      fileRail: try DiffFileRailSnapshot(rows: [row]))
+
+    try await bridge.deliver(actionable)
+
+    let metadata = try #require(
+      transport.envelopes.first { $0.operation == .beginDocument }?.payload?.documentMetadata)
+    #expect(metadata.options.capabilities == DiffRendererCapabilities(fileAction: true))
+    #expect(metadata.fileRail?.rows.first?.stageActionID == actionID)
+  }
+
   @Test("raw fallback preserves total UTF-8 bytes while retaining only its bounded prefix")
   func boundedRawFallbackPrefix() async throws {
     let transport = RecordingDiffRendererTransport()

@@ -24,6 +24,11 @@ public enum DiffRendererFocusOutcome: Equatable, Sendable {
   case rejected
 }
 
+public enum DiffRendererRestoreIntent: Sendable {
+  case preserveSession
+  case native(DiffRestoreHints?)
+}
+
 @MainActor
 public protocol DiffRendererRuntimeSession: AnyObject {
   var hostView: NSView { get }
@@ -115,7 +120,7 @@ public final class DiffRendererRuntimeHandle {
   public func render(
     _ document: DiffDocument,
     requestID: String,
-    restoreHints initialRestoreHints: DiffRestoreHints? = nil
+    restoreIntent: DiffRendererRestoreIntent = .preserveSession
   ) async throws {
     guard state != .released else { throw DiffRendererBridgeError.superseded }
     let identity = DiffRendererIdentity(
@@ -131,7 +136,9 @@ public final class DiffRendererRuntimeHandle {
       await drainTerminatedSessionReleases()
       try validate(epoch: epoch, identity: identity)
       let rawHints: DiffRestoreHints?
-      if let snapshotSession = session {
+      if case .native(let nativeHints) = restoreIntent {
+        rawHints = nativeHints
+      } else if let snapshotSession = session {
         let snapshotSessionID = ObjectIdentifier(snapshotSession)
         rawHints = await snapshotSession.restoreHints()
         guard
@@ -145,9 +152,7 @@ public final class DiffRendererRuntimeHandle {
         else {
           throw DiffRendererBridgeError.superseded
         }
-      } else {
-        rawHints = initialRestoreHints
-      }
+      } else { rawHints = nil }
       let hints = rawHints.flatMap { DiffRestoreHintValidator.validated($0, in: document) }
       currentRestoreHints = hints
       try validate(epoch: epoch, identity: identity)
@@ -158,6 +163,7 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
+      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -214,6 +220,7 @@ public final class DiffRendererRuntimeHandle {
       record("diff_renderer_completion", phase: .completion)
       retryPendingFocus()
     } catch {
+      if await completedThroughRecovery(error, epoch: epoch, identity: identity) { return }
       if isCurrent(epoch: epoch, identity: identity), !isCancellation(error) {
         state = .degraded(.rendererFailed)
         record(
@@ -504,6 +511,21 @@ public final class DiffRendererRuntimeHandle {
 
   private func isCurrent(epoch: UUID, identity: DiffRendererIdentity) -> Bool {
     state != .released && operationEpoch == epoch && currentIdentity == identity
+  }
+
+  private func completedThroughRecovery(
+    _ error: Error,
+    epoch: UUID,
+    identity: DiffRendererIdentity
+  ) async -> Bool {
+    guard error as? DiffRendererBridgeError == .superseded,
+      isCurrent(epoch: epoch, identity: identity)
+    else { return false }
+    if state == .recovering {
+      for task in Array(lifecycleTasks.values) { await task.value }
+    }
+    guard isCurrent(epoch: epoch, identity: identity), session != nil else { return false }
+    return state == .ready || state == .hidden
   }
 
   private func requestDocument(

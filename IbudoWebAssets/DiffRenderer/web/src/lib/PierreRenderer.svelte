@@ -15,22 +15,28 @@
 
 	let {
 		files,
+		focusPath = null,
 		runtimeConfiguration,
 		renderRevision = 0,
 		restoreHints = null,
 		onEvent = () => undefined,
 		onCopy = () => undefined,
+		onAdapterMount = () => undefined,
+		onFocus = () => undefined,
 		onRelease = () => undefined,
 		onIncrementalUpdate = () => undefined,
 		onRenderCommitted = () => undefined,
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		focusPath?: string | null;
 		runtimeConfiguration: RendererRuntimeConfiguration;
 		renderRevision?: number;
 		restoreHints?: DiffRestoreHints | null;
 		onEvent?: (type: string, payload?: unknown) => void;
 		onCopy?: (selection: DiffSelectionAnchor | null) => void;
+		onAdapterMount?: () => void;
+		onFocus?: () => void;
 		onRelease?: () => void;
 		onIncrementalUpdate?: () => void;
 		onRenderCommitted?: (revision: number) => void;
@@ -108,6 +114,7 @@
 			}
 		});
 		adapter.mount(host);
+		onAdapterMount();
 		deliver(files);
 		return () => {
 			adapter?.release();
@@ -121,6 +128,10 @@
 
 	$effect(() => {
 		if (restoreHints) adapter?.restore(restoreHints);
+	});
+
+	$effect(() => {
+		if (focusPath && adapter?.focusFile?.(focusPath)) onFocus();
 	});
 </script>
 

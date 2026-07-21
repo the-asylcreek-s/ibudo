@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick } from 'svelte';
 
+	import FileRail from '$lib/FileRail.svelte';
 	import PierreRenderer from '$lib/PierreRenderer.svelte';
 	import { RendererController } from '$lib/renderer';
 
@@ -16,6 +17,31 @@
 	let snapshot = $state(controller.snapshot);
 	let workerPoolReleaseCount = 0;
 	let incrementalUpdateCount = 0;
+	let treeCleanupCount = 0;
+	let treeMountCount = 0;
+	let pierreMountCount = 0;
+	let treeFocusCount = 0;
+	let pierreFocusCount = 0;
+	let treeSelectedPath = $state<string | null>(null);
+	let railFilter = $state('');
+	let nativeRestorePath = $derived(
+		snapshot.files.find(
+			(file) =>
+				file.fileID ===
+				(snapshot.restoreHints?.focusedTarget?.fileID ??
+					snapshot.restoreHints?.selection?.start.fileID)
+		)?.displayPath ?? null
+	);
+	let nativeRailPath = $derived(snapshot.fileRail?.selectedPath ?? null);
+	let railPath = $derived(treeSelectedPath ?? nativeRailPath ?? nativeRestorePath);
+	let pierrePath = $derived(treeSelectedPath ?? nativeRestorePath ?? nativeRailPath);
+	let nativeSelectionProjection = $derived(
+		`${snapshot.renderRevision}:${nativeRailPath ?? ''}:${nativeRestorePath ?? ''}`
+	);
+
+	$effect(() => {
+		if (nativeSelectionProjection) treeSelectedPath = null;
+	});
 
 	const refresh = () =>
 		(snapshot = { ...controller.snapshot, files: [...controller.snapshot.files] });
@@ -43,8 +69,11 @@
 	const rendererEvent = (type: string, payload?: unknown) => {
 		if (type === 'selectionChanged')
 			controller.setSelection(payload as Parameters<RendererController['setSelection']>[0]);
-		if (type === 'focusedTargetChanged')
+		if (type === 'focusedTargetChanged') {
+			const fileID = (payload as { fileID?: string } | undefined)?.fileID;
+			treeSelectedPath = snapshot.files.find((file) => file.fileID === fileID)?.displayPath ?? null;
 			controller.setFocusedTarget(payload as Parameters<RendererController['setFocusedTarget']>[0]);
+		}
 		if (type === 'renderFailed') {
 			const message =
 				(payload as { message?: string } | undefined)?.message ?? 'Highlighting failed';
@@ -64,6 +93,20 @@
 				);
 		}
 		refresh();
+	};
+	const selectFile = (selection: { path: string; origin: 'tree' }) => {
+		treeSelectedPath = selection.path;
+		controller.requestAction({ type: 'selectFile', ...selection });
+	};
+	const changeRailFilter = (state: { filterText: string; origin: 'tree' }) => {
+		railFilter = state.filterText;
+		controller.requestAction({ type: 'changeFileRailFilter', ...state });
+	};
+	const invokeFileAction = (actionID: string) => {
+		controller.requestAction({ type: 'invokeFileAction', actionID });
+	};
+	const fileRailDegraded = () => {
+		controller.markFileRailDegraded();
 	};
 	const copySelection = (range: Parameters<RendererController['setSelection']>[0]) => {
 		controller.requestAction({ type: 'copy', range });
@@ -106,6 +149,11 @@
 			configure,
 			lifecycleSnapshot: () => ({
 				workerPoolReleaseCount,
+				treeCleanupCount,
+				treeMountCount,
+				pierreMountCount,
+				treeFocusCount,
+				pierreFocusCount,
 				incrementalUpdateCount,
 				emittedEventCount
 			})
@@ -146,6 +194,18 @@
 				aria-label="Next file"
 				disabled={!snapshot.capabilities.navigation}
 				onclick={() => navigate('nextFile')}>Next</button
+			>
+			<button
+				type="button"
+				aria-label="Previous hunk"
+				disabled={!snapshot.capabilities.navigation}
+				onclick={() => navigate('previousHunk')}>Previous hunk</button
+			>
+			<button
+				type="button"
+				aria-label="Next hunk"
+				disabled={!snapshot.capabilities.navigation}
+				onclick={() => navigate('nextHunk')}>Next hunk</button
 			>
 		</nav>
 	</header>
@@ -195,27 +255,50 @@
 					{/if}
 				</article>
 			{/each}
-			{#if snapshot.runtimeConfiguration}{#key `${snapshot.requestID}:${snapshot.documentID}:${snapshot.generation}`}
-					<PierreRenderer
-						files={snapshot.files}
-						renderRevision={snapshot.renderRevision}
-						restoreHints={snapshot.restoreHints}
-						runtimeConfiguration={snapshot.runtimeConfiguration}
-						onEvent={rendererEvent}
-						onCopy={copySelection}
-						onRelease={() => (workerPoolReleaseCount += 1)}
-						onIncrementalUpdate={() => (incrementalUpdateCount += 1)}
-						onRenderCommitted={(revision) => {
-							controller.rendererDidCommit({
-								requestID: snapshot.requestID ?? '',
-								documentID: snapshot.documentID ?? '',
-								generation: snapshot.generation,
-								revision
-							});
-							refresh();
-						}}
-					/>
-				{/key}{/if}
 		{/if}
 	</section>
+	{#if snapshot.runtimeConfiguration}
+		<div
+			class={`grid min-h-0 gap-3 ${snapshot.fileRail && snapshot.fileRail.isVisible !== false ? 'grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)]' : 'grid-cols-1'}`}
+		>
+			{#if snapshot.fileRail}
+				<div hidden={snapshot.fileRail.isVisible === false}>
+					<FileRail
+						rows={snapshot.fileRail.rows}
+						selectedPath={railPath}
+						filter={snapshot.fileRail.filterText ?? railFilter}
+						onSelectFile={selectFile}
+						onFilterChange={changeRailFilter}
+						onFileAction={invokeFileAction}
+						onAdapterMount={() => (treeMountCount += 1)}
+						onFocus={() => (treeFocusCount += 1)}
+						onRelease={() => (treeCleanupCount += 1)}
+						onDegraded={fileRailDegraded}
+					/>
+				</div>
+			{/if}
+			<PierreRenderer
+				files={snapshot.files}
+				focusPath={pierrePath}
+				renderRevision={snapshot.renderRevision}
+				restoreHints={snapshot.restoreHints}
+				runtimeConfiguration={snapshot.runtimeConfiguration}
+				onEvent={rendererEvent}
+				onCopy={copySelection}
+				onAdapterMount={() => (pierreMountCount += 1)}
+				onFocus={() => (pierreFocusCount += 1)}
+				onRelease={() => (workerPoolReleaseCount += 1)}
+				onIncrementalUpdate={() => (incrementalUpdateCount += 1)}
+				onRenderCommitted={(revision) => {
+					controller.rendererDidCommit({
+						requestID: snapshot.requestID ?? '',
+						documentID: snapshot.documentID ?? '',
+						generation: snapshot.generation,
+						revision
+					});
+					refresh();
+				}}
+			/>
+		</div>
+	{/if}
 </main>

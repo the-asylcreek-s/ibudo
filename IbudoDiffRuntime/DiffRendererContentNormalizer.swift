@@ -37,7 +37,8 @@ struct DiffRendererContentNormalizer {
       files: files,
       summary: document.summary,
       renderPolicy: budgets.renderPolicy,
-      capabilities: document.capabilities
+      capabilities: document.capabilities,
+      fileRail: document.fileRail
     ))
   }
 
@@ -98,17 +99,27 @@ struct DiffRendererContentNormalizer {
           sizeClass: .unrenderable,
           sizeReasons: [.sourceBytes],
           hunks: nil,
-          fallback: .unavailable(reason: "Document exceeded the delivered content safety bound")
+          fallback: .unavailable(reason: "Document exceeded the delivered content safety bound"),
+          lane: document.files.first?.lane
         )
       ],
       summary: DiffDocumentSummary(filesChanged: 1, additions: 0, deletions: 0),
       renderPolicy: budgets.renderPolicy,
-      capabilities: .disabled
+      capabilities: DiffRendererCapabilities(
+        fileAction: document.capabilities.fileAction && hasCurrentFileActions(document.fileRail)
+      ),
+      fileRail: document.fileRail
     )
     guard try encoder.encode(fallback).count <= hardLimit else {
       throw DiffRendererBridgeError.oversizedItem
     }
     return fallback
+  }
+
+  private func hasCurrentFileActions(_ fileRail: DiffFileRailSnapshot?) -> Bool {
+    fileRail?.rows.contains {
+      $0.stageActionID != nil || $0.unstageActionID != nil
+    } == true
   }
 
   private func hardBounded(_ document: DiffDocument) -> DiffDocument {
@@ -132,7 +143,8 @@ struct DiffRendererContentNormalizer {
         sizeClass: .unrenderable,
         sizeReasons: reasons,
         hunks: nil,
-        fallback: .metadataOnly(reason: reason)
+        fallback: .metadataOnly(reason: reason),
+        lane: file.lane
       )
     }
     return DiffDocument(
@@ -142,7 +154,8 @@ struct DiffRendererContentNormalizer {
       files: files,
       summary: document.summary,
       renderPolicy: budgets.renderPolicy,
-      capabilities: document.capabilities
+      capabilities: document.capabilities,
+      fileRail: document.fileRail
     )
   }
 
@@ -188,7 +201,8 @@ struct DiffRendererContentNormalizer {
       sizeReasons: reasons,
       hunks: requiresFallback ? nil : file.hunks,
       fallback: requiresFallback || file.fallback != nil
-        ? fallback(for: file, maximumBytes: fallbackBytes) : nil
+        ? fallback(for: file, maximumBytes: fallbackBytes) : nil,
+      lane: file.lane
     )
   }
 

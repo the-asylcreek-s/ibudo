@@ -32,6 +32,7 @@ public actor DiffRendererBridge {
   public private(set) var restoreHints: DiffRestoreHints?
   public private(set) var selection: DiffSelectionAnchor?
   public private(set) var focusedTarget: DiffFocusedTargetAnchor?
+  @_spi(Testing) public var pendingReadinessCount: Int { readinessWaiters.count }
   private let transport: any DiffRendererTransport
   private let intentConsumer: any DiffRendererIntentConsuming
   private let budgets: DiffRendererBridgeBudgets
@@ -43,6 +44,8 @@ public actor DiffRendererBridge {
   private var deliveryToken = UUID()
   private var nextSequence = 0
   private var capabilities = DiffRendererCapabilities.disabled
+  private var currentFileActionIDs: Set<DiffOpaqueActionID> = []
+  private var currentDeliveryEpoch = UUID()
   private var isReleased = false
   private var rendererIdentity: DiffRendererIdentity?
   private var pendingRendererIdentity: DiffRendererIdentity?
@@ -128,14 +131,17 @@ public actor DiffRendererBridge {
     else {
       throw DiffRendererBridgeError.invalidDocumentIdentity
     }
+    let deliveryEpoch = UUID()
+    currentDeliveryEpoch = deliveryEpoch
+    currentFileActionIDs = []
+    capabilities = .disabled
     let token = deliveryToken
     try await waitUntilReady()
-    guard token == deliveryToken else { throw DiffRendererBridgeError.superseded }
+    try ensureCurrentDelivery(deliveryEpoch, token: token, document: document)
     try await acquireOutbound()
     defer { releaseOutbound() }
-    guard token == deliveryToken else { throw DiffRendererBridgeError.superseded }
+    try ensureCurrentDelivery(deliveryEpoch, token: token, document: document)
     let document = try contentNormalizer.normalized(document)
-    capabilities = document.capabilities
     let options = DiffRendererOptions(
       renderPolicy: budgets.renderPolicy,
       capabilities: document.capabilities
@@ -146,17 +152,34 @@ public actor DiffRendererBridge {
       generation: document.generation,
       summary: document.summary,
       options: options,
-      fallback: nil
+      fallback: nil,
+      fileRail: document.fileRail
     )
-    try await send(
+    try await sendDelivery(
       operation: .beginDocument,
       payload: .documentMetadata(metadata),
-      token: token
+      epoch: deliveryEpoch,
+      token: token,
+      document: document
     )
     for batch in try batches(for: document.files, startingSequence: nextSequence) {
-      try await send(operation: .appendItems, payload: .items(batch), token: token)
+      try await sendDelivery(
+        operation: .appendItems,
+        payload: .items(batch),
+        epoch: deliveryEpoch,
+        token: token,
+        document: document
+      )
     }
-    try await send(operation: .completeDocument, payload: nil, token: token)
+    try await sendDelivery(
+      operation: .completeDocument,
+      payload: nil,
+      epoch: deliveryEpoch,
+      token: token,
+      document: document
+    )
+    capabilities = document.capabilities
+    currentFileActionIDs = fileActionIDs(in: document.fileRail)
   }
 
   public func deliver(using provider: any DiffDocumentProviding) async throws {
@@ -236,6 +259,9 @@ public actor DiffRendererBridge {
 
   public func restore(_ hints: DiffRestoreHints) async throws {
     try await sendCurrent(operation: .restoreHints, payload: .restoreHints(hints))
+    restoreHints = hints
+    focusedTarget = hints.focusedTarget
+    selection = hints.selection
   }
 
   public func release() async throws {
@@ -267,6 +293,7 @@ public actor DiffRendererBridge {
     deliveryToken = UUID()
     isReady = false
     capabilities = .disabled
+    currentFileActionIDs = []
     progress = nil
     restoreHints = nil
     selection = nil
@@ -294,14 +321,18 @@ public actor DiffRendererBridge {
   ) async -> DiffBridgeValidationOutcome {
     guard !isReleased else { return .rejected(.staleRequest) }
     let validation = DiffBridgeValidator.validate(
-      event, isMainFrame: isMainFrame, current: identity)
+      event,
+      isMainFrame: isMainFrame,
+      current: identity,
+      currentFileActionIDs: currentFileActionIDs
+    )
     guard validation == .accepted else { return validation }
     switch event.event {
     case .ready:
       return receiveReady(identity, isMainFrame: true)
     case .actionRequested:
       if let intent = event.payload?.intent, permits(intent) {
-        scheduleAction(intent, identity: identity)
+        scheduleAction(intent, identity: identity, deliveryEpoch: currentDeliveryEpoch)
       }
     case .renderProgress:
       progress = event.payload?.progress
@@ -329,10 +360,23 @@ public actor DiffRendererBridge {
     return .accepted
   }
 
+  public func decodeRendererEvent(
+    _ data: Data,
+    isMainFrame: Bool
+  ) -> DiffRendererEventDecodingOutcome {
+    DiffBridgeValidator.decodeRendererEvent(
+      data,
+      isMainFrame: isMainFrame,
+      current: identity,
+      currentFileActionIDs: currentFileActionIDs
+    )
+  }
+
   private func prepareDesiredIdentity(_ newIdentity: DiffRendererIdentity) {
     identity = newIdentity
     isReady = false
     capabilities = .disabled
+    currentFileActionIDs = []
     progress = nil
     restoreHints = nil
     selection = nil
@@ -484,14 +528,26 @@ public actor DiffRendererBridge {
     switch intent {
     case .navigate: capabilities.navigation
     case .copy: capabilities.copy
-    case .stageHunk: capabilities.stageHunk
-    case .unstageHunk: capabilities.unstageHunk
+    case .selectFile, .changeFileRailFilter: capabilities.navigation
+    case .invokeFileAction: capabilities.fileAction
     case .discardHunk: capabilities.discardHunk
     case .requestCommentChip: capabilities.commentChip
     }
   }
 
-  private func scheduleAction(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) {
+  private func fileActionIDs(in fileRail: DiffFileRailSnapshot?) -> Set<DiffOpaqueActionID> {
+    Set(
+      fileRail?.rows.flatMap {
+        [$0.stageActionID, $0.unstageActionID].compactMap { $0 }
+      } ?? []
+    )
+  }
+
+  private func scheduleAction(
+    _ intent: DiffRendererIntent,
+    identity: DiffRendererIdentity,
+    deliveryEpoch: UUID
+  ) {
     actionTasks = actionTasks.filter { !$0.value.completion.isComplete }
     guard actionTasks.count < Self.maximumActionTasks else { return }
     let completion = DiffRendererActionTaskCompletion()
@@ -499,7 +555,9 @@ public actor DiffRendererBridge {
     let task = Task { [weak self] in
       defer { completion.complete() }
       guard !Task.isCancelled else { return }
-      guard await self?.canConsumeAction(for: identity) == true else { return }
+      guard await self?.canConsumeAction(for: identity, deliveryEpoch: deliveryEpoch) == true else {
+        return
+      }
       guard !Task.isCancelled else { return }
       await intentConsumer.consume(intent, identity: identity)
     }
@@ -517,8 +575,36 @@ public actor DiffRendererBridge {
     }
   }
 
-  private func canConsumeAction(for expectedIdentity: DiffRendererIdentity) -> Bool {
-    !isReleased && identity == expectedIdentity
+  private func canConsumeAction(
+    for expectedIdentity: DiffRendererIdentity,
+    deliveryEpoch: UUID
+  ) -> Bool {
+    !isReleased && identity == expectedIdentity && currentDeliveryEpoch == deliveryEpoch
+  }
+
+  private func ensureCurrentDelivery(
+    _ epoch: UUID,
+    token: UUID,
+    document: DiffDocument
+  ) throws {
+    try Task.checkCancellation()
+    guard !isReleased, token == deliveryToken, epoch == currentDeliveryEpoch,
+      document.documentID == identity.documentID, document.generation == identity.generation
+    else {
+      throw DiffRendererBridgeError.superseded
+    }
+  }
+
+  private func sendDelivery(
+    operation: DiffRendererRequestOperation,
+    payload: DiffRendererRequestPayload?,
+    epoch: UUID,
+    token: UUID,
+    document: DiffDocument
+  ) async throws {
+    try ensureCurrentDelivery(epoch, token: token, document: document)
+    try await send(operation: operation, payload: payload, token: token)
+    try ensureCurrentDelivery(epoch, token: token, document: document)
   }
 
   private func send(
@@ -755,7 +841,8 @@ public actor DiffRendererBridge {
         sizeClass: .unrenderable,
         sizeReasons: file.sizeReasons,
         hunks: nil,
-        fallback: contentNormalizer.fallback(for: file, maximumBytes: availableBytes)
+        fallback: contentNormalizer.fallback(for: file, maximumBytes: availableBytes),
+        lane: file.lane
       )
       let fallbackEnvelope = envelope(
         operation: .appendItems,

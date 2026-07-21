@@ -1,6 +1,7 @@
 @pierre/diffs 1.2.12 - apache-2.0 - licenses/pierre__diffs-1.2.12.txt
 @pierre/theme 1.1.0 - MIT - licenses/pierre__theme-1.1.0.txt
 @pierre/theming 0.0.2 - apache-2.0 - licenses/pierre__theming-0.0.2.txt
+@pierre/trees 1.0.0-beta.5 - apache-2.0 - licenses/pierre__trees-1.0.0-beta.5.txt
 @shikijs/core 4.3.1 - MIT - licenses/shikijs__core-4.3.1.txt
 @shikijs/engine-javascript 4.3.1 - MIT - licenses/shikijs__engine-javascript-4.3.1.txt
 @shikijs/engine-oniguruma 4.3.1 - MIT - licenses/shikijs__engine-oniguruma-4.3.1.txt
@@ -22,6 +23,8 @@ html-void-elements 3.0.0 - MIT - licenses/html-void-elements-3.0.0.txt
 lru_map 0.4.1 - MIT - licenses/lru_map-0.4.1.txt
 oniguruma-parser 0.12.2 - MIT - licenses/oniguruma-parser-0.12.2.txt
 oniguruma-to-es 4.3.6 - MIT - licenses/oniguruma-to-es-4.3.6.txt
+preact 11.0.0-beta.0 - MIT - licenses/preact-11.0.0-beta.0.txt
+preact-render-to-string 6.6.5 - MIT - licenses/preact-render-to-string-6.6.5.txt
 property-information 7.2.0 - MIT - licenses/property-information-7.2.0.txt
 regex 6.1.0 - MIT - licenses/regex-6.1.0.txt
 regex-recursion 6.0.2 - MIT - licenses/regex-recursion-6.0.2.txt

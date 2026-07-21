@@ -18,6 +18,13 @@
     "licenseFile": "licenses/pierre__theming-0.0.2.txt"
   },
   {
+    "name": "@pierre/trees",
+    "version": "1.0.0-beta.5",
+    "license": "apache-2.0",
+    "licenseFile": "licenses/pierre__trees-1.0.0-beta.5.txt",
+    "noticeFile": "licenses/pierre__trees-1.0.0-beta.5-NOTICE.txt"
+  },
+  {
     "name": "@shikijs/core",
     "version": "4.3.1",
     "license": "MIT",
@@ -142,6 +149,18 @@
     "version": "4.3.6",
     "license": "MIT",
     "licenseFile": "licenses/oniguruma-to-es-4.3.6.txt"
+  },
+  {
+    "name": "preact",
+    "version": "11.0.0-beta.0",
+    "license": "MIT",
+    "licenseFile": "licenses/preact-11.0.0-beta.0.txt"
+  },
+  {
+    "name": "preact-render-to-string",
+    "version": "6.6.5",
+    "license": "MIT",
+    "licenseFile": "licenses/preact-render-to-string-6.6.5.txt"
   },
   {
     "name": "property-information",

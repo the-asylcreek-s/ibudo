@@ -1772,7 +1772,7 @@ Size: XL
 Technical risk: high
 UX risk: high
 
-Purpose: Add spacious Changes pane with captured repo root, selected file, diff mode, file and hunk staging, and stale-state checks.
+Purpose: Add spacious Changes pane with captured repo root, selected file, diff mode, and file staging.
 
 Explicit prerequisites: Git sidebar panel and reusable diff renderer host.
 
@@ -1784,8 +1784,7 @@ Exit criteria / evidence:
 Changes pane captures repo root at creation.
 Focusing another terminal does not retarget the pane.
 Unified and split modes work if included.
-File-level and hunk-level stage/unstage update status after completion.
-Stale hunks are rejected with clear feedback.
+File-level stage/unstage updates status after completion.
 ```
 
 Unblocks: composer.05, git-changes.07, git-changes.10

@@ -47,6 +47,24 @@ struct BuiltInActionCatalogSwiftPMTests {
     expectTrue(registeredActionIDs.contains("git.stage_folder"))
     expectTrue(registeredActionIDs.contains("git.unstage_folder"))
     expectTrue(registeredActionIDs.contains("git.commit"))
+    for actionID in [
+      "git.changes.refresh",
+      "git.changes.select_file",
+      "git.changes.mode_combined",
+      "git.changes.mode_unstaged",
+      "git.changes.mode_staged",
+      "git.changes.toggle_file_rail",
+      "git.changes.stage_selected_file",
+      "git.changes.unstage_selected_file",
+      "git.changes.previous_file",
+      "git.changes.next_file",
+      "git.changes.previous_hunk",
+      "git.changes.next_hunk",
+    ] {
+      expectTrue(registeredActionIDs.contains(ActionID(actionID)))
+    }
+    expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_stage") })
+    expectTrue(registeredActionIDs.allSatisfy { !$0.rawValue.contains("hunk_unstage") })
   }
 
   @Test

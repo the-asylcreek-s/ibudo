@@ -83,7 +83,8 @@ final class IbudoRuntime {
     browserExternalURLOpener: BrowserExternalURLOpener,
     browserSearchEngine: BrowserSearchEngine,
     diffRendererRuntimeStore: DiffRendererRuntimeStore,
-    diffDocumentProviderFactory: @escaping DiffRuntimeCoordinator.DocumentProviderFactory,
+    diffDocumentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?,
+    changesPaneRuntimeDependencies: ChangesPaneRuntimeDependencies,
     snippetStore: SnippetStore,
     snippetLoader: @escaping SnippetRuntimeLoader,
     snippets: [Snippet],
@@ -181,7 +182,10 @@ final class IbudoRuntime {
     self.diffRuntimeCoordinator = DiffRuntimeCoordinator(
       workspaceStore: workspaceStore,
       runtimeStore: diffRendererRuntimeStore,
-      documentProviderFactory: diffDocumentProviderFactory
+      documentProviderFactory: diffDocumentProviderFactory,
+      changesRuntimeDependencies: changesPaneRuntimeDependencies,
+      sessionPersistenceCoordinator: sessionPersistenceCoordinator,
+      bonsplitWorkspaceTabSurfaceRegistry: bonsplitWorkspaceTabSurfaceRegistry
     )
     self.sessionLifecycleRuntimeCoordinator = SessionLifecycleRuntimeCoordinator(
       localControlEndpoint: localControlEndpoint,

@@ -7,6 +7,53 @@ import XCTest
 
 @MainActor
 final class DiffRendererBridgeWebKitTests: XCTestCase {
+  func testFileRailDegradationEmitsBoundedNativeTrace() async throws {
+    _ = NSApplication.shared
+    let identity = DiffRendererIdentity(
+      requestID: "rail-request", paneID: "rail-pane",
+      documentID: "rail-document", generation: 1)
+    let catalog = try DiffRendererAssetCatalog(bundle: Bundle(for: Self.self))
+    let probe = DiffRendererRuntimeTeardownProbe()
+    let recorder = LockedDiagnosticEvents()
+    let factory = CapturingWebKitRuntimeSessionFactory(
+      source: DiffRendererSchemeAssetSource(catalog: catalog),
+      probe: probe,
+      diagnostics: DiffRendererDiagnostics(recorder: recorder.record)
+    )
+    let handle = DiffRendererRuntimeHandle(paneID: identity.paneID, sessionFactory: factory)
+    try await handle.render(
+      document(identity: identity, fileCount: 1), requestID: identity.requestID)
+    let handler = try XCTUnwrap(probe.webView?.rendererEventHandler)
+
+    handler(
+      [
+        "protocolVersion": 1,
+        "requestID": identity.requestID,
+        "paneID": identity.paneID,
+        "documentID": identity.documentID,
+        "generation": identity.generation,
+        "eventID": "rail-degraded",
+        "event": "renderProgress",
+        "payload": [
+          "progress": ["phase": "degraded", "completedItems": 0, "totalItems": NSNull()],
+          "degradedCode": "fileRailUnavailable",
+        ],
+      ],
+      true
+    )
+    for _ in 0..<100 where recorder.events.last?.failureCode != "fileRailUnavailable" {
+      await Task.yield()
+    }
+
+    let event = try XCTUnwrap(recorder.events.last)
+    XCTAssertEqual(event.phase, .progress)
+    XCTAssertEqual(event.failureCode, "fileRailUnavailable")
+    XCTAssertEqual(event.requestID, identity.requestID)
+    XCTAssertEqual(event.documentID, identity.documentID)
+    XCTAssertFalse(String(describing: event).contains("Sources/App.swift"))
+    await handle.release()
+  }
+
   func testWorkerFailureKeepsCurrentAndSuccessorGenerationsReady() async throws {
     _ = NSApplication.shared
     let first = DiffRendererIdentity(
@@ -595,30 +642,47 @@ private final class CapturingWebKitRuntimeSessionFactory: DiffRendererRuntimeSes
   var session: DiffRendererWebKitRuntimeSession?
   let snapshotProvider: (@MainActor () async throws -> DiffRendererWebLifecycleSnapshot?)?
   let eventTaskBarrier: (@MainActor () async -> Void)?
+  let diagnostics: DiffRendererDiagnostics
 
   init(
     source: DiffRendererSchemeAssetSource,
     probe: DiffRendererRuntimeTeardownProbe,
     snapshotProvider:
       (@MainActor () async throws -> DiffRendererWebLifecycleSnapshot?)? = nil,
-    eventTaskBarrier: (@MainActor () async -> Void)? = nil
+    eventTaskBarrier: (@MainActor () async -> Void)? = nil,
+    diagnostics: DiffRendererDiagnostics = DiffRendererDiagnostics()
   ) {
     self.source = source
     self.probe = probe
     self.snapshotProvider = snapshotProvider
     self.eventTaskBarrier = eventTaskBarrier
+    self.diagnostics = diagnostics
   }
 
   func makeSession(paneID: String) -> any DiffRendererRuntimeSession {
     let session = DiffRendererWebKitRuntimeSession(
       paneID: paneID,
       source: source,
+      diagnostics: diagnostics,
       teardownProbe: probe,
       teardownSnapshotProvider: snapshotProvider,
       eventTaskBarrier: eventTaskBarrier
     )
     self.session = session
     return session
+  }
+}
+
+private final class LockedDiagnosticEvents: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: [DiffRendererDiagnosticEvent] = []
+
+  var events: [DiffRendererDiagnosticEvent] {
+    lock.withLock { stored }
+  }
+
+  func record(_ event: DiffRendererDiagnosticEvent) {
+    lock.withLock { stored.append(event) }
   }
 }
 

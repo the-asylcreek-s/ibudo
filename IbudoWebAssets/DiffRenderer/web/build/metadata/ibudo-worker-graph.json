@@ -9,7 +9,8 @@
       "packages": [
         "@shikijs/engine-oniguruma",
         "shiki"
-      ]
+      ],
+      "packageEntries": []
     },
     {
       "file": "_app/immutable/workers/worker-BZ8jz5AE.js",
@@ -45,7 +46,8 @@
         "space-separated-tokens",
         "stringify-entities",
         "zwitch"
-      ]
+      ],
+      "packageEntries": []
     }
   ],
   "packages": [

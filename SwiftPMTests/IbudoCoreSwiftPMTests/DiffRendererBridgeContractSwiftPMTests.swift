@@ -58,7 +58,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
     )
     #expect(
       DiffRendererDegradedCode.allCases
-        == [.boundedFallback, .highlightingUnavailable, .staleContent]
+        == [.boundedFallback, .highlightingUnavailable, .staleContent, .fileRailUnavailable]
     )
 
     let unknown = Data(
@@ -107,12 +107,12 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(try sortedJSON(current).contains("\"contentState\":\"current\""))
     #expect(
       try sortedJSON(stale)
-        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"navigation\":false,\"stageHunk\":false,\"unstageHunk\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5,\"budget\":{\"hardFileCount\":2,\"hardLineCount\":20,\"hardMaximumLineBytes\":20,\"hardSourceBytes\":20,\"highlightSourceBytes\":8,\"normalFileCount\":1,\"normalLineCount\":10,\"normalMaximumLineBytes\":10,\"normalSourceBytes\":10}}}"
+        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"fileAction\":false,\"navigation\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5,\"budget\":{\"hardFileCount\":2,\"hardLineCount\":20,\"hardMaximumLineBytes\":20,\"hardSourceBytes\":20,\"highlightSourceBytes\":8,\"normalFileCount\":1,\"normalLineCount\":10,\"normalMaximumLineBytes\":10,\"normalSourceBytes\":10}}}"
     )
 
     let unknownState = Data(
       """
-      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"stageHunk":false,"unstageHunk":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
+      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -120,7 +120,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
     }
     let missingState = Data(
       """
-      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"stageHunk":false,"unstageHunk":false,"discardHunk":false,"commentChip":false}}
+      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false}}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -137,6 +137,19 @@ struct DiffRendererBridgeContractSwiftPMTests {
       DiffBridgeValidator.decodeRendererRequest(unknownStateRequest)
         == .rejected(.malformedPayload)
     )
+  }
+
+  @Test
+  func hunkMutationIntentsAreNotRendererAuthority() {
+    for type in ["stageHunk", "unstageHunk"] {
+      let data = Data(
+        "{\"type\":\"\(type)\",\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\"}".utf8
+      )
+
+      #expect(throws: (any Error).self) {
+        try JSONDecoder().decode(DiffRendererIntent.self, from: data)
+      }
+    }
   }
 
   @Test
@@ -168,7 +181,8 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(!beginJSON.contains("\"files\""))
     #expect(!beginJSON.contains("\"hunks\""))
     #expect(!beginJSON.contains("\"lines\""))
-    #expect(try JSONDecoder().decode(DiffRendererRequestEnvelope.self, from: beginData) == requests[0])
+    #expect(
+      try JSONDecoder().decode(DiffRendererRequestEnvelope.self, from: beginData) == requests[0])
     #expect(
       DiffBridgeValidator.validate(
         request(
@@ -182,6 +196,28 @@ struct DiffRendererBridgeContractSwiftPMTests {
       DiffBridgeValidator.validate(request(operation: .completeDocument, payload: .items([])))
         == .rejected(.malformedPayload)
     )
+  }
+
+  @Test
+  func fileRailSelectionRoundTripsAndMustReferenceARow() throws {
+    let path = try RepositoryRelativePath("Sources/App.swift")
+    let row = try DiffFileRailRow(
+      rowID: "app", path: path, status: .modified, stagedState: .unstaged,
+      additions: 1, deletions: 0, isConflicted: false, isPending: false,
+      contentState: .current, stageActionID: nil, unstageActionID: nil)
+    let rail = try DiffFileRailSnapshot(rows: [row], selectedPath: path)
+    let begin = request(
+      operation: .beginDocument,
+      payload: .documentMetadata(requestMetadata(fileRail: rail)))
+    let encoded = try JSONEncoder().encode(begin)
+
+    #expect(try roundTrip(begin) == begin)
+    #expect(DiffBridgeValidator.decodeRendererRequest(encoded) == .accepted(begin))
+    for invalid in ["Sources/Missing.swift", "../escape.swift"] {
+      let data = try replacingFirstValue(
+        in: encoded, forKey: "selectedPath", with: invalid)
+      #expect(DiffBridgeValidator.decodeRendererRequest(data) == .rejected(.malformedPayload))
+    }
   }
 
   @Test
@@ -221,7 +257,8 @@ struct DiffRendererBridgeContractSwiftPMTests {
         == .rejected(.malformedIdentity)
     )
     #expect(
-      DiffBridgeValidator.validate(event(requestID: "request-2"), isMainFrame: true, current: current)
+      DiffBridgeValidator.validate(
+        event(requestID: "request-2"), isMainFrame: true, current: current)
         == .rejected(.staleRequest)
     )
     #expect(
@@ -358,17 +395,129 @@ struct DiffRendererBridgeContractSwiftPMTests {
       ),
       degradedCode: .boundedFallback,
       failure: DiffRendererFailure(code: .renderFailed, message: "render unavailable"),
-      intent: .stageHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1"))
+      intent: .navigate(DiffNavigationIntent(target: .nextHunk))
     )
 
     #expect(try roundTrip(values) == values)
     #expect(values.restoreHints?.selection?.start.fileID == "file-1")
     #expect(values.restoreHints?.selection?.end.side == .new)
     #expect(try roundTrip(DiffRendererDegradedCode.boundedFallback) == .boundedFallback)
+    #expect(try roundTrip(DiffRendererDegradedCode.fileRailUnavailable) == .fileRailUnavailable)
     let retiredContinuationPayload = Data("{\"continuationID\":\"next-1\"}".utf8)
     #expect(throws: (any Error).self) {
       try JSONDecoder().decode(DiffRendererEventPayload.self, from: retiredContinuationPayload)
     }
+  }
+
+  @Test
+  func fileRailIntentsAreStrictOriginTaggedAndCurrent() throws {
+    let actionID = try DiffOpaqueActionID("action-1")
+    let selection = try DiffRendererIntent.selectFile(
+      DiffFileSelectionIntent(path: RepositoryRelativePath("Sources/App.swift"), origin: .tree)
+    )
+    let filter = try DiffRendererIntent.changeFileRailFilter(
+      DiffFileRailFilterState(filterText: "App", origin: .tree)
+    )
+    let action = DiffRendererIntent.invokeFileAction(DiffFileActionIntent(actionID: actionID))
+
+    for intent in [selection, filter, action] {
+      #expect(try roundTrip(intent) == intent)
+    }
+
+    let selectionEvent = event(
+      event: .actionRequested,
+      payload: DiffRendererEventPayload(intent: selection)
+    )
+    let filterEvent = event(
+      event: .actionRequested,
+      payload: DiffRendererEventPayload(intent: filter)
+    )
+    let actionEvent = event(
+      event: .actionRequested,
+      payload: DiffRendererEventPayload(intent: action)
+    )
+
+    #expect(
+      DiffBridgeValidator.validate(selectionEvent, isMainFrame: true, current: identity())
+        == .accepted)
+    #expect(
+      DiffBridgeValidator.validate(filterEvent, isMainFrame: true, current: identity()) == .accepted
+    )
+    #expect(
+      DiffBridgeValidator.validate(
+        actionEvent,
+        isMainFrame: true,
+        current: identity(),
+        currentFileActionIDs: [actionID]
+      ) == .accepted
+    )
+    #expect(
+      DiffBridgeValidator.validate(actionEvent, isMainFrame: true, current: identity())
+        == .rejected(.malformedPayload)
+    )
+    #expect(
+      DiffBridgeValidator.validate(
+        event(
+          event: .actionRequested,
+          payload: DiffRendererEventPayload(
+            intent: try .selectFile(
+              DiffFileSelectionIntent(
+                path: RepositoryRelativePath("Sources/App.swift"), origin: .native
+              )
+            )
+          )
+        ),
+        isMainFrame: true,
+        current: identity()
+      ) == .rejected(.malformedPayload)
+    )
+  }
+
+  @Test
+  func discardAndCommentRemainVersionedButUnavailable() {
+    let intents: [DiffRendererIntent] = [
+      .discardHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")),
+      .requestCommentChip(
+        DiffCommentChipIntent(fileID: "file-1", lineID: "line-1", side: .new)
+      ),
+    ]
+
+    for intent in intents {
+      #expect(
+        DiffBridgeValidator.validate(
+          event(event: .actionRequested, payload: DiffRendererEventPayload(intent: intent)),
+          isMainFrame: true,
+          current: identity()
+        ) == .rejected(.malformedPayload)
+      )
+    }
+  }
+
+  @Test
+  func fileRailIntentDecodingRejectsMalformedPathsUnknownOriginsAndSubframes() {
+    let malformedPath = Data(
+      """
+      {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"actionRequested","payload":{"intent":{"type":"selectFile","path":"../escape","origin":"tree"}}}
+      """.utf8
+    )
+    let unknownOrigin = Data(
+      """
+      {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"actionRequested","payload":{"intent":{"type":"selectFile","path":"Sources/App.swift","origin":"future"}}}
+      """.utf8
+    )
+
+    #expect(
+      DiffBridgeValidator.decodeRendererEvent(
+        malformedPath, isMainFrame: true, current: identity()) == .rejected(.malformedPayload)
+    )
+    #expect(
+      DiffBridgeValidator.decodeRendererEvent(
+        unknownOrigin, isMainFrame: true, current: identity()) == .rejected(.malformedPayload)
+    )
+    #expect(
+      DiffBridgeValidator.decodeRendererEvent(
+        unknownOrigin, isMainFrame: false, current: identity()) == .rejected(.subframeEvent)
+    )
   }
 
   @Test
@@ -418,9 +567,11 @@ struct DiffRendererBridgeContractSwiftPMTests {
       rawProgressJSON(completedItems: 4, totalItems: "4"),
       rawProgressJSON(completedItems: 5, totalItems: "4"),
     ] {
-      guard case .accepted = DiffBridgeValidator.decodeRendererEvent(
-        Data(json.utf8), isMainFrame: true, current: identity()
-      ) else {
+      guard
+        case .accepted = DiffBridgeValidator.decodeRendererEvent(
+          Data(json.utf8), isMainFrame: true, current: identity()
+        )
+      else {
         Issue.record("Expected valid nonnegative progress")
         continue
       }
@@ -462,10 +613,11 @@ struct DiffRendererBridgeContractSwiftPMTests {
     let anchor = DiffLineAnchor(fileID: "file-1", lineID: "line-1", side: .old, offset: 0)
     let restore = request(
       operation: .restoreHints,
-      payload: .restoreHints(DiffRestoreHints(
-        focusedTarget: nil,
-        selection: DiffSelectionAnchor(start: anchor, end: anchor)
-      ))
+      payload: .restoreHints(
+        DiffRestoreHints(
+          focusedTarget: nil,
+          selection: DiffSelectionAnchor(start: anchor, end: anchor)
+        ))
     )
     let fixtures = [
       (begin, "sourceKey"),
@@ -510,9 +662,6 @@ struct DiffRendererBridgeContractSwiftPMTests {
       """
       {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"renderFailed","payload":{"failure":{"code":"renderFailed","message":"failed","futureAuthority":true}}}
       """,
-      """
-      {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"actionRequested","payload":{"intent":{"type":"stageHunk","fileID":"file-1","hunkID":"hunk-1","futureAuthority":true}}}
-      """,
     ]
 
     for event in events {
@@ -553,14 +702,18 @@ struct DiffRendererBridgeContractSwiftPMTests {
       end: DiffLineAnchor(fileID: "file-1", lineID: "line-2", side: .new, offset: 3)
     )
     let fixtures: [(DiffRendererIntent, String)] = [
-      (.navigate(DiffNavigationIntent(target: .nextHunk)), "{\"target\":\"nextHunk\",\"type\":\"navigate\"}"),
+      (
+        .navigate(DiffNavigationIntent(target: .nextHunk)),
+        "{\"target\":\"nextHunk\",\"type\":\"navigate\"}"
+      ),
       (
         .copy(DiffCopyIntent(range: range)),
         "{\"range\":{\"end\":{\"fileID\":\"file-1\",\"lineID\":\"line-2\",\"offset\":3,\"side\":\"new\"},\"start\":{\"fileID\":\"file-1\",\"lineID\":\"line-1\",\"offset\":0,\"side\":\"old\"}},\"type\":\"copy\"}"
       ),
-      (.stageHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")), "{\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\",\"type\":\"stageHunk\"}"),
-      (.unstageHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")), "{\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\",\"type\":\"unstageHunk\"}"),
-      (.discardHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")), "{\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\",\"type\":\"discardHunk\"}"),
+      (
+        .discardHunk(DiffHunkIntent(fileID: "file-1", hunkID: "hunk-1")),
+        "{\"fileID\":\"file-1\",\"hunkID\":\"hunk-1\",\"type\":\"discardHunk\"}"
+      ),
       (
         .requestCommentChip(DiffCommentChipIntent(fileID: "file-1", lineID: "line-1", side: .new)),
         "{\"fileID\":\"file-1\",\"lineID\":\"line-1\",\"side\":\"new\",\"type\":\"requestCommentChip\"}"
@@ -589,8 +742,6 @@ struct DiffRendererBridgeContractSwiftPMTests {
     let intents: [DiffRendererIntent] = [
       .copy(DiffCopyIntent(range: invalidRange)),
       .copy(DiffCopyIntent(range: reversedRange)),
-      .stageHunk(DiffHunkIntent(fileID: "", hunkID: "hunk-1")),
-      .unstageHunk(DiffHunkIntent(fileID: "file-1", hunkID: "")),
       .discardHunk(DiffHunkIntent(fileID: " ", hunkID: "hunk-1")),
       .requestCommentChip(DiffCommentChipIntent(fileID: "file-1", lineID: "", side: .new)),
     ]
@@ -629,7 +780,8 @@ struct DiffRendererBridgeContractSwiftPMTests {
 
     let emptyIdentity = request(requestID: "")
     #expect(
-      DiffBridgeValidator.validate(acknowledgement(matching: emptyIdentity), matching: emptyIdentity)
+      DiffBridgeValidator.validate(
+        acknowledgement(matching: emptyIdentity), matching: emptyIdentity)
         == .rejected(.malformedIdentity)
     )
 
@@ -748,7 +900,8 @@ struct DiffRendererBridgeContractSwiftPMTests {
 
   private func requestMetadata(
     contentState: DiffRendererContentState = .current,
-    fallback: DiffFallback? = nil
+    fallback: DiffFallback? = nil,
+    fileRail: DiffFileRailSnapshot? = nil
   ) -> DiffRendererDocumentMetadata {
     return DiffRendererDocumentMetadata(
       documentID: "document-1",
@@ -756,108 +909,9 @@ struct DiffRendererBridgeContractSwiftPMTests {
       generation: 1,
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
       options: DiffRendererOptions(renderPolicy: renderPolicy(), contentState: contentState),
-      fallback: fallback
+      fallback: fallback,
+      fileRail: fileRail
     )
   }
 
-  private func requestFile() -> DiffFile {
-    DiffFile(
-      fileID: "file-1",
-      displayPath: "Feature.swift",
-      oldDisplayPath: nil,
-      status: .modified,
-      stats: DiffStats(additions: 0, deletions: 0),
-      language: "swift",
-      isBinary: false,
-      isGenerated: false,
-      sizeClass: .normal,
-      sizeReasons: [],
-      hunks: [],
-      fallback: nil
-    )
-  }
-
-  private func roundTrip<Value: Codable>(_ value: Value) throws -> Value {
-    try JSONDecoder().decode(Value.self, from: JSONEncoder().encode(value))
-  }
-
-  private func sortedJSON<Value: Encodable>(_ value: Value) throws -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    return String(decoding: try encoder.encode(value), as: UTF8.self)
-  }
-
-  private func addingAuthority(to data: Data, objectContaining marker: String) throws -> Data {
-    var value = try JSONSerialization.jsonObject(with: data)
-    _ = addAuthority(to: &value, objectContaining: marker)
-    return try JSONSerialization.data(withJSONObject: value)
-  }
-
-  private func addAuthority(to value: inout Any, objectContaining marker: String) -> Bool {
-    if var object = value as? [String: Any] {
-      if object[marker] != nil {
-        object["futureAuthority"] = true
-        value = object
-        return true
-      }
-      for key in object.keys.sorted() {
-        var child = object[key] as Any
-        if addAuthority(to: &child, objectContaining: marker) {
-          object[key] = child
-          value = object
-          return true
-        }
-      }
-    }
-    if var array = value as? [Any] {
-      for index in array.indices {
-        var child = array[index]
-        if addAuthority(to: &child, objectContaining: marker) {
-          array[index] = child
-          value = array
-          return true
-        }
-      }
-    }
-    return false
-  }
-
-  private func replacingFirstValue(
-    in data: Data,
-    forKey key: String,
-    with replacement: Any
-  ) throws -> Data {
-    var value = try JSONSerialization.jsonObject(with: data)
-    _ = replaceFirstValue(in: &value, forKey: key, with: replacement)
-    return try JSONSerialization.data(withJSONObject: value)
-  }
-
-  private func replaceFirstValue(in value: inout Any, forKey key: String, with replacement: Any) -> Bool {
-    if var object = value as? [String: Any] {
-      if object[key] != nil {
-        object[key] = replacement
-        value = object
-        return true
-      }
-      for childKey in object.keys.sorted() {
-        var child = object[childKey] as Any
-        if replaceFirstValue(in: &child, forKey: key, with: replacement) {
-          object[childKey] = child
-          value = object
-          return true
-        }
-      }
-    }
-    if var array = value as? [Any] {
-      for index in array.indices {
-        var child = array[index]
-        if replaceFirstValue(in: &child, forKey: key, with: replacement) {
-          array[index] = child
-          value = array
-          return true
-        }
-      }
-    }
-    return false
-  }
 }

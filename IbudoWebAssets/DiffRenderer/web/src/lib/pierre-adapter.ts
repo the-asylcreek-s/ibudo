@@ -67,6 +67,7 @@ export interface PierreRendererPort {
 	replace(files: readonly DiffFile[]): boolean;
 	find(query: string): unknown[];
 	findNext(): unknown;
+	focusFile?(path: string): boolean;
 	restore(hints: DiffRestoreHints): void;
 	release(): void;
 }
@@ -444,6 +445,18 @@ export class PierreRendererAdapter {
 			this.focus({ fileID: result.fileID, lineNumber, side });
 		}
 		return result;
+	}
+
+	focusFile(path: string) {
+		if (!this.active || !this.view) return false;
+		const file = this.files.find((candidate) => candidate.displayPath === path);
+		if (!file) return false;
+		try {
+			this.view.scrollTo({ type: 'item', id: file.fileID, align: 'start' });
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	restore(hints: DiffRestoreHints) {

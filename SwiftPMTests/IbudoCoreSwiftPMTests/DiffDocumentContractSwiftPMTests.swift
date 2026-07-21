@@ -76,12 +76,38 @@ struct DiffDocumentContractSwiftPMTests {
         == DiffRendererCapabilities(
           navigation: false,
           copy: false,
-          stageHunk: false,
-          unstageHunk: false,
+          fileAction: false,
           discardHunk: false,
           commentChip: false
         )
     )
+  }
+
+  @Test
+  func fileRenderItemsCarryOptionalSourceNeutralLaneIdentityWithoutHunks() throws {
+    let legacyFile = Data(
+      """
+      {"fileID":"file-1","displayPath":"image.png","oldDisplayPath":null,"status":"modified","stats":{"additions":0,"deletions":0},"language":null,"isBinary":true,"isGenerated":false,"sizeClass":"unrenderable","sizeReasons":["binary"],"hunks":null,"fallback":{"type":"metadataOnly","reason":"Binary file"}}
+      """.utf8
+    )
+    #expect(try JSONDecoder().decode(DiffFile.self, from: legacyFile).lane == nil)
+
+    let staged = DiffFile(
+      fileID: "file-1",
+      displayPath: "image.png",
+      oldDisplayPath: nil,
+      status: .modified,
+      stats: DiffStats(additions: 0, deletions: 0),
+      language: nil,
+      isBinary: true,
+      isGenerated: false,
+      sizeClass: .unrenderable,
+      sizeReasons: [.binary],
+      hunks: nil,
+      fallback: .metadataOnly(reason: "Binary file"),
+      lane: .staged
+    )
+    #expect(try JSONDecoder().decode(DiffFile.self, from: JSONEncoder().encode(staged)) == staged)
   }
 
   @Test

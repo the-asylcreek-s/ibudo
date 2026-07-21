@@ -683,7 +683,7 @@ struct DiffRendererBridgeSwiftPMTests {
       requestID: "request-1", paneID: "pane-1", documentID: "document-1", generation: 1
     )
     let bridge = DiffRendererBridge(identity: identity, transport: RecordingDiffRendererTransport())
-    let progress = DiffRenderProgress(phase: .rendering, completedItems: 2, totalItems: 4)
+    let progress = DiffRenderProgress(phase: .degraded, completedItems: 0, totalItems: nil)
     let progressEvent = DiffRendererEventEnvelope(
       protocolVersion: .current,
       requestID: identity.requestID,
@@ -692,7 +692,10 @@ struct DiffRendererBridgeSwiftPMTests {
       generation: identity.generation,
       eventID: "progress-1",
       event: .renderProgress,
-      payload: DiffRendererEventPayload(progress: progress)
+      payload: DiffRendererEventPayload(
+        progress: progress,
+        degradedCode: .fileRailUnavailable
+      )
     )
     let hints = DiffRestoreHints(
       focusedTarget: DiffFocusedTargetAnchor(fileID: "file-1", hunkID: nil, lineID: nil),
@@ -709,7 +712,7 @@ struct DiffRendererBridgeSwiftPMTests {
       payload: DiffRendererEventPayload(restoreHints: hints)
     )
 
-    _ = await bridge.receiveEvent(progressEvent, isMainFrame: true)
+    #expect(await bridge.receiveEvent(progressEvent, isMainFrame: true) == .accepted)
     _ = await bridge.receiveEvent(hintsEvent, isMainFrame: true)
 
     #expect(await bridge.progress == progress)
@@ -769,6 +772,7 @@ struct DiffRendererBridgeSwiftPMTests {
         .updateOptions, .restoreHints, .release,
       ])
   }
+
 }
 
 private func makeDocument(

@@ -100,9 +100,8 @@ describe('named deterministic production fixtures', () => {
 		expect(controller.requestAction({ type: 'navigate', target: 'nextFile' })).toBe(true);
 		expect(
 			controller.requestAction({
-				type: 'stageHunk',
-				fileID: 'normal-file',
-				hunkID: 'normal-hunk'
+				type: 'invokeFileAction',
+				actionID: 'stage-normal-file'
 			})
 		).toBe(false);
 	});

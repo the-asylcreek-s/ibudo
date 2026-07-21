@@ -216,6 +216,7 @@ public struct DiffFile: Sendable, Codable, Equatable {
   public let sizeReasons: [DiffSizeReason]
   public let hunks: [DiffHunk]?
   public let fallback: DiffFallback?
+  public let lane: DiffLaneIdentity?
 
   public init(
     fileID: String,
@@ -231,6 +232,38 @@ public struct DiffFile: Sendable, Codable, Equatable {
     hunks: [DiffHunk]?,
     fallback: DiffFallback?
   ) {
+    self.init(
+      fileID: fileID,
+      displayPath: displayPath,
+      oldDisplayPath: oldDisplayPath,
+      status: status,
+      stats: stats,
+      language: language,
+      isBinary: isBinary,
+      isGenerated: isGenerated,
+      sizeClass: sizeClass,
+      sizeReasons: sizeReasons,
+      hunks: hunks,
+      fallback: fallback,
+      lane: nil
+    )
+  }
+
+  public init(
+    fileID: String,
+    displayPath: String,
+    oldDisplayPath: String?,
+    status: DiffFileStatus,
+    stats: DiffStats,
+    language: String?,
+    isBinary: Bool,
+    isGenerated: Bool,
+    sizeClass: DiffSizeClass,
+    sizeReasons: [DiffSizeReason],
+    hunks: [DiffHunk]?,
+    fallback: DiffFallback?,
+    lane: DiffLaneIdentity?
+  ) {
     self.fileID = fileID
     self.displayPath = displayPath
     self.oldDisplayPath = oldDisplayPath
@@ -243,6 +276,7 @@ public struct DiffFile: Sendable, Codable, Equatable {
     self.sizeReasons = sizeReasons
     self.hunks = hunks
     self.fallback = fallback
+    self.lane = lane
   }
 }
 
@@ -362,31 +396,27 @@ public struct DiffRendererCapabilities: Sendable, Codable, Equatable {
   public static let disabled = DiffRendererCapabilities(
     navigation: false,
     copy: false,
-    stageHunk: false,
-    unstageHunk: false,
+    fileAction: false,
     discardHunk: false,
     commentChip: false
   )
 
   public let navigation: Bool
   public let copy: Bool
-  public let stageHunk: Bool
-  public let unstageHunk: Bool
+  public let fileAction: Bool
   public let discardHunk: Bool
   public let commentChip: Bool
 
   public init(
     navigation: Bool = false,
     copy: Bool = false,
-    stageHunk: Bool = false,
-    unstageHunk: Bool = false,
+    fileAction: Bool = false,
     discardHunk: Bool = false,
     commentChip: Bool = false
   ) {
     self.navigation = navigation
     self.copy = copy
-    self.stageHunk = stageHunk
-    self.unstageHunk = unstageHunk
+    self.fileAction = fileAction
     self.discardHunk = discardHunk
     self.commentChip = commentChip
   }
@@ -400,6 +430,7 @@ public struct DiffDocument: Sendable, Codable, Equatable {
   public let summary: DiffDocumentSummary
   public let renderPolicy: DiffRenderPolicy
   public let capabilities: DiffRendererCapabilities
+  public let fileRail: DiffFileRailSnapshot?
 
   public init(
     documentID: String,
@@ -410,6 +441,28 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     renderPolicy: DiffRenderPolicy,
     capabilities: DiffRendererCapabilities
   ) {
+    self.init(
+      documentID: documentID,
+      sourceKey: sourceKey,
+      generation: generation,
+      files: files,
+      summary: summary,
+      renderPolicy: renderPolicy,
+      capabilities: capabilities,
+      fileRail: nil
+    )
+  }
+
+  public init(
+    documentID: String,
+    sourceKey: String,
+    generation: Int,
+    files: [DiffFile],
+    summary: DiffDocumentSummary,
+    renderPolicy: DiffRenderPolicy,
+    capabilities: DiffRendererCapabilities,
+    fileRail: DiffFileRailSnapshot?
+  ) {
     self.documentID = documentID
     self.sourceKey = sourceKey
     self.generation = generation
@@ -417,6 +470,7 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     self.summary = summary
     self.renderPolicy = renderPolicy
     self.capabilities = capabilities
+    self.fileRail = fileRail
   }
 }
 

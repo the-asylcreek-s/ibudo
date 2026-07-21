@@ -88,6 +88,7 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
   public let summary: DiffDocumentSummary
   public let options: DiffRendererOptions
   public let fallback: DiffFallback?
+  public let fileRail: DiffFileRailSnapshot?
 
   public init(
     documentID: String,
@@ -97,12 +98,33 @@ public struct DiffRendererDocumentMetadata: Sendable, Codable, Equatable {
     options: DiffRendererOptions,
     fallback: DiffFallback?
   ) {
+    self.init(
+      documentID: documentID,
+      sourceKey: sourceKey,
+      generation: generation,
+      summary: summary,
+      options: options,
+      fallback: fallback,
+      fileRail: nil
+    )
+  }
+
+  public init(
+    documentID: String,
+    sourceKey: String,
+    generation: Int,
+    summary: DiffDocumentSummary,
+    options: DiffRendererOptions,
+    fallback: DiffFallback?,
+    fileRail: DiffFileRailSnapshot?
+  ) {
     self.documentID = documentID
     self.sourceKey = sourceKey
     self.generation = generation
     self.summary = summary
     self.options = options
     self.fallback = fallback
+    self.fileRail = fileRail
   }
 }
 
@@ -264,6 +286,7 @@ public enum DiffRendererDegradedCode: String, Sendable, Codable, Equatable, Case
   case boundedFallback
   case highlightingUnavailable
   case staleContent
+  case fileRailUnavailable
 }
 
 public enum DiffRendererFailureCode: String, Sendable, Codable, Equatable, CaseIterable {
@@ -412,160 +435,6 @@ public struct DiffRestoreHints: Sendable, Codable, Equatable {
   public init(focusedTarget: DiffFocusedTargetAnchor?, selection: DiffSelectionAnchor?) {
     self.focusedTarget = focusedTarget
     self.selection = selection
-  }
-}
-
-public enum DiffNavigationTarget: String, Sendable, Codable, Equatable, CaseIterable {
-  case previousFile
-  case nextFile
-  case previousHunk
-  case nextHunk
-}
-
-public struct DiffNavigationIntent: Sendable, Codable, Equatable {
-  public let target: DiffNavigationTarget
-  public init(target: DiffNavigationTarget) { self.target = target }
-}
-
-public struct DiffCopyIntent: Sendable, Codable, Equatable {
-  public let range: DiffSelectionAnchor?
-  public init(range: DiffSelectionAnchor?) { self.range = range }
-}
-
-public struct DiffHunkIntent: Sendable, Codable, Equatable {
-  public let fileID: String
-  public let hunkID: String
-
-  public init(fileID: String, hunkID: String) {
-    self.fileID = fileID
-    self.hunkID = hunkID
-  }
-}
-
-public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
-  public let fileID: String
-  public let lineID: String
-  public let side: DiffLineSide
-
-  public init(fileID: String, lineID: String, side: DiffLineSide) {
-    self.fileID = fileID
-    self.lineID = lineID
-    self.side = side
-  }
-}
-
-public enum DiffRendererIntent: Sendable, Codable, Equatable {
-  case navigate(DiffNavigationIntent)
-  case copy(DiffCopyIntent)
-  case stageHunk(DiffHunkIntent)
-  case unstageHunk(DiffHunkIntent)
-  case discardHunk(DiffHunkIntent)
-  case requestCommentChip(DiffCommentChipIntent)
-
-  fileprivate enum Kind: String, Codable {
-    case navigate
-    case copy
-    case stageHunk
-    case unstageHunk
-    case discardHunk
-    case requestCommentChip
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case type
-    case target
-    case range
-    case fileID
-    case hunkID
-    case lineID
-    case side
-  }
-
-  public init(from decoder: Decoder) throws {
-    do {
-      let container = try decoder.container(keyedBy: CodingKeys.self)
-      let kind = try container.decode(Kind.self, forKey: .type)
-      try DiffBridgeStrictCoding.rejectUnknownKeys(from: decoder, allowed: kind.allowedKeys)
-      switch kind {
-      case .navigate:
-        self = .navigate(
-          DiffNavigationIntent(
-            target: try container.decode(DiffNavigationTarget.self, forKey: .target))
-        )
-      case .copy:
-        self = .copy(
-          DiffCopyIntent(
-            range: try container.decodeIfPresent(DiffSelectionAnchor.self, forKey: .range))
-        )
-      case .stageHunk, .unstageHunk, .discardHunk:
-        let intent = DiffHunkIntent(
-          fileID: try container.decode(String.self, forKey: .fileID),
-          hunkID: try container.decode(String.self, forKey: .hunkID)
-        )
-        switch kind {
-        case .stageHunk: self = .stageHunk(intent)
-        case .unstageHunk: self = .unstageHunk(intent)
-        case .discardHunk: self = .discardHunk(intent)
-        default: throw DiffBridgePayloadCodingError.invalidPayload
-        }
-      case .requestCommentChip:
-        self = .requestCommentChip(
-          DiffCommentChipIntent(
-            fileID: try container.decode(String.self, forKey: .fileID),
-            lineID: try container.decode(String.self, forKey: .lineID),
-            side: try container.decode(DiffLineSide.self, forKey: .side)
-          )
-        )
-      }
-    } catch is DiffBridgePayloadCodingError {
-      throw DiffBridgePayloadCodingError.invalidPayload
-    } catch {
-      throw DiffBridgePayloadCodingError.invalidPayload
-    }
-  }
-
-  public func encode(to encoder: Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    switch self {
-    case .navigate(let intent):
-      try container.encode(Kind.navigate, forKey: .type)
-      try container.encode(intent.target, forKey: .target)
-    case .copy(let intent):
-      try container.encode(Kind.copy, forKey: .type)
-      try container.encodeIfPresent(intent.range, forKey: .range)
-    case .stageHunk(let intent):
-      try encodeHunk(intent, kind: .stageHunk, into: &container)
-    case .unstageHunk(let intent):
-      try encodeHunk(intent, kind: .unstageHunk, into: &container)
-    case .discardHunk(let intent):
-      try encodeHunk(intent, kind: .discardHunk, into: &container)
-    case .requestCommentChip(let intent):
-      try container.encode(Kind.requestCommentChip, forKey: .type)
-      try container.encode(intent.fileID, forKey: .fileID)
-      try container.encode(intent.lineID, forKey: .lineID)
-      try container.encode(intent.side, forKey: .side)
-    }
-  }
-
-  private func encodeHunk(
-    _ intent: DiffHunkIntent,
-    kind: Kind,
-    into container: inout KeyedEncodingContainer<CodingKeys>
-  ) throws {
-    try container.encode(kind, forKey: .type)
-    try container.encode(intent.fileID, forKey: .fileID)
-    try container.encode(intent.hunkID, forKey: .hunkID)
-  }
-}
-
-extension DiffRendererIntent.Kind {
-  fileprivate var allowedKeys: Set<String> {
-    switch self {
-    case .navigate: ["type", "target"]
-    case .copy: ["type", "range"]
-    case .stageHunk, .unstageHunk, .discardHunk: ["type", "fileID", "hunkID"]
-    case .requestCommentChip: ["type", "fileID", "lineID", "side"]
-    }
   }
 }
 
@@ -741,7 +610,8 @@ public enum DiffBridgeValidator {
   public static func validate(
     _ event: DiffRendererEventEnvelope,
     isMainFrame: Bool,
-    current: DiffRendererIdentity
+    current: DiffRendererIdentity,
+    currentFileActionIDs: Set<DiffOpaqueActionID> = []
   ) -> DiffBridgeValidationOutcome {
     guard isMainFrame else { return .rejected(.subframeEvent) }
     guard event.protocolVersion == .current else {
@@ -757,7 +627,9 @@ public enum DiffBridgeValidator {
     guard event.paneID == current.paneID, event.documentID == current.documentID else {
       return .rejected(.malformedIdentity)
     }
-    guard eventPayloadMatchesKind(event) else { return .rejected(.malformedPayload) }
+    guard eventPayloadMatchesKind(event, currentFileActionIDs: currentFileActionIDs) else {
+      return .rejected(.malformedPayload)
+    }
     return .accepted
   }
 
@@ -795,7 +667,8 @@ public enum DiffBridgeValidator {
   public static func decodeRendererEvent(
     _ data: Data,
     isMainFrame: Bool,
-    current: DiffRendererIdentity
+    current: DiffRendererIdentity,
+    currentFileActionIDs: Set<DiffOpaqueActionID> = []
   ) -> DiffRendererEventDecodingOutcome {
     guard isMainFrame else { return .rejected(.subframeEvent) }
     guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -820,7 +693,12 @@ public enum DiffBridgeValidator {
     } catch {
       return .rejected(.malformedEvent)
     }
-    switch validate(event, isMainFrame: true, current: current) {
+    switch validate(
+      event,
+      isMainFrame: true,
+      current: current,
+      currentFileActionIDs: currentFileActionIDs
+    ) {
     case .accepted:
       return .accepted(event)
     case .rejected(let rejection):
@@ -854,7 +732,10 @@ public enum DiffBridgeValidator {
     }
   }
 
-  private static func eventPayloadMatchesKind(_ event: DiffRendererEventEnvelope) -> Bool {
+  private static func eventPayloadMatchesKind(
+    _ event: DiffRendererEventEnvelope,
+    currentFileActionIDs: Set<DiffOpaqueActionID>
+  ) -> Bool {
     switch event.event {
     case .ready, .renderCompleted:
       return event.payload == nil
@@ -891,21 +772,28 @@ public enum DiffBridgeValidator {
       guard event.payload?.containsOnlyIntent == true, let intent = event.payload?.intent else {
         return false
       }
-      return valid(intent)
+      return valid(intent, currentFileActionIDs: currentFileActionIDs)
     }
   }
 
-  private static func valid(_ intent: DiffRendererIntent) -> Bool {
+  private static func valid(
+    _ intent: DiffRendererIntent,
+    currentFileActionIDs: Set<DiffOpaqueActionID>
+  ) -> Bool {
     switch intent {
     case .navigate:
       return true
     case .copy(let copy):
       guard let range = copy.range else { return true }
       return valid(range)
-    case .stageHunk(let hunk), .unstageHunk(let hunk), .discardHunk(let hunk):
-      return valid(hunk.fileID) && valid(hunk.hunkID)
-    case .requestCommentChip(let comment):
-      return valid(comment.fileID) && valid(comment.lineID)
+    case .selectFile(let selection):
+      return selection.origin == .tree
+    case .changeFileRailFilter(let state):
+      return state.origin == .tree
+    case .invokeFileAction(let action):
+      return currentFileActionIDs.contains(action.actionID)
+    case .discardHunk, .requestCommentChip:
+      return false
     }
   }
 

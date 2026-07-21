@@ -134,6 +134,34 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(factory.sessions[1].restoredHints == [newHints])
   }
 
+  @Test("current session applies newer native restore hints after render")
+  func currentSessionAppliesNativeRestoreHints() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let document = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
+    try await handle.render(document, requestID: "request-1")
+    let hints = restoreHints(startOffset: 2)
+
+    try await handle.render(document, requestID: "request-1", restoreIntent: .native(hints))
+
+    #expect(factory.sessions.count == 1)
+    #expect(factory.sessions[0].restoredHints == [hints])
+  }
+
+  @Test("ordinary refresh preserves live session restore hints")
+  func ordinaryRefreshPreservesLiveRestoreHints() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let document = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
+    try await handle.render(document, requestID: "request-1")
+    let liveHints = restoreHints(startOffset: 2)
+    factory.sessions[0].returnedRestoreHints = liveHints
+
+    try await handle.render(document, requestID: "request-2")
+
+    #expect(factory.sessions[0].restoredHints == [liveHints])
+  }
+
   @Test("stale validated snapshot cannot replace current hints before recovery")
   func staleValidatedSnapshotCannotReplaceCurrentHints() async throws {
     let factory = RecordingRuntimeSessionFactory()
@@ -182,7 +210,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     await factory.waitForSessionCount(2)
     while handle.state != .ready { await Task.yield() }
     first.resumeRestoreHints()
-    await #expect(throws: DiffRendererBridgeError.superseded) { try await staleRender.value }
+    try await staleRender.value
     factory.sessions[1].terminateContentProcess()
     await Task.yield()
     try await handle.retry()
@@ -231,7 +259,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
       focusedTarget: DiffFocusedTargetAnchor(
         fileID: "file-1", hunkID: "hunk", lineID: "line-1"),
       selection: nil)
-    try await handle.render(current, requestID: "request-1", restoreHints: hints)
+    try await handle.render(current, requestID: "request-1", restoreIntent: .native(hints))
     let first = factory.sessions[0]
     first.suspendNextRestoreHints()
 
@@ -272,6 +300,26 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(factory.sessions.count == 2)
     #expect(handle.state == .degraded(.boundedRecoveryExhausted))
     observation.cancel()
+  }
+
+  @Test("content termination during render completes through same-identity recovery")
+  func contentTerminationDuringRenderCompletesThroughRecovery() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    factory.suspendNextCreatedSessionRender = true
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let current = document(generation: 1)
+    let render = Task { try await handle.render(current, requestID: "request-1") }
+    await factory.waitForSessionCount(1)
+    await factory.sessions[0].waitUntilRenderSuspends()
+
+    factory.sessions[0].terminateContentProcess()
+    await factory.waitForSessionCount(2)
+    while handle.state != .ready { await Task.yield() }
+    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.superseded)
+
+    try await render.value
+    #expect(handle.state == .ready)
+    #expect(factory.sessions[1].documents == [current])
   }
 
   @Test("retry creates a fresh renderer and requests current native data")
@@ -466,7 +514,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     while handle.state != .ready { await Task.yield() }
     factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.mismatchedAcknowledgement)
 
-    await #expect(throws: DiffRendererBridgeError.superseded) { try await render.value }
+    try await render.value
     #expect(handle.state == .ready)
   }
 

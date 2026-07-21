@@ -45,7 +45,7 @@ struct UnavailableDiffDocumentProvider: DiffDocumentProviding {
 @MainActor
 struct DiffRuntimeAssembly {
   let runtimeStore: DiffRendererRuntimeStore
-  let documentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory
+  let documentProviderFactory: DiffRuntimeCoordinator.DocumentProviderFactory?
 }
 
 @MainActor
@@ -65,7 +65,9 @@ enum DiffRuntimeComposition {
       sessionFactory = DiffRendererWebKitRuntimeSessionFactory(
         source: DiffRendererSchemeAssetSource(catalog: catalog),
         budgets: inputs.budgets,
-        intentConsumer: inputs.intentConsumer,
+        intentConsumer: RuntimeDiffRendererIntentConsumer(
+          runtimeReference: foundation.runtimeReference,
+          fallback: inputs.intentConsumer),
         diagnostics: diagnostics,
         webViewFactory: inputs.webViewFactory
       )
@@ -105,6 +107,19 @@ enum DiffRuntimeComposition {
 
     guard let draft = DiffRuntimeActivityDraftFactory.draft(for: event) else { return }
     _ = try? foundation.activityEventStore.append(draft)
+  }
+}
+
+private struct RuntimeDiffRendererIntentConsumer: DiffRendererIntentConsuming {
+  let runtimeReference: RuntimeReference
+  let fallback: any DiffRendererIntentConsuming
+
+  func consume(_ intent: DiffRendererIntent, identity: DiffRendererIdentity) async {
+    let routed = await MainActor.run {
+      guard let runtime = runtimeReference.runtime else { return nil as Bool? }
+      return runtime.consumeChangesRendererIntent(intent, identity: identity)
+    }
+    if routed == nil { await fallback.consume(intent, identity: identity) }
   }
 }
 

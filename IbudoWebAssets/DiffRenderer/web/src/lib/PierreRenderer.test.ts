@@ -79,6 +79,8 @@ describe('Pierre renderer component integration', () => {
 			createAdapter
 		});
 		expect(append).toHaveBeenCalledTimes(appendCount);
+		expect(createAdapter).toHaveBeenCalledOnce();
+		expect(adapter.release).not.toHaveBeenCalled();
 		const input = screen.getByRole('searchbox', { name: 'Find in diff' });
 		await fireEvent.input(input, { target: { value: 'shared' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Find' }));
@@ -223,5 +225,58 @@ describe('Pierre renderer component integration', () => {
 		]);
 		expect(onIncrementalUpdate).toHaveBeenCalledOnce();
 		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it('focuses a tree-selected file through Pierre without emitting a native focus echo', async () => {
+		const focusFile = vi.fn(() => true);
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update: vi.fn(() => true),
+			replace: vi.fn(() => true),
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			focusFile,
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const onEvent = vi.fn();
+		const onFocus = vi.fn();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+				focusPath: null,
+				runtimeConfiguration: fixtureRuntimeConfiguration(),
+				onEvent,
+				onFocus,
+				createAdapter: () => adapter
+			}
+		});
+
+		await result.rerender({
+			files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+			focusPath: 'Sources/App.swift',
+			runtimeConfiguration: fixtureRuntimeConfiguration(),
+			onEvent,
+			onFocus,
+			createAdapter: () => adapter
+		});
+
+		expect(focusFile).toHaveBeenCalledWith('Sources/App.swift');
+		expect(onFocus).toHaveBeenCalledOnce();
+		focusFile.mockReturnValue(false);
+		await result.rerender({
+			files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+			focusPath: 'Sources/Missing.swift',
+			runtimeConfiguration: fixtureRuntimeConfiguration(),
+			onEvent,
+			onFocus,
+			createAdapter: () => adapter
+		});
+		expect(onFocus).toHaveBeenCalledOnce();
+		expect(onEvent).not.toHaveBeenCalledWith('focusedTargetChanged', expect.anything());
 	});
 });

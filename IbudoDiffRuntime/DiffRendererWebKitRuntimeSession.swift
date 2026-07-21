@@ -12,10 +12,12 @@ public final class DiffRendererRuntimeTeardownProbe {
   public private(set) var webLifecycleSnapshot: DiffRendererWebLifecycleSnapshot?
   public private(set) var webViewTeardownState: DiffRendererWebViewTeardownState?
   public private(set) var rendererEventsAccepted = 0
+  public private(set) var webViewObservationCount = 0
 
   public init() {}
 
   fileprivate func observe(webView: DiffRendererWebView) {
+    webViewObservationCount += 1
     self.webView = webView
     hostView = webView.hostView
   }
@@ -244,8 +246,7 @@ public final class DiffRendererWebKitRuntimeSession: DiffRendererRuntimeSession 
           buildIdentity: buildIdentity)
         return
       }
-      let outcome = DiffBridgeValidator.decodeRendererEvent(
-        data, isMainFrame: isMainFrame, current: currentIdentity)
+      let outcome = await bridge.decodeRendererEvent(data, isMainFrame: isMainFrame)
       guard case .accepted(let event) = outcome else {
         if case .rejected(let rejection) = outcome {
           Self.recordRejection(
@@ -304,7 +305,7 @@ public final class DiffRendererWebKitRuntimeSession: DiffRendererRuntimeSession 
         trustedRequestID: event.requestID,
         trustedDocumentID: event.documentID,
         generation: event.generation,
-        failureCode: event.payload?.failure?.code.rawValue
+        failureCode: event.payload?.failure?.code.rawValue ?? event.payload?.degradedCode?.rawValue
       )
     )
   }

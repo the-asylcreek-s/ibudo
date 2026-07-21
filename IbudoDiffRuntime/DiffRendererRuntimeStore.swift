@@ -65,8 +65,8 @@ public final class DiffRendererRuntimeStore {
 
   public func reconcile(livePaneIDs: Set<String>) async {
     let orphanedPaneIDs = Set(handles.keys).subtracting(livePaneIDs).sorted()
-    for paneID in orphanedPaneIDs {
-      guard let handle = handles.removeValue(forKey: paneID) else { continue }
+    let orphanedHandles = orphanedPaneIDs.compactMap { handles.removeValue(forKey: $0) }
+    for handle in orphanedHandles {
       await handle.releaseAfterReconciliation()
     }
   }

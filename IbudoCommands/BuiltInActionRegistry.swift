@@ -39,6 +39,7 @@ extension ActionRegistry {
     nvimActions: NvimActionHandlers = .unavailable,
     tmuxActions: TmuxActionHandlers = .unavailable,
     gitActions: GitActionHandlers = .unavailable,
+    changesPaneActions: ChangesPaneActionHandlers = .unavailable,
     sessionRestoreDiagnosticActions: SessionRestoreDiagnosticActionHandlers = .unavailable,
     snippetActions: SnippetActionHandlers = .unavailable
   ) throws -> ActionRegistry {
@@ -59,6 +60,7 @@ extension ActionRegistry {
         nvimActions: nvimActions,
         tmuxActions: tmuxActions,
         gitActions: gitActions,
+        changesPaneActions: changesPaneActions,
         sessionRestoreDiagnosticActions: sessionRestoreDiagnosticActions,
         snippetActions: snippetActions
       ))

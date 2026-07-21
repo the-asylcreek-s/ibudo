@@ -79,15 +79,38 @@ export interface DiffFile {
 	>;
 	hunks: DiffHunk[] | null;
 	fallback: DiffFallback | null;
+	lane?: 'staged' | 'unstaged' | null;
 }
 
 export interface DiffRendererCapabilities {
 	navigation: boolean;
 	copy: boolean;
-	stageHunk: boolean;
-	unstageHunk: boolean;
+	fileAction: boolean;
 	discardHunk: boolean;
 	commentChip: boolean;
+}
+
+export type DiffFileRailSelectionOrigin = 'native' | 'tree';
+
+export interface DiffFileRailRow {
+	rowID: string;
+	path: string;
+	status: DiffFile['status'];
+	stagedState: 'unstaged' | 'staged' | 'partial';
+	additions: number;
+	deletions: number;
+	isConflicted: boolean;
+	isPending: boolean;
+	contentState: 'current' | 'stale' | 'fallback';
+	stageActionID: string | null;
+	unstageActionID: string | null;
+}
+
+export interface DiffFileRailSnapshot {
+	rows: DiffFileRailRow[];
+	isVisible?: boolean;
+	filterText?: string;
+	selectedPath?: string | null;
 }
 
 export interface RenderBudget {
@@ -109,6 +132,7 @@ interface DocumentMetadata {
 	summary: { filesChanged: number; additions: number; deletions: number };
 	options: DiffRendererOptions;
 	fallback: DiffFallback | null;
+	fileRail: DiffFileRailSnapshot | null;
 }
 
 export interface DiffRenderPolicy {
@@ -155,7 +179,10 @@ interface RendererRequest {
 export type DiffRendererIntent =
 	| { type: 'navigate'; target: 'previousFile' | 'nextFile' | 'previousHunk' | 'nextHunk' }
 	| { type: 'copy'; range?: DiffSelectionAnchor | null }
-	| { type: 'stageHunk' | 'unstageHunk' | 'discardHunk'; fileID: string; hunkID: string }
+	| { type: 'selectFile'; path: string; origin: DiffFileRailSelectionOrigin }
+	| { type: 'changeFileRailFilter'; filterText: string; origin: DiffFileRailSelectionOrigin }
+	| { type: 'invokeFileAction'; actionID: string }
+	| { type: 'discardHunk'; fileID: string; hunkID: string }
 	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide };
 
 export interface RendererEvent {
@@ -201,6 +228,18 @@ const optionalInteger = (value: unknown) => value === undefined || nullableInteg
 const optionalText = (value: unknown) => value === undefined || nullableText(value);
 const nullableIdentifier = (value: unknown) => value === null || identifier(value);
 const optionalIdentifier = (value: unknown) => value === undefined || nullableIdentifier(value);
+const hasControlCharacters = (value: string) =>
+	[...value].some((character) => {
+		const code = character.codePointAt(0) ?? 0;
+		return code <= 31 || code === 127;
+	});
+const repositoryRelativePath = (value: unknown): value is string =>
+	typeof value === 'string' &&
+	value.length > 0 &&
+	!value.startsWith('/') &&
+	!value.includes('\\') &&
+	!hasControlCharacters(value) &&
+	value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..');
 
 const parseFallback = (value: unknown): value is DiffFallback => {
 	if (!object(value) || typeof value.type !== 'string') return false;
@@ -263,7 +302,7 @@ const parseFile = (value: unknown): value is DiffFile =>
 			'sizeClass',
 			'sizeReasons'
 		],
-		['oldDisplayPath', 'language', 'hunks', 'fallback']
+		['oldDisplayPath', 'language', 'hunks', 'fallback', 'lane']
 	) &&
 	typeof value.fileID === 'string' &&
 	typeof value.displayPath === 'string' &&
@@ -298,6 +337,9 @@ const parseFile = (value: unknown): value is DiffFile =>
 			'deletionHeavy'
 		])
 	) &&
+	(value.lane === undefined ||
+		value.lane === null ||
+		enumValue(value.lane, ['staged', 'unstaged'])) &&
 	(value.hunks === undefined ||
 		value.hunks === null ||
 		(Array.isArray(value.hunks) && value.hunks.every(parseHunk))) &&
@@ -305,15 +347,68 @@ const parseFile = (value: unknown): value is DiffFile =>
 
 const parseCapabilities = (value: unknown): value is DiffRendererCapabilities =>
 	object(value) &&
-	exactKeys(value, [
-		'navigation',
-		'copy',
-		'stageHunk',
-		'unstageHunk',
-		'discardHunk',
-		'commentChip'
-	]) &&
+	exactKeys(value, ['navigation', 'copy', 'fileAction', 'discardHunk', 'commentChip']) &&
 	Object.values(value).every((item) => typeof item === 'boolean');
+
+const parseFileRailRow = (value: unknown): value is DiffFileRailRow =>
+	object(value) &&
+	exactKeys(
+		value,
+		[
+			'rowID',
+			'path',
+			'status',
+			'stagedState',
+			'additions',
+			'deletions',
+			'isConflicted',
+			'isPending',
+			'contentState'
+		],
+		['stageActionID', 'unstageActionID']
+	) &&
+	identifier(value.rowID) &&
+	repositoryRelativePath(value.path) &&
+	enumValue(value.status, [
+		'added',
+		'modified',
+		'deleted',
+		'renamed',
+		'copied',
+		'typeChanged',
+		'unmerged',
+		'unknown'
+	]) &&
+	enumValue(value.stagedState, ['unstaged', 'staged', 'partial']) &&
+	integer(value.additions) &&
+	integer(value.deletions) &&
+	typeof value.isConflicted === 'boolean' &&
+	typeof value.isPending === 'boolean' &&
+	enumValue(value.contentState, ['current', 'stale', 'fallback']) &&
+	(value.stageActionID === undefined || nullableIdentifier(value.stageActionID)) &&
+	(value.unstageActionID === undefined || nullableIdentifier(value.unstageActionID));
+
+const uniqueFileActionIDs = (rows: readonly DiffFileRailRow[]) => {
+	const actionIDs = rows.flatMap((row) =>
+		[row.stageActionID, row.unstageActionID].filter((value): value is string => value != null)
+	);
+	return new Set(actionIDs).size === actionIDs.length;
+};
+
+const parseFileRail = (value: unknown): value is DiffFileRailSnapshot =>
+	object(value) &&
+	exactKeys(value, ['rows'], ['isVisible', 'filterText', 'selectedPath']) &&
+	Array.isArray(value.rows) &&
+	value.rows.every(parseFileRailRow) &&
+	new Set(value.rows.map((row) => row.rowID)).size === value.rows.length &&
+	uniqueFileActionIDs(value.rows) &&
+	(value.isVisible === undefined || typeof value.isVisible === 'boolean') &&
+	(value.filterText === undefined ||
+		(typeof value.filterText === 'string' && value.filterText.length <= 256)) &&
+	(value.selectedPath === undefined ||
+		value.selectedPath === null ||
+		(repositoryRelativePath(value.selectedPath) &&
+			value.rows.some((row) => row.path === value.selectedPath)));
 
 const parseBudget = (value: unknown): value is RenderBudget => {
 	const keys = [
@@ -332,7 +427,11 @@ const parseBudget = (value: unknown): value is RenderBudget => {
 
 const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	object(value) &&
-	exactKeys(value, ['documentID', 'sourceKey', 'generation', 'summary', 'options'], ['fallback']) &&
+	exactKeys(
+		value,
+		['documentID', 'sourceKey', 'generation', 'summary', 'options'],
+		['fallback', 'fileRail']
+	) &&
 	identifier(value.documentID) &&
 	typeof value.sourceKey === 'string' &&
 	integer(value.generation) &&
@@ -340,7 +439,8 @@ const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	exactKeys(value.summary, ['filesChanged', 'additions', 'deletions']) &&
 	Object.values(value.summary).every(integer) &&
 	parseOptions(value.options) &&
-	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback));
+	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback)) &&
+	(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail));
 
 const parseFocusedTarget = (value: unknown): value is DiffFocusedTargetAnchor =>
 	object(value) &&
@@ -419,14 +519,28 @@ const parseIntent = (value: unknown) => {
 				exactKeys(value, ['type'], ['range']) &&
 				(value.range === undefined || value.range === null || parseSelection(value.range))
 			);
-		case 'stageHunk':
-		case 'unstageHunk':
 		case 'discardHunk':
 			return (
 				exactKeys(value, ['type', 'fileID', 'hunkID']) &&
 				identifier(value.fileID) &&
 				identifier(value.hunkID)
 			);
+		case 'selectFile':
+			return (
+				exactKeys(value, ['type', 'path', 'origin']) &&
+				repositoryRelativePath(value.path) &&
+				enumValue(value.origin, ['native', 'tree'])
+			);
+		case 'changeFileRailFilter':
+			return (
+				exactKeys(value, ['type', 'filterText', 'origin']) &&
+				typeof value.filterText === 'string' &&
+				value.filterText.length <= 256 &&
+				!hasControlCharacters(value.filterText) &&
+				enumValue(value.origin, ['native', 'tree'])
+			);
+		case 'invokeFileAction':
+			return exactKeys(value, ['type', 'actionID']) && identifier(value.actionID);
 		case 'requestCommentChip':
 			return (
 				exactKeys(value, ['type', 'fileID', 'lineID', 'side']) &&
@@ -452,7 +566,8 @@ const parseEventPayload = (event: RendererEvent['event'], value: unknown) => {
 					enumValue(value.degradedCode, [
 						'boundedFallback',
 						'highlightingUnavailable',
-						'staleContent'
+						'staleContent',
+						'fileRailUnavailable'
 					]))
 			);
 		case 'renderFailed':
@@ -636,6 +751,7 @@ const fileMetadataEqual = (left: DiffFile, right: DiffFile) =>
 	left.sizeClass === right.sizeClass &&
 	left.sizeReasons.length === right.sizeReasons.length &&
 	left.sizeReasons.every((reason, index) => reason === right.sizeReasons[index]) &&
+	(left.lane ?? null) === (right.lane ?? null) &&
 	fallbackEqual(left.fallback ?? null, right.fallback ?? null);
 
 const hunkMetadataEqual = (left: DiffHunk, right: DiffHunk) =>
@@ -788,12 +904,16 @@ export class NormalizedDiffModel {
 	restore(hints: DiffRestoreHints) {
 		const focused =
 			hints.focusedTarget !== null &&
+			hints.focusedTarget !== undefined &&
 			this.lines.some(
 				(line) =>
 					line.fileID === hints.focusedTarget?.fileID &&
 					(!hints.focusedTarget.lineID || line.lineID === hints.focusedTarget.lineID)
 			);
-		const selected = hints.selection !== null && this.copy(hints.selection).length > 0;
+		const selected =
+			hints.selection !== null &&
+			hints.selection !== undefined &&
+			this.copy(hints.selection).length > 0;
 		return { focused, selected };
 	}
 }
@@ -810,6 +930,7 @@ export interface RendererSnapshot {
 	phase: 'loading' | 'receiving' | 'rendering' | 'ready' | 'degraded' | 'failed';
 	announcement: string;
 	files: RendererFileSnapshot[];
+	fileRail: DiffFileRailSnapshot | null;
 	capabilities: DiffRendererCapabilities;
 	stale: boolean;
 	restoreHints: DiffRestoreHints | null;
@@ -827,8 +948,7 @@ export interface RendererCommitRevision {
 const disabledCapabilities: DiffRendererCapabilities = {
 	navigation: false,
 	copy: false,
-	stageHunk: false,
-	unstageHunk: false,
+	fileAction: false,
 	discardHunk: false,
 	commentChip: false
 };
@@ -842,6 +962,7 @@ export class RendererController {
 		phase: 'loading',
 		announcement: 'Loading diff',
 		files: [],
+		fileRail: null,
 		capabilities: disabledCapabilities,
 		stale: false,
 		restoreHints: null,
@@ -852,7 +973,7 @@ export class RendererController {
 	private eventSequence = 0;
 	private requestSequence = -1;
 	private lifecycle: 'idle' | 'active' | 'cancelled' | 'released' = 'idle';
-	private retiredRequestIDs = new Set<string>();
+	private retiredRequestGenerations = new Map<string, number>();
 	private committedRevision = -1;
 	private completedDeliveryRevision: number | null = null;
 	private didEmitCompletion = false;
@@ -877,6 +998,7 @@ export class RendererController {
 		this.snapshot.phase = 'loading';
 		this.snapshot.announcement = 'Renderer configured';
 		this.snapshot.files = [];
+		this.snapshot.fileRail = null;
 		this.snapshot.capabilities = disabledCapabilities;
 		this.snapshot.stale = false;
 		this.snapshot.restoreHints = null;
@@ -923,6 +1045,7 @@ export class RendererController {
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
 				this.snapshot.files = [];
+				this.snapshot.fileRail = metadata.fileRail ?? null;
 				this.snapshot.restoreHints = null;
 				this.snapshot.renderRevision = 0;
 				this.resetRenderHandshake();
@@ -970,7 +1093,7 @@ export class RendererController {
 				break;
 			case 'restoreHints':
 				this.snapshot.restoreHints = request.payload?.restoreHints as unknown as DiffRestoreHints;
-				this.restore(this.snapshot.restoreHints);
+				this.model.restore(this.snapshot.restoreHints);
 				break;
 			case 'updateOptions':
 				this.applyOptions(request.payload?.options as unknown as DiffRendererOptions);
@@ -979,6 +1102,7 @@ export class RendererController {
 				this.retire(this.identity.requestID);
 				this.model.clear();
 				this.snapshot.files = [];
+				this.snapshot.fileRail = null;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.lifecycle = 'cancelled';
@@ -989,6 +1113,7 @@ export class RendererController {
 				this.snapshot.requestID = null;
 				this.snapshot.documentID = null;
 				this.snapshot.files = [];
+				this.snapshot.fileRail = null;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.snapshot.stale = false;
@@ -996,7 +1121,7 @@ export class RendererController {
 				this.snapshot.runtimeConfiguration = null;
 				this.lifecycle = 'released';
 				this.requestSequence = -1;
-				this.retiredRequestIDs.clear();
+				this.retiredRequestGenerations.clear();
 				this.resetRenderHandshake();
 				break;
 		}
@@ -1028,6 +1153,15 @@ export class RendererController {
 		return true;
 	}
 
+	markFileRailDegraded() {
+		if (this.lifecycle !== 'active') return false;
+		this.emitEvent('renderProgress', {
+			progress: { phase: 'degraded', completedItems: 0, totalItems: null },
+			degradedCode: 'fileRailUnavailable'
+		});
+		return true;
+	}
+
 	expandAll() {
 		for (const file of this.snapshot.files)
 			if (file.sizeClass === 'normal' && !file.isGenerated && !file.isBinary && file.hunks !== null)
@@ -1046,13 +1180,16 @@ export class RendererController {
 		const capability: keyof DiffRendererCapabilities =
 			intent.type === 'navigate'
 				? 'navigation'
-				: intent.type === 'requestCommentChip'
-					? 'commentChip'
-					: intent.type;
+				: intent.type === 'selectFile' || intent.type === 'changeFileRailFilter'
+					? 'navigation'
+					: intent.type === 'invokeFileAction'
+						? 'fileAction'
+						: intent.type === 'requestCommentChip'
+							? 'commentChip'
+							: intent.type;
 		if (
 			!this.snapshot.capabilities[capability] ||
-			(this.snapshot.stale &&
-				['stageHunk', 'unstageHunk', 'discardHunk', 'commentChip'].includes(capability))
+			(this.snapshot.stale && ['fileAction', 'discardHunk', 'commentChip'].includes(capability))
 		)
 			return false;
 		this.emitEvent('actionRequested', { intent });
@@ -1106,7 +1243,8 @@ export class RendererController {
 			const metadata = request.payload?.documentMetadata as DocumentMetadata;
 			if (metadata.documentID !== request.documentID || metadata.generation !== request.generation)
 				return false;
-			if (this.retiredRequestIDs.has(request.requestID)) return false;
+			const retiredGeneration = this.retiredRequestGenerations.get(request.requestID);
+			if (retiredGeneration !== undefined && request.generation <= retiredGeneration) return false;
 			if (this.lifecycle === 'idle') return true;
 			if (this.lifecycle === 'cancelled') return request.generation >= this.identity.generation;
 			const currentIdentity =
@@ -1131,11 +1269,15 @@ export class RendererController {
 	}
 
 	private retire(requestID: string) {
-		this.retiredRequestIDs.add(requestID);
-		while (this.retiredRequestIDs.size > 32) {
-			const oldest = this.retiredRequestIDs.values().next().value;
+		const retiredGeneration = this.retiredRequestGenerations.get(requestID) ?? -1;
+		this.retiredRequestGenerations.set(
+			requestID,
+			Math.max(retiredGeneration, this.identity.generation)
+		);
+		while (this.retiredRequestGenerations.size > 32) {
+			const oldest = this.retiredRequestGenerations.keys().next().value;
 			if (typeof oldest !== 'string') break;
-			this.retiredRequestIDs.delete(oldest);
+			this.retiredRequestGenerations.delete(oldest);
 		}
 	}
 

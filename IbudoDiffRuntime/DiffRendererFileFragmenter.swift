@@ -89,7 +89,8 @@ struct DiffRendererFileFragmenter {
       sizeClass: file.sizeClass,
       sizeReasons: file.sizeReasons,
       hunks: hunks,
-      fallback: file.fallback
+      fallback: file.fallback,
+      lane: file.lane
     )
   }
 
