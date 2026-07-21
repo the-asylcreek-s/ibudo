@@ -77,8 +77,14 @@ public struct SSHArgvBuilder: Sendable, Equatable {
     if let addKeysToAgent = options.addKeysToAgent {
       arguments.append(contentsOf: ["-o", "AddKeysToAgent=\(addKeysToAgent.rawValue)"])
     }
-    for assignment in options.setEnv {
-      arguments.append(contentsOf: ["-o", "SetEnv=\(assignment.name)=\(assignment.value)"])
+    if !options.setEnv.isEmpty {
+      let assignments = options.setEnv.map { assignment in
+        let value = "\(assignment.name)=\(assignment.value)"
+          .replacingOccurrences(of: "\\", with: "\\\\")
+          .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(value)\""
+      }
+      arguments.append(contentsOf: ["-o", "SetEnv=\(assignments.joined(separator: " "))"])
     }
     if let permitLocalCommand = options.permitLocalCommand {
       arguments.append(contentsOf: ["-o", "PermitLocalCommand=\(permitLocalCommand.rawValue)"])
