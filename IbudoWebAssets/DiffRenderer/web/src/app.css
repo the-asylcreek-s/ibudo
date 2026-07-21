@@ -302,8 +302,14 @@ select {
 }
 
 .diff-file-chevron {
+	display: grid;
+	width: 20px;
+	height: 20px;
+	place-items: center;
 	color: var(--ibudo-muted);
 	font-size: 16px;
+	line-height: 1;
+	transform-origin: center;
 }
 
 .diff-file-header[aria-expanded='true'] .diff-file-chevron {
@@ -321,6 +327,7 @@ select {
 	color: #fabd2f;
 	font-size: 10px;
 	font-weight: 700;
+	line-height: 1;
 }
 
 .status-badge-added {

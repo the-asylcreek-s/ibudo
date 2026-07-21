@@ -32,4 +32,12 @@ describe('changes pane layout', () => {
 		expect(declarationsFor('.diff-file-header')).toContain('position: sticky;');
 		expect(declarationsFor('.diff-file-header')).toContain('top: 0;');
 	});
+
+	it('keeps the diff status and chevron centered on a fixed axis', () => {
+		expect(declarationsFor('.diff-file-chevron')).toContain('display: grid;');
+		expect(declarationsFor('.diff-file-chevron')).toContain('width: 20px;');
+		expect(declarationsFor('.diff-file-chevron')).toContain('height: 20px;');
+		expect(declarationsFor('.diff-file-chevron')).toContain('place-items: center;');
+		expect(declarationsFor('.status-badge')).toContain('line-height: 1;');
+	});
 });

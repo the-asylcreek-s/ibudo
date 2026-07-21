@@ -47,7 +47,7 @@
 			deletions: snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)
 		}
 	);
-	let hasCollapsedFiles = $derived(snapshot.files.some((file) => file.collapsed));
+	let hasExpandedFiles = $derived(snapshot.files.some((file) => !file.collapsed));
 	let nativeRestorePath = $derived(
 		snapshot.files.find(
 			(file) =>
@@ -144,8 +144,8 @@
 		);
 	};
 	const toggleAllFiles = () => {
-		if (hasCollapsedFiles) controller.expandAll();
-		else controller.collapseAll();
+		if (hasExpandedFiles) controller.collapseAll();
+		else controller.expandAll();
 		refresh();
 	};
 	const sourceModeLabel = (mode: 'working_tree_combined' | 'working_tree' | 'staged') =>
@@ -262,7 +262,7 @@
 		{#if pane}
 			<div class="changes-toolbar-actions">
 				<button type="button" onclick={toggleAllFiles} disabled={snapshot.files.length === 0}>
-					{hasCollapsedFiles ? 'Expand all' : 'Collapse all'}
+					{hasExpandedFiles ? 'Collapse all' : 'Expand all'}
 				</button>
 				<button type="button" onclick={refreshChanges} disabled={!pane.capabilities.canRefresh}
 					>Refresh</button

@@ -439,6 +439,63 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('bounded')).toBeNull();
 	});
 
+	it('offers collapse all whenever any file is expanded', async () => {
+		const user = userEvent.setup();
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const bridge = window.ibudoDiffRenderer;
+		expect(
+			bridge?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection()
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			bridge?.receive(
+				fixtureRequest(
+					'appendItems',
+					{
+						items: [
+							rendererFixtures.longLine,
+							{
+								...rendererFixtures.longLine,
+								fileID: 'second-file',
+								displayPath: 'Sources/Second.swift'
+							}
+						]
+					},
+					1
+				)
+			)
+		).toBe(true);
+
+		expect(await within(page.container).findByRole('button', { name: 'Expand all' })).toBeTruthy();
+		await user.click(
+			await within(page.container).findByRole('button', {
+				name: 'Expand fallback for Sources/App.swift'
+			})
+		);
+
+		const collapseAll = within(page.container).getByRole('button', { name: 'Collapse all' });
+		expect(collapseAll).toBeTruthy();
+		await user.click(collapseAll);
+
+		expect(within(page.container).getByRole('button', { name: 'Expand all' })).toBeTruthy();
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand fallback for Sources/App.swift'
+			})
+		).toBeTruthy();
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand fallback for Sources/Second.swift'
+			})
+		).toBeTruthy();
+	});
+
 	it('orders fallback diffs by filename and colors added and deleted badges', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
