@@ -640,6 +640,35 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files.every((file) => file.collapsed)).toBe(true);
 	});
 
+	it('preserves accordion state when native redelivers the current document', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				1
+			)
+		);
+		controller.setFileCollapsed('normal-file', false);
+
+		controller.receive(begin('current', {}, 2));
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				3
+			)
+		);
+
+		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
+			false
+		);
+		expect(controller.snapshot.files.find((file) => file.fileID === 'long-line')?.collapsed).toBe(
+			true
+		);
+	});
+
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {
 		const emitted: RendererEvent[] = [];
 		const controller = new RendererController((event) => emitted.push(event));

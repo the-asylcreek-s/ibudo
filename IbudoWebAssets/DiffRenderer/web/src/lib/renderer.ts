@@ -1116,6 +1116,7 @@ export class RendererController {
 	private committedRevision = -1;
 	private completedDeliveryRevision: number | null = null;
 	private didEmitCompletion = false;
+	private preservedCollapseState = new Map<string, boolean>();
 
 	constructor(private readonly emit: (event: RendererEvent) => void) {}
 
@@ -1127,6 +1128,7 @@ export class RendererController {
 		)
 			this.retire(this.identity.requestID);
 		this.model.clear();
+		this.preservedCollapseState.clear();
 		this.identity = { ...runtimeConfiguration.identity };
 		this.requestSequence = -1;
 		this.eventSequence = 0;
@@ -1159,6 +1161,13 @@ export class RendererController {
 		}
 		const request = parsed.value;
 		if (!this.accepts(request)) return false;
+		const isCurrentDocumentRedelivery =
+			request.operation === 'beginDocument' &&
+			this.lifecycle === 'active' &&
+			request.requestID === this.identity.requestID &&
+			request.paneID === this.identity.paneID &&
+			request.documentID === this.identity.documentID &&
+			request.generation === this.identity.generation;
 		if (
 			request.operation === 'appendItems' &&
 			!mergeDiffFiles(this.snapshot.files, request.payload?.items as unknown as DiffFile[])
@@ -1180,6 +1189,9 @@ export class RendererController {
 		switch (request.operation) {
 			case 'beginDocument': {
 				const metadata = request.payload?.documentMetadata as DocumentMetadata;
+				this.preservedCollapseState = isCurrentDocumentRedelivery
+					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
+					: new Map();
 				this.model.clear();
 				this.snapshot.requestID = request.requestID;
 				this.snapshot.documentID = metadata.documentID;
@@ -1213,7 +1225,7 @@ export class RendererController {
 					};
 					return {
 						...normalized,
-						collapsed: true,
+						collapsed: this.preservedCollapseState.get(file.fileID) ?? true,
 						fallbackReason: this.fallbackReason(normalized)
 					};
 				});
@@ -1228,6 +1240,7 @@ export class RendererController {
 			}
 			case 'completeDocument':
 				this.completedDeliveryRevision = this.snapshot.renderRevision;
+				this.preservedCollapseState.clear();
 				if (this.snapshot.files.length === 0)
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
@@ -1241,6 +1254,7 @@ export class RendererController {
 				break;
 			case 'cancelRequest':
 				this.retire(this.identity.requestID);
+				this.preservedCollapseState.clear();
 				this.model.clear();
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
@@ -1252,6 +1266,7 @@ export class RendererController {
 				break;
 			case 'release':
 				this.model.clear();
+				this.preservedCollapseState.clear();
 				this.snapshot.requestID = null;
 				this.snapshot.documentID = null;
 				this.snapshot.files = [];
