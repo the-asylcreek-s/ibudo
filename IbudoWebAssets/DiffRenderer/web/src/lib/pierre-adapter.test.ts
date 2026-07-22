@@ -1,9 +1,9 @@
-import type { CodeViewItem } from '@pierre/diffs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { fixtureMetadata, fixtureRequest, normalFixture } from './fixtures';
 import {
 	MAX_RETAINED_FIND_RESULTS,
+	type PierreCodeViewItem,
 	PierreRendererAdapter,
 	type PierreViewPort
 } from './pierre-adapter';
@@ -11,20 +11,20 @@ import { RendererController } from './renderer';
 
 const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}) => {
 	const calls: Array<{ kind: string; value?: unknown }> = [];
-	const updateItem = vi.fn(() => true);
+	const updateItem = vi.fn<(item: PierreCodeViewItem) => boolean>(() => true);
 	const view = {
 		setup: vi.fn(),
-		addItems: vi.fn((items: readonly CodeViewItem[]) =>
+		addItems: vi.fn((items: readonly PierreCodeViewItem[]) =>
 			calls.push({ kind: 'add', value: items.map((item) => item.id) })
 		),
 		updateItem,
-		setItems: vi.fn((items: readonly CodeViewItem[]) =>
+		setItems: vi.fn((items: readonly PierreCodeViewItem[]) =>
 			calls.push({ kind: 'set', value: items.map((item) => item.id) })
 		),
 		scrollTo: vi.fn((target) => calls.push({ kind: 'scroll', value: target })),
 		setSelectedLines: vi.fn(),
 		cleanUp: vi.fn()
-	} satisfies PierreViewPort & { updateItem(item: CodeViewItem): boolean };
+	} satisfies PierreViewPort;
 	const terminate = vi.fn();
 	const events: Array<{ type: string; payload?: unknown }> = [];
 	let options: Record<string, unknown> = {};
@@ -86,7 +86,7 @@ describe('production Pierre adapter', () => {
 
 		const renderHeader = options.renderCustomHeader as (
 			metadata: unknown,
-			context: { item: CodeViewItem }
+			context: { item: PierreCodeViewItem }
 		) => Element;
 		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
 
@@ -106,8 +106,107 @@ describe('production Pierre adapter', () => {
 		});
 	});
 
-	it('updates a growing file through setItems without recreating its view or worker pool', () => {
-		const { adapter, options, terminate, view } = setup();
+	it('keeps one Pierre item while an unloaded file loads', () => {
+		const { adapter, events, options, updateItem, view } = setup();
+		const unloaded = {
+			...normalFixture(),
+			hunks: null,
+			loadState: 'unloaded' as const,
+			collapsed: true,
+			fallback: null
+		};
+
+		expect(adapter.append([unloaded])).toBe(true);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item).toMatchObject({
+			id: 'normal-file',
+			collapsed: true,
+			fileDiff: {
+				name: 'Sources/App.swift',
+				hunks: [],
+				additionLines: [],
+				deletionLines: [],
+				unifiedLineCount: 0,
+				splitLineCount: 0
+			}
+		});
+
+		const renderHeader = options.renderCustomHeader as (
+			metadata: unknown,
+			context: { item: PierreCodeViewItem }
+		) => Element;
+		const header = renderHeader(item.fileDiff, { item }) as HTMLButtonElement;
+		header.click();
+		expect(events.at(-1)).toEqual({
+			type: 'requestFileDiff',
+			payload: { fileID: 'normal-file' }
+		});
+
+		const loading = { ...unloaded, loadState: 'loading' as const, collapsed: false };
+		expect(adapter.update([loading])).toBe(true);
+		expect(updateItem).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: 'normal-file',
+				collapsed: false,
+				annotations: [
+					{
+						side: 'additions',
+						lineNumber: 0,
+						metadata: { kind: 'loading', message: 'Loading diff…', content: null }
+					}
+				]
+			})
+		);
+		header.click();
+		expect(events.filter((event) => event.type === 'requestFileDiff')).toHaveLength(1);
+
+		const loaded = { ...normalFixture(), collapsed: false, loadState: null };
+		expect(adapter.update([loaded])).toBe(true);
+		expect(updateItem).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: 'normal-file',
+				collapsed: false,
+				annotations: undefined,
+				fileDiff: expect.objectContaining({ hunks: expect.arrayContaining([expect.anything()]) })
+			})
+		);
+		expect(view.setItems).not.toHaveBeenCalled();
+		expect(view.scrollTo).not.toHaveBeenCalled();
+	});
+
+	it('renders a file-level Pierre annotation for non-renderable content', () => {
+		const { adapter, options, view } = setup();
+		const failed = {
+			...normalFixture(),
+			hunks: null,
+			fallback: { type: 'unavailable' as const, reason: 'Diff unavailable' },
+			collapsed: false
+		};
+
+		expect(adapter.append([failed])).toBe(true);
+		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
+		if (item.type !== 'diff') throw new Error('Expected a diff item');
+		expect(item.annotations).toEqual([
+			{
+				side: 'additions',
+				lineNumber: 0,
+				metadata: { kind: 'fallback', message: 'Diff unavailable', content: null }
+			}
+		]);
+
+		const renderAnnotation = options.renderAnnotation as (annotation: {
+			metadata: { kind: string; message: string; content: string | null };
+		}) => HTMLElement;
+		const fileAnnotation = item.annotations?.[0];
+		if (!fileAnnotation) throw new Error('Expected a file annotation');
+		const annotation = renderAnnotation(fileAnnotation as never);
+		expect(annotation.className).toBe('fallback-content');
+		expect(annotation.textContent).toBe('Diff unavailable');
+	});
+
+	it('updates a growing file through updateItem without recreating its view or worker pool', () => {
+		const { adapter, options, terminate, updateItem, view } = setup();
 		const first = normalFixture();
 		adapter.append([first]);
 		(options.onSelectedLinesChange as (selection: unknown) => void)({
@@ -138,10 +237,11 @@ describe('production Pierre adapter', () => {
 
 		const initialItem = vi.mocked(view.addItems).mock.calls[0][0][0];
 		adapter.update([grown]);
-		const updatedItem = vi.mocked(view.setItems).mock.calls[0][0][0];
+		const updatedItem = updateItem.mock.calls[0]?.[0];
 
-		expect(view.setItems).toHaveBeenCalledOnce();
-		if (initialItem.type !== 'diff' || updatedItem.type !== 'diff')
+		expect(updateItem).toHaveBeenCalledOnce();
+		expect(view.setItems).not.toHaveBeenCalled();
+		if (initialItem.type !== 'diff' || updatedItem?.type !== 'diff')
 			throw new Error('Expected diff items');
 		expect(updatedItem.fileDiff.cacheKey).not.toBe(initialItem.fileDiff.cacheKey);
 		expect(updatedItem.version).toBeGreaterThan(initialItem.version ?? -1);

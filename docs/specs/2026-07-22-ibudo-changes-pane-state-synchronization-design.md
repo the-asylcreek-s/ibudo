@@ -87,6 +87,11 @@ allowlist.
 
 ### File replacement
 
+Bootstrap gives Pierre one collapsed metadata-only item for every presented
+file. The item has its stable file identifier, path, status, and statistics,
+but no hunks or lines. Load state remains adapter-owned rather than becoming
+diff content.
+
 One loaded file is delivered through a file-replacement transaction:
 
 ```text
@@ -96,13 +101,17 @@ begin file replacement
 ```
 
 Fragments retain the existing ordered, cancellable delivery behavior and do not
-introduce a content-size limit. WebKit stages fragments separately and replaces
-the current file atomically on completion. Other files, pane status, Files rows,
-and accordion state remain unchanged.
+introduce a content-size limit. WebKit stages fragments separately and updates
+the existing Pierre item atomically on completion. The item keeps its identity
+and virtualized position, removes its loading annotation, receives parsed hunks,
+and opens without an implicit focus request. Other files, pane status, Files
+rows, and accordion state remain unchanged.
 
-The accordion shows one local `Loading diff…` state from expansion until the
-targeted replacement or file-local failure arrives. It must not expose the
-document-level `Waiting for diff content` state during this transaction.
+Pierre's custom header requests unloaded content on first expansion and ignores
+duplicate requests while loading. The same item shows one file-level
+`Loading diff…` annotation until the targeted replacement or file-local failure
+arrives. It must not expose the document-level `Waiting for diff content` state
+during this transaction.
 
 ## State Reconciliation
 
@@ -145,7 +154,8 @@ pane-state authority.
   unrelated state.
 - File-replacement fragments must match the declared file identity and preserve
   unique hunk and line identifiers.
-- File acquisition failure replaces only that file with a readable fallback.
+- File acquisition failure updates only that Pierre item with a readable
+  file-level annotation.
 - Renderer delivery failure keeps the existing degraded and recovery behavior.
 - File-action identifiers remain accepted only while present in the current
   Swift-provided rail.
@@ -164,6 +174,8 @@ Automated coverage must prove:
   replace file content;
 - a rail-only update does not update Pierre;
 - file expansion shows one `Loading diff…` state;
+- metadata-only, loading, rendered, and failure states retain one Pierre item
+  identity and no standalone fallback card;
 - file replacement supports multiple acknowledged fragments and changes only
   the target file;
 - no document-level waiting state appears during selection or file replacement;

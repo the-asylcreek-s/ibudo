@@ -1397,13 +1397,6 @@ export class RendererController {
 		for (const file of this.snapshot.files) file.collapsed = true;
 	}
 
-	toggleFallback(fileID: string) {
-		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
-		if (!file || file.fallbackReason === null) return false;
-		file.collapsed = !file.collapsed;
-		return true;
-	}
-
 	setFileCollapsed(fileID: string, collapsed: boolean) {
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
 		if (!file) return false;

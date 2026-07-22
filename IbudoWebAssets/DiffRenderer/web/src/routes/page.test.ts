@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	fixtureChangesPaneProjection,
@@ -34,9 +34,74 @@ const changesPaneItems = (count: number) =>
 		displayPath: row.path
 	}));
 
+const configureBridge = async () =>
+	window.ibudoDiffRenderer?.configure({
+		protocolVersion: 1,
+		buildIdentity: 'build-123',
+		runtime: fixtureRuntimeConfiguration()
+	});
+
 describe('diff renderer semantics', () => {
+	beforeEach(() => {
+		class TestWorker {
+			private listeners = new Map<string, Array<(event: { data: unknown }) => void>>();
+
+			addEventListener(type: string, listener: (event: { data: unknown }) => void) {
+				const listeners = this.listeners.get(type) ?? [];
+				listeners.push(listener);
+				this.listeners.set(type, listeners);
+			}
+
+			postMessage(request: { id: string; type: string }) {
+				if (request.type !== 'initialize' && request.type !== 'set-render-options') return;
+				queueMicrotask(() => {
+					for (const listener of this.listeners.get('message') ?? [])
+						listener({
+							data: {
+								type: 'success',
+								id: request.id,
+								requestType: request.type
+							}
+						});
+				});
+			}
+
+			terminate() {}
+		}
+
+		vi.stubGlobal(
+			'ResizeObserver',
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			}
+		);
+		vi.stubGlobal('Worker', TestWorker);
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+			x: 0,
+			y: 0,
+			width: 1200,
+			height: 800,
+			top: 0,
+			right: 1200,
+			bottom: 800,
+			left: 0,
+			toJSON: () => ({})
+		});
+		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+		Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+			configurable: true,
+			value: vi.fn()
+		});
+	});
+
 	afterEach(() => {
 		cleanup();
+		Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 		Reflect.deleteProperty(window, 'webkit');
 	});
 
@@ -178,7 +243,6 @@ describe('diff renderer semantics', () => {
 	});
 
 	it('requests an unloaded file diff once when its accordion opens', async () => {
-		const user = userEvent.setup();
 		const postMessage = vi.fn();
 		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
 		const page = render(Page);
@@ -207,9 +271,12 @@ describe('diff renderer semantics', () => {
 		const expand = await within(page.container).findByRole('button', {
 			name: 'Expand diff for Sources/App.swift'
 		});
-		await user.click(expand);
-		expect(within(page.container).getByText('Loading diff…')).toBeTruthy();
-		expect((expand as HTMLButtonElement).disabled).toBe(true);
+		expand.click();
+		await waitFor(() => expect(within(page.container).getByText('Loading diff…')).toBeTruthy());
+		const loading = within(page.container).getByRole('button', {
+			name: 'Loading diff for Sources/App.swift'
+		}) as HTMLButtonElement;
+		expect(loading.disabled).toBe(true);
 		const requests = postMessage.mock.calls
 			.map(([message]) => message)
 			.filter(
@@ -353,6 +420,7 @@ describe('diff renderer semantics', () => {
 		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
 		const rows = changesPaneRows(21);
 		expect(
 			window.ibudoDiffRenderer?.receive(
@@ -379,10 +447,10 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		const toggles = await within(page.container).findAllByRole('button', {
-			name: /fallback for Sources\/File-/
+			name: /diff for Sources\/File-/
 		});
 		expect(toggles).toHaveLength(1);
-		expect(toggles[0].getAttribute('aria-label')).toBe('Expand fallback for Sources/File-5.swift');
+		expect(toggles[0].getAttribute('aria-label')).toBe('Expand diff for Sources/File-5.swift');
 		expect(toggles[0].getAttribute('aria-expanded')).toBe('false');
 
 		await waitFor(() => expect(document.querySelector('file-tree-container')).toBeTruthy());
@@ -398,13 +466,13 @@ describe('diff renderer semantics', () => {
 		await waitFor(() =>
 			expect(
 				within(page.container).getByRole('button', {
-					name: 'Expand fallback for Sources/File-8.swift'
+					name: 'Expand diff for Sources/File-8.swift'
 				})
 			).toBeTruthy()
 		);
 		expect(
 			within(page.container).queryByRole('button', {
-				name: 'Expand fallback for Sources/File-5.swift'
+				name: 'Expand diff for Sources/File-5.swift'
 			})
 		).toBeNull();
 		expect(postMessage).toHaveBeenCalledWith(
@@ -425,6 +493,7 @@ describe('diff renderer semantics', () => {
 	it('falls back to the first file-rail path above 20 files', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
 		const rows = changesPaneRows(21);
 		expect(
 			window.ibudoDiffRenderer?.receive(
@@ -451,12 +520,12 @@ describe('diff renderer semantics', () => {
 
 		expect(
 			await within(page.container).findByRole('button', {
-				name: 'Expand fallback for Sources/File-0.swift'
+				name: 'Expand diff for Sources/File-0.swift'
 			})
 		).toBeTruthy();
 		expect(
 			within(page.container).queryByRole('button', {
-				name: 'Expand fallback for Sources/Missing.swift'
+				name: 'Expand diff for Sources/Missing.swift'
 			})
 		).toBeNull();
 	});
@@ -464,6 +533,7 @@ describe('diff renderer semantics', () => {
 	it('keeps all 20 file accordions collapsed at the threshold', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
 		expect(
 			window.ibudoDiffRenderer?.receive(
 				fixtureRequest('beginDocument', {
@@ -487,7 +557,7 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		const toggles = await within(page.container).findAllByRole('button', {
-			name: /Expand fallback for Sources\/File-/
+			name: /Expand diff for Sources\/File-/
 		});
 		expect(toggles).toHaveLength(20);
 		expect(toggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'false')).toBe(true);
@@ -546,7 +616,7 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Unified diff')).toBeNull();
 	});
 
-	it('keeps structured diffs out of the fallback-card path', async () => {
+	it('renders structured diffs through Pierre without standalone cards', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		const bridge = window.ibudoDiffRenderer;
@@ -667,11 +737,11 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 	});
 
-	it('reveals bounded fallback content only after explicit expansion', async () => {
-		const user = userEvent.setup();
+	it('keeps bounded fallback content inside the Pierre item', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		const bridge = window.ibudoDiffRenderer;
+		expect(await configureBridge()).toBe(true);
 		expect(
 			bridge?.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }))
 		).toBe(true);
@@ -680,18 +750,25 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		const toggle = await screen.findByRole('button', {
-			name: 'Expand fallback for Sources/App.swift'
+			name: 'Expand diff for Sources/App.swift'
 		});
 		expect(toggle.getAttribute('aria-expanded')).toBe('false');
 		expect(within(page.container).queryByText('bounded')).toBeNull();
 
-		await user.click(toggle);
-		expect(toggle.getAttribute('aria-expanded')).toBe('true');
-		expect(within(page.container).getByText('bounded')).toBeTruthy();
+		toggle.click();
+		const collapse = await screen.findByRole('button', {
+			name: 'Collapse diff for Sources/App.swift'
+		});
+		expect(collapse.getAttribute('aria-expanded')).toBe('true');
+		expect(await within(page.container).findByText('bounded')).toBeTruthy();
 
-		await user.click(toggle);
-		expect(toggle.getAttribute('aria-expanded')).toBe('false');
-		expect(within(page.container).queryByText('bounded')).toBeNull();
+		collapse.click();
+		expect(
+			(
+				await screen.findByRole('button', { name: 'Expand diff for Sources/App.swift' })
+			).getAttribute('aria-expanded')
+		).toBe('false');
+		await waitFor(() => expect(within(page.container).queryByText('bounded')).toBeNull());
 	});
 
 	it('offers collapse all whenever any file is expanded', async () => {
@@ -699,6 +776,7 @@ describe('diff renderer semantics', () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		const bridge = window.ibudoDiffRenderer;
+		expect(await configureBridge()).toBe(true);
 		expect(
 			bridge?.receive(
 				fixtureRequest('beginDocument', {
@@ -728,33 +806,36 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		expect(await within(page.container).findByRole('button', { name: 'Expand all' })).toBeTruthy();
-		await user.click(
+		(
 			await within(page.container).findByRole('button', {
-				name: 'Expand fallback for Sources/App.swift'
+				name: 'Expand diff for Sources/App.swift'
 			})
-		);
+		).click();
 
-		const collapseAll = within(page.container).getByRole('button', { name: 'Collapse all' });
+		const collapseAll = await within(page.container).findByRole('button', {
+			name: 'Collapse all'
+		});
 		expect(collapseAll).toBeTruthy();
 		await user.click(collapseAll);
 
 		expect(within(page.container).getByRole('button', { name: 'Expand all' })).toBeTruthy();
 		expect(
-			within(page.container).getByRole('button', {
-				name: 'Expand fallback for Sources/App.swift'
+			await within(page.container).findByRole('button', {
+				name: 'Expand diff for Sources/App.swift'
 			})
 		).toBeTruthy();
 		expect(
-			within(page.container).getByRole('button', {
-				name: 'Expand fallback for Sources/Second.swift'
+			await within(page.container).findByRole('button', {
+				name: 'Expand diff for Sources/Second.swift'
 			})
 		).toBeTruthy();
 	});
 
-	it('orders fallback diffs by filename and colors added and deleted badges', async () => {
+	it('orders metadata-only Pierre items by filename and colors their badges', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		const bridge = window.ibudoDiffRenderer;
+		expect(await configureBridge()).toBe(true);
 		expect(
 			bridge?.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }))
 		).toBe(true);
@@ -784,7 +865,7 @@ describe('diff renderer semantics', () => {
 		).toBe(true);
 
 		const toggles = await within(page.container).findAllByRole('button', {
-			name: /fallback for Sources\//
+			name: /diff for Sources\//
 		});
 		expect(toggles.map((toggle) => toggle.textContent?.replaceAll(/\s/g, ''))).toEqual([
 			'›ASources/Alpha.swift+1−1',
