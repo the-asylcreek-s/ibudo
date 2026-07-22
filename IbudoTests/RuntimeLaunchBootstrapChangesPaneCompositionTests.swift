@@ -9,6 +9,21 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
+  func testChangesPaneUsesLoadingSurfaceOnlyDuringInitialAcquisition() {
+    XCTAssertEqual(
+      ChangesPaneRuntimeSurface(presentationState: .loading),
+      .loading)
+    XCTAssertEqual(
+      ChangesPaneRuntimeSurface(presentationState: .refreshing),
+      .renderer)
+    XCTAssertEqual(
+      ChangesPaneRuntimeSurface(presentationState: .ready),
+      .renderer)
+    XCTAssertEqual(
+      ChangesPaneRuntimeSurface(presentationState: .degraded),
+      .degraded)
+  }
+
   func testProductionPathKeepsCapturedReposAcrossFocusSourcesAndShowsModeStates() async throws {
     let recorder = ChangesPaneCompositionRecorder()
     let sessionFactory = ChangesPaneCompositionSessionFactory()

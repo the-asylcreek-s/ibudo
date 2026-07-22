@@ -484,6 +484,24 @@ private struct DiffRuntimePaneBridge: View {
 }
 
 @MainActor
+enum ChangesPaneRuntimeSurface: Equatable {
+  case loading
+  case renderer
+  case degraded
+
+  init(presentationState: ChangesPanePresentationState) {
+    switch presentationState {
+    case .loading:
+      self = .loading
+    case .degraded:
+      self = .degraded
+    case .clean, .ready, .refreshing, .pending, .unavailable, .failure:
+      self = .renderer
+    }
+  }
+}
+
+@MainActor
 private struct ChangesRuntimePaneBridge: View {
   @ObservedObject var model: ChangesPaneRuntimeModel
   let isVisible: Bool
@@ -492,12 +510,15 @@ private struct ChangesRuntimePaneBridge: View {
 
   var body: some View {
     Group {
-      if model.presentationState == .degraded {
+      switch ChangesPaneRuntimeSurface(presentationState: model.presentationState) {
+      case .loading:
+        ProgressView("Preparing Changes…")
+      case .degraded:
         VStack(spacing: 8) {
           Text("Changes renderer is unavailable.")
           Button("Retry", action: model.retry)
         }
-      } else {
+      case .renderer:
         DiffRendererNativeHost(
           runtimeView: model.hostView,
           isVisible: isVisible,
