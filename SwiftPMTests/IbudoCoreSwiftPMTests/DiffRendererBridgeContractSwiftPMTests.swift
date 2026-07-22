@@ -41,6 +41,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
           .beginFileUpdate,
           .appendFileUpdate,
           .completeFileUpdate,
+          .activateFile,
           .updateOptions,
           .restoreHints,
           .cancelRequest,

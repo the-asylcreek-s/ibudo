@@ -5,6 +5,35 @@ import XCTest
 
 @MainActor
 extension RuntimeLaunchBootstrapChangesPaneTests {
+  func testNativeFileActivationWaitsForContentAndRepeatsWithoutPaneRedelivery() async throws {
+    let harness = ChangesPaneRuntimeHarness()
+    let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+
+    model.activateFile("Two.swift")
+    XCTAssertEqual(model.context.selectedFile, "Two.swift")
+
+    model.load()
+    await harness.waitForAcquisitionCount(1)
+    harness.completeNext(
+      with: harness.snapshot(generation: 1, paths: ["One.swift", "Two.swift"]))
+    await harness.waitUntil {
+      model.presentationState == .ready
+        && harness.sessionFactory.sessions.first?.activatedFileIDs == ["file-1-1"]
+    }
+    let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
+    let paneUpdateCount = session.changesPaneUpdates.count
+
+    model.activateFile("Two.swift")
+    await harness.waitUntil { session.activatedFileIDs.count == 2 }
+
+    XCTAssertEqual(session.activatedFileIDs, ["file-1-1", "file-1-1"])
+    XCTAssertEqual(session.changesPaneUpdates.count, paneUpdateCount)
+  }
+
   func testTreeSelectionPersistsWithoutRedeliveringOrEchoingRendererState() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")

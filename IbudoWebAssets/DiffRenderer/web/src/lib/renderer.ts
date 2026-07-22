@@ -184,6 +184,7 @@ interface RendererRequest {
 		| 'beginFileUpdate'
 		| 'appendFileUpdate'
 		| 'completeFileUpdate'
+		| 'activateFile'
 		| 'updateOptions'
 		| 'restoreHints'
 		| 'cancelRequest'
@@ -751,6 +752,7 @@ const parsePayload = (
 			return exactKeys(value, ['changesPane']) && parseChangesPane(value.changesPane);
 		case 'beginFileUpdate':
 		case 'completeFileUpdate':
+		case 'activateFile':
 			return exactKeys(value, ['fileID']) && identifier(value.fileID);
 		case 'appendFileUpdate':
 			return (
@@ -804,6 +806,7 @@ export const StrictRendererSchema = {
 				'beginFileUpdate',
 				'appendFileUpdate',
 				'completeFileUpdate',
+				'activateFile',
 				'updateOptions',
 				'restoreHints',
 				'cancelRequest',
@@ -1070,6 +1073,8 @@ export interface RendererSnapshot {
 	capabilities: DiffRendererCapabilities;
 	stale: boolean;
 	restoreHints: DiffRestoreHints | null;
+	activatedFileID: string | null;
+	fileActivationRevision: number;
 	runtimeConfiguration: RendererRuntimeConfiguration | null;
 	renderRevision: number;
 }
@@ -1103,6 +1108,8 @@ export class RendererController {
 		capabilities: disabledCapabilities,
 		stale: false,
 		restoreHints: null,
+		activatedFileID: null,
+		fileActivationRevision: 0,
 		runtimeConfiguration: null,
 		renderRevision: 0
 	};
@@ -1146,6 +1153,8 @@ export class RendererController {
 		this.snapshot.capabilities = disabledCapabilities;
 		this.snapshot.stale = false;
 		this.snapshot.restoreHints = null;
+		this.snapshot.activatedFileID = null;
+		this.snapshot.fileActivationRevision = 0;
 		this.snapshot.runtimeConfiguration = structuredClone(runtimeConfiguration);
 		this.snapshot.renderRevision = 0;
 		this.resetRenderHandshake();
@@ -1191,6 +1200,11 @@ export class RendererController {
 		)
 			return false;
 		if (
+			request.operation === 'activateFile' &&
+			!this.snapshot.files.some((file) => file.fileID === request.payload?.fileID)
+		)
+			return false;
+		if (
 			request.operation === 'beginDocument' &&
 			this.lifecycle === 'active' &&
 			request.requestID !== this.identity.requestID
@@ -1218,6 +1232,8 @@ export class RendererController {
 				this.snapshot.changesPane = metadata.changesPane ?? null;
 				this.snapshot.fileRail = metadata.changesPane?.fileRail ?? metadata.fileRail ?? null;
 				this.snapshot.restoreHints = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.renderRevision = 0;
 				this.resetRenderHandshake();
 				this.lifecycle = 'active';
@@ -1312,6 +1328,28 @@ export class RendererController {
 				this.fileUpdate = null;
 				break;
 			}
+			case 'activateFile': {
+				const fileID = request.payload?.fileID as string;
+				const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID)!;
+				const selectedPath = file.displayPath;
+				this.snapshot.activatedFileID = fileID;
+				this.snapshot.fileActivationRevision += 1;
+				if (this.snapshot.fileRail)
+					this.snapshot.fileRail = { ...this.snapshot.fileRail, selectedPath };
+				if (this.snapshot.changesPane) {
+					const fileRail = this.snapshot.changesPane.fileRail
+						? { ...this.snapshot.changesPane.fileRail, selectedPath }
+						: this.snapshot.changesPane.fileRail;
+					this.snapshot.changesPane = {
+						...this.snapshot.changesPane,
+						selectedRelativeFile: selectedPath,
+						fileRail
+					};
+				}
+				if (file.loadState === 'unloaded') this.requestFileDiff(fileID);
+				else file.collapsed = false;
+				break;
+			}
 			case 'restoreHints':
 				this.snapshot.restoreHints = request.payload?.restoreHints as unknown as DiffRestoreHints;
 				this.model.restore(this.snapshot.restoreHints);
@@ -1327,6 +1365,8 @@ export class RendererController {
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
 				this.snapshot.changesPane = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.lifecycle = 'cancelled';
@@ -1341,6 +1381,8 @@ export class RendererController {
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
 				this.snapshot.changesPane = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.snapshot.stale = false;

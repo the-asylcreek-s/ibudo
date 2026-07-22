@@ -16,6 +16,7 @@
 		files,
 		retainOnEmpty = false,
 		focusPath = null,
+		focusRevision = 0,
 		runtimeConfiguration,
 		renderRevision = 0,
 		restoreHints = null,
@@ -30,6 +31,7 @@
 		files: RendererFileSnapshot[];
 		retainOnEmpty?: boolean;
 		focusPath?: string | null;
+		focusRevision?: number;
 		runtimeConfiguration: RendererRuntimeConfiguration;
 		renderRevision?: number;
 		restoreHints?: DiffRestoreHints | null;
@@ -120,7 +122,7 @@
 	});
 
 	$effect(() => {
-		if (focusPath && adapter?.focusFile?.(focusPath)) onFocus();
+		if (focusRevision >= 0 && focusPath && adapter?.focusFile?.(focusPath)) onFocus();
 	});
 </script>
 

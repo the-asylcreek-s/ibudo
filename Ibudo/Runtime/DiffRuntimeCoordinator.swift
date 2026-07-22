@@ -137,6 +137,7 @@ final class DiffRuntimeCoordinator {
   private let bonsplitWorkspaceTabSurfaceRegistry: BonsplitWorkspaceTabSurfaceRegistry?
   private var models: [PaneContentID: DiffRuntimePaneModel] = [:]
   private var changesModels: [PaneContentID: ChangesPaneRuntimeModel] = [:]
+  private var pendingChangesFileActivations: [PaneContentID: [String]] = [:]
   private var isTerminating = false
 
   init(
@@ -203,6 +204,7 @@ final class DiffRuntimeCoordinator {
   func releaseRuntime(for paneID: PaneContentID) {
     models.removeValue(forKey: paneID)?.cancel()
     changesModels.removeValue(forKey: paneID)?.cancel()
+    pendingChangesFileActivations.removeValue(forKey: paneID)
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
   }
 
@@ -215,6 +217,7 @@ final class DiffRuntimeCoordinator {
     models.removeAll()
     changesModels.values.forEach { $0.cancel() }
     changesModels.removeAll()
+    pendingChangesFileActivations.removeAll()
     await runtimeStore.releaseAll()
   }
 
@@ -245,6 +248,7 @@ final class DiffRuntimeCoordinator {
     isTerminating = true
     models.values.forEach { $0.cancel() }
     changesModels.values.forEach { $0.cancel() }
+    pendingChangesFileActivations.removeAll()
   }
 
   func state(for paneID: PaneContentID) -> DiffRuntimePaneModel.State? {
@@ -269,6 +273,13 @@ final class DiffRuntimeCoordinator {
     changesModels[paneID]?.selectMode(mode)
   }
   func toggleChangesPaneRail(for paneID: PaneContentID) { changesModels[paneID]?.toggleFileRail() }
+  func activateChangesFile(_ path: String, for paneID: PaneContentID) {
+    guard let model = changesModels[paneID] else {
+      pendingChangesFileActivations[paneID, default: []].append(path)
+      return
+    }
+    model.activateFile(path)
+  }
 
   func dispatchChangesPaneAction(
     _ action: ChangesPaneAction,
@@ -379,6 +390,7 @@ final class DiffRuntimeCoordinator {
         self?.persist(context: context, for: paneID)
       })
     changesModels[paneID] = model
+    pendingChangesFileActivations.removeValue(forKey: paneID)?.forEach(model.activateFile)
     return model
   }
 
@@ -409,6 +421,7 @@ final class DiffRuntimeCoordinator {
     }
     for paneID in Set(changesModels.keys).subtracting(livePaneIDs) {
       changesModels.removeValue(forKey: paneID)?.cancel()
+      pendingChangesFileActivations.removeValue(forKey: paneID)
     }
     await runtimeStore.reconcile(livePaneIDs: Set(livePaneIDs.map(\.rawValue)))
   }

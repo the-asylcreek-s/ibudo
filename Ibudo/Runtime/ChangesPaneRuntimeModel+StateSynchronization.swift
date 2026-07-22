@@ -4,6 +4,14 @@ import IbudoDiffRuntime
 import IbudoServices
 
 extension ChangesPaneRuntimeModel {
+  var canRefresh: Bool {
+    presentationState == .clean || presentationState == .ready
+  }
+
+  var canRetry: Bool {
+    presentationState == .unavailable || presentationState == .failure
+  }
+
   func synchronizeCurrentPresentation(
     restoreIntent: DiffRendererRestoreIntent = .preserveSession
   ) {

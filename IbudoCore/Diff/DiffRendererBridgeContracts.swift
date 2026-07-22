@@ -26,6 +26,7 @@ public enum DiffRendererRequestOperation: String, Sendable, Codable, Equatable, 
   case beginFileUpdate
   case appendFileUpdate
   case completeFileUpdate
+  case activateFile
   case updateOptions
   case restoreHints
   case cancelRequest
@@ -759,7 +760,7 @@ public enum DiffBridgeValidator {
       else { return false }
       return pane.requestID == request.requestID && pane.paneContentID == request.paneID
         && pane.documentID == request.documentID && pane.generation == request.generation
-    case .beginFileUpdate, .completeFileUpdate:
+    case .beginFileUpdate, .completeFileUpdate, .activateFile:
       return request.payload?.containsOnlyFileID == true
     case .appendFileUpdate:
       guard request.payload?.containsOnlyFileItems == true,

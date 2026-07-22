@@ -119,6 +119,10 @@ public final class DiffRendererWebKitRuntimeSession: DiffRendererRuntimeSession 
     try await bridge?.replaceFile(file, in: document)
   }
 
+  public func activateFile(_ fileID: String) async throws {
+    try await bridge?.activateFile(fileID)
+  }
+
   public func restoreHints() async -> DiffRestoreHints? {
     await bridge?.restoreHints
   }

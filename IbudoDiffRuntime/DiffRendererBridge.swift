@@ -309,6 +309,10 @@ public actor DiffRendererBridge {
     try await send(operation: .completeFileUpdate, payload: .fileID(file.fileID), token: token)
   }
 
+  public func activateFile(_ fileID: String) async throws {
+    try await sendCurrent(operation: .activateFile, payload: .fileID(fileID))
+  }
+
   public func restore(_ hints: DiffRestoreHints) async throws {
     try await sendCurrent(operation: .restoreHints, payload: .restoreHints(hints))
     restoreHints = hints

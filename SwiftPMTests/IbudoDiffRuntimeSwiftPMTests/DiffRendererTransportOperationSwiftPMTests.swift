@@ -18,6 +18,20 @@ struct DiffRendererTransportOperationSwiftPMTests {
     #expect(await transport.operations == [.beginDocument, .appendItems, .completeDocument])
   }
 
+  @Test("file activation sends only the stable file identity")
+  func fileActivation() async throws {
+    let transport = OperationRecordingTransport()
+    let identity = DiffRendererIdentity(
+      requestID: "request-1", paneID: "pane-1", documentID: "document-1", generation: 1)
+    let bridge = DiffRendererBridge(identity: identity, transport: transport)
+    _ = await bridge.receiveReady(identity, isMainFrame: true)
+    try await bridge.deliver(operationDocument())
+
+    try await bridge.activateFile("file-1")
+
+    #expect(await transport.operations.last == .activateFile)
+  }
+
   @Test("cancel before attachment retires the operation and cancels later attachment")
   func cancelBeforeAttachment() async {
     let operation = DiffRendererTransportOperationTicket()

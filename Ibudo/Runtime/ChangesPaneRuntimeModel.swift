@@ -42,6 +42,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   private var currentSnapshot: GitChangesDiffSnapshot?
   var baseSnapshot: GitChangesDiffSnapshot?
   private var refreshTask: Task<Void, Never>?
+  private var fileActivationTask: Task<Void, Never>?
+  private var fileActivationTaskID: UUID?
+  private var pendingFileActivations: [String] = []
   var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
   var currentDiffRequest: GitChangesDiffRequest?
   private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
@@ -114,7 +117,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       selectMode(updated.diffMode)
       return
     }
-    let selectedFileChanged = updated.selectedFile != context.selectedFile
+    let fileRailChanged = updated.fileRailState != context.fileRailState
     var next = context
     if updated.selectedFile != context.selectedFile {
       next = next.replacingSelectedFile(updated.selectedFile)
@@ -131,10 +134,22 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     if next != context {
       updateContext(next)
       applyPaneRailState(render: false)
-      synchronizeCurrentPresentation(
-        restoreIntent: selectedFileChanged
-          ? .native(lastSafeDocument.flatMap(restoreHints(for:))) : .preserveSession)
+      if fileRailChanged { synchronizeCurrentPresentation() }
     }
+  }
+
+  func activateFile(_ path: String) {
+    guard !isClosed else { return }
+    var updated = context.replacingSelectedFile(path)
+    if let fileID = lastSafeDocument?.files.first(where: { $0.displayPath == path })?.fileID {
+      updated = context(updated, focusing: fileID, hunkID: nil)
+    }
+    if updated != context {
+      updateContext(updated)
+      applyPaneRailState(render: false)
+    }
+    pendingFileActivations.append(path)
+    deliverPendingFileActivation()
   }
 
   func toggleFileRail() {
@@ -345,6 +360,10 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     isClosed = true
     refreshTask?.cancel()
     refreshTask = nil
+    fileActivationTask?.cancel()
+    fileActivationTask = nil
+    fileActivationTaskID = nil
+    pendingFileActivations.removeAll()
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
@@ -365,6 +384,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   deinit {
     refreshTask?.cancel()
+    fileActivationTask?.cancel()
+    fileActivationTask = nil
+    fileActivationTaskID = nil
     fileDiffTasks.values.forEach { $0.cancel() }
     mutationTasks.values.forEach { $0.cancel() }
     pendingProjectionTask?.cancel()
@@ -377,6 +399,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   ) {
     guard !isClosed else { return }
     refreshTask?.cancel()
+    fileActivationTask?.cancel()
+    fileActivationTask = nil
+    fileActivationTaskID = nil
     fileDiffTasks.values.forEach { $0.cancel() }
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
@@ -459,6 +484,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         latestSourceModeRevision = 0
         latestVisibilityRevision = 0
         accept(snapshot: snapshot, status: status)
+        deliverPendingFileActivation()
         recordDiagnostic(
           phase: .refresh, result: .succeeded,
           requestID: refreshRequestID, documentID: request.documentID,
@@ -749,6 +775,33 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     contextDidChange(context)
   }
 
+  private func deliverPendingFileActivation() {
+    guard fileActivationTask == nil,
+      let path = pendingFileActivations.first,
+      let document = lastSafeDocument,
+      presentedRequestID != nil,
+      presentationState == .ready || presentationState == .pending
+    else { return }
+    guard let fileID = document.files.first(where: { $0.displayPath == path })?.fileID else {
+      pendingFileActivations.removeFirst()
+      deliverPendingFileActivation()
+      return
+    }
+    let updated = context(context.replacingSelectedFile(path), focusing: fileID, hunkID: nil)
+    if updated != context { updateContext(updated) }
+    let taskID = UUID()
+    fileActivationTaskID = taskID
+    fileActivationTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      try? await handle.activateFile(fileID)
+      guard fileActivationTaskID == taskID else { return }
+      fileActivationTask = nil
+      fileActivationTaskID = nil
+      if pendingFileActivations.first == path { pendingFileActivations.removeFirst() }
+      deliverPendingFileActivation()
+    }
+  }
+
   private func restoreHints(for document: DiffDocument) -> DiffRestoreHints? {
     DiffRestoreHintValidator.hints(from: context.rendererRestoreState, in: document)
   }
@@ -891,14 +944,6 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     self.baseSnapshot = stale
     currentSnapshot = stale
     lastSafeDocument = document
-  }
-
-  var canRefresh: Bool {
-    presentationState == .clean || presentationState == .ready
-  }
-
-  var canRetry: Bool {
-    presentationState == .unavailable || presentationState == .failure
   }
 
   private func selectedRailPath(in rows: [DiffFileRailRow]) -> RepositoryRelativePath? {

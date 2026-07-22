@@ -136,7 +136,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.context.fileRailState.isVisible, true)
   }
 
-  func testPersistedFileTargetReuseReplacesPreviousRendererFocus() async throws {
+  func testPersistedFileTargetUpdatesNativeStateWithoutRendererRedelivery() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo", selectedFile: "One.swift")
     defer {
@@ -150,19 +150,16 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
       with: harness.snapshot(generation: 1, paths: ["One.swift", "Two.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
     XCTAssertTrue(model.selectFile(try RepositoryRelativePath("One.swift"), origin: .native))
+    let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
+    let restoreCount = session.restoredHints.count
+    let paneUpdateCount = session.changesPaneUpdates.count
 
     model.applyPersistedIntent(model.context.replacingSelectedFile("Two.swift"))
-    await harness.waitUntil {
-      harness.sessionFactory.sessions.first?.restoredHints.last?.focusedTarget?.fileID
-        == "file-1-1"
-    }
 
     XCTAssertEqual(model.context.selectedFile, "Two.swift")
     XCTAssertEqual(model.context.rendererRestoreState.values["focused_file"], "file-1-1")
-    XCTAssertEqual(
-      harness.sessionFactory.sessions.first?.changesPaneUpdates.last?.fileRail?.selectedPath?
-        .rawValue,
-      "Two.swift")
+    XCTAssertEqual(session.restoredHints.count, restoreCount)
+    XCTAssertEqual(session.changesPaneUpdates.count, paneUpdateCount)
   }
 
   func testSelectionReconcilesToNextThenPreviousRow() async throws {

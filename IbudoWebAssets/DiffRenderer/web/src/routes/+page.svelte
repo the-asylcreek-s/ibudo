@@ -59,13 +59,22 @@
 		)?.displayPath ?? null
 	);
 	let nativeRailPath = $derived(snapshot.fileRail?.selectedPath ?? null);
+	let activatedPath = $derived(
+		snapshot.files.find((file) => file.fileID === snapshot.activatedFileID)?.displayPath ?? null
+	);
 	let firstRailPath = $derived(snapshot.fileRail?.rows[0]?.path ?? null);
 	let requestedPresentedPath = $derived(
-		treeSelectedPath ?? pane?.selectedRelativeFile ?? nativeRailPath ?? nativeRestorePath ?? null
+		activatedPath ??
+			treeSelectedPath ??
+			pane?.selectedRelativeFile ??
+			nativeRailPath ??
+			nativeRestorePath ??
+			null
 	);
 	let presentedPath = $derived(
 		usesFocusedFilePresentation
 			? ([
+					activatedPath,
 					treeSelectedPath,
 					pane?.selectedRelativeFile ?? null,
 					nativeRailPath,
@@ -349,6 +358,7 @@
 					files={presentedFiles}
 					retainOnEmpty={usesFocusedFilePresentation}
 					focusPath={pierrePath}
+					focusRevision={snapshot.fileActivationRevision}
 					renderRevision={snapshot.renderRevision}
 					restoreHints={snapshot.restoreHints}
 					runtimeConfiguration={snapshot.runtimeConfiguration}

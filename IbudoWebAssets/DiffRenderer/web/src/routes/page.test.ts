@@ -605,6 +605,109 @@ describe('diff renderer semantics', () => {
 		expect(toggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'false')).toBe(true);
 	});
 
+	it('activates the matching accordion from a native file row at the threshold', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							fileRail: {
+								rows: changesPaneRows(20),
+								isVisible: false,
+								filterText: '',
+								selectedPath: null
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: changesPaneItems(20) }, 1)
+			)
+		).toBe(true);
+
+		expect(
+			window.ibudoDiffRenderer?.receive(fixtureRequest('activateFile', { fileID: 'file-5' }, 2))
+		).toBe(true);
+
+		expect(
+			await within(page.container).findByRole('button', {
+				name: 'Collapse diff for Sources/File-5.swift'
+			})
+		).toBeTruthy();
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Expand diff for Sources/File-6.swift'
+			})
+		).toBeTruthy();
+	});
+
+	it('switches to and lazily loads the activated native file above the threshold', async () => {
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
+		const rows = changesPaneRows(21);
+		const files = changesPaneItems(21).map((file) => ({
+			...file,
+			hunks: null,
+			loadState: 'unloaded' as const
+		}));
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							selectedRelativeFile: rows[0].path,
+							fileRail: {
+								rows,
+								isVisible: true,
+								filterText: '',
+								selectedPath: rows[0].path
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(fixtureRequest('appendItems', { items: files }, 1))
+		).toBe(true);
+
+		expect(
+			window.ibudoDiffRenderer?.receive(fixtureRequest('activateFile', { fileID: 'file-8' }, 2))
+		).toBe(true);
+
+		await waitFor(() => expect(within(page.container).getByText('Loading diff…')).toBeTruthy());
+		expect(
+			within(page.container).getByRole('button', {
+				name: 'Loading diff for Sources/File-8.swift'
+			})
+		).toBeTruthy();
+		expect(
+			within(page.container).queryByRole('button', {
+				name: /diff for Sources\/File-0.swift/
+			})
+		).toBeNull();
+		expect(postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: 'actionRequested',
+				payload: {
+					intent: {
+						type: 'requestFileDiff',
+						path: 'Sources/File-8.swift'
+					}
+				}
+			})
+		);
+	});
+
 	it('renders changes as the main view with the file rail on the right', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());

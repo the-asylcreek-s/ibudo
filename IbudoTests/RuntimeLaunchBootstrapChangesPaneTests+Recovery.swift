@@ -107,6 +107,7 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   private(set) var renderedIdentities: [DiffRendererIdentity] = []
   private(set) var changesPaneUpdates: [DiffDocument] = []
   private(set) var replacedFiles: [DiffFile] = []
+  private(set) var activatedFileIDs: [String] = []
   private(set) var restoredHints: [DiffRestoreHints] = []
   private var shouldSuspendRender = false
   private var shouldFailRender = false
@@ -142,6 +143,10 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   func replaceFile(_ file: DiffFile, in _: DiffDocument) async throws {
     try Task.checkCancellation()
     replacedFiles.append(file)
+  }
+
+  func activateFile(_ fileID: String) async throws {
+    activatedFileIDs.append(fileID)
   }
 
   func suspendNextRender() { shouldSuspendRender = true }

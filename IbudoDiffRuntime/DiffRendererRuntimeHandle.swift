@@ -37,6 +37,7 @@ public protocol DiffRendererRuntimeSession: AnyObject {
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws
   func updateChangesPane(_ document: DiffDocument) async throws
   func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws
+  func activateFile(_ fileID: String) async throws
   func restore(_ hints: DiffRestoreHints) async throws
   func restoreHints() async -> DiffRestoreHints?
   func setVisible(_ isVisible: Bool)
@@ -49,6 +50,7 @@ extension DiffRendererRuntimeSession {
   public func restore(_: DiffRestoreHints) async throws {}
   public func updateChangesPane(_: DiffDocument) async throws {}
   public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
+  public func activateFile(_: String) async throws {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
 }
 
@@ -194,6 +196,11 @@ public final class DiffRendererRuntimeHandle {
     else { throw DiffRendererBridgeError.superseded }
     currentDocument = document
     try await session.replaceFile(file, in: document)
+  }
+
+  public func activateFile(_ fileID: String) async throws {
+    guard state != .released, let session else { throw DiffRendererBridgeError.superseded }
+    try await session.activateFile(fileID)
   }
 
   public func restore(_ hints: DiffRestoreHints) async throws {

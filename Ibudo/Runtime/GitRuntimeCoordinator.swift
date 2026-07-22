@@ -111,7 +111,8 @@ final class GitRuntimeCoordinator {
     actionContext: ActionContextSnapshot,
     selectedFile: String?,
     tabStore: @MainActor (WorkspaceTabID) -> WorkspaceTabStore?,
-    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void
+    focusPane: @MainActor (PaneContentID, WorkspaceTabID, ActionContextSnapshot) -> Void,
+    activateFile: @MainActor (PaneContentID, String) -> Void = { _, _ in }
   ) -> GitActionResult {
     guard
       let workspaceTabID = actionContext.workspaceTab?.id,
@@ -141,6 +142,7 @@ final class GitRuntimeCoordinator {
     ) {
     case .created(let paneID), .focusedExisting(let paneID):
       focusPane(paneID, workspaceTabID, actionContext)
+      if let selectedFile { activateFile(paneID, selectedFile) }
       recordChangesPaneCaptureSucceeded(resolvedContext: resolvedContext)
       return .succeeded
     case .invalidContext:

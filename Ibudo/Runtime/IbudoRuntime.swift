@@ -375,6 +375,9 @@ extension IbudoRuntime {
           context: context,
           reason: .paneFocusAction
         )
+      },
+      activateFile: { paneID, path in
+        diffRuntimeCoordinator.activateChangesFile(path, for: paneID)
       }
     )
   }
