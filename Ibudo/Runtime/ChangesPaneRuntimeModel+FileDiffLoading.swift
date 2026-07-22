@@ -69,7 +69,8 @@ extension ChangesPaneRuntimeModel {
       fileRail: updatedFileRail(snapshot.document.fileRail, with: file))
     baseSnapshot = replacingSnapshot(
       snapshot, document: document, actions: snapshot.fileActionsByID)
-    projectPendingFileOperations(render: render)
+    projectPendingFileOperations(render: false)
+    if render { publishFileUpdate(file) }
   }
 
   private func updatedFileRail(

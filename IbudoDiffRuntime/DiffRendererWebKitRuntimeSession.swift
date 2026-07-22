@@ -111,6 +111,14 @@ public final class DiffRendererWebKitRuntimeSession: DiffRendererRuntimeSession 
     try await bridge?.restore(hints)
   }
 
+  public func updateChangesPane(_ document: DiffDocument) async throws {
+    try await bridge?.updateChangesPane(document)
+  }
+
+  public func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws {
+    try await bridge?.replaceFile(file, in: document)
+  }
+
   public func restoreHints() async -> DiffRestoreHints? {
     await bridge?.restoreHints
   }

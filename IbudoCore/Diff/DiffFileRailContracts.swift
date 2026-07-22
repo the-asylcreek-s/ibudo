@@ -94,8 +94,13 @@ public struct DiffFileRailFilterState: Sendable, Codable, Equatable {
   public static let maximumLength = 256
   public let filterText: String
   public let origin: DiffFileRailSelectionOrigin
+  public let revision: Int
 
-  public init(filterText: String, origin: DiffFileRailSelectionOrigin) throws {
+  public init(
+    filterText: String,
+    origin: DiffFileRailSelectionOrigin,
+    revision: Int = 0
+  ) throws {
     let filterText = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard filterText.count <= Self.maximumLength,
       filterText.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
@@ -104,18 +109,21 @@ public struct DiffFileRailFilterState: Sendable, Codable, Equatable {
     }
     self.filterText = filterText
     self.origin = origin
+    self.revision = revision
   }
 
   private enum CodingKeys: String, CodingKey {
     case filterText
     case origin
+    case revision
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       filterText: container.decode(String.self, forKey: .filterText),
-      origin: container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin)
+      origin: container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin),
+      revision: container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
     )
   }
 }

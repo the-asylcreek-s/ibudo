@@ -22,6 +22,10 @@ public enum DiffRendererRequestOperation: String, Sendable, Codable, Equatable, 
   case beginDocument
   case appendItems
   case completeDocument
+  case updateChangesPane
+  case beginFileUpdate
+  case appendFileUpdate
+  case completeFileUpdate
   case updateOptions
   case restoreHints
   case cancelRequest
@@ -137,17 +141,23 @@ public struct DiffRendererRequestPayload: Sendable, Codable, Equatable {
   public let items: [DiffFile]?
   public let options: DiffRendererOptions?
   public let restoreHints: DiffRestoreHints?
+  public let changesPane: ChangesPaneProjection?
+  public let fileID: String?
 
   private init(
     documentMetadata: DiffRendererDocumentMetadata? = nil,
     items: [DiffFile]? = nil,
     options: DiffRendererOptions? = nil,
-    restoreHints: DiffRestoreHints? = nil
+    restoreHints: DiffRestoreHints? = nil,
+    changesPane: ChangesPaneProjection? = nil,
+    fileID: String? = nil
   ) {
     self.documentMetadata = documentMetadata
     self.items = items
     self.options = options
     self.restoreHints = restoreHints
+    self.changesPane = changesPane
+    self.fileID = fileID
   }
 
   public static func documentMetadata(_ metadata: DiffRendererDocumentMetadata) -> Self {
@@ -166,11 +176,25 @@ public struct DiffRendererRequestPayload: Sendable, Codable, Equatable {
     Self(restoreHints: restoreHints)
   }
 
+  public static func changesPane(_ changesPane: ChangesPaneProjection) -> Self {
+    Self(changesPane: changesPane)
+  }
+
+  public static func fileID(_ fileID: String) -> Self {
+    Self(fileID: fileID)
+  }
+
+  public static func fileItems(fileID: String, items: [DiffFile]) -> Self {
+    Self(items: items, fileID: fileID)
+  }
+
   private enum CodingKeys: String, CodingKey, CaseIterable {
     case documentMetadata
     case items
     case options
     case restoreHints
+    case changesPane
+    case fileID
   }
 
   public init(from decoder: Decoder) throws {
@@ -186,6 +210,8 @@ public struct DiffRendererRequestPayload: Sendable, Codable, Equatable {
     items = try container.decodeIfPresent([DiffFile].self, forKey: .items)
     options = try container.decodeIfPresent(DiffRendererOptions.self, forKey: .options)
     restoreHints = try container.decodeIfPresent(DiffRestoreHints.self, forKey: .restoreHints)
+    changesPane = try container.decodeIfPresent(ChangesPaneProjection.self, forKey: .changesPane)
+    fileID = try container.decodeIfPresent(String.self, forKey: .fileID)
   }
 }
 
@@ -727,6 +753,21 @@ public enum DiffBridgeValidator {
       return metadata.documentID == request.documentID && metadata.generation == request.generation
     case .appendItems:
       return request.payload?.containsOnlyItems == true
+    case .updateChangesPane:
+      guard request.payload?.containsOnlyChangesPane == true,
+        let pane = request.payload?.changesPane
+      else { return false }
+      return pane.requestID == request.requestID && pane.paneContentID == request.paneID
+        && pane.documentID == request.documentID && pane.generation == request.generation
+    case .beginFileUpdate, .completeFileUpdate:
+      return request.payload?.containsOnlyFileID == true
+    case .appendFileUpdate:
+      guard request.payload?.containsOnlyFileItems == true,
+        let fileID = request.payload?.fileID,
+        let items = request.payload?.items,
+        !items.isEmpty
+      else { return false }
+      return items.allSatisfy { $0.fileID == fileID }
     case .updateOptions:
       return request.payload?.containsOnlyOptions == true
     case .restoreHints:

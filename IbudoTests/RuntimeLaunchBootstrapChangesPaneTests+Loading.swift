@@ -44,13 +44,16 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
     harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
     await harness.waitUntil {
       model.lastSafeDocument?.files[1].loadState == nil
-        && harness.sessionFactory.sessions.first?.renderedDocuments.last?.files[1].hunks?.first?
+        && harness.sessionFactory.sessions.first?.replacedFiles.last?.hunks?.first?
           .lines.first?.content == "loaded"
     }
     XCTAssertEqual(model.lastSafeDocument?.files[1].hunks?.first?.lines.first?.content, "loaded")
     XCTAssertEqual(model.lastSafeDocument?.files[1].fileID, "file-1-1")
     XCTAssertEqual(model.lastSafeDocument?.summary.additions, 8)
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows[1].additions, 7)
+    XCTAssertEqual(
+      harness.sessionFactory.sessions.first?.renderedDocuments.count,
+      renderedCountBeforeRequest)
   }
 
   func testRefreshTargetsCapturedRepoAndKeepsLastSafeDocumentWhileRefreshing() async throws {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	fixtureCapabilities,
+	fixtureChangesPaneProjection,
 	fixtureMetadata,
 	fixtureOptions,
 	fixtureRequest,
@@ -128,8 +129,8 @@ describe('strict native renderer wire', () => {
 			).ok
 		).toBe(false);
 		for (const intent of [
-			{ type: 'selectFile', path: 'Sources/App.swift', origin: 'tree' },
-			{ type: 'changeFileRailFilter', filterText: 'App', origin: 'tree' },
+			{ type: 'selectFile', path: 'Sources/App.swift', origin: 'tree', revision: 1 },
+			{ type: 'changeFileRailFilter', filterText: 'App', origin: 'tree', revision: 1 },
 			{ type: 'invokeFileAction', actionID: 'stage-app' },
 			{ type: 'navigate', target: 'nextHunk' }
 		])
@@ -617,6 +618,92 @@ describe('renderer request lifecycle', () => {
 });
 
 describe('renderer presentation and event parity', () => {
+	it('updates Changes pane state without replacing files or unchanged rail rows', () => {
+		const controller = new RendererController(() => {});
+		const changesPane = fixtureChangesPaneProjection({
+			fileRail: {
+				rows: [
+					{
+						rowID: 'rail-app',
+						path: 'Sources/App.swift',
+						status: 'modified',
+						stagedState: 'partial',
+						additions: 1,
+						deletions: 1,
+						isConflicted: false,
+						isPending: false,
+						contentState: 'current',
+						stageActionID: 'stage-app',
+						unstageActionID: null
+					}
+				],
+				isVisible: true,
+				filterText: '',
+				selectedPath: 'Sources/App.swift'
+			}
+		});
+		controller.receive(
+			fixtureRequest('beginDocument', {
+				documentMetadata: fixtureMetadata('current', { changesPane })
+			})
+		);
+		controller.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1));
+		const files = controller.snapshot.files;
+		const rail = controller.snapshot.fileRail;
+		const rows = rail?.rows;
+		const paneWithoutRail: Record<string, unknown> = { ...changesPane };
+		delete paneWithoutRail.fileRail;
+
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'updateChangesPane',
+					{
+						changesPane: {
+							...paneWithoutRail,
+							revision: 2,
+							selectedRelativeFile: 'Sources/App.swift',
+							phase: 'refreshing'
+						}
+					},
+					2
+				)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toBe(files);
+		expect(controller.snapshot.fileRail).toBe(rail);
+		expect(controller.snapshot.fileRail?.rows).toBe(rows);
+		expect(controller.snapshot.changesPane?.phase).toBe('refreshing');
+	});
+
+	it('replaces one file atomically after receiving all update fragments', () => {
+		const controller = new RendererController(() => {});
+		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [normalFixture(), second] }, 1));
+		const files = controller.snapshot.files;
+		const secondSnapshot = files[1];
+		const loaded = normalFixture({ loadState: null, stats: { additions: 2, deletions: 1 } });
+
+		expect(
+			controller.receive(fixtureRequest('beginFileUpdate', { fileID: 'normal-file' }, 2))
+		).toBe(true);
+		expect(
+			controller.receive(
+				fixtureRequest('appendFileUpdate', { fileID: 'normal-file', items: [loaded] }, 3)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toBe(files);
+		expect(controller.snapshot.files[0].stats.additions).toBe(1);
+
+		expect(
+			controller.receive(fixtureRequest('completeFileUpdate', { fileID: 'normal-file' }, 4))
+		).toBe(true);
+		expect(controller.snapshot.files).not.toBe(files);
+		expect(controller.snapshot.files[0].stats.additions).toBe(2);
+		expect(controller.snapshot.files[1]).toBe(secondSnapshot);
+	});
+
 	it('keeps individual and toolbar collapse state controlled by the web renderer', () => {
 		const controller = new RendererController(() => {});
 		controller.receive(begin());

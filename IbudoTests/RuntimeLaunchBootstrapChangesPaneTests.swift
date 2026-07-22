@@ -74,16 +74,17 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     harness.completeNext(with: snapshot)
     await harness.waitUntil { model.presentationState == .ready }
     let line = try XCTUnwrap(snapshot.document.files.first?.hunks?.first?.lines.first)
+    let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
+    let retainedIdentity = try XCTUnwrap(session.renderedIdentities.last)
+    let renderCount = session.renderedDocuments.count
 
     model.refresh()
     await harness.waitForAcquisitionCount(2)
-    let refreshRequest = harness.acquisitionRequests[1]
     await harness.waitUntil {
-      harness.sessionFactory.sessions.first?.renderedIdentities.last?.requestID
-        == refreshRequest.requestID.rawValue
+      session.changesPaneUpdates.last?.changesPane?.phase == .refreshing
     }
-    let retainedIdentity = try XCTUnwrap(
-      harness.sessionFactory.sessions.first?.renderedIdentities.last)
+    XCTAssertEqual(session.renderedDocuments.count, renderCount)
+    XCTAssertEqual(session.renderedIdentities.last, retainedIdentity)
     XCTAssertEqual(retainedIdentity.generation, snapshot.document.generation)
     let copy = DiffRendererIntent.copy(
       DiffCopyIntent(
@@ -128,7 +129,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
 
     model.toggleFileRail()
     await harness.waitUntil {
-      harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.isVisible == true
+      harness.sessionFactory.sessions.first?.changesPaneUpdates.last?.fileRail?.isVisible == true
     }
 
     XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
@@ -159,7 +160,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.context.selectedFile, "Two.swift")
     XCTAssertEqual(model.context.rendererRestoreState.values["focused_file"], "file-1-1")
     XCTAssertEqual(
-      harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.selectedPath?
+      harness.sessionFactory.sessions.first?.changesPaneUpdates.last?.fileRail?.selectedPath?
         .rawValue,
       "Two.swift")
   }
@@ -359,7 +360,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.context.selectedFile, "Two.swift")
     XCTAssertEqual(model.context.rendererRestoreState.values["focused_file"], "fallback-1")
     await harness.waitUntil {
-      harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.selectedPath?
+      harness.sessionFactory.sessions.first?.changesPaneUpdates.last?.fileRail?.selectedPath?
         .rawValue
         == "Two.swift"
     }

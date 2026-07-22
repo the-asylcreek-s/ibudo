@@ -1,18 +1,38 @@
 extension DiffRendererRequestPayload {
   var containsOnlyDocument: Bool {
-    documentMetadata != nil && items == nil && options == nil && restoreHints == nil
+    documentMetadata != nil && empty(items, options, restoreHints, changesPane, fileID)
   }
 
   var containsOnlyItems: Bool {
-    documentMetadata == nil && items != nil && options == nil && restoreHints == nil
+    items != nil && empty(documentMetadata, options, restoreHints, changesPane, fileID)
   }
 
   var containsOnlyOptions: Bool {
-    documentMetadata == nil && items == nil && options != nil && restoreHints == nil
+    options != nil && empty(documentMetadata, items, restoreHints, changesPane, fileID)
   }
 
   var containsOnlyRestoreHints: Bool {
-    documentMetadata == nil && items == nil && options == nil && restoreHints != nil
+    restoreHints != nil && empty(documentMetadata, items, options, changesPane, fileID)
+  }
+
+  var containsOnlyChangesPane: Bool {
+    changesPane != nil && empty(documentMetadata, items, options, restoreHints, fileID)
+  }
+
+  var containsOnlyFileID: Bool {
+    validFileID && empty(documentMetadata, items, options, restoreHints, changesPane)
+  }
+
+  var containsOnlyFileItems: Bool {
+    validFileID && items != nil && empty(documentMetadata, options, restoreHints, changesPane)
+  }
+
+  private var validFileID: Bool {
+    fileID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+  }
+
+  private func empty(_ values: Any?...) -> Bool {
+    values.allSatisfy { $0 == nil }
   }
 }
 

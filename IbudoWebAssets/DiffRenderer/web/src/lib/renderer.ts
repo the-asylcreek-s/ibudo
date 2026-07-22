@@ -180,6 +180,10 @@ interface RendererRequest {
 		| 'beginDocument'
 		| 'appendItems'
 		| 'completeDocument'
+		| 'updateChangesPane'
+		| 'beginFileUpdate'
+		| 'appendFileUpdate'
+		| 'completeFileUpdate'
 		| 'updateOptions'
 		| 'restoreHints'
 		| 'cancelRequest'
@@ -190,15 +194,20 @@ interface RendererRequest {
 export type DiffRendererIntent =
 	| { type: 'navigate'; target: 'previousFile' | 'nextFile' | 'previousHunk' | 'nextHunk' }
 	| { type: 'copy'; range?: DiffSelectionAnchor | null }
-	| { type: 'selectFile'; path: string; origin: DiffFileRailSelectionOrigin }
-	| { type: 'changeFileRailFilter'; filterText: string; origin: DiffFileRailSelectionOrigin }
+	| { type: 'selectFile'; path: string; origin: DiffFileRailSelectionOrigin; revision?: number }
+	| {
+			type: 'changeFileRailFilter';
+			filterText: string;
+			origin: DiffFileRailSelectionOrigin;
+			revision?: number;
+	  }
 	| { type: 'invokeFileAction'; actionID: string }
 	| { type: 'requestFileDiff'; path: string }
 	| { type: 'discardHunk'; fileID: string; hunkID: string }
 	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide }
 	| { type: 'refreshChangesPane' }
-	| { type: 'selectChangesPaneSourceMode'; mode: ChangesPaneSourceMode }
-	| { type: 'setChangesPaneFileRailVisibility'; isVisible: boolean }
+	| { type: 'selectChangesPaneSourceMode'; mode: ChangesPaneSourceMode; revision?: number }
+	| { type: 'setChangesPaneFileRailVisibility'; isVisible: boolean; revision?: number }
 	| { type: 'retryChangesPane' };
 
 export interface RendererEvent {
@@ -613,17 +622,21 @@ const parseIntent = (value: unknown) => {
 			);
 		case 'selectFile':
 			return (
-				exactKeys(value, ['type', 'path', 'origin']) &&
+				exactKeys(value, ['type', 'path', 'origin', 'revision']) &&
 				repositoryRelativePath(value.path) &&
-				enumValue(value.origin, ['native', 'tree'])
+				enumValue(value.origin, ['native', 'tree']) &&
+				integer(value.revision) &&
+				value.revision > 0
 			);
 		case 'changeFileRailFilter':
 			return (
-				exactKeys(value, ['type', 'filterText', 'origin']) &&
+				exactKeys(value, ['type', 'filterText', 'origin', 'revision']) &&
 				typeof value.filterText === 'string' &&
 				value.filterText.length <= 256 &&
 				!hasControlCharacters(value.filterText) &&
-				enumValue(value.origin, ['native', 'tree'])
+				enumValue(value.origin, ['native', 'tree']) &&
+				integer(value.revision) &&
+				value.revision > 0
 			);
 		case 'invokeFileAction':
 			return exactKeys(value, ['type', 'actionID']) && identifier(value.actionID);
@@ -641,10 +654,18 @@ const parseIntent = (value: unknown) => {
 			return exactKeys(value, ['type']);
 		case 'selectChangesPaneSourceMode':
 			return (
-				exactKeys(value, ['type', 'mode']) && enumValue(value.mode, ['working_tree', 'staged'])
+				exactKeys(value, ['type', 'mode', 'revision']) &&
+				enumValue(value.mode, ['working_tree', 'staged']) &&
+				integer(value.revision) &&
+				value.revision > 0
 			);
 		case 'setChangesPaneFileRailVisibility':
-			return exactKeys(value, ['type', 'isVisible']) && typeof value.isVisible === 'boolean';
+			return (
+				exactKeys(value, ['type', 'isVisible', 'revision']) &&
+				typeof value.isVisible === 'boolean' &&
+				integer(value.revision) &&
+				value.revision > 0
+			);
 		default:
 			return false;
 	}
@@ -726,6 +747,20 @@ const parsePayload = (
 			return (
 				exactKeys(value, ['items']) && Array.isArray(value.items) && value.items.every(parseFile)
 			);
+		case 'updateChangesPane':
+			return exactKeys(value, ['changesPane']) && parseChangesPane(value.changesPane);
+		case 'beginFileUpdate':
+		case 'completeFileUpdate':
+			return exactKeys(value, ['fileID']) && identifier(value.fileID);
+		case 'appendFileUpdate':
+			return (
+				exactKeys(value, ['fileID', 'items']) &&
+				identifier(value.fileID) &&
+				Array.isArray(value.items) &&
+				value.items.length > 0 &&
+				value.items.every(parseFile) &&
+				value.items.every((file) => file.fileID === value.fileID)
+			);
 		case 'updateOptions':
 			return exactKeys(value, ['options']) && parseOptions(value.options);
 		case 'restoreHints':
@@ -765,6 +800,10 @@ export const StrictRendererSchema = {
 				'beginDocument',
 				'appendItems',
 				'completeDocument',
+				'updateChangesPane',
+				'beginFileUpdate',
+				'appendFileUpdate',
+				'completeFileUpdate',
 				'updateOptions',
 				'restoreHints',
 				'cancelRequest',
@@ -1076,6 +1115,8 @@ export class RendererController {
 	private completedDeliveryRevision: number | null = null;
 	private didEmitCompletion = false;
 	private preservedCollapseState = new Map<string, boolean>();
+	private fileUpdate: { fileID: string; fragments: DiffFile[] } | null = null;
+	private interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 
 	constructor(private readonly emit: (event: RendererEvent) => void) {}
 
@@ -1088,6 +1129,8 @@ export class RendererController {
 			this.retire(this.identity.requestID);
 		this.model.clear();
 		this.preservedCollapseState.clear();
+		this.fileUpdate = null;
+		this.interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 		this.identity = { ...runtimeConfiguration.identity };
 		this.requestSequence = -1;
 		this.eventSequence = 0;
@@ -1133,6 +1176,21 @@ export class RendererController {
 		)
 			return false;
 		if (
+			request.operation === 'appendFileUpdate' &&
+			(this.fileUpdate?.fileID !== request.payload?.fileID ||
+				mergeDiffFiles(
+					this.fileUpdate?.fragments ?? [],
+					request.payload?.items as unknown as DiffFile[]
+				) === null)
+		)
+			return false;
+		if (
+			request.operation === 'completeFileUpdate' &&
+			(this.fileUpdate?.fileID !== request.payload?.fileID ||
+				this.fileUpdate?.fragments.length !== 1)
+		)
+			return false;
+		if (
 			request.operation === 'beginDocument' &&
 			this.lifecycle === 'active' &&
 			request.requestID !== this.identity.requestID
@@ -1152,6 +1210,7 @@ export class RendererController {
 					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
 					: new Map();
 				this.model.clear();
+				this.fileUpdate = null;
 				this.snapshot.requestID = request.requestID;
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
@@ -1204,6 +1263,55 @@ export class RendererController {
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
 				break;
+			case 'updateChangesPane': {
+				const changesPane = request.payload?.changesPane as unknown as ChangesPaneProjection;
+				if (
+					changesPane.requestID !== request.requestID ||
+					changesPane.paneContentID !== request.paneID ||
+					changesPane.documentID !== request.documentID ||
+					changesPane.generation !== request.generation
+				)
+					return false;
+				this.snapshot.changesPane = changesPane;
+				if (changesPane.fileRail !== undefined)
+					this.snapshot.fileRail = changesPane.fileRail ?? null;
+				break;
+			}
+			case 'beginFileUpdate': {
+				const fileID = request.payload?.fileID as string;
+				if (!this.snapshot.files.some((file) => file.fileID === fileID)) return false;
+				this.fileUpdate = { fileID, fragments: [] };
+				break;
+			}
+			case 'appendFileUpdate':
+				this.fileUpdate!.fragments = mergeDiffFiles(
+					this.fileUpdate!.fragments,
+					request.payload?.items as unknown as DiffFile[]
+				)!;
+				break;
+			case 'completeFileUpdate': {
+				const update = this.fileUpdate!;
+				const index = this.snapshot.files.findIndex((file) => file.fileID === update.fileID);
+				if (index < 0) return false;
+				const current = this.snapshot.files[index];
+				const replacement = update.fragments[0];
+				const files = [...this.snapshot.files];
+				files[index] = {
+					...replacement,
+					oldDisplayPath: replacement.oldDisplayPath ?? null,
+					language: replacement.language ?? null,
+					hunks: replacement.hunks ?? null,
+					fallback: replacement.fallback ?? null,
+					collapsed: current.collapsed,
+					fallbackReason: this.fallbackReason(replacement)
+				};
+				this.model.clear();
+				if (!this.model.append(files)) return false;
+				this.snapshot.files = files;
+				this.snapshot.renderRevision += 1;
+				this.fileUpdate = null;
+				break;
+			}
 			case 'restoreHints':
 				this.snapshot.restoreHints = request.payload?.restoreHints as unknown as DiffRestoreHints;
 				this.model.restore(this.snapshot.restoreHints);
@@ -1214,6 +1322,7 @@ export class RendererController {
 			case 'cancelRequest':
 				this.retire(this.identity.requestID);
 				this.preservedCollapseState.clear();
+				this.fileUpdate = null;
 				this.model.clear();
 				this.snapshot.files = [];
 				this.snapshot.fileRail = null;
@@ -1226,6 +1335,7 @@ export class RendererController {
 			case 'release':
 				this.model.clear();
 				this.preservedCollapseState.clear();
+				this.fileUpdate = null;
 				this.snapshot.requestID = null;
 				this.snapshot.documentID = null;
 				this.snapshot.files = [];
@@ -1326,7 +1436,19 @@ export class RendererController {
 							? pane.capabilities.canToggleFileRail
 							: pane.capabilities.availableSourceModes.includes(intent.mode);
 			if (!permitted) return false;
-			this.emitEvent('actionRequested', { intent });
+			if (intent.type === 'selectChangesPaneSourceMode')
+				this.snapshot.changesPane = { ...pane, sourceMode: intent.mode };
+			if (intent.type === 'setChangesPaneFileRailVisibility') {
+				if (this.snapshot.fileRail)
+					this.snapshot.fileRail = { ...this.snapshot.fileRail, isVisible: intent.isVisible };
+				this.snapshot.changesPane = {
+					...pane,
+					fileRail: pane.fileRail
+						? { ...pane.fileRail, isVisible: intent.isVisible }
+						: pane.fileRail
+				};
+			}
+			this.emitEvent('actionRequested', { intent: this.revisioned(intent) });
 			return true;
 		}
 		const capability: keyof DiffRendererCapabilities =
@@ -1344,8 +1466,28 @@ export class RendererController {
 			(this.snapshot.stale && ['fileAction', 'discardHunk', 'commentChip'].includes(capability))
 		)
 			return false;
-		this.emitEvent('actionRequested', { intent });
+		if (intent.type === 'selectFile' && this.snapshot.changesPane)
+			this.snapshot.changesPane = {
+				...this.snapshot.changesPane,
+				selectedRelativeFile: intent.path
+			};
+		this.emitEvent('actionRequested', { intent: this.revisioned(intent) });
 		return true;
+	}
+
+	private revisioned(intent: DiffRendererIntent): DiffRendererIntent {
+		switch (intent.type) {
+			case 'selectFile':
+				return { ...intent, revision: ++this.interactionRevisions.selection };
+			case 'changeFileRailFilter':
+				return { ...intent, revision: ++this.interactionRevisions.filter };
+			case 'selectChangesPaneSourceMode':
+				return { ...intent, revision: ++this.interactionRevisions.sourceMode };
+			case 'setChangesPaneFileRailVisibility':
+				return { ...intent, revision: ++this.interactionRevisions.visibility };
+			default:
+				return intent;
+		}
 	}
 
 	requestFileDiff(fileID: string) {

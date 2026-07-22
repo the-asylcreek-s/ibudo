@@ -105,6 +105,8 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var renderedDocuments: [DiffDocument] = []
   private(set) var renderedIdentities: [DiffRendererIdentity] = []
+  private(set) var changesPaneUpdates: [DiffDocument] = []
+  private(set) var replacedFiles: [DiffFile] = []
   private(set) var restoredHints: [DiffRestoreHints] = []
   private var shouldSuspendRender = false
   private var shouldFailRender = false
@@ -125,6 +127,14 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
 
   func restore(_ hints: DiffRestoreHints) async throws {
     restoredHints.append(hints)
+  }
+
+  func updateChangesPane(_ document: DiffDocument) async throws {
+    changesPaneUpdates.append(document)
+  }
+
+  func replaceFile(_ file: DiffFile, in _: DiffDocument) async throws {
+    replacedFiles.append(file)
   }
 
   func suspendNextRender() { shouldSuspendRender = true }

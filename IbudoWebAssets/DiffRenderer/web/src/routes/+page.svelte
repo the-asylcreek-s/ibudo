@@ -106,8 +106,7 @@
 		if (nativeSelectionProjection) untrack(() => (treeSelectedPath = null));
 	});
 
-	const refresh = () =>
-		(snapshot = { ...controller.snapshot, files: [...controller.snapshot.files] });
+	const refresh = () => (snapshot = { ...controller.snapshot });
 	const receive = (request: unknown) => {
 		const accepted = controller.receive(request);
 		refresh();
@@ -170,12 +169,16 @@
 	const invokeFileAction = (actionID: string) => {
 		controller.requestAction({ type: 'invokeFileAction', actionID });
 	};
-	const selectSourceMode = (mode: 'working_tree' | 'staged') =>
+	const selectSourceMode = (mode: 'working_tree' | 'staged') => {
 		controller.requestAction({ type: 'selectChangesPaneSourceMode', mode });
+		refresh();
+	};
 	const refreshChanges = () => controller.requestAction({ type: 'refreshChangesPane' });
 	const retryChanges = () => controller.requestAction({ type: 'retryChangesPane' });
-	const setFileRailVisible = (isVisible: boolean) =>
+	const setFileRailVisible = (isVisible: boolean) => {
 		controller.requestAction({ type: 'setChangesPaneFileRailVisibility', isVisible });
+		refresh();
+	};
 	const resizeFilesSidebar = (width: number) => {
 		filesSidebarWidth = Math.min(
 			maximumFilesSidebarWidth,

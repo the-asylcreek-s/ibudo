@@ -16,12 +16,15 @@ enum DiffBridgeRawSchemaValidator {
       ]
     )
     try validateObject(
-      object["payload"], allowed: ["documentMetadata", "items", "options", "restoreHints"]
+      object["payload"],
+      allowed: ["documentMetadata", "items", "options", "restoreHints", "changesPane", "fileID"]
     ) {
       try validateDocumentMetadata($0["documentMetadata"])
       try validateArray($0["items"], element: validateFile)
       try validateOptions($0["options"])
       try validateRestoreHints($0["restoreHints"])
+      try validateChangesPane($0["changesPane"])
+      if $0["fileID"] != nil { try validateIdentifier($0["fileID"]) }
     }
   }
 
@@ -242,11 +245,11 @@ enum DiffBridgeRawSchemaValidator {
     case "discardHunk":
       try validateKeys(object, allowed: ["type", "fileID", "hunkID"])
     case "selectFile":
-      try validateKeys(object, allowed: ["type", "path", "origin"])
+      try validateKeys(object, allowed: ["type", "path", "origin", "revision"])
       try validateRepositoryRelativePath(object["path"])
       try validateOrigin(object["origin"])
     case "changeFileRailFilter":
-      try validateKeys(object, allowed: ["type", "filterText", "origin"])
+      try validateKeys(object, allowed: ["type", "filterText", "origin", "revision"])
       try validateFilterText(object["filterText"])
       try validateOrigin(object["origin"])
     case "invokeFileAction":
@@ -260,9 +263,9 @@ enum DiffBridgeRawSchemaValidator {
     case "refreshChangesPane", "retryChangesPane":
       try validateKeys(object, allowed: ["type"])
     case "selectChangesPaneSourceMode":
-      try validateKeys(object, allowed: ["type", "mode"])
+      try validateKeys(object, allowed: ["type", "mode", "revision"])
     case "setChangesPaneFileRailVisibility":
-      try validateKeys(object, allowed: ["type", "isVisible"])
+      try validateKeys(object, allowed: ["type", "isVisible", "revision"])
     default:
       return
     }

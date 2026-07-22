@@ -35,6 +35,8 @@ public protocol DiffRendererRuntimeSession: AnyObject {
   var contentProcessTerminationHandler: (@MainActor () -> Void)? { get set }
   func setRendererFailureHandler(_ handler: (@MainActor (DiffRendererIdentity) -> Void)?)
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws
+  func updateChangesPane(_ document: DiffDocument) async throws
+  func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws
   func restore(_ hints: DiffRestoreHints) async throws
   func restoreHints() async -> DiffRestoreHints?
   func setVisible(_ isVisible: Bool)
@@ -45,6 +47,8 @@ public protocol DiffRendererRuntimeSession: AnyObject {
 extension DiffRendererRuntimeSession {
   public func setRendererFailureHandler(_: (@MainActor (DiffRendererIdentity) -> Void)?) {}
   public func restore(_: DiffRestoreHints) async throws {}
+  public func updateChangesPane(_: DiffDocument) async throws {}
+  public func replaceFile(_: DiffFile, in _: DiffDocument) async throws {}
   public func restoreHints() async -> DiffRestoreHints? { nil }
 }
 
@@ -172,6 +176,30 @@ public final class DiffRendererRuntimeHandle {
       }
       throw error
     }
+  }
+
+  public func updateChangesPane(_ document: DiffDocument) async throws {
+    guard state != .released, let identity = currentIdentity, let session,
+      identity.documentID == document.documentID,
+      identity.generation == document.generation
+    else { throw DiffRendererBridgeError.superseded }
+    currentDocument = document
+    try await session.updateChangesPane(document)
+  }
+
+  public func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws {
+    guard state != .released, let identity = currentIdentity, let session,
+      identity.documentID == document.documentID,
+      identity.generation == document.generation
+    else { throw DiffRendererBridgeError.superseded }
+    currentDocument = document
+    try await session.replaceFile(file, in: document)
+  }
+
+  public func restore(_ hints: DiffRestoreHints) async throws {
+    guard state != .released, let session else { throw DiffRendererBridgeError.superseded }
+    currentRestoreHints = hints
+    try await session.restore(hints)
   }
 
   public func render(

@@ -221,6 +221,31 @@ describe('diff renderer semantics', () => {
 			type: 'requestFileDiff',
 			path: 'Sources/App.swift'
 		});
+		const loaded = {
+			...normalFixture(),
+			fileID: 'lazy-file',
+			displayPath: 'Sources/App.swift',
+			loadState: null
+		};
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginFileUpdate', { fileID: 'lazy-file' }, 2)
+			)
+		).toBe(true);
+		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendFileUpdate', { fileID: 'lazy-file', items: [loaded] }, 3)
+			)
+		).toBe(true);
+		expect(within(page.container).getByText('Loading diff…')).toBeTruthy();
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('completeFileUpdate', { fileID: 'lazy-file' }, 4)
+			)
+		).toBe(true);
+		await waitFor(() => expect(within(page.container).queryByText('Loading diff…')).toBeNull());
+		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 	});
 
 	it('renders native-owned pane controls and emits typed current-identity intents', async () => {
@@ -255,9 +280,9 @@ describe('diff renderer semantics', () => {
 			.map((message) => message.payload.intent)
 			.filter((intent) => intent.type.includes('ChangesPane'));
 		expect(intents).toEqual([
-			{ type: 'selectChangesPaneSourceMode', mode: 'staged' },
+			{ type: 'selectChangesPaneSourceMode', mode: 'staged', revision: 1 },
 			{ type: 'refreshChangesPane' },
-			{ type: 'setChangesPaneFileRailVisibility', isVisible: false }
+			{ type: 'setChangesPaneFileRailVisibility', isVisible: false, revision: 1 }
 		]);
 		for (const [message] of postMessage.mock.calls.filter(
 			([candidate]) =>
@@ -386,7 +411,12 @@ describe('diff renderer semantics', () => {
 			expect.objectContaining({
 				event: 'actionRequested',
 				payload: {
-					intent: { type: 'selectFile', path: 'Sources/File-8.swift', origin: 'tree' }
+					intent: {
+						type: 'selectFile',
+						path: 'Sources/File-8.swift',
+						origin: 'tree',
+						revision: 1
+					}
 				}
 			})
 		);

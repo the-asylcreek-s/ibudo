@@ -6,20 +6,30 @@ import Testing
 @Suite("GitChangesDiffServiceSwiftPMTests")
 struct GitChangesDiffServiceSwiftPMTests {
   @Test
-  func metadataAcquisitionDoesNotRunGitDiff() async throws {
+  func metadataAcquisitionLoadsStatsWithoutBodies() async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "one.txt", unstagedState: .modified),
       GitChangedFile(path: "two.txt", unstagedState: .modified),
     ])
-    let runner = DiffRecordingRunner(results: [])
+    let runner = DiffRecordingRunner(results: [
+      .succeeded(
+        stdout: Data(("3\t2\tone.txt\0" + "1\t0\ttwo.txt\0").utf8),
+        stderr: Data())
+    ])
     let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
 
     let snapshot = try await service.acquireMetadata(
       Self.request(mode: .workingTree, status: status))
 
-    #expect(await runner.requests.isEmpty)
+    let requests = await runner.requests
+    #expect(requests.count == 1)
+    #expect(try #require(requests.first).arguments.contains("--numstat"))
     #expect(snapshot.document.fileRail?.rows.map(\.path.rawValue) == ["one.txt", "two.txt"])
     #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
+    #expect(snapshot.document.files.map(\.stats) == [
+      DiffStats(additions: 3, deletions: 2),
+      DiffStats(additions: 1, deletions: 0),
+    ])
     #expect(snapshot.document.files.allSatisfy { $0.loadState == .unloaded })
     #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback == nil })
   }

@@ -30,10 +30,16 @@ public struct DiffHunkIntent: Sendable, Codable, Equatable {
 public struct DiffFileSelectionIntent: Sendable, Codable, Equatable {
   public let path: RepositoryRelativePath
   public let origin: DiffFileRailSelectionOrigin
+  public let revision: Int
 
-  public init(path: RepositoryRelativePath, origin: DiffFileRailSelectionOrigin) {
+  public init(
+    path: RepositoryRelativePath,
+    origin: DiffFileRailSelectionOrigin,
+    revision: Int = 0
+  ) {
     self.path = path
     self.origin = origin
+    self.revision = revision
   }
 }
 
@@ -67,14 +73,22 @@ public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
 
 public struct ChangesPaneSourceModeIntent: Sendable, Codable, Equatable {
   public let mode: ChangesPaneDiffMode
+  public let revision: Int
 
-  public init(mode: ChangesPaneDiffMode) { self.mode = mode }
+  public init(mode: ChangesPaneDiffMode, revision: Int = 0) {
+    self.mode = mode
+    self.revision = revision
+  }
 }
 
 public struct ChangesPaneFileRailVisibilityIntent: Sendable, Codable, Equatable {
   public let isVisible: Bool
+  public let revision: Int
 
-  public init(isVisible: Bool) { self.isVisible = isVisible }
+  public init(isVisible: Bool, revision: Int = 0) {
+    self.isVisible = isVisible
+    self.revision = revision
+  }
 }
 
 public enum DiffRendererIntent: Sendable, Codable, Equatable {
@@ -120,6 +134,7 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case actionID
     case mode
     case isVisible
+    case revision
   }
 
   public init(from decoder: Decoder) throws {
@@ -148,14 +163,16 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
         self = .selectFile(
           DiffFileSelectionIntent(
             path: try container.decode(RepositoryRelativePath.self, forKey: .path),
-            origin: try container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin)
+            origin: try container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin),
+            revision: try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
           )
         )
       case .changeFileRailFilter:
         self = .changeFileRailFilter(
           try DiffFileRailFilterState(
             filterText: container.decode(String.self, forKey: .filterText),
-            origin: container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin)
+            origin: container.decode(DiffFileRailSelectionOrigin.self, forKey: .origin),
+            revision: container.decodeIfPresent(Int.self, forKey: .revision) ?? 0
           )
         )
       case .invokeFileAction:
@@ -181,11 +198,13 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       case .selectChangesPaneSourceMode:
         self = .selectChangesPaneSourceMode(
           ChangesPaneSourceModeIntent(
-            mode: try container.decode(ChangesPaneDiffMode.self, forKey: .mode)))
+            mode: try container.decode(ChangesPaneDiffMode.self, forKey: .mode),
+            revision: try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0))
       case .setChangesPaneFileRailVisibility:
         self = .setChangesPaneFileRailVisibility(
           ChangesPaneFileRailVisibilityIntent(
-            isVisible: try container.decode(Bool.self, forKey: .isVisible)))
+            isVisible: try container.decode(Bool.self, forKey: .isVisible),
+            revision: try container.decodeIfPresent(Int.self, forKey: .revision) ?? 0))
       case .retryChangesPane:
         self = .retryChangesPane
       }
@@ -207,10 +226,12 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
       try container.encode(Kind.selectFile, forKey: .type)
       try container.encode(intent.path, forKey: .path)
       try container.encode(intent.origin, forKey: .origin)
+      try container.encode(intent.revision, forKey: .revision)
     case .changeFileRailFilter(let state):
       try container.encode(Kind.changeFileRailFilter, forKey: .type)
       try container.encode(state.filterText, forKey: .filterText)
       try container.encode(state.origin, forKey: .origin)
+      try container.encode(state.revision, forKey: .revision)
     case .invokeFileAction(let intent):
       try container.encode(Kind.invokeFileAction, forKey: .type)
       try container.encode(intent.actionID, forKey: .actionID)
@@ -229,9 +250,11 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case .selectChangesPaneSourceMode(let intent):
       try container.encode(Kind.selectChangesPaneSourceMode, forKey: .type)
       try container.encode(intent.mode, forKey: .mode)
+      try container.encode(intent.revision, forKey: .revision)
     case .setChangesPaneFileRailVisibility(let intent):
       try container.encode(Kind.setChangesPaneFileRailVisibility, forKey: .type)
       try container.encode(intent.isVisible, forKey: .isVisible)
+      try container.encode(intent.revision, forKey: .revision)
     case .retryChangesPane:
       try container.encode(Kind.retryChangesPane, forKey: .type)
     }
@@ -254,14 +277,14 @@ extension DiffRendererIntent.Kind {
     case .navigate: ["type", "target"]
     case .copy: ["type", "range"]
     case .discardHunk: ["type", "fileID", "hunkID"]
-    case .selectFile: ["type", "path", "origin"]
-    case .changeFileRailFilter: ["type", "filterText", "origin"]
+    case .selectFile: ["type", "path", "origin", "revision"]
+    case .changeFileRailFilter: ["type", "filterText", "origin", "revision"]
     case .invokeFileAction: ["type", "actionID"]
     case .requestFileDiff: ["type", "path"]
     case .requestCommentChip: ["type", "fileID", "lineID", "side"]
     case .refreshChangesPane, .retryChangesPane: ["type"]
-    case .selectChangesPaneSourceMode: ["type", "mode"]
-    case .setChangesPaneFileRailVisibility: ["type", "isVisible"]
+    case .selectChangesPaneSourceMode: ["type", "mode", "revision"]
+    case .setChangesPaneFileRailVisibility: ["type", "isVisible", "revision"]
     }
   }
 }

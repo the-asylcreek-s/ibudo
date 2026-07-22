@@ -76,15 +76,20 @@ public final class GitChangesDiffService: @unchecked Sendable {
     )
   }
 
-  public func acquireMetadata(_ request: GitChangesDiffRequest) throws -> GitChangesDiffSnapshot {
+  public func acquireMetadata(_ request: GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot {
+    let statsByPath = try await acquireMetadataStats(request)
     let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
-      metadataFile(status: status, request: request, index: index)
+      metadataFile(
+        status: status,
+        stats: statsByPath[status.path] ?? DiffStats(additions: 0, deletions: 0),
+        request: request,
+        index: index)
     }
     let railAndActions = try buildFileRail(request: request, files: files)
     let summary = DiffDocumentSummary(
       filesChanged: railAndActions.rail.rows.count,
-      additions: request.workingTree.changedFiles.reduce(0) { $0 + ($1.additions ?? 0) },
-      deletions: request.workingTree.changedFiles.reduce(0) { $0 + ($1.deletions ?? 0) }
+      additions: files.reduce(0) { $0 + $1.stats.additions },
+      deletions: files.reduce(0) { $0 + $1.stats.deletions }
     )
     let document = DiffDocument(
       documentID: request.documentID,
@@ -217,6 +222,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
 
   private func metadataFile(
     status: GitChangedFile,
+    stats: DiffStats,
     request: GitChangesDiffRequest,
     index: Int
   ) -> DiffFile? {
@@ -229,7 +235,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
       displayPath: status.path,
       oldDisplayPath: status.oldPath,
       status: diffStatus(status.status),
-      stats: DiffStats(additions: status.additions ?? 0, deletions: status.deletions ?? 0),
+      stats: stats,
       language: nil,
       isBinary: false,
       isGenerated: false,
@@ -240,6 +246,108 @@ public final class GitChangesDiffService: @unchecked Sendable {
       lane: lane,
       loadState: .unloaded
     )
+  }
+
+  private func acquireMetadataStats(
+    _ request: GitChangesDiffRequest
+  ) async throws -> [String: DiffStats] {
+    let includedStatuses = request.workingTree.changedFiles.filter {
+      shouldInclude($0, mode: request.sourceMode)
+    }
+    let trackedStatuses = includedStatuses.filter {
+      $0.status != .untracked && $0.unstagedState != .untracked
+    }
+    var statsByPath: [String: DiffStats] = [:]
+
+    if !trackedStatuses.isEmpty {
+      let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
+      let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
+      let result = await commandRunner.run(
+        GitCommandRequest(
+          repoRoot: request.repoRoot,
+          arguments: statisticsArguments(for: lane, stagedBase: stagedBase),
+          timeout: timeout,
+          requestID: request.requestID,
+          stdoutLimit: .max,
+          stderrLimit: 65_536
+        ))
+      if Task.isCancelled || result.cancelled { throw GitChangesDiffError.cancelled }
+      if result.timedOut { throw GitChangesDiffError.timeout }
+      guard result.succeeded else { throw GitChangesDiffError.commandFailed }
+      statsByPath = parseNumstat(result.stdout)
+    }
+
+    if request.sourceMode == .workingTree {
+      for status in includedStatuses
+      where status.status == .untracked || status.unstagedState == .untracked {
+        statsByPath[status.path] = try untrackedLoader.statistics(
+          repoRoot: request.repoRoot,
+          path: status.path)
+      }
+    }
+    return statsByPath
+  }
+
+  private func statisticsArguments(
+    for lane: DiffLaneIdentity,
+    stagedBase: String?
+  ) -> [String] {
+    var arguments = [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--numstat",
+      "-z",
+      "--find-renames",
+      "--find-copies-harder",
+    ]
+    if lane == .staged {
+      arguments.append("--cached")
+      if let stagedBase { arguments.append(stagedBase) }
+    }
+    arguments.append("--")
+    return arguments
+  }
+
+  private func parseNumstat(_ data: Data) -> [String: DiffStats] {
+    let records = data.split(separator: 0, omittingEmptySubsequences: false)
+    var statsByPath: [String: DiffStats] = [:]
+    var index = 0
+    while index < records.count {
+      guard let record = String(data: records[index], encoding: .utf8), !record.isEmpty else {
+        index += 1
+        continue
+      }
+      let fields = record.split(
+        separator: "\t",
+        maxSplits: 2,
+        omittingEmptySubsequences: false)
+      guard fields.count == 3,
+        let additions = statistic(fields[0]),
+        let deletions = statistic(fields[1])
+      else {
+        index += 1
+        continue
+      }
+
+      let path: String?
+      if fields[2].isEmpty {
+        guard index + 2 < records.count else { break }
+        path = String(data: records[index + 2], encoding: .utf8)
+        index += 3
+      } else {
+        path = String(fields[2])
+        index += 1
+      }
+      if let path {
+        statsByPath[path] = DiffStats(additions: additions, deletions: deletions)
+      }
+    }
+    return statsByPath
+  }
+
+  private func statistic(_ value: Substring) -> Int? {
+    value == "-" ? 0 : Int(value)
   }
 
   private func resolveStagedBase(_ request: GitChangesDiffRequest) async throws -> String {

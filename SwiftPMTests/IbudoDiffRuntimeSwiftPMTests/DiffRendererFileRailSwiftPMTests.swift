@@ -30,6 +30,34 @@ struct DiffRendererFileRailSwiftPMTests {
     )
   }
 
+  @Test("same-generation pane and file updates avoid document redelivery")
+  func sameGenerationUpdatesUseTargetedOperations() async throws {
+    let transport = RecordingDiffRendererTransport()
+    let identity = Self.identity()
+    let bridge = DiffRendererBridge(identity: identity, transport: transport)
+    _ = await bridge.receiveReady(identity, isMainFrame: true)
+    let document = try Self.document(identity: identity, actionID: "action-1")
+    try await bridge.deliver(document)
+
+    try await bridge.updateChangesPane(document)
+    try await bridge.replaceFile(try #require(document.files.first), in: document)
+
+    #expect(
+      Array(transport.envelopes.map(\.operation).suffix(5)) == [
+        .updateOptions,
+        .updateChangesPane,
+        .beginFileUpdate,
+        .appendFileUpdate,
+        .completeFileUpdate,
+      ])
+    #expect(
+      transport.envelopes.first { $0.operation == .updateChangesPane }?
+        .payload?.changesPane == document.changesPane)
+    #expect(
+      transport.envelopes.first { $0.operation == .appendFileUpdate }?
+        .payload?.fileID == document.files.first?.fileID)
+  }
+
   @Test("only current delivered file action IDs are accepted")
   func currentDeliveredFileActionsAreAccepted() async throws {
     let transport = RecordingDiffRendererTransport()

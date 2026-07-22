@@ -258,6 +258,57 @@ public actor DiffRendererBridge {
     capabilities = options.capabilities
   }
 
+  public func updateChangesPane(_ document: DiffDocument) async throws {
+    guard document.documentID == identity.documentID, document.generation == identity.generation,
+      let changesPane = document.changesPane
+    else { throw DiffRendererBridgeError.invalidDocumentIdentity }
+    let token = deliveryToken
+    try await waitUntilReady()
+    try await acquireOutbound()
+    defer { releaseOutbound() }
+    let options = DiffRendererOptions(
+      renderPolicy: budgets.renderPolicy,
+      capabilities: document.capabilities,
+      contentState: changesPane.contentState)
+    try await send(operation: .updateOptions, payload: .options(options), token: token)
+    try await send(
+      operation: .updateChangesPane, payload: .changesPane(changesPane), token: token)
+    capabilities = document.capabilities
+    currentFileActionIDs = fileActionIDs(in: changesPane.fileRail ?? document.fileRail)
+  }
+
+  public func replaceFile(_ file: DiffFile, in document: DiffDocument) async throws {
+    guard document.documentID == identity.documentID, document.generation == identity.generation,
+      document.files.contains(where: { $0.fileID == file.fileID })
+    else { throw DiffRendererBridgeError.invalidDocumentIdentity }
+    let token = deliveryToken
+    try await waitUntilReady()
+    try await acquireOutbound()
+    defer { releaseOutbound() }
+    try await send(operation: .beginFileUpdate, payload: .fileID(file.fileID), token: token)
+    let fragments = try DiffRendererFileFragmenter(
+      encodedBatchBytes: budgets.encodedBatchBytes
+    ).fragments(
+      file,
+      startingSequence: nextSequence,
+      encodedBytes: { [self] files, sequence in
+        try encoder.encode(
+          envelope(
+            operation: .appendFileUpdate,
+            sequence: sequence,
+            payload: .fileItems(fileID: file.fileID, items: files)))
+          .count
+      },
+      fallback: { file })
+    for fragment in fragments {
+      try await send(
+        operation: .appendFileUpdate,
+        payload: .fileItems(fileID: file.fileID, items: [fragment]),
+        token: token)
+    }
+    try await send(operation: .completeFileUpdate, payload: .fileID(file.fileID), token: token)
+  }
+
   public func restore(_ hints: DiffRestoreHints) async throws {
     try await sendCurrent(operation: .restoreHints, payload: .restoreHints(hints))
     restoreHints = hints
