@@ -8,49 +8,6 @@ import XCTest
 
 @MainActor
 final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
-  func testRefreshTargetsCapturedRepoAndKeepsLastSafeDocumentWhileRefreshing() async throws {
-    let harness = ChangesPaneRuntimeHarness()
-    let model = harness.makeModel(repoRoot: "/captured/repo")
-    defer {
-      model.cancel()
-      harness.cancelAll()
-    }
-
-    model.load()
-    await harness.waitForAcquisitionCount(1)
-    harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"]))
-    await harness.waitUntil { model.presentationState == .ready }
-
-    model.refresh()
-    await harness.waitForAcquisitionCount(2)
-
-    XCTAssertEqual(harness.refreshedRepoRoots, ["/captured/repo", "/captured/repo"])
-    XCTAssertEqual(model.presentationState, .refreshing)
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["One.swift"])
-    XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
-  }
-
-  func testModeChangeSupersedesOldAcquisitionWithoutRecreatingRenderer() async throws {
-    let harness = ChangesPaneRuntimeHarness()
-    let model = harness.makeModel(repoRoot: "/captured/repo")
-    defer {
-      model.cancel()
-      harness.cancelAll()
-    }
-
-    model.load()
-    await harness.waitForAcquisitionCount(1)
-    model.selectMode(.staged)
-    await harness.waitForAcquisitionCount(2)
-    harness.complete(at: 0, with: harness.snapshot(generation: 1, paths: ["Old.swift"]))
-    harness.complete(at: 1, with: harness.snapshot(generation: 2, paths: ["New.swift"]))
-    await harness.waitUntil { model.presentationState == .ready }
-
-    XCTAssertEqual(harness.acquiredModes, [.workingTree, .staged])
-    XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["New.swift"])
-    XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
-  }
-
   func testRefreshFailurePreservesLastSafeDocumentAndRetryUsesSamePane() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")
@@ -379,7 +336,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertNil(model.lastSafeDocument?.fileRail?.rows[1].stageActionID)
   }
 
-  func testAggregateFallbackSelectionAndFileNavigationUpdateDurableRailPath() async throws {
+  func testFallbackSelectionAndFileNavigationUpdateDurableRailPath() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")
     defer {
@@ -390,7 +347,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     model.load()
     await harness.waitForAcquisitionCount(1)
     harness.completeNext(
-      with: harness.aggregateSnapshot(
+      with: harness.fallbackSnapshot(
         generation: 1, paths: ["One.swift", "Two.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
 
@@ -400,7 +357,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     XCTAssertEqual(model.context.selectedFile, "One.swift")
     XCTAssertTrue(model.navigate(.nextFile))
     XCTAssertEqual(model.context.selectedFile, "Two.swift")
-    XCTAssertEqual(model.context.rendererRestoreState.values["focused_file"], "aggregate-1")
+    XCTAssertEqual(model.context.rendererRestoreState.values["focused_file"], "fallback-1")
     await harness.waitUntil {
       harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.selectedPath?
         .rawValue
@@ -706,6 +663,7 @@ final class ChangesPaneRuntimeHarness {
   private(set) var acquiredModes: [GitChangesDiffSourceMode] = []
   private(set) var mutatedRepoRoots: [String] = []
   private(set) var acquisitionRequests: [GitChangesDiffRequest] = []
+  private(set) var fileAcquisitionRequests: [(GitChangesDiffRequest, RepositoryRelativePath)] = []
   private(set) var copiedText: [String] = []
   private(set) var fileActionFailureCount = 0
   private(set) var acquisitionFailureCount = 0
@@ -713,6 +671,7 @@ final class ChangesPaneRuntimeHarness {
   private var nextRefreshError: GitContractError?
   private var acquisitionContinuations: [CheckedContinuation<GitChangesDiffSnapshot, any Error>?] =
     []
+  private var fileAcquisitionContinuations: [CheckedContinuation<DiffFile, any Error>?] = []
   private var mutationContinuations: [CheckedContinuation<Void, any Error>?] = []
 
   func makeModel(
@@ -747,6 +706,14 @@ final class ChangesPaneRuntimeHarness {
           return try await withCheckedThrowingContinuation { continuation in
             Task { @MainActor [weak self] in
               self?.acquisitionContinuations.append(continuation)
+            }
+          }
+        },
+        acquireFileDiff: { [weak self] request, path in
+          await MainActor.run { self?.fileAcquisitionRequests.append((request, path)) }
+          return try await withCheckedThrowingContinuation { continuation in
+            Task { @MainActor [weak self] in
+              self?.fileAcquisitionContinuations.append(continuation)
             }
           }
         },
@@ -788,7 +755,8 @@ final class ChangesPaneRuntimeHarness {
     includeUnstageAction: Bool = false,
     stagedState: DiffFileRailStagedState = .unstaged,
     lane: DiffLaneIdentity? = nil,
-    classification: GitChangesDiffSnapshotClassification = .complete
+    classification: GitChangesDiffSnapshotClassification = .complete,
+    loadState: DiffFileLoadState? = nil
   ) -> GitChangesDiffSnapshot {
     let request = acquisitionRequests.first { $0.generation == generation }!
     let rows = paths.enumerated().map { index, value in
@@ -821,16 +789,17 @@ final class ChangesPaneRuntimeHarness {
         status: Self.diffStatus(for: path), stats: DiffStats(additions: 1, deletions: 0),
         language: "swift",
         isBinary: false, isGenerated: false, sizeClass: .renderable, sizeReasons: [],
-        hunks: [
-          DiffHunk(
-            hunkID: "hunk-\(generation)-\(index)", header: "@@ -1 +1 @@",
-            oldRange: DiffRange(start: 1, count: 1), newRange: DiffRange(start: 1, count: 1),
-            lines: [
-              DiffLine(
-                lineID: "line-\(generation)-\(index)", kind: .addition, oldLineNumber: nil,
-                newLineNumber: 1, content: "line \(index)")
-            ])
-        ], fallback: nil, lane: lane)
+        hunks: loadState == nil
+          ? [
+            DiffHunk(
+              hunkID: "hunk-\(generation)-\(index)", header: "@@ -1 +1 @@",
+              oldRange: DiffRange(start: 1, count: 1), newRange: DiffRange(start: 1, count: 1),
+              lines: [
+                DiffLine(
+                  lineID: "line-\(generation)-\(index)", kind: .addition, oldLineNumber: nil,
+                  newLineNumber: 1, content: "line \(index)")
+              ])
+          ] : nil, fallback: nil, lane: lane, loadState: loadState)
     }
     let document = DiffDocument(
       documentID: request.documentID,
@@ -880,7 +849,7 @@ final class ChangesPaneRuntimeHarness {
       generation: request.generation)
   }
 
-  func aggregateSnapshot(
+  func fallbackSnapshot(
     generation: Int,
     paths: [String],
     fallbackReason: String = "Aggregate fallback"
@@ -892,10 +861,10 @@ final class ChangesPaneRuntimeHarness {
       generation: snapshot.document.generation,
       files: [
         DiffFile(
-          fileID: "aggregate-\(generation)", displayPath: "Aggregate fallback", oldDisplayPath: nil,
+          fileID: "fallback-\(generation)", displayPath: "Fallback", oldDisplayPath: nil,
           status: .unknown, stats: DiffStats(additions: 0, deletions: 0), language: nil,
           isBinary: false, isGenerated: false, sizeClass: .unrenderable,
-          sizeReasons: [.sourceBytes], hunks: nil,
+          sizeReasons: [], hunks: nil,
           fallback: .metadataOnly(reason: fallbackReason))
       ],
       summary: snapshot.document.summary,
@@ -923,6 +892,16 @@ final class ChangesPaneRuntimeHarness {
     acquisitionContinuations[index] = nil
   }
 
+  func waitForFileAcquisitionCount(_ count: Int) async {
+    while fileAcquisitionContinuations.count < count { await Task.yield() }
+  }
+
+  func completeNextFile(with file: DiffFile) {
+    guard let index = fileAcquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
+    fileAcquisitionContinuations[index]?.resume(returning: file)
+    fileAcquisitionContinuations[index] = nil
+  }
+
   func failNext(with error: Error = GitChangesDiffError.commandFailed) {
     guard let index = acquisitionContinuations.firstIndex(where: { $0 != nil }) else { return }
     acquisitionContinuations[index]?.resume(throwing: error)
@@ -943,6 +922,10 @@ final class ChangesPaneRuntimeHarness {
     for index in acquisitionContinuations.indices {
       acquisitionContinuations[index]?.resume(throwing: CancellationError())
       acquisitionContinuations[index] = nil
+    }
+    for index in fileAcquisitionContinuations.indices {
+      fileAcquisitionContinuations[index]?.resume(throwing: CancellationError())
+      fileAcquisitionContinuations[index] = nil
     }
     for index in mutationContinuations.indices {
       mutationContinuations[index]?.resume(throwing: CancellationError())

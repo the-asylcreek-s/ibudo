@@ -796,6 +796,8 @@ public enum DiffBridgeValidator {
       return state.origin == .tree
     case .invokeFileAction(let action):
       return currentFileActionIDs.contains(action.actionID)
+    case .requestFileDiff:
+      return true
     case .refreshChangesPane, .selectChangesPaneSourceMode,
       .setChangesPaneFileRailVisibility, .retryChangesPane:
       return true

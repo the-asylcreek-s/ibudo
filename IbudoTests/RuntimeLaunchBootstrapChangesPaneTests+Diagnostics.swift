@@ -6,43 +6,36 @@ import XCTest
 @MainActor
 extension RuntimeLaunchBootstrapChangesPaneTests {
   func testDiffClassificationEmitsAllowlistedParsingFallbackDiagnostic() async throws {
-    for (classification, code) in [
-      (GitChangesDiffSnapshotClassification.complete, "git_changes_diff_complete"),
-      (.bounded([.sourceBytes, .maximumLineBytes]), "git_changes_diff_bounded"),
-    ] {
-      let harness = ChangesPaneRuntimeHarness()
-      let model = harness.makeModel(repoRoot: "/private/secret/repo")
-      defer {
-        model.cancel()
-        harness.cancelAll()
-      }
-
-      model.load()
-      await harness.waitForAcquisitionCount(1)
-      harness.completeNext(
-        with: harness.snapshot(
-          generation: 1, paths: ["private/source.swift"], classification: classification))
-      await harness.waitUntil {
-        model.presentationState == .ready
-          && harness.diagnostics.contains(where: { $0.phase == .parsingFallback })
-          && harness.diagnostics.contains {
-            $0.phase == .refresh && $0.result == .succeeded
-          }
-      }
-
-      let diagnostic = try XCTUnwrap(
-        harness.diagnostics.last(where: { $0.phase == .parsingFallback }))
-      XCTAssertEqual(diagnostic.result, .succeeded)
-      XCTAssertEqual(diagnostic.diagnosticCode, code)
-      XCTAssertFalse(String(describing: diagnostic).contains("/private/secret/repo"))
-      XCTAssertFalse(String(describing: diagnostic).contains("private/source.swift"))
-      XCTAssertFalse(String(describing: diagnostic).contains("sourceBytes"))
-      let parsingIndex = try XCTUnwrap(
-        harness.diagnostics.firstIndex { $0.phase == .parsingFallback })
-      let refreshIndex = try XCTUnwrap(
-        harness.diagnostics.firstIndex { $0.phase == .refresh && $0.result == .succeeded })
-      XCTAssertLessThan(parsingIndex, refreshIndex)
+    let harness = ChangesPaneRuntimeHarness()
+    let model = harness.makeModel(repoRoot: "/private/secret/repo")
+    defer {
+      model.cancel()
+      harness.cancelAll()
     }
+
+    model.load()
+    await harness.waitForAcquisitionCount(1)
+    harness.completeNext(
+      with: harness.snapshot(generation: 1, paths: ["private/source.swift"]))
+    await harness.waitUntil {
+      model.presentationState == .ready
+        && harness.diagnostics.contains(where: { $0.phase == .parsingFallback })
+        && harness.diagnostics.contains {
+          $0.phase == .refresh && $0.result == .succeeded
+        }
+    }
+
+    let diagnostic = try XCTUnwrap(
+      harness.diagnostics.last(where: { $0.phase == .parsingFallback }))
+    XCTAssertEqual(diagnostic.result, .succeeded)
+    XCTAssertEqual(diagnostic.diagnosticCode, "git_changes_diff_complete")
+    XCTAssertFalse(String(describing: diagnostic).contains("/private/secret/repo"))
+    XCTAssertFalse(String(describing: diagnostic).contains("private/source.swift"))
+    let parsingIndex = try XCTUnwrap(
+      harness.diagnostics.firstIndex { $0.phase == .parsingFallback })
+    let refreshIndex = try XCTUnwrap(
+      harness.diagnostics.firstIndex { $0.phase == .refresh && $0.result == .succeeded })
+    XCTAssertLessThan(parsingIndex, refreshIndex)
   }
 
   func testFileFallbackOverridesCompleteClassificationWithoutLeakingReason() async throws {
@@ -60,7 +53,7 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       model.load()
       await harness.waitForAcquisitionCount(1)
       harness.completeNext(
-        with: harness.aggregateSnapshot(
+        with: harness.fallbackSnapshot(
           generation: 1, paths: ["private/source.swift"], fallbackReason: reason))
       await harness.waitUntil {
         model.presentationState == .ready

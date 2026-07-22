@@ -37,7 +37,10 @@ enum GitRuntimeComposition {
         return snapshot
       },
       acquireDiff: { request in
-        try await diffService.acquire(request)
+        try diffService.acquireMetadata(request)
+      },
+      acquireFileDiff: { request, path in
+        try await diffService.acquireFile(request, path: path)
       },
       mutateFile: { action, operationID, requestID in
         switch action.operation {

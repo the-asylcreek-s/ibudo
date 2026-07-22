@@ -40,15 +40,7 @@ struct DiffDocumentContractSwiftPMTests {
       generation: 7,
       files: [file],
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
-      renderPolicy: DiffRenderPolicy(
-        budget: DiffRenderBudget(
-          hardSourceBytes: 200,
-          hardFileCount: 4,
-          hardLineCount: 20,
-          hardMaximumLineBytes: 100
-        ),
-        boundedFallbackBytes: 40
-      ),
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 40),
       capabilities: .disabled
     )
 
@@ -110,69 +102,6 @@ struct DiffDocumentContractSwiftPMTests {
       lane: .staged
     )
     #expect(try JSONDecoder().decode(DiffFile.self, from: JSONEncoder().encode(staged)) == staged)
-  }
-
-  @Test
-  func injectedBudgetReportsOnlyExceededHardBoundaries() {
-    let budget = DiffRenderBudget(
-      hardSourceBytes: 200,
-      hardFileCount: 4,
-      hardLineCount: 20,
-      hardMaximumLineBytes: 100
-    )
-
-    #expect(
-      budget.exceededReasons(
-        DiffDocumentMeasurements(
-          sourceBytes: 100,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ).isEmpty
-    )
-    #expect(
-      budget.exceededReasons(
-        DiffDocumentMeasurements(
-          sourceBytes: 101,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ).isEmpty
-    )
-    #expect(
-      budget.exceededReasons(
-        DiffDocumentMeasurements(
-          sourceBytes: 201,
-          fileCount: 2,
-          lineCount: 10,
-          maximumLineBytes: 50
-        )
-      ) == [.sourceBytes]
-    )
-    #expect(
-      budget.exceededReasons(
-        DiffDocumentMeasurements(
-          sourceBytes: 100,
-          fileCount: 3,
-          lineCount: 11,
-          maximumLineBytes: 51
-        )
-      ).isEmpty
-    )
-    #expect(
-      budget.exceededReasons(
-        DiffDocumentMeasurements(
-          sourceBytes: 200,
-          fileCount: 5,
-          lineCount: 21,
-          maximumLineBytes: 101
-        )
-      ) == [.fileCount, .lineCount, .maximumLineBytes]
-    )
-    #expect(DiffSizeClass.renderable.rawValue == "renderable")
-    #expect(DiffSizeClass.unrenderable.rawValue == "unrenderable")
   }
 
   @Test
@@ -320,19 +249,13 @@ private struct StubDiffDocumentProvider: DiffDocumentProviding {
   func beginDocumentRequest(
     _ request: DiffDocumentRequest
   ) -> any DiffDocumentProviderOperation {
-    let budget = DiffRenderBudget(
-      hardSourceBytes: 200,
-      hardFileCount: 4,
-      hardLineCount: 20,
-      hardMaximumLineBytes: 100
-    )
     let document = DiffDocument(
       documentID: request.documentID,
       sourceKey: "injected-source",
       generation: request.generation,
       files: [],
       summary: DiffDocumentSummary(filesChanged: 0, additions: 0, deletions: 0),
-      renderPolicy: DiffRenderPolicy(budget: budget, boundedFallbackBytes: 40),
+      renderPolicy: DiffRenderPolicy(boundedFallbackBytes: 40),
       capabilities: .disabled
     )
     let operation = DiffDocumentProviderOperationTicket(request: request)

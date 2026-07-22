@@ -58,8 +58,8 @@ describe('named deterministic production fixtures', () => {
 		});
 	});
 
-	it('long-line exposes the bounded visible fallback', () => {
-		expect(render([rendererFixtures.longLine]).snapshot.files[0]).toMatchObject({
+	it('raw fallback exposes bounded plain text', () => {
+		expect(render([rendererFixtures.rawFallback]).snapshot.files[0]).toMatchObject({
 			collapsed: true,
 			fallbackReason: 'Showing bounded plain text',
 			fallback: { type: 'boundedRawPatch', content: 'bounded', isTruncated: true }

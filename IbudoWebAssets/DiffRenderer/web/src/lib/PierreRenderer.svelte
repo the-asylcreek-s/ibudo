@@ -92,10 +92,9 @@
 			(file, index) => nextFiles[index]?.fileID === file.fileID
 		);
 		if (growsExistingFiles) {
-			if (adapter.update(nextFiles)) {
-				onIncrementalUpdate();
-				onRenderCommitted(renderRevision);
-			} else return;
+			if (adapter.update(nextFiles)) onIncrementalUpdate();
+			else if (!adapter.replace(nextFiles)) return;
+			onRenderCommitted(renderRevision);
 		} else {
 			if (!adapter.replace(nextFiles)) return;
 			onRenderCommitted(renderRevision);

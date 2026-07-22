@@ -7,14 +7,7 @@ public struct DiffRendererBridgeBudgets: Equatable, Sendable {
     itemsPerBatch: 128,
     workerPoolSize: 2,
     highlightCacheEntries: 32,
-    hardDeliveredDocumentBytes: 8_388_608,
     renderPolicy: DiffRenderPolicy(
-      budget: DiffRenderBudget(
-        hardSourceBytes: 8_388_608,
-        hardFileCount: 500,
-        hardLineCount: 100_000,
-        hardMaximumLineBytes: 65_536
-      ),
       boundedFallbackBytes: 262_144
     )
   )
@@ -23,7 +16,6 @@ public struct DiffRendererBridgeBudgets: Equatable, Sendable {
   public let itemsPerBatch: Int
   public let workerPoolSize: Int
   public let highlightCacheEntries: Int
-  public let hardDeliveredDocumentBytes: Int
   public let renderPolicy: DiffRenderPolicy
 
   public init(
@@ -31,14 +23,12 @@ public struct DiffRendererBridgeBudgets: Equatable, Sendable {
     itemsPerBatch: Int = Self.default.itemsPerBatch,
     workerPoolSize: Int = Self.default.workerPoolSize,
     highlightCacheEntries: Int = Self.default.highlightCacheEntries,
-    hardDeliveredDocumentBytes: Int = Self.default.hardDeliveredDocumentBytes,
     renderPolicy: DiffRenderPolicy = Self.default.renderPolicy
   ) {
     self.encodedBatchBytes = encodedBatchBytes
     self.itemsPerBatch = itemsPerBatch
     self.workerPoolSize = workerPoolSize
     self.highlightCacheEntries = highlightCacheEntries
-    self.hardDeliveredDocumentBytes = hardDeliveredDocumentBytes
     self.renderPolicy = renderPolicy
   }
 }

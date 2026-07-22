@@ -104,13 +104,8 @@ public struct GitUnifiedPatchParser: Sendable {
       additions: parsedHunks.hunks.flatMap(\.lines).filter { $0.kind == .addition }.count,
       deletions: parsedHunks.hunks.flatMap(\.lines).filter { $0.kind == .deletion }.count
     )
-    let measurements = measurementsFor(
-      section: section, lineCount: lines.count, maximumLineBytes: lines.map(\.utf8.count).max() ?? 0
-    )
-    let exceededReasons = renderPolicy.budget.exceededReasons(measurements)
-    let requiresFallback =
-      isBinary || modeOnly || isSubmodule || malformed || !exceededReasons.isEmpty
-    let reasons = exceededReasons + (isBinary ? [.binary] : [])
+    let requiresFallback = isBinary || modeOnly || isSubmodule || malformed
+    let reasons: [DiffSizeReason] = isBinary ? [.binary] : []
     let fallback =
       requiresFallback
       ? fallbackFor(
@@ -119,8 +114,7 @@ public struct GitUnifiedPatchParser: Sendable {
           isBinary: isBinary,
           modeOnly: modeOnly,
           isSubmodule: isSubmodule,
-          malformed: malformed,
-          exceedsSafetyLimit: !exceededReasons.isEmpty
+          malformed: malformed
         ),
         limit: renderPolicy.boundedFallbackBytes
       ) : nil
@@ -365,28 +359,13 @@ public struct GitUnifiedPatchParser: Sendable {
     isBinary: Bool,
     modeOnly: Bool,
     isSubmodule: Bool,
-    malformed: Bool,
-    exceedsSafetyLimit: Bool
+    malformed: Bool
   ) -> String {
     if isBinary { return "binary" }
     if isSubmodule { return "submodule" }
     if modeOnly { return "mode_only" }
     if malformed { return "parse_failed" }
-    if exceedsSafetyLimit { return "bounded" }
     return "metadata"
-  }
-
-  private func measurementsFor(
-    section: String,
-    lineCount: Int,
-    maximumLineBytes: Int
-  ) -> DiffDocumentMeasurements {
-    DiffDocumentMeasurements(
-      sourceBytes: section.utf8.count,
-      fileCount: 1,
-      lineCount: lineCount,
-      maximumLineBytes: maximumLineBytes
-    )
   }
 
   private func language(for path: String) -> String? {

@@ -68,10 +68,11 @@ export interface DiffFile {
 	isBinary: boolean;
 	isGenerated: boolean;
 	sizeClass: 'renderable' | 'unrenderable';
-	sizeReasons: Array<'sourceBytes' | 'fileCount' | 'lineCount' | 'maximumLineBytes' | 'binary'>;
+	sizeReasons: Array<'binary'>;
 	hunks: DiffHunk[] | null;
 	fallback: DiffFallback | null;
 	lane?: 'staged' | 'unstaged' | null;
+	loadState?: 'unloaded' | 'loading' | null;
 }
 
 export interface DiffRendererCapabilities {
@@ -103,13 +104,6 @@ export interface DiffFileRailSnapshot {
 	isVisible?: boolean;
 	filterText?: string;
 	selectedPath?: string | null;
-}
-
-export interface RenderBudget {
-	hardSourceBytes: number;
-	hardFileCount: number;
-	hardLineCount: number;
-	hardMaximumLineBytes: number;
 }
 
 interface DocumentMetadata {
@@ -154,7 +148,6 @@ export interface ChangesPaneProjection {
 }
 
 export interface DiffRenderPolicy {
-	budget: RenderBudget;
 	boundedFallbackBytes: number;
 }
 
@@ -200,6 +193,7 @@ export type DiffRendererIntent =
 	| { type: 'selectFile'; path: string; origin: DiffFileRailSelectionOrigin }
 	| { type: 'changeFileRailFilter'; filterText: string; origin: DiffFileRailSelectionOrigin }
 	| { type: 'invokeFileAction'; actionID: string }
+	| { type: 'requestFileDiff'; path: string }
 	| { type: 'discardHunk'; fileID: string; hunkID: string }
 	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide }
 	| { type: 'refreshChangesPane' }
@@ -324,7 +318,7 @@ const parseFile = (value: unknown): value is DiffFile =>
 			'sizeClass',
 			'sizeReasons'
 		],
-		['oldDisplayPath', 'language', 'hunks', 'fallback', 'lane']
+		['oldDisplayPath', 'language', 'hunks', 'fallback', 'lane', 'loadState']
 	) &&
 	typeof value.fileID === 'string' &&
 	typeof value.displayPath === 'string' &&
@@ -348,12 +342,13 @@ const parseFile = (value: unknown): value is DiffFile =>
 	typeof value.isGenerated === 'boolean' &&
 	enumValue(value.sizeClass, ['renderable', 'unrenderable']) &&
 	Array.isArray(value.sizeReasons) &&
-	value.sizeReasons.every((reason) =>
-		enumValue(reason, ['sourceBytes', 'fileCount', 'lineCount', 'maximumLineBytes', 'binary'])
-	) &&
+	value.sizeReasons.every((reason) => enumValue(reason, ['binary'])) &&
 	(value.lane === undefined ||
 		value.lane === null ||
 		enumValue(value.lane, ['staged', 'unstaged'])) &&
+	(value.loadState === undefined ||
+		value.loadState === null ||
+		enumValue(value.loadState, ['unloaded', 'loading'])) &&
 	(value.hunks === undefined ||
 		value.hunks === null ||
 		(Array.isArray(value.hunks) && value.hunks.every(parseHunk))) &&
@@ -423,11 +418,6 @@ const parseFileRail = (value: unknown): value is DiffFileRailSnapshot =>
 		value.selectedPath === null ||
 		(repositoryRelativePath(value.selectedPath) &&
 			value.rows.some((row) => row.path === value.selectedPath)));
-
-const parseBudget = (value: unknown): value is RenderBudget => {
-	const keys = ['hardSourceBytes', 'hardFileCount', 'hardLineCount', 'hardMaximumLineBytes'];
-	return object(value) && exactKeys(value, keys) && keys.every((key) => integer(value[key]));
-};
 
 const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	object(value) &&
@@ -637,6 +627,8 @@ const parseIntent = (value: unknown) => {
 			);
 		case 'invokeFileAction':
 			return exactKeys(value, ['type', 'actionID']) && identifier(value.actionID);
+		case 'requestFileDiff':
+			return exactKeys(value, ['type', 'path']) && repositoryRelativePath(value.path);
 		case 'requestCommentChip':
 			return (
 				exactKeys(value, ['type', 'fileID', 'lineID', 'side']) &&
@@ -695,8 +687,7 @@ const parseEventPayload = (event: RendererEvent['event'], value: unknown) => {
 
 const parseRenderPolicy = (value: unknown) =>
 	object(value) &&
-	exactKeys(value, ['budget', 'boundedFallbackBytes']) &&
-	parseBudget(value.budget) &&
+	exactKeys(value, ['boundedFallbackBytes']) &&
 	integer(value.boundedFallbackBytes);
 
 const parseOptions = (value: unknown): value is DiffRendererOptions =>
@@ -1312,6 +1303,12 @@ export class RendererController {
 
 	requestAction(intent: DiffRendererIntent) {
 		if (this.lifecycle !== 'active') return false;
+		if (intent.type === 'requestFileDiff') {
+			const file = this.snapshot.files.find((candidate) => candidate.displayPath === intent.path);
+			if (!file || this.snapshot.stale || file.loadState !== 'loading') return false;
+			this.emitEvent('actionRequested', { intent });
+			return true;
+		}
 		if (
 			intent.type === 'refreshChangesPane' ||
 			intent.type === 'retryChangesPane' ||
@@ -1349,6 +1346,17 @@ export class RendererController {
 			return false;
 		this.emitEvent('actionRequested', { intent });
 		return true;
+	}
+
+	requestFileDiff(fileID: string) {
+		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
+		if (!file || file.loadState !== 'unloaded') return false;
+		file.loadState = 'loading';
+		file.collapsed = false;
+		if (this.requestAction({ type: 'requestFileDiff', path: file.displayPath })) return true;
+		file.loadState = 'unloaded';
+		file.collapsed = true;
+		return false;
 	}
 
 	setSelection(selection: DiffSelectionAnchor | null) {

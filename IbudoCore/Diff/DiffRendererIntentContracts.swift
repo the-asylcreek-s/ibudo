@@ -45,6 +45,14 @@ public struct DiffFileActionIntent: Sendable, Codable, Equatable {
   }
 }
 
+public struct DiffFileDiffRequestIntent: Sendable, Codable, Equatable {
+  public let path: RepositoryRelativePath
+
+  public init(path: RepositoryRelativePath) {
+    self.path = path
+  }
+}
+
 public struct DiffCommentChipIntent: Sendable, Codable, Equatable {
   public let fileID: String
   public let lineID: String
@@ -75,6 +83,7 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
   case selectFile(DiffFileSelectionIntent)
   case changeFileRailFilter(DiffFileRailFilterState)
   case invokeFileAction(DiffFileActionIntent)
+  case requestFileDiff(DiffFileDiffRequestIntent)
   case discardHunk(DiffHunkIntent)
   case requestCommentChip(DiffCommentChipIntent)
   case refreshChangesPane
@@ -88,6 +97,7 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case selectFile
     case changeFileRailFilter
     case invokeFileAction
+    case requestFileDiff
     case discardHunk
     case requestCommentChip
     case refreshChangesPane
@@ -153,6 +163,11 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
           DiffFileActionIntent(
             actionID: try container.decode(DiffOpaqueActionID.self, forKey: .actionID))
         )
+      case .requestFileDiff:
+        self = .requestFileDiff(
+          DiffFileDiffRequestIntent(
+            path: try container.decode(RepositoryRelativePath.self, forKey: .path))
+        )
       case .requestCommentChip:
         self = .requestCommentChip(
           DiffCommentChipIntent(
@@ -199,6 +214,9 @@ public enum DiffRendererIntent: Sendable, Codable, Equatable {
     case .invokeFileAction(let intent):
       try container.encode(Kind.invokeFileAction, forKey: .type)
       try container.encode(intent.actionID, forKey: .actionID)
+    case .requestFileDiff(let intent):
+      try container.encode(Kind.requestFileDiff, forKey: .type)
+      try container.encode(intent.path, forKey: .path)
     case .discardHunk(let intent):
       try encodeHunk(intent, kind: .discardHunk, into: &container)
     case .requestCommentChip(let intent):
@@ -239,6 +257,7 @@ extension DiffRendererIntent.Kind {
     case .selectFile: ["type", "path", "origin"]
     case .changeFileRailFilter: ["type", "filterText", "origin"]
     case .invokeFileAction: ["type", "actionID"]
+    case .requestFileDiff: ["type", "path"]
     case .requestCommentChip: ["type", "fileID", "lineID", "side"]
     case .refreshChangesPane, .retryChangesPane: ["type"]
     case .selectChangesPaneSourceMode: ["type", "mode"]

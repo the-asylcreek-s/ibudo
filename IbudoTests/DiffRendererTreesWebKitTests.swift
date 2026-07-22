@@ -188,12 +188,11 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
     (() => {
       const bridge = window.ibudoDiffRenderer;
       const capabilities = { navigation: true, copy: true, fileAction: true, discardHunk: false, commentChip: false };
-      const budget = { hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 };
       const base = { protocolVersion: 1, requestID: 'trees-request-1', paneID: 'trees-pane', documentID: 'trees-document-1', generation: 1 };
       bridge.receive({ ...base, sequence: 0, operation: 'beginDocument', payload: { documentMetadata: {
         documentID: base.documentID, sourceKey: 'trees-source', generation: 1,
         summary: { filesChanged: 2, additions: 4, deletions: 2 },
-        options: { renderPolicy: { budget, boundedFallbackBytes: 1024 }, capabilities, contentState: 'current' },
+        options: { renderPolicy: { boundedFallbackBytes: 1024 }, capabilities, contentState: 'current' },
         fallback: null, fileRail: { selectedPath: 'Sources/New.swift', rows: [
           { rowID: 'partial-app', path: 'Sources/App.swift', status: 'modified', stagedState: 'partial', additions: 3, deletions: 2, isConflicted: false, isPending: false, contentState: 'current', stageActionID: 'stage-app', unstageActionID: 'unstage-app' },
           { rowID: 'untracked-new', path: 'Sources/New.swift', status: 'added', stagedState: 'unstaged', additions: 1, deletions: 0, isConflicted: false, isPending: false, contentState: 'current', stageActionID: 'stage-new', unstageActionID: null }
@@ -237,7 +236,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
         documentID: 'trees-document-2', sourceKey: 'trees-source', generation: 2,
         summary: { filesChanged: 1, additions: 0, deletions: 0 },
         options: {
-          renderPolicy: { budget: { hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 }, boundedFallbackBytes: 1024 },
+          renderPolicy: { boundedFallbackBytes: 1024 },
           capabilities: { navigation: true, copy: true, fileAction: false, discardHunk: false, commentChip: false }, contentState: 'current'
         }, fallback: null, fileRail: { rows: [{
           rowID: 'next', path: 'Sources/Next.swift', status: 'added', stagedState: 'unstaged', additions: 0, deletions: 0, isConflicted: false, isPending: false, contentState: 'current', stageActionID: null, unstageActionID: null

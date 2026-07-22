@@ -29,7 +29,7 @@ const changesPaneRows = (count: number) =>
 
 const changesPaneItems = (count: number) =>
 	changesPaneRows(count).map((row, index) => ({
-		...rendererFixtures.longLine,
+		...rendererFixtures.rawFallback,
 		fileID: `file-${index}`,
 		displayPath: row.path
 	}));
@@ -175,6 +175,52 @@ describe('diff renderer semantics', () => {
 		])
 			expect(screen.queryByRole('button', { name })).toBeNull();
 		expect(screen.queryByRole('searchbox', { name: 'Find in diff' })).toBeNull();
+	});
+
+	it('requests an unloaded file diff once when its accordion opens', async () => {
+		const user = userEvent.setup();
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await window.ibudoDiffRenderer?.configure({
+			protocolVersion: 1,
+			buildIdentity: 'build-123',
+			runtime: fixtureRuntimeConfiguration()
+		});
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() })
+			)
+		).toBe(true);
+		const unloaded = {
+			...normalFixture(),
+			fileID: 'lazy-file',
+			displayPath: 'Sources/App.swift',
+			hunks: null,
+			loadState: 'unloaded' as const
+		};
+		expect(
+			window.ibudoDiffRenderer?.receive(fixtureRequest('appendItems', { items: [unloaded] }, 1))
+		).toBe(true);
+
+		const expand = await within(page.container).findByRole('button', {
+			name: 'Expand diff for Sources/App.swift'
+		});
+		await user.click(expand);
+		expect(within(page.container).getByText('Loading diff…')).toBeTruthy();
+		expect((expand as HTMLButtonElement).disabled).toBe(true);
+		const requests = postMessage.mock.calls
+			.map(([message]) => message)
+			.filter(
+				(message) =>
+					message?.event === 'actionRequested' && message.payload.intent.type === 'requestFileDiff'
+			);
+		expect(requests).toHaveLength(1);
+		expect(requests[0].payload.intent).toEqual({
+			type: 'requestFileDiff',
+			path: 'Sources/App.swift'
+		});
 	});
 
 	it('renders native-owned pane controls and emits typed current-identity intents', async () => {
@@ -600,7 +646,7 @@ describe('diff renderer semantics', () => {
 			bridge?.receive(fixtureRequest('beginDocument', { documentMetadata: fixtureMetadata() }))
 		).toBe(true);
 		expect(
-			bridge?.receive(fixtureRequest('appendItems', { items: [rendererFixtures.longLine] }, 1))
+			bridge?.receive(fixtureRequest('appendItems', { items: [rendererFixtures.rawFallback] }, 1))
 		).toBe(true);
 
 		const toggle = await screen.findByRole('button', {
@@ -638,9 +684,9 @@ describe('diff renderer semantics', () => {
 					'appendItems',
 					{
 						items: [
-							rendererFixtures.longLine,
+							rendererFixtures.rawFallback,
 							{
-								...rendererFixtures.longLine,
+								...rendererFixtures.rawFallback,
 								fileID: 'second-file',
 								displayPath: 'Sources/Second.swift'
 							}
@@ -689,13 +735,13 @@ describe('diff renderer semantics', () => {
 					{
 						items: [
 							{
-								...rendererFixtures.longLine,
+								...rendererFixtures.rawFallback,
 								fileID: 'zeta',
 								displayPath: 'Sources/Zeta.swift',
 								status: 'deleted'
 							},
 							{
-								...rendererFixtures.longLine,
+								...rendererFixtures.rawFallback,
 								fileID: 'alpha',
 								displayPath: 'Sources/Alpha.swift',
 								status: 'added'

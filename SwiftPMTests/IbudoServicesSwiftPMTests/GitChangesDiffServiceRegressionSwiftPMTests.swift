@@ -152,11 +152,7 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
       statusIdentity: GitChangesStatusIdentity("status"))
   }
 
-  private static let policy = DiffRenderPolicy(
-    budget: DiffRenderBudget(
-      hardSourceBytes: 16_384, hardFileCount: 100, hardLineCount: 1_000,
-      hardMaximumLineBytes: 2_048),
-    boundedFallbackBytes: 512)
+  private static let policy = DiffRenderPolicy(boundedFallbackBytes: 512)
 }
 
 private struct RegressionGitRepository {

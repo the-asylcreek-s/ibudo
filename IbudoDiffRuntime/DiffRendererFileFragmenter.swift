@@ -7,11 +7,11 @@ struct DiffRendererFileFragmenter {
     _ file: DiffFile,
     startingSequence: Int,
     encodedBytes: ([DiffFile], Int) throws -> Int,
-    fallback: () throws -> DiffFile
+    fallback _: () throws -> DiffFile
   ) throws -> [DiffFile] {
     guard try encodedBytes([file], startingSequence) > encodedBatchBytes else { return [file] }
     guard let hunks = file.hunks, !hunks.isEmpty, file.sizeClass != .unrenderable else {
-      return [try fallback()]
+      return [file]
     }
     var fragments: [DiffFile] = []
     var currentHunks: [DiffHunk] = []
@@ -40,9 +40,7 @@ struct DiffRendererFileFragmenter {
         startingSequence: startingSequence,
         encodedBytes: encodedBytes,
         to: &fragments
-      ) else {
-        return [try fallback()]
-      }
+      ) else { return [file] }
     }
     if !currentHunks.isEmpty { fragments.append(fragment(file, hunks: currentHunks)) }
     return fragments
@@ -62,13 +60,19 @@ struct DiffRendererFileFragmenter {
         currentLines.append(line)
         continue
       }
-      guard !currentLines.isEmpty else { return false }
+      guard !currentLines.isEmpty else {
+        fragments.append(candidate)
+        continue
+      }
       fragments.append(fragment(file, hunks: [fragment(hunk, lines: currentLines)]))
       currentLines = [line]
       let singleLine = fragment(file, hunks: [fragment(hunk, lines: currentLines)])
-      guard try encodedBytes(
+      if try encodedBytes(
         [singleLine], startingSequence + fragments.count
-      ) <= encodedBatchBytes else { return false }
+      ) > encodedBatchBytes {
+        fragments.append(singleLine)
+        currentLines = []
+      }
     }
     if !currentLines.isEmpty {
       fragments.append(fragment(file, hunks: [fragment(hunk, lines: currentLines)]))
@@ -90,7 +94,8 @@ struct DiffRendererFileFragmenter {
       sizeReasons: file.sizeReasons,
       hunks: hunks,
       fallback: file.fallback,
-      lane: file.lane
+      lane: file.lane,
+      loadState: file.loadState
     )
   }
 

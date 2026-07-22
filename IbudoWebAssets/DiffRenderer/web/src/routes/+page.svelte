@@ -214,6 +214,9 @@
 	const toggleFallback = (fileID: string) => {
 		if (controller.toggleFallback(fileID)) refresh();
 	};
+	const requestFileDiff = (fileID: string) => {
+		if (controller.requestFileDiff(fileID)) refresh();
+	};
 	let shellAnnounced = false;
 	const configure = async (configuration: unknown) => {
 		if (
@@ -361,6 +364,37 @@
 					}}
 				/>
 			{/if}
+
+			{#each presentedFiles.filter((file) => file.loadState) as file (file.fileID)}
+				<article class="fallback-card" aria-labelledby={`heading-${file.fileID}`}>
+					<button
+						type="button"
+						class="diff-file-header"
+						aria-label={`${file.loadState === 'loading' ? 'Loading' : 'Expand'} diff for ${file.displayPath}`}
+						aria-expanded={file.loadState === 'loading'}
+						disabled={file.loadState === 'loading'}
+						onclick={() => requestFileDiff(file.fileID)}
+					>
+						<span class="diff-file-chevron" aria-hidden="true">›</span>
+						<span
+							class="status-badge"
+							class:status-badge-added={file.status === 'added'}
+							class:status-badge-deleted={file.status === 'deleted'}
+							>{file.status.slice(0, 1).toUpperCase()}</span
+						>
+						<strong id={`heading-${file.fileID}`}>{file.displayPath}</strong>
+						<span class="diff-file-delta">
+							<span class="summary-additions">+{file.stats.additions}</span>
+							<span class="summary-deletions">−{file.stats.deletions}</span>
+						</span>
+					</button>
+					{#if file.loadState === 'loading'}
+						<section aria-label={`Diff for ${file.displayPath}`} class="fallback-content">
+							<p>Loading diff…</p>
+						</section>
+					{/if}
+				</article>
+			{/each}
 
 			{#each presentedFiles.filter((file) => !isPierreRenderable(file) && file.fallbackReason) as file (file.fileID)}
 				<article class="fallback-card" aria-labelledby={`heading-${file.fileID}`}>

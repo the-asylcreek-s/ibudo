@@ -44,7 +44,6 @@ public struct GitChangesPendingFileOperation: Sendable, Equatable {
 
 public enum GitChangesDiffSnapshotClassification: Sendable, Equatable {
   case complete
-  case bounded([DiffSizeReason])
 }
 
 public enum GitUnifiedPatchClassification: Sendable, Equatable {

@@ -3,12 +3,6 @@ import IbudoCore
 
 public final class GitChangesDiffService: @unchecked Sendable {
   public static let defaultRenderPolicy = DiffRenderPolicy(
-    budget: DiffRenderBudget(
-      hardSourceBytes: 8_388_608,
-      hardFileCount: 500,
-      hardLineCount: 100_000,
-      hardMaximumLineBytes: 65_536
-    ),
     boundedFallbackBytes: 262_144
   )
 
@@ -35,29 +29,20 @@ public final class GitChangesDiffService: @unchecked Sendable {
   public func acquire(_ request: GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot {
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     var files: [DiffFile] = []
-    var forcedBoundReasons: [DiffSizeReason] = []
     if request.sourceMode == .staged {
       let stagedBase = try await resolveStagedBase(request)
       files += try await acquireLane(.staged, stagedBase: stagedBase, request: request)
     }
     if request.sourceMode == .workingTree {
       files += try await acquireLane(.unstaged, stagedBase: nil, request: request)
-      let untracked = try loadUntrackedFiles(request, existingFiles: files)
-      files += untracked.files
-      forcedBoundReasons += untracked.boundReasons
+      files += try loadUntrackedFiles(request)
     }
     files = addStatusFallbacks(to: files, request: request)
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
 
     let statusFiles = files
-    let aggregate = boundAggregate(
-      files, generation: request.generation, forcedReasons: forcedBoundReasons)
-    files = aggregate.files
-
     let railAndActions = try buildFileRail(
-      request: request,
-      files: statusFiles,
-      forceFallbackContent: aggregate.classification.isBounded
+      request: request, files: statusFiles
     )
     let summary = DiffDocumentSummary(
       filesChanged: railAndActions.rail.rows.count,
@@ -85,24 +70,106 @@ public final class GitChangesDiffService: @unchecked Sendable {
       sourceMode: request.sourceMode,
       requestID: request.requestID,
       statusIdentity: request.statusIdentity,
-      classification: aggregate.classification,
+      classification: .complete,
       document: document,
       fileActionsByID: railAndActions.actions
+    )
+  }
+
+  public func acquireMetadata(_ request: GitChangesDiffRequest) throws -> GitChangesDiffSnapshot {
+    let files = request.workingTree.changedFiles.enumerated().compactMap { index, status in
+      metadataFile(status: status, request: request, index: index)
+    }
+    let railAndActions = try buildFileRail(request: request, files: files)
+    let summary = DiffDocumentSummary(
+      filesChanged: railAndActions.rail.rows.count,
+      additions: request.workingTree.changedFiles.reduce(0) { $0 + ($1.additions ?? 0) },
+      deletions: request.workingTree.changedFiles.reduce(0) { $0 + ($1.deletions ?? 0) }
+    )
+    let document = DiffDocument(
+      documentID: request.documentID,
+      sourceKey: "git-changes:\(request.sourceMode.rawValue)",
+      generation: request.generation,
+      files: files,
+      summary: summary,
+      renderPolicy: renderPolicy,
+      capabilities: DiffRendererCapabilities(
+        navigation: true,
+        copy: true,
+        fileAction: true,
+        discardHunk: false,
+        commentChip: false
+      ),
+      fileRail: railAndActions.rail
+    )
+    return GitChangesDiffSnapshot(
+      repoRoot: request.repoRoot,
+      sourceMode: request.sourceMode,
+      requestID: request.requestID,
+      statusIdentity: request.statusIdentity,
+      classification: .complete,
+      document: document,
+      fileActionsByID: railAndActions.actions
+    )
+  }
+
+  public func acquireFile(
+    _ request: GitChangesDiffRequest,
+    path: RepositoryRelativePath
+  ) async throws -> DiffFile {
+    guard let status = request.workingTree.changedFiles.first(where: { changedFile in
+      shouldInclude(changedFile, mode: request.sourceMode)
+        && (changedFile.path == path.rawValue || changedFile.oldPath == path.rawValue)
+    }) else {
+      throw GitChangesDiffError.invalidFileRail
+    }
+
+    if status.status == .untracked || status.unstagedState == .untracked {
+      return try untrackedLoader.load(
+        repoRoot: request.repoRoot,
+        path: status.path,
+        generation: request.generation,
+        fileIndex: request.workingTree.changedFiles.firstIndex(of: status) ?? 0
+      )
+    }
+
+    let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
+    let stagedBase = lane == .staged ? try await resolveStagedBase(request) : nil
+    let paths = [status.oldPath, status.path].compactMap { $0 }
+    let files = try await acquireLane(
+      lane,
+      stagedBase: stagedBase,
+      request: request,
+      paths: Array(Set(paths)).sorted()
+    )
+    if let file = files.first(where: {
+      $0.displayPath == status.path || $0.oldDisplayPath == status.path
+        || $0.displayPath == status.oldPath || $0.oldDisplayPath == status.oldPath
+    }) {
+      return file
+    }
+    return fallbackFile(
+      status: status,
+      lane: lane,
+      generation: request.generation,
+      index: request.workingTree.changedFiles.firstIndex(of: status) ?? 0,
+      reason: status.status == .conflicted || status.conflict != nil ? "conflict" : "parse_failed"
     )
   }
 
   private func acquireLane(
     _ lane: DiffLaneIdentity,
     stagedBase: String?,
-    request: GitChangesDiffRequest
+    request: GitChangesDiffRequest,
+    paths: [String] = []
   ) async throws -> [DiffFile] {
     let result = await commandRunner.run(
       GitCommandRequest(
         repoRoot: request.repoRoot,
-        arguments: arguments(for: lane, stagedBase: stagedBase),
+        arguments: arguments(for: lane, stagedBase: stagedBase, paths: paths),
         timeout: timeout,
         requestID: request.requestID,
-        stdoutLimit: renderPolicy.budget.hardSourceBytes,
+        stdoutLimit: .max,
         stderrLimit: 65_536
       ))
     if Task.isCancelled || result.cancelled { throw GitChangesDiffError.cancelled }
@@ -122,7 +189,11 @@ public final class GitChangesDiffService: @unchecked Sendable {
     return parsed.files
   }
 
-  private func arguments(for lane: DiffLaneIdentity, stagedBase: String?) -> [String] {
+  private func arguments(
+    for lane: DiffLaneIdentity,
+    stagedBase: String?,
+    paths: [String] = []
+  ) -> [String] {
     var arguments = [
       "diff",
       "--no-ext-diff",
@@ -140,7 +211,35 @@ public final class GitChangesDiffService: @unchecked Sendable {
       if let stagedBase { arguments.append(stagedBase) }
     }
     arguments.append("--")
+    arguments.append(contentsOf: paths)
     return arguments
+  }
+
+  private func metadataFile(
+    status: GitChangedFile,
+    request: GitChangesDiffRequest,
+    index: Int
+  ) -> DiffFile? {
+    guard shouldInclude(status, mode: request.sourceMode),
+      RepositoryRelativePath(rawValue: status.path) != nil
+    else { return nil }
+    let lane: DiffLaneIdentity = request.sourceMode == .staged ? .staged : .unstaged
+    return DiffFile(
+      fileID: "\(lane.rawValue):\(request.generation):metadata:\(index)",
+      displayPath: status.path,
+      oldDisplayPath: status.oldPath,
+      status: diffStatus(status.status),
+      stats: DiffStats(additions: status.additions ?? 0, deletions: status.deletions ?? 0),
+      language: nil,
+      isBinary: false,
+      isGenerated: false,
+      sizeClass: .renderable,
+      sizeReasons: [],
+      hunks: nil,
+      fallback: nil,
+      lane: lane,
+      loadState: .unloaded
+    )
   }
 
   private func resolveStagedBase(_ request: GitChangesDiffRequest) async throws -> String {
@@ -225,52 +324,19 @@ public final class GitChangesDiffService: @unchecked Sendable {
     return value
   }
 
-  private func loadUntrackedFiles(
-    _ request: GitChangesDiffRequest,
-    existingFiles: [DiffFile]
-  ) throws -> (files: [DiffFile], boundReasons: [DiffSizeReason]) {
+  private func loadUntrackedFiles(_ request: GitChangesDiffRequest) throws -> [DiffFile] {
     var files: [DiffFile] = []
-    var reasons: [DiffSizeReason] = []
-    var measurements = aggregateMeasurements(existingFiles)
     for (index, status) in request.workingTree.changedFiles.enumerated() {
       guard status.status == .untracked || status.unstagedState == .untracked else { continue }
       guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
-      let reason: DiffSizeReason? =
-        if measurements.fileCount + 1 > renderPolicy.budget.hardFileCount {
-          .fileCount
-        } else {
-          reasons.first
-        }
-      let file: DiffFile
-      if let reason {
-        let stats = try untrackedLoader.statistics(repoRoot: request.repoRoot, path: status.path)
-        file = untrackedLoader.boundedFallback(
-          path: status.path,
-          generation: request.generation,
-          fileIndex: index,
-          reason: reason,
-          stats: stats
-        )
-        appendUnique(reason, to: &reasons)
-      } else {
-        file = try untrackedLoader.load(
+      files.append(
+        try untrackedLoader.load(
           repoRoot: request.repoRoot,
           path: status.path,
           generation: request.generation,
-          fileIndex: index,
-          renderPolicy: renderPolicy,
-          sourceByteLimit: renderPolicy.budget.hardSourceBytes - measurements.sourceBytes,
-          lineLimit: renderPolicy.budget.hardLineCount - measurements.lineCount,
-          maximumLineBytes: renderPolicy.budget.hardMaximumLineBytes
-        )
-        for boundReason in file.sizeReasons where file.sizeClass == .unrenderable {
-          appendUnique(boundReason, to: &reasons)
-        }
-      }
-      files.append(file)
-      measurements = aggregateMeasurements(existingFiles + files)
+          fileIndex: index))
     }
-    return (files, reasons)
+    return files
   }
 
   private func addStatusFallbacks(
@@ -355,106 +421,10 @@ public final class GitChangesDiffService: @unchecked Sendable {
       isBinary: false,
       isGenerated: false,
       sizeClass: .unrenderable,
-      sizeReasons: [.sourceBytes],
+      sizeReasons: [],
       hunks: nil,
       fallback: .metadataOnly(reason: reason),
       lane: lane
-    )
-  }
-
-  private func boundAggregate(
-    _ files: [DiffFile],
-    generation: Int,
-    forcedReasons: [DiffSizeReason] = []
-  ) -> (files: [DiffFile], classification: GitChangesDiffSnapshotClassification) {
-    let measurements = aggregateMeasurements(files)
-    var reasons = renderPolicy.budget.exceededReasons(measurements)
-    for reason in forcedReasons { appendUnique(reason, to: &reasons) }
-    if !forcedReasons.isEmpty {
-      return (
-        boundedFiles(files, generation: generation, reasons: reasons),
-        .bounded(reasons)
-      )
-    }
-    if !reasons.isEmpty {
-      return (
-        boundedFiles(files, generation: generation, reasons: reasons),
-        .bounded(reasons)
-      )
-    }
-    return (files, .complete)
-  }
-
-  private func boundedFiles(
-    _ files: [DiffFile],
-    generation: Int,
-    reasons: [DiffSizeReason]
-  ) -> [DiffFile] {
-    guard !reasons.contains(.fileCount), !files.isEmpty else {
-      return [aggregateFallback(generation: generation, reasons: reasons)]
-    }
-    return files.map { file in
-      DiffFile(
-        fileID: file.fileID,
-        displayPath: file.displayPath,
-        oldDisplayPath: file.oldDisplayPath,
-        status: file.status,
-        stats: file.stats,
-        language: file.language,
-        isBinary: file.isBinary,
-        isGenerated: file.isGenerated,
-        sizeClass: .unrenderable,
-        sizeReasons: reasons,
-        hunks: nil,
-        fallback: .metadataOnly(reason: "aggregate_bound"),
-        lane: file.lane
-      )
-    }
-  }
-
-  private func aggregateMeasurements(_ files: [DiffFile]) -> DiffDocumentMeasurements {
-    var sourceBytes = 0
-    var lineBytes: [Int] = []
-    for file in files {
-      for line in (file.hunks ?? []).flatMap(\.lines) {
-        let bytes = line.content.utf8.count
-        sourceBytes += bytes
-        lineBytes.append(bytes)
-      }
-      guard case .boundedRawPatch(let content, _, _, _)? = file.fallback else { continue }
-      sourceBytes += content.utf8.count
-      if !content.isEmpty {
-        lineBytes += content.split(separator: "\n", omittingEmptySubsequences: false).map {
-          $0.utf8.count
-        }
-      }
-    }
-    return DiffDocumentMeasurements(
-      sourceBytes: sourceBytes,
-      fileCount: files.count,
-      lineCount: lineBytes.count,
-      maximumLineBytes: lineBytes.max() ?? 0
-    )
-  }
-
-  private func aggregateFallback(
-    generation: Int,
-    reasons: [DiffSizeReason]
-  ) -> DiffFile {
-    DiffFile(
-      fileID: "aggregate:\(generation)",
-      displayPath: "changes",
-      oldDisplayPath: nil,
-      status: .unknown,
-      stats: DiffStats(additions: 0, deletions: 0),
-      language: nil,
-      isBinary: false,
-      isGenerated: false,
-      sizeClass: .unrenderable,
-      sizeReasons: reasons,
-      hunks: nil,
-      fallback: .metadataOnly(reason: "aggregate_bound"),
-      lane: nil
     )
   }
 
@@ -612,14 +582,4 @@ public final class GitChangesDiffService: @unchecked Sendable {
     }
   }
 
-  private func appendUnique(_ reason: DiffSizeReason, to reasons: inout [DiffSizeReason]) {
-    if !reasons.contains(reason) { reasons.append(reason) }
-  }
-}
-
-extension GitChangesDiffSnapshotClassification {
-  fileprivate var isBounded: Bool {
-    if case .bounded = self { return true }
-    return false
-  }
 }

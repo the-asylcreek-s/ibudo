@@ -8,11 +8,7 @@ public struct GitUntrackedDiffLoader: Sendable {
     repoRoot: String,
     path rawPath: String,
     generation: Int,
-    fileIndex: Int,
-    renderPolicy: DiffRenderPolicy,
-    sourceByteLimit: Int? = nil,
-    lineLimit: Int? = nil,
-    maximumLineBytes: Int? = nil
+    fileIndex: Int
   ) throws -> DiffFile {
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     let fileID = "unstaged:\(generation):untracked:\(fileIndex)"
@@ -36,83 +32,10 @@ public struct GitUntrackedDiffLoader: Sendable {
     else {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
-    guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+    guard let data = try? Data(contentsOf: fileURL) else {
       return fallback(fileID: fileID, path: path.value, reason: "unavailable")
     }
-    defer { try? handle.close() }
-    let byteLimit = max(
-      0,
-      min(
-        sourceByteLimit ?? renderPolicy.budget.hardSourceBytes,
-        renderPolicy.budget.hardSourceBytes))
-    let hardLineLimit = max(
-      0,
-      min(
-        lineLimit ?? renderPolicy.budget.hardLineCount,
-        renderPolicy.budget.hardLineCount))
-    let hardMaximumLineBytes = max(
-      0,
-      min(
-        maximumLineBytes ?? renderPolicy.budget.hardMaximumLineBytes,
-        renderPolicy.budget.hardMaximumLineBytes))
-    var data = Data()
-    var completedLines = 0
-    var currentLineBytes = 0
-    var lastByte: UInt8?
-    while true {
-      guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
-      let readCount = min(65_536, max(1, byteLimit - data.count + 1))
-      let chunk: Data
-      do {
-        chunk = try handle.read(upToCount: readCount) ?? Data()
-      } catch {
-        return fallback(fileID: fileID, path: path.value, reason: "unavailable")
-      }
-      if chunk.isEmpty { break }
-      data.append(chunk)
-      if data.count > byteLimit {
-        return fallback(
-          fileID: fileID,
-          path: path.value,
-          reason: "bounded",
-          reasons: [.sourceBytes],
-          stats: try statistics(repoRoot: repoRoot, path: path.value)
-        )
-      }
-      for byte in chunk {
-        lastByte = byte
-        if byte == 10 {
-          completedLines += 1
-          currentLineBytes = 0
-          if completedLines > hardLineLimit {
-            return fallback(
-              fileID: fileID,
-              path: path.value,
-              reason: "bounded",
-              reasons: [.lineCount],
-              stats: try statistics(repoRoot: repoRoot, path: path.value)
-            )
-          }
-        } else {
-          currentLineBytes += 1
-          if currentLineBytes > hardMaximumLineBytes {
-            return fallback(
-              fileID: fileID, path: path.value, reason: "bounded",
-              reasons: [.maximumLineBytes],
-              stats: try statistics(repoRoot: repoRoot, path: path.value))
-          }
-        }
-      }
-    }
-    if !data.isEmpty, lastByte != 10, completedLines + 1 > hardLineLimit {
-      return fallback(
-        fileID: fileID,
-        path: path.value,
-        reason: "bounded",
-        reasons: [.lineCount],
-        stats: try statistics(repoRoot: repoRoot, path: path.value)
-      )
-    }
+    guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     guard let source = String(data: data, encoding: .utf8),
       !source.contains("\0")
     else {
@@ -123,22 +46,6 @@ public struct GitUntrackedDiffLoader: Sendable {
       source.isEmpty
       ? sourceLines.prefix(0)
       : source.hasSuffix("\n") ? sourceLines.dropLast() : sourceLines[...]
-    let measurements = DiffDocumentMeasurements(
-      sourceBytes: data.count,
-      fileCount: 1,
-      lineCount: lines.count,
-      maximumLineBytes: lines.map { $0.utf8.count }.max() ?? 0
-    )
-    let exceededReasons = renderPolicy.budget.exceededReasons(measurements)
-    guard exceededReasons.isEmpty else {
-      return fallback(
-        fileID: fileID,
-        path: path.value,
-        reason: "bounded",
-        reasons: exceededReasons,
-        stats: DiffStats(additions: lines.count, deletions: 0)
-      )
-    }
     let hunkID = "\(fileID):hunk:0"
     let diffLines = lines.enumerated().map { index, line in
       DiffLine(
@@ -223,22 +130,6 @@ public struct GitUntrackedDiffLoader: Sendable {
       additions = result.partialValue
     }
     return DiffStats(additions: additions, deletions: 0)
-  }
-
-  func boundedFallback(
-    path: String,
-    generation: Int,
-    fileIndex: Int,
-    reason: DiffSizeReason,
-    stats: DiffStats = DiffStats(additions: 0, deletions: 0)
-  ) -> DiffFile {
-    fallback(
-      fileID: "unstaged:\(generation):untracked:\(fileIndex)",
-      path: path,
-      reason: "bounded",
-      reasons: [reason],
-      stats: stats
-    )
   }
 
   private func fallback(

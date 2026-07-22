@@ -530,6 +530,7 @@ public actor DiffRendererBridge {
     case .navigate: capabilities.navigation
     case .copy: capabilities.copy
     case .selectFile, .changeFileRailFilter: capabilities.navigation
+    case .requestFileDiff: true
     case .invokeFileAction: capabilities.fileAction
     case .discardHunk: capabilities.discardHunk
     case .requestCommentChip: capabilities.commentChip
@@ -756,23 +757,10 @@ public actor DiffRendererBridge {
   private func batches(for files: [DiffFile], startingSequence: Int) throws -> [[DiffFile]] {
     var result: [[DiffFile]] = []
     var current: [DiffFile] = []
-    var remainingFallbackBytes = max(
-      0,
-      budgets.renderPolicy.boundedFallbackBytes
-        - files.reduce(0) { $0 + contentNormalizer.fallbackContentBytes($1.fallback) }
-    )
     for file in files {
-      let existingFallbackBytes = contentNormalizer.fallbackContentBytes(file.fallback)
       let safeFragments = try transportSafeFragments(
-        file,
-        sequence: startingSequence + result.count,
-        fallbackBytes: existingFallbackBytes + remainingFallbackBytes
+        file, sequence: startingSequence + result.count
       )
-      remainingFallbackBytes -= max(
-        0,
-        safeFragments.reduce(0) {
-          $0 + contentNormalizer.fallbackContentBytes($1.fallback)
-        } - existingFallbackBytes)
       for fragment in safeFragments {
         let candidate = current + [fragment]
         let encodedBytes = try encoder.encode(
@@ -784,17 +772,14 @@ public actor DiffRendererBridge {
           current = candidate
           continue
         }
-        guard !current.isEmpty else { throw DiffRendererBridgeError.oversizedItem }
-        result.append(current)
-        current = [fragment]
+        if !current.isEmpty { result.append(current) }
+        current = []
         let singleBytes = try encoder.encode(
           envelope(
             operation: .appendItems, sequence: startingSequence + result.count,
-            payload: .items(current))
+            payload: .items([fragment]))
         ).count
-        guard singleBytes <= budgets.encodedBatchBytes else {
-          throw DiffRendererBridgeError.oversizedItem
-        }
+        if singleBytes <= budgets.encodedBatchBytes { current = [fragment] } else { result.append([fragment]) }
       }
     }
     if !current.isEmpty { result.append(current) }
@@ -803,14 +788,13 @@ public actor DiffRendererBridge {
 
   private func transportSafeFragments(
     _ file: DiffFile,
-    sequence: Int,
-    fallbackBytes: Int
+    sequence: Int
   ) throws -> [DiffFile] {
     try DiffRendererFileFragmenter(encodedBatchBytes: budgets.encodedBatchBytes).fragments(
       file,
       startingSequence: sequence,
       encodedBytes: encodedAppendBytes,
-      fallback: { try transportSafeFile(file, sequence: sequence, fallbackBytes: fallbackBytes) }
+      fallback: { file }
     )
   }
 
@@ -818,48 +802,6 @@ public actor DiffRendererBridge {
     try encoder.encode(
       envelope(operation: .appendItems, sequence: sequence, payload: .items(files))
     ).count
-  }
-
-  private func transportSafeFile(
-    _ file: DiffFile,
-    sequence: Int,
-    fallbackBytes: Int
-  ) throws -> DiffFile {
-    let originalEnvelope = envelope(
-      operation: .appendItems,
-      sequence: sequence,
-      payload: .items([file])
-    )
-    guard try encoder.encode(originalEnvelope).count > budgets.encodedBatchBytes else {
-      return file
-    }
-    var availableBytes = fallbackBytes
-    while availableBytes >= 0 {
-      let fallback = DiffFile(
-        fileID: file.fileID,
-        displayPath: file.displayPath,
-        oldDisplayPath: file.oldDisplayPath,
-        status: file.status,
-        stats: file.stats,
-        language: file.language,
-        isBinary: file.isBinary,
-        isGenerated: file.isGenerated,
-        sizeClass: .unrenderable,
-        sizeReasons: file.sizeReasons,
-        hunks: nil,
-        fallback: contentNormalizer.fallback(for: file, maximumBytes: availableBytes),
-        lane: file.lane
-      )
-      let fallbackEnvelope = envelope(
-        operation: .appendItems,
-        sequence: sequence,
-        payload: .items([fallback])
-      )
-      if try encoder.encode(fallbackEnvelope).count <= budgets.encodedBatchBytes { return fallback }
-      if availableBytes == 0 { break }
-      availableBytes /= 2
-    }
-    throw DiffRendererBridgeError.oversizedItem
   }
 
   private var contentNormalizer: DiffRendererContentNormalizer {

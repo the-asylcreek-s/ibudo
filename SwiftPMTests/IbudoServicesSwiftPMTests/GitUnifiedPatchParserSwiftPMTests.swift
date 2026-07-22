@@ -230,13 +230,5 @@ struct GitUnifiedPatchParserSwiftPMTests {
     #expect(file.hunks?.first?.header == "@@ -1 +1 @@")
   }
 
-  private static let policy = DiffRenderPolicy(
-    budget: DiffRenderBudget(
-      hardSourceBytes: 4_096,
-      hardFileCount: 40,
-      hardLineCount: 400,
-      hardMaximumLineBytes: 1_024
-    ),
-    boundedFallbackBytes: 256
-  )
+  private static let policy = DiffRenderPolicy(boundedFallbackBytes: 256)
 }

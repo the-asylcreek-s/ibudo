@@ -207,6 +207,52 @@ describe('Pierre renderer component integration', () => {
 		expect(replace).not.toHaveBeenCalled();
 	});
 
+	it('replaces a loaded file when incremental update rejects its unloaded placeholder', async () => {
+		const replace = vi.fn(() => true);
+		const update = vi.fn(() => false);
+		const onRenderCommitted = vi.fn();
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update,
+			replace,
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const loaded = normalFixture();
+		const unloaded = { ...loaded, hunks: null, loadState: 'unloaded' as const };
+		const runtimeConfiguration = fixtureRuntimeConfiguration();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...unloaded, collapsed: true, fallbackReason: null }],
+				renderRevision: 1,
+				runtimeConfiguration,
+				onRenderCommitted,
+				createAdapter: () => adapter
+			}
+		});
+		onRenderCommitted.mockClear();
+
+		await result.rerender({
+			files: [{ ...loaded, collapsed: false, fallbackReason: null }],
+			renderRevision: 2,
+			runtimeConfiguration,
+			onRenderCommitted,
+			createAdapter: () => adapter
+		});
+
+		expect(update).toHaveBeenCalled();
+		expect(replace).toHaveBeenCalledWith([
+			expect.objectContaining({ fileID: loaded.fileID, hunks: loaded.hunks })
+		]);
+		expect(onRenderCommitted).toHaveBeenCalledWith(2);
+	});
+
 	it('retains a focused file across a transient empty delivery', async () => {
 		const replace = vi.fn(() => true);
 		const adapter: PierreRendererPort = {

@@ -5,6 +5,48 @@ import Testing
 
 @Suite("GitChangesDiffServiceSwiftPMTests")
 struct GitChangesDiffServiceSwiftPMTests {
+  @Test
+  func metadataAcquisitionDoesNotRunGitDiff() async throws {
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "one.txt", unstagedState: .modified),
+      GitChangedFile(path: "two.txt", unstagedState: .modified),
+    ])
+    let runner = DiffRecordingRunner(results: [])
+    let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
+
+    let snapshot = try await service.acquireMetadata(
+      Self.request(mode: .workingTree, status: status))
+
+    #expect(await runner.requests.isEmpty)
+    #expect(snapshot.document.fileRail?.rows.map(\.path.rawValue) == ["one.txt", "two.txt"])
+    #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
+    #expect(snapshot.document.files.allSatisfy { $0.loadState == .unloaded })
+    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback == nil })
+  }
+
+  @Test
+  func fileAcquisitionScopesGitDiffToRequestedPath() async throws {
+    let status = GitWorkingTreeSnapshot(changedFiles: [
+      GitChangedFile(path: "one.txt", unstagedState: .modified),
+      GitChangedFile(path: "two.txt", unstagedState: .modified),
+    ])
+    let runner = DiffRecordingRunner(results: [
+      .succeeded(stdout: Data(Self.patch(path: "two.txt", additions: 2).utf8), stderr: Data())
+    ])
+    let service = GitChangesDiffService(commandRunner: runner, renderPolicy: Self.policy)
+
+    let file = try await service.acquireFile(
+      Self.request(mode: .workingTree, status: status),
+      path: try #require(RepositoryRelativePath(rawValue: "two.txt")))
+
+    let requests = await runner.requests
+    #expect(requests.count == 1)
+    #expect(Array(requests[0].arguments.suffix(2)) == ["--", "two.txt"])
+    #expect(file.displayPath == "two.txt")
+    #expect(file.hunks?.first?.lines.count == 2)
+    #expect(file.loadState == nil)
+  }
+
   func realRepositoryIncludesUnstagedAndUntrackedFiles() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -269,7 +311,7 @@ struct GitChangesDiffServiceSwiftPMTests {
   }
 
   @Test
-  func aggregateHardFileBoundProducesOneTypedFallback() async throws {
+  func multipleFilesAreNotOmitted() async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "one.txt", unstagedState: .modified),
       GitChangedFile(path: "two.txt", unstagedState: .modified),
@@ -280,23 +322,21 @@ struct GitChangesDiffServiceSwiftPMTests {
     let runner = DiffRecordingRunner(results: [
       .succeeded(stdout: Data(patch.utf8), stderr: Data())
     ])
-    let policy = Self.policy(hardFileCount: 1)
-
     let snapshot = try await GitChangesDiffService(
-      commandRunner: runner, renderPolicy: policy
+      commandRunner: runner, renderPolicy: Self.policy
     ).acquire(Self.request(mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.fileCount]))
-    #expect(snapshot.document.files.count == 1)
-    #expect(snapshot.document.files.first?.fallback != nil)
+    #expect(snapshot.classification == .complete)
+    #expect(snapshot.document.files.count == 2)
+    #expect(snapshot.document.files.allSatisfy { $0.fallback == nil })
     #expect(snapshot.document.fileRail?.rows.count == 2)
-    #expect(snapshot.document.fileRail?.rows.allSatisfy { $0.contentState == .fallback } == true)
+    #expect(snapshot.document.fileRail?.rows.allSatisfy { $0.contentState == .current } == true)
     #expect(snapshot.document.summary.additions == 4)
     #expect(snapshot.fileActionsByID.count == 2)
   }
 
   @Test
-  func aggregateHardLineBoundPreservesPerFileFallbackAccordions() async throws {
+  func manyLinesDoNotReplaceStructuredDiffs() async throws {
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "one.txt", unstagedState: .modified),
       GitChangedFile(path: "two.txt", unstagedState: .modified),
@@ -307,22 +347,16 @@ struct GitChangesDiffServiceSwiftPMTests {
     let runner = DiffRecordingRunner(results: [
       .succeeded(stdout: Data(patch.utf8), stderr: Data())
     ])
-    let policy = Self.policy(hardLineCount: 15)
-
     let snapshot = try await GitChangesDiffService(
-      commandRunner: runner, renderPolicy: policy
+      commandRunner: runner, renderPolicy: Self.policy
     ).acquire(Self.request(mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.lineCount]))
+    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt"])
-    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil })
-    #expect(
-      snapshot.document.files.allSatisfy {
-        $0.fallback == .metadataOnly(reason: "aggregate_bound")
-      })
+    #expect(snapshot.document.files.allSatisfy { $0.hunks != nil && $0.fallback == nil })
   }
 
-  func untrackedContentWithinHardLimitsRemainsStructured() async throws {
+  func untrackedContentRemainsStructured() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("large.txt", "one\ntwo\nthree\n")
@@ -330,9 +364,7 @@ struct GitChangesDiffServiceSwiftPMTests {
       GitChangedFile(
         path: "large.txt", status: .untracked, unstagedState: .untracked, bucket: .untracked)
     ])
-    let policy = Self.policy(hardLineCount: 10)
-
-    let snapshot = try await GitChangesDiffService(renderPolicy: policy).acquire(
+    let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
       Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
     #expect(snapshot.classification == .complete)
@@ -341,7 +373,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     #expect(snapshot.document.files.first?.fallback == nil)
   }
 
-  func untrackedAggregateLimitsStopRetainingContentAndPreserveStatusActions() async throws {
+  func untrackedAggregateSizeDoesNotDiscardContent() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     for path in ["one.txt", "two.txt", "three.txt"] {
@@ -352,38 +384,34 @@ struct GitChangesDiffServiceSwiftPMTests {
         GitChangedFile(path: $0, status: .untracked, unstagedState: .untracked, bucket: .untracked)
       })
 
-    let snapshot = try await GitChangesDiffService(
-      renderPolicy: Self.policy(hardSourceBytes: 50)
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
+      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.sourceBytes]))
+    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath) == ["one.txt", "two.txt", "three.txt"])
-    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback != nil })
+    #expect(snapshot.document.files.allSatisfy { $0.hunks != nil && $0.fallback == nil })
     #expect(snapshot.document.fileRail?.rows.count == 3)
     #expect(snapshot.document.fileRail?.rows.map(\.additions) == [1, 1, 1])
     #expect(snapshot.document.summary.additions == 3)
     #expect(snapshot.fileActionsByID.count == 3)
   }
 
-  func untrackedFileAndMaximumLineLimitsBoundBeforeBuildingContent() async throws {
+  func untrackedFilesAndLongLinesRemainStructured() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
-    try repo.write("one.txt", String(repeating: "x", count: 40))
+    try repo.write("one.txt", String(repeating: "x", count: 100_000))
     try repo.write("two.txt", "two\n")
     let status = GitWorkingTreeSnapshot(
       changedFiles: ["one.txt", "two.txt"].map {
         GitChangedFile(path: $0, status: .untracked, unstagedState: .untracked, bucket: .untracked)
       })
 
-    let fileBound = try await GitChangesDiffService(
-      renderPolicy: Self.policy(hardFileCount: 1)
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
-    let lineBound = try await GitChangesDiffService(
-      renderPolicy: Self.policy(hardMaximumLineBytes: 16)
-    ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
+    let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
+      Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
-    #expect(fileBound.classification == .bounded([.fileCount]))
-    #expect(lineBound.classification == .bounded([.maximumLineBytes]))
+    #expect(snapshot.classification == .complete)
+    #expect(snapshot.document.files.count == 2)
+    #expect(snapshot.document.files.first?.hunks?.first?.lines.first?.content.count == 100_000)
   }
 
   func untrackedSymlinkUsesFallbackInsteadOfFollowingTargetContent() async throws {
@@ -525,24 +553,22 @@ struct GitChangesDiffServiceSwiftPMTests {
     }
   }
 
-  func realRepositoryOutputBoundProducesFallbackWithoutParsingPrefix() async throws {
+  func realRepositoryLargeOutputRemainsStructured() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("partial.txt", String(repeating: "changed content\n", count: 100))
     let status = GitWorkingTreeSnapshot(changedFiles: [
       GitChangedFile(path: "partial.txt", unstagedState: .modified)
     ])
-    let policy = Self.policy(hardSourceBytes: 128)
-
-    let snapshot = try await GitChangesDiffService(renderPolicy: policy).acquire(
+    let snapshot = try await GitChangesDiffService(renderPolicy: Self.policy).acquire(
       Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
-    #expect(snapshot.document.files.first?.hunks == nil)
-    #expect(snapshot.document.files.first?.fallback != nil)
-    #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
+    #expect(snapshot.document.files.first?.hunks != nil)
+    #expect(snapshot.document.files.first?.fallback == nil)
+    #expect(snapshot.document.fileRail?.rows.first?.contentState == .current)
   }
 
-  func realRepositoryAggregateFileBoundProducesTypedFallback() async throws {
+  func realRepositoryFileCountDoesNotOmitFiles() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     try repo.write("two.txt", "initial\n")
@@ -559,16 +585,16 @@ struct GitChangesDiffServiceSwiftPMTests {
     ])
 
     let snapshot = try await GitChangesDiffService(
-      renderPolicy: Self.policy(hardFileCount: 2)
+      renderPolicy: Self.policy
     ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.fileCount]))
-    #expect(snapshot.document.files.count == 1)
+    #expect(snapshot.classification == .complete)
+    #expect(snapshot.document.files.count == 3)
     #expect(snapshot.document.fileRail?.rows.count == 3)
     #expect(snapshot.fileActionsByID.count == 3)
   }
 
-  func realRepositoryAggregateLineBoundProducesTypedFallback() async throws {
+  func realRepositoryLineCountDoesNotDiscardHunks() async throws {
     let repo = try ChangesTemporaryGitRepository()
     defer { try? repo.remove() }
     let paths = ["partial.txt", "two.txt", "three.txt"]
@@ -586,16 +612,16 @@ struct GitChangesDiffServiceSwiftPMTests {
       })
 
     let snapshot = try await GitChangesDiffService(
-      renderPolicy: Self.policy(hardLineCount: 50)
+      renderPolicy: Self.policy
     ).acquire(Self.request(repoRoot: repo.root.path, mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.lineCount]))
+    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.map(\.displayPath).sorted() == paths.sorted())
-    #expect(snapshot.document.files.allSatisfy { $0.hunks == nil && $0.fallback != nil })
+    #expect(snapshot.document.files.allSatisfy { $0.hunks != nil && $0.fallback == nil })
   }
 
   @Test
-  func retainedRawFallbackBytesParticipateInAggregateSourceBound() async throws {
+  func binaryDiffRetainsBoundedRawFallback() async throws {
     let longMetadata = String(repeating: "x", count: 160)
     let patch = """
       diff --git a/image.bin b/image.bin
@@ -609,22 +635,25 @@ struct GitChangesDiffServiceSwiftPMTests {
     let runner = DiffRecordingRunner(results: [
       .succeeded(stdout: Data(patch.utf8), stderr: Data())
     ])
-    let policy = Self.policy(hardSourceBytes: 96, boundedFallbackBytes: 512)
+    let policy = Self.policy
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: policy
     ).acquire(Self.request(mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.sourceBytes]))
+    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.count == 1)
     #expect(snapshot.document.files.first?.displayPath == "image.bin")
-    #expect(snapshot.document.files.first?.fallback == .metadataOnly(reason: "aggregate_bound"))
+    guard case .boundedRawPatch? = snapshot.document.files.first?.fallback else {
+      Issue.record("expected binary raw fallback")
+      return
+    }
     #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
     #expect(snapshot.fileActionsByID.count == 1)
   }
 
   @Test
-  func retainedRawFallbackLinesParticipateInAggregateMaximumLineBound() async throws {
+  func binaryDiffWithLongMetadataRetainsBoundedRawFallback() async throws {
     let longMetadata = String(repeating: "y", count: 80)
     let patch = """
       diff --git a/image.bin b/image.bin
@@ -637,16 +666,18 @@ struct GitChangesDiffServiceSwiftPMTests {
     let runner = DiffRecordingRunner(results: [
       .succeeded(stdout: Data(patch.utf8), stderr: Data())
     ])
-    let policy = Self.policy(
-      hardSourceBytes: 1_024, hardMaximumLineBytes: 32, boundedFallbackBytes: 512)
+    let policy = Self.policy
 
     let snapshot = try await GitChangesDiffService(
       commandRunner: runner, renderPolicy: policy
     ).acquire(Self.request(mode: .workingTree, status: status))
 
-    #expect(snapshot.classification == .bounded([.maximumLineBytes]))
+    #expect(snapshot.classification == .complete)
     #expect(snapshot.document.files.first?.displayPath == "image.bin")
-    #expect(snapshot.document.files.first?.fallback == .metadataOnly(reason: "aggregate_bound"))
+    guard case .boundedRawPatch? = snapshot.document.files.first?.fallback else {
+      Issue.record("expected binary raw fallback")
+      return
+    }
     #expect(snapshot.document.fileRail?.rows.first?.contentState == .fallback)
     #expect(snapshot.fileActionsByID.count == 1)
   }
@@ -686,8 +717,7 @@ struct GitChangesDiffServiceSwiftPMTests {
         repoRoot: "/repo",
         path: "file.txt",
         generation: 1,
-        fileIndex: 0,
-        renderPolicy: Self.policy
+        fileIndex: 0
       )
     }
 
@@ -721,14 +751,14 @@ struct GitChangesDiffServiceSwiftPMTests {
     @Test func emptyUntrackedFile() async throws {
       try await subject.emptyUntrackedFileHasNoSyntheticAddedLine()
     }
-    @Test func largeUntrackedFile() async throws {
-      try await subject.untrackedContentWithinHardLimitsRemainsStructured()
+    @Test func untrackedContent() async throws {
+      try await subject.untrackedContentRemainsStructured()
     }
-    @Test func aggregateUntrackedLimits() async throws {
-      try await subject.untrackedAggregateLimitsStopRetainingContentAndPreserveStatusActions()
+    @Test func multipleUntrackedFiles() async throws {
+      try await subject.untrackedAggregateSizeDoesNotDiscardContent()
     }
-    @Test func untrackedFileAndLineLimits() async throws {
-      try await subject.untrackedFileAndMaximumLineLimitsBoundBeforeBuildingContent()
+    @Test func untrackedFilesAndLongLines() async throws {
+      try await subject.untrackedFilesAndLongLinesRemainStructured()
     }
     @Test func untrackedSymlink() async throws {
       try await subject.untrackedSymlinkUsesFallbackInsteadOfFollowingTargetContent()
@@ -739,14 +769,14 @@ struct GitChangesDiffServiceSwiftPMTests {
     @Test func cancellationAndTimeout() async throws {
       try await subject.realRepositoryCancellationAndTimeoutAreTyped()
     }
-    @Test func outputBound() async throws {
-      try await subject.realRepositoryOutputBoundProducesFallbackWithoutParsingPrefix()
+    @Test func largeOutput() async throws {
+      try await subject.realRepositoryLargeOutputRemainsStructured()
     }
-    @Test func aggregateFileBound() async throws {
-      try await subject.realRepositoryAggregateFileBoundProducesTypedFallback()
+    @Test func multipleFiles() async throws {
+      try await subject.realRepositoryFileCountDoesNotOmitFiles()
     }
-    @Test func aggregateLineBound() async throws {
-      try await subject.realRepositoryAggregateLineBoundProducesTypedFallback()
+    @Test func manyLines() async throws {
+      try await subject.realRepositoryLineCountDoesNotDiscardHunks()
     }
   }
 
@@ -788,33 +818,7 @@ struct GitChangesDiffServiceSwiftPMTests {
     +unstaged
     """
 
-  private static let policy = DiffRenderPolicy(
-    budget: DiffRenderBudget(
-      hardSourceBytes: 16_384,
-      hardFileCount: 100,
-      hardLineCount: 1_000,
-      hardMaximumLineBytes: 2_048
-    ),
-    boundedFallbackBytes: 512
-  )
-
-  private static func policy(
-    hardSourceBytes: Int = 16_384,
-    hardFileCount: Int = 100,
-    hardLineCount: Int = 1_000,
-    hardMaximumLineBytes: Int = 2_048,
-    boundedFallbackBytes: Int = 512
-  ) -> DiffRenderPolicy {
-    DiffRenderPolicy(
-      budget: DiffRenderBudget(
-        hardSourceBytes: hardSourceBytes,
-        hardFileCount: hardFileCount,
-        hardLineCount: hardLineCount,
-        hardMaximumLineBytes: hardMaximumLineBytes
-      ),
-      boundedFallbackBytes: boundedFallbackBytes
-    )
-  }
+  private static let policy = DiffRenderPolicy(boundedFallbackBytes: 512)
 
   private static func patch(path: String, additions: Int) -> String {
     let lines = (1...additions).map { "+line-\($0)" }.joined(separator: "\n")

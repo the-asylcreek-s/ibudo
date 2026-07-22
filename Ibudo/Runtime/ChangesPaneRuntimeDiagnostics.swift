@@ -21,10 +21,7 @@ extension GitChangesDiffSnapshot {
       return "git_changes_diff_parse_failed"
     }
     if !fallbacks.isEmpty { return "git_changes_diff_fallback" }
-    return switch classification {
-    case .complete: "git_changes_diff_complete"
-    case .bounded: "git_changes_diff_bounded"
-    }
+    return "git_changes_diff_complete"
   }
 }
 

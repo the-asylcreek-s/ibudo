@@ -73,14 +73,7 @@ enum DiffBridgeRawSchemaValidator {
   }
 
   private static func validateRenderPolicy(_ value: Any?) throws {
-    try validateObject(value, allowed: ["budget", "boundedFallbackBytes"]) {
-      try validateObject(
-        $0["budget"],
-        allowed: [
-          "hardSourceBytes", "hardFileCount", "hardLineCount", "hardMaximumLineBytes",
-        ]
-      )
-    }
+    try validateObject(value, allowed: ["boundedFallbackBytes"])
   }
 
   private static func validateCapabilities(_ value: Any?) throws {
@@ -96,6 +89,7 @@ enum DiffBridgeRawSchemaValidator {
       allowed: [
         "fileID", "displayPath", "oldDisplayPath", "status", "stats", "language", "isBinary",
         "isGenerated", "sizeClass", "sizeReasons", "hunks", "fallback", "lane",
+        "loadState",
       ]
     )
     try validateObject(object["stats"], allowed: ["additions", "deletions"])
@@ -105,6 +99,11 @@ enum DiffBridgeRawSchemaValidator {
       guard let lane = lane as? String, DiffLaneIdentity(rawValue: lane) != nil else {
         throw DiffBridgeRawSchemaError.invalidValue
       }
+    }
+    if let loadState = object["loadState"], !(loadState is NSNull) {
+      guard let loadState = loadState as? String,
+        DiffFileLoadState(rawValue: loadState) != nil
+      else { throw DiffBridgeRawSchemaError.invalidValue }
     }
   }
 
@@ -253,6 +252,9 @@ enum DiffBridgeRawSchemaValidator {
     case "invokeFileAction":
       try validateKeys(object, allowed: ["type", "actionID"])
       try validateIdentifier(object["actionID"])
+    case "requestFileDiff":
+      try validateKeys(object, allowed: ["type", "path"])
+      try validateRepositoryRelativePath(object["path"])
     case "requestCommentChip":
       try validateKeys(object, allowed: ["type", "fileID", "lineID", "side"])
     case "refreshChangesPane", "retryChangesPane":

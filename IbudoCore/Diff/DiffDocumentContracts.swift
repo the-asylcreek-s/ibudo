@@ -24,11 +24,12 @@ public enum DiffSizeClass: String, Sendable, Codable, Equatable, CaseIterable {
 }
 
 public enum DiffSizeReason: String, Sendable, Codable, Equatable, CaseIterable {
-  case sourceBytes
-  case fileCount
-  case lineCount
-  case maximumLineBytes
   case binary
+}
+
+public enum DiffFileLoadState: String, Sendable, Codable, Equatable, CaseIterable {
+  case unloaded
+  case loading
 }
 
 public struct DiffRange: Sendable, Codable, Equatable {
@@ -214,6 +215,7 @@ public struct DiffFile: Sendable, Codable, Equatable {
   public let hunks: [DiffHunk]?
   public let fallback: DiffFallback?
   public let lane: DiffLaneIdentity?
+  public let loadState: DiffFileLoadState?
 
   public init(
     fileID: String,
@@ -242,7 +244,8 @@ public struct DiffFile: Sendable, Codable, Equatable {
       sizeReasons: sizeReasons,
       hunks: hunks,
       fallback: fallback,
-      lane: nil
+      lane: nil,
+      loadState: nil
     )
   }
 
@@ -259,7 +262,8 @@ public struct DiffFile: Sendable, Codable, Equatable {
     sizeReasons: [DiffSizeReason],
     hunks: [DiffHunk]?,
     fallback: DiffFallback?,
-    lane: DiffLaneIdentity?
+    lane: DiffLaneIdentity?,
+    loadState: DiffFileLoadState? = nil
   ) {
     self.fileID = fileID
     self.displayPath = displayPath
@@ -274,73 +278,14 @@ public struct DiffFile: Sendable, Codable, Equatable {
     self.hunks = hunks
     self.fallback = fallback
     self.lane = lane
-  }
-}
-
-public struct DiffDocumentMeasurements: Sendable, Codable, Equatable {
-  public let sourceBytes: Int
-  public let fileCount: Int
-  public let lineCount: Int
-  public let maximumLineBytes: Int
-
-  public init(sourceBytes: Int, fileCount: Int, lineCount: Int, maximumLineBytes: Int) {
-    self.sourceBytes = sourceBytes
-    self.fileCount = fileCount
-    self.lineCount = lineCount
-    self.maximumLineBytes = maximumLineBytes
-  }
-}
-
-public struct DiffRenderBudget: Sendable, Codable, Equatable {
-  public let hardSourceBytes: Int
-  public let hardFileCount: Int
-  public let hardLineCount: Int
-  public let hardMaximumLineBytes: Int
-
-  public init(
-    hardSourceBytes: Int,
-    hardFileCount: Int,
-    hardLineCount: Int,
-    hardMaximumLineBytes: Int
-  ) {
-    self.hardSourceBytes = hardSourceBytes
-    self.hardFileCount = hardFileCount
-    self.hardLineCount = hardLineCount
-    self.hardMaximumLineBytes = hardMaximumLineBytes
-  }
-
-  public func exceededReasons(_ measurements: DiffDocumentMeasurements) -> [DiffSizeReason] {
-    reasons(
-      for: measurements,
-      sourceBytes: hardSourceBytes,
-      fileCount: hardFileCount,
-      lineCount: hardLineCount,
-      maximumLineBytes: hardMaximumLineBytes
-    )
-  }
-
-  private func reasons(
-    for measurements: DiffDocumentMeasurements,
-    sourceBytes: Int,
-    fileCount: Int,
-    lineCount: Int,
-    maximumLineBytes: Int
-  ) -> [DiffSizeReason] {
-    var reasons: [DiffSizeReason] = []
-    if measurements.sourceBytes > sourceBytes { reasons.append(.sourceBytes) }
-    if measurements.fileCount > fileCount { reasons.append(.fileCount) }
-    if measurements.lineCount > lineCount { reasons.append(.lineCount) }
-    if measurements.maximumLineBytes > maximumLineBytes { reasons.append(.maximumLineBytes) }
-    return reasons
+    self.loadState = loadState
   }
 }
 
 public struct DiffRenderPolicy: Sendable, Codable, Equatable {
-  public let budget: DiffRenderBudget
   public let boundedFallbackBytes: Int
 
-  public init(budget: DiffRenderBudget, boundedFallbackBytes: Int) {
-    self.budget = budget
+  public init(boundedFallbackBytes: Int) {
     self.boundedFallbackBytes = boundedFallbackBytes
   }
 }

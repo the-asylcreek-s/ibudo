@@ -107,12 +107,12 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(try sortedJSON(current).contains("\"contentState\":\"current\""))
     #expect(
       try sortedJSON(stale)
-        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"fileAction\":false,\"navigation\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5,\"budget\":{\"hardFileCount\":2,\"hardLineCount\":20,\"hardMaximumLineBytes\":20,\"hardSourceBytes\":20}}}"
+        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"fileAction\":false,\"navigation\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5}}"
     )
 
     let unknownState = Data(
       """
-      {"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
+      {"renderPolicy":{"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -120,7 +120,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
     }
     let missingState = Data(
       """
-      {"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false}}
+      {"renderPolicy":{"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false}}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -419,8 +419,11 @@ struct DiffRendererBridgeContractSwiftPMTests {
       DiffFileRailFilterState(filterText: "App", origin: .tree)
     )
     let action = DiffRendererIntent.invokeFileAction(DiffFileActionIntent(actionID: actionID))
+    let fileDiff = try DiffRendererIntent.requestFileDiff(
+      DiffFileDiffRequestIntent(path: RepositoryRelativePath("Sources/App.swift"))
+    )
 
-    for intent in [selection, filter, action] {
+    for intent in [selection, filter, action, fileDiff] {
       #expect(try roundTrip(intent) == intent)
     }
 
@@ -435,6 +438,10 @@ struct DiffRendererBridgeContractSwiftPMTests {
     let actionEvent = event(
       event: .actionRequested,
       payload: DiffRendererEventPayload(intent: action)
+    )
+    let fileDiffEvent = event(
+      event: .actionRequested,
+      payload: DiffRendererEventPayload(intent: fileDiff)
     )
 
     #expect(
@@ -454,6 +461,10 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(
       DiffBridgeValidator.validate(actionEvent, isMainFrame: true, current: identity())
         == .rejected(.malformedPayload)
+    )
+    #expect(
+      DiffBridgeValidator.validate(fileDiffEvent, isMainFrame: true, current: identity())
+        == .accepted
     )
     #expect(
       DiffBridgeValidator.validate(
@@ -505,6 +516,11 @@ struct DiffRendererBridgeContractSwiftPMTests {
       {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"actionRequested","payload":{"intent":{"type":"selectFile","path":"Sources/App.swift","origin":"future"}}}
       """.utf8
     )
+    let malformedFileDiffPath = Data(
+      """
+      {"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"eventID":"event-1","event":"actionRequested","payload":{"intent":{"type":"requestFileDiff","path":"../escape"}}}
+      """.utf8
+    )
 
     #expect(
       DiffBridgeValidator.decodeRendererEvent(
@@ -517,6 +533,11 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(
       DiffBridgeValidator.decodeRendererEvent(
         unknownOrigin, isMainFrame: false, current: identity()) == .rejected(.subframeEvent)
+    )
+    #expect(
+      DiffBridgeValidator.decodeRendererEvent(
+        malformedFileDiffPath, isMainFrame: true, current: identity())
+        == .rejected(.malformedPayload)
     )
   }
 
@@ -624,7 +645,6 @@ struct DiffRendererBridgeContractSwiftPMTests {
       (begin, "filesChanged"),
       (begin, "contentState"),
       (begin, "boundedFallbackBytes"),
-      (begin, "hardSourceBytes"),
       (begin, "commentChip"),
       (beginWithFallback, "reason"),
       (append, "displayPath"),
@@ -884,13 +904,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
   }
 
   private func renderPolicy() -> DiffRenderPolicy {
-    let budget = DiffRenderBudget(
-      hardSourceBytes: 20,
-      hardFileCount: 2,
-      hardLineCount: 20,
-      hardMaximumLineBytes: 20
-    )
-    return DiffRenderPolicy(budget: budget, boundedFallbackBytes: 5)
+    DiffRenderPolicy(boundedFallbackBytes: 5)
   }
 
   private func requestMetadata(

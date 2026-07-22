@@ -6,48 +6,6 @@ import IbudoCore
 import IbudoDiffRuntime
 import IbudoServices
 
-struct ChangesPaneRuntimeDependencies: Sendable {
-  typealias StatusRefresh =
-    @Sendable (String, GitOperationID?) async throws -> GitRepositorySnapshot
-  typealias DiffAcquisition =
-    @Sendable (GitChangesDiffRequest) async throws -> GitChangesDiffSnapshot
-  typealias FileMutation =
-    @Sendable (GitChangesFileAction, GitOperationID, GitRequestID) async throws -> Void
-  typealias CopyText = @Sendable (String) -> Bool
-  typealias RecordFileActionFailure = @Sendable () -> Void
-  typealias RecordAcquisitionFailure = @Sendable () -> Void
-  typealias RecordDiagnostic = @Sendable (ChangesPaneRuntimeDiagnostic) -> Void
-
-  let refreshStatus: StatusRefresh
-  let acquireDiff: DiffAcquisition
-  let mutateFile: FileMutation
-  let copyText: CopyText
-  let recordFileActionFailure: RecordFileActionFailure
-  let recordAcquisitionFailure: RecordAcquisitionFailure
-  let recordDiagnostic: RecordDiagnostic
-
-  init(
-    refreshStatus: @escaping StatusRefresh,
-    acquireDiff: @escaping DiffAcquisition,
-    mutateFile: @escaping FileMutation,
-    copyText: @escaping CopyText = { text in
-      NSPasteboard.general.clearContents()
-      return NSPasteboard.general.setString(text, forType: .string)
-    },
-    recordFileActionFailure: @escaping RecordFileActionFailure = {},
-    recordAcquisitionFailure: @escaping RecordAcquisitionFailure = {},
-    recordDiagnostic: @escaping RecordDiagnostic = { _ in }
-  ) {
-    self.refreshStatus = refreshStatus
-    self.acquireDiff = acquireDiff
-    self.mutateFile = mutateFile
-    self.copyText = copyText
-    self.recordFileActionFailure = recordFileActionFailure
-    self.recordAcquisitionFailure = recordAcquisitionFailure
-    self.recordDiagnostic = recordDiagnostic
-  }
-}
-
 enum ChangesPanePresentationState: Equatable {
   case loading
   case clean
@@ -79,11 +37,13 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   private let capturedRepoRoot: String
   private let capturedRepositoryID: GitRepositoryID
-  private let dependencies: ChangesPaneRuntimeDependencies
+  let dependencies: ChangesPaneRuntimeDependencies
   private let contextDidChange: @MainActor (ChangesPaneContext) -> Void
   private var currentSnapshot: GitChangesDiffSnapshot?
-  private var baseSnapshot: GitChangesDiffSnapshot?
+  var baseSnapshot: GitChangesDiffSnapshot?
   private var refreshTask: Task<Void, Never>?
+  var fileDiffTasks: [RepositoryRelativePath: Task<Void, Never>] = [:]
+  var currentDiffRequest: GitChangesDiffRequest?
   private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
   private var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
   private var pendingProjectionTask: Task<Void, Never>?
@@ -313,6 +273,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     case .invokeFileAction(let action):
       guard owns(identity: identity) else { return false }
       return invokeFileAction(action.actionID)
+    case .requestFileDiff(let request):
+      guard owns(identity: identity) else { return false }
+      return requestFileDiff(request.path)
     case .refreshChangesPane:
       guard ownsPresentation(identity: identity), canRefresh else { return false }
       refresh()
@@ -362,6 +325,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     isClosed = true
     refreshTask?.cancel()
     refreshTask = nil
+    fileDiffTasks.values.forEach { $0.cancel() }
+    fileDiffTasks.removeAll()
+    currentDiffRequest = nil
     mutationTasks.values.forEach { $0.cancel() }
     mutationTasks.removeAll()
     pendingFileOperations.removeAll()
@@ -377,6 +343,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
 
   deinit {
     refreshTask?.cancel()
+    fileDiffTasks.values.forEach { $0.cancel() }
     mutationTasks.values.forEach { $0.cancel() }
     pendingProjectionTask?.cancel()
   }
@@ -387,6 +354,9 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   ) {
     guard !isClosed else { return }
     refreshTask?.cancel()
+    fileDiffTasks.values.forEach { $0.cancel() }
+    fileDiffTasks.removeAll()
+    currentDiffRequest = nil
     pendingProjectionTask?.cancel()
     let isInitialLoad = lastSafeDocument == nil
     generation += 1
@@ -428,6 +398,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
         let acquiredSnapshot = try await dependencies.acquireDiff(request)
         try Task.checkCancellation()
         guard owns(snapshot: acquiredSnapshot, request: request) else { return }
+        currentDiffRequest = request
         recordDiagnostic(
           phase: .parsingFallback, result: .succeeded,
           requestID: refreshRequestID,
@@ -543,7 +514,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       diagnosticCode: "git_changes_repository_unavailable")
   }
 
-  private func owns(generation: Int, requestID: GitRequestID) -> Bool {
+  func owns(generation: Int, requestID: GitRequestID) -> Bool {
     !isClosed && self.generation == generation && self.requestID == requestID
   }
 
@@ -762,7 +733,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     pendingFileOperations.values.sorted { $0.operationID.rawValue < $1.operationID.rawValue }
   }
 
-  private func projectPendingFileOperations(render: Bool) {
+  func projectPendingFileOperations(render: Bool) {
     guard let baseSnapshot,
       let rail = baseSnapshot.document.fileRail
     else { return }
@@ -966,7 +937,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
       fileRail: fileRail)
   }
 
-  private func replacingSnapshot(
+  func replacingSnapshot(
     _ snapshot: GitChangesDiffSnapshot,
     document: DiffDocument,
     actions: [DiffOpaqueActionID: GitChangesFileAction]

@@ -623,7 +623,7 @@ describe('renderer presentation and event parity', () => {
 		controller.receive(
 			fixtureRequest(
 				'appendItems',
-				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
 				1
 			)
 		);
@@ -646,7 +646,7 @@ describe('renderer presentation and event parity', () => {
 		controller.receive(
 			fixtureRequest(
 				'appendItems',
-				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
 				1
 			)
 		);
@@ -656,7 +656,7 @@ describe('renderer presentation and event parity', () => {
 		controller.receive(
 			fixtureRequest(
 				'appendItems',
-				{ items: [rendererFixtures.normal, rendererFixtures.longLine] },
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
 				3
 			)
 		);
@@ -664,9 +664,9 @@ describe('renderer presentation and event parity', () => {
 		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
 			false
 		);
-		expect(controller.snapshot.files.find((file) => file.fileID === 'long-line')?.collapsed).toBe(
-			true
-		);
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === 'raw-fallback')?.collapsed
+		).toBe(true);
 	});
 
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {

@@ -9,7 +9,6 @@ import XCTest
 extension RuntimeLaunchBootstrapChangesPaneTests {
   func testRendererDeliveryFailureRemainsDegradedWithoutGitRefreshFailure() async throws {
     let harness = ChangesPaneRuntimeHarness()
-    harness.sessionFactory.failNextCreatedSessionRender = true
     let model = harness.makeModel(repoRoot: "/captured/repo")
     defer {
       model.cancel()
@@ -18,8 +17,16 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
 
     model.load()
     await harness.waitForAcquisitionCount(1)
+    await harness.sessionFactory.waitForSessionCount(1)
+    await harness.waitUntil {
+      harness.sessionFactory.sessions.first?.renderedDocuments.isEmpty == false
+    }
+    harness.sessionFactory.sessions[0].failNextRender()
     harness.completeNext(with: harness.snapshot(generation: 1, paths: ["One.swift"]))
-    await harness.waitUntil { model.presentationState == .degraded }
+    await harness.waitUntil {
+      model.presentationState == .degraded
+        && model.inlineFailure?.diagnosticCode == "renderer_failed"
+    }
 
     XCTAssertEqual(model.handle.state, .degraded(.rendererFailed))
     XCTAssertEqual(model.inlineFailure?.diagnosticCode, "renderer_failed")
