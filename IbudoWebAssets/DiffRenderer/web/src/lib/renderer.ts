@@ -1637,7 +1637,7 @@ export class RendererController {
 
 	private emitStaleProgress() {
 		this.snapshot.phase = 'degraded';
-		this.snapshot.announcement = 'Stale content; changes are disabled';
+		this.snapshot.announcement = 'Stale content; stage and unstage actions are disabled';
 		this.emitEvent('renderProgress', {
 			progress: {
 				phase: 'degraded',

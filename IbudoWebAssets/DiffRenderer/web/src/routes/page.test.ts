@@ -440,6 +440,38 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('No changes to display')).toBeNull();
 	});
 
+	it('shows only the refresh status while stale content is revalidated', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		await window.ibudoDiffRenderer?.configure({
+			protocolVersion: 1,
+			buildIdentity: 'build-123',
+			runtime: fixtureRuntimeConfiguration()
+		});
+		const refreshingProjection = fixtureChangesPaneProjection({
+			phase: 'refreshing',
+			contentState: 'stale',
+			capabilities: {
+				availableSourceModes: ['working_tree', 'staged'],
+				canRefresh: false,
+				canRetry: false,
+				canToggleFileRail: true
+			}
+		});
+
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('stale', { changesPane: refreshingProjection })
+				})
+			)
+		).toBe(true);
+		expect(await within(page.container).findByText('Refreshing changes…')).toBeTruthy();
+		expect(
+			within(page.container).queryByText('Stale content; stage and unstage actions are disabled')
+		).toBeNull();
+	});
+
 	it('rejects the removed Combined source mode', async () => {
 		render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());

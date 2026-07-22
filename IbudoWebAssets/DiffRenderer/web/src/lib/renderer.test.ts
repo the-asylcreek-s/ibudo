@@ -881,7 +881,7 @@ describe('renderer presentation and event parity', () => {
 			documentID: 'document-1',
 			stale: true,
 			phase: 'degraded',
-			announcement: 'Stale content; changes are disabled'
+			announcement: 'Stale content; stage and unstage actions are disabled'
 		});
 		expect(controller.requestAction({ type: 'navigate', target: 'nextFile' })).toBe(true);
 		expect(controller.requestAction({ type: 'copy', range: null })).toBe(true);

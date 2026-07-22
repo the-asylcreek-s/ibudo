@@ -308,8 +308,8 @@
 				<span class="summary-additions">+{summary.additions}</span>
 				<span class="summary-deletions">−{summary.deletions}</span>
 			</p>
-			{#if snapshot.stale}<p role="status" class="stale-status">
-					Stale content; changes are disabled
+			{#if snapshot.stale && pane?.phase !== 'refreshing'}<p role="status" class="stale-status">
+					Stale content; stage and unstage actions are disabled
 				</p>{/if}
 		</div>
 		{#if pane}
@@ -340,7 +340,9 @@
 		</div>
 	{/if}
 
-	<p role="status" aria-live="polite" class="sr-only">{snapshot.announcement}</p>
+	{#if pane?.phase !== 'refreshing'}
+		<p role="status" aria-live="polite" class="sr-only">{snapshot.announcement}</p>
+	{/if}
 
 	<div class="changes-workspace">
 		<section aria-labelledby="diff-files-heading" class="changes-main" data-changes-main>
