@@ -56,6 +56,46 @@ extension RuntimeLaunchBootstrapChangesPaneTests {
       renderedCountBeforeRequest)
   }
 
+  func testExpandingMultipleUnloadedFilesPublishesEveryReplacement() async throws {
+    let harness = ChangesPaneRuntimeHarness()
+    let model = harness.makeModel(repoRoot: "/captured/repo")
+    defer {
+      model.cancel()
+      harness.cancelAll()
+    }
+
+    model.load()
+    await harness.waitForAcquisitionCount(1)
+    harness.completeNext(
+      with: harness.snapshot(
+        generation: 1, paths: ["One.swift", "Two.swift"], loadState: .unloaded))
+    await harness.waitUntil { model.presentationState == .ready }
+
+    let identity = harness.identity(generation: 1)
+    for path in ["One.swift", "Two.swift"] {
+      let intent = DiffRendererIntent.requestFileDiff(
+        DiffFileDiffRequestIntent(path: RepositoryRelativePath(rawValue: path)!))
+      XCTAssertTrue(model.consumeRendererIntent(intent, identity: identity))
+    }
+    await harness.waitForFileAcquisitionCount(2)
+    let session = try XCTUnwrap(harness.sessionFactory.sessions.first)
+    session.suspendNextChangesPaneUpdate()
+
+    harness.completeNextFile(with: harness.loadedFile(path: "One.swift"))
+    await session.waitUntilChangesPaneUpdateSuspends()
+    harness.completeNextFile(with: harness.loadedFile(path: "Two.swift"))
+    await harness.waitUntil {
+      model.lastSafeDocument?.files.allSatisfy { $0.loadState == nil } == true
+    }
+    for _ in 0..<100 { await Task.yield() }
+    session.resumeChangesPaneUpdate()
+    for _ in 0..<100 { await Task.yield() }
+
+    XCTAssertEqual(
+      session.replacedFiles.map(\.displayPath).sorted(),
+      ["One.swift", "Two.swift"])
+  }
+
   func testRefreshTargetsCapturedRepoAndKeepsLastSafeDocumentWhileRefreshing() async throws {
     let harness = ChangesPaneRuntimeHarness()
     let model = harness.makeModel(repoRoot: "/captured/repo")

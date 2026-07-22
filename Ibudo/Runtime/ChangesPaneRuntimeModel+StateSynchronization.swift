@@ -18,13 +18,20 @@ extension ChangesPaneRuntimeModel {
 
   func publishFileUpdate(_ file: DiffFile) {
     guard let document = lastSafeDocument, presentedRequestID != nil else { return }
-    pendingProjectionTask?.cancel()
-    pendingProjectionTask = Task { @MainActor [weak self] in
+    guard pendingFileUpdateTasks[file.fileID] == nil else { return }
+    pendingFileUpdateTasks[file.fileID] = Task { @MainActor [weak self] in
       guard let self else { return }
+      defer { pendingFileUpdateTasks[file.fileID] = nil }
       let projected = projectedDocument(document, includeFileRail: true)
       try? await handle.updateChangesPane(projected)
+      guard !Task.isCancelled else { return }
       try? await handle.replaceFile(file, in: projected)
     }
+  }
+
+  func cancelPendingFileUpdateTasks() {
+    pendingFileUpdateTasks.values.forEach { $0.cancel() }
+    pendingFileUpdateTasks.removeAll()
   }
 
   func publishProjection(includeFileRail: Bool = false) {

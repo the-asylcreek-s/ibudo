@@ -189,7 +189,11 @@
 		);
 	};
 	const toggleAllFiles = () => {
-		for (const file of presentedFiles) controller.setFileCollapsed(file.fileID, hasExpandedFiles);
+		for (const file of presentedFiles) {
+			if (hasExpandedFiles) controller.setFileCollapsed(file.fileID, true);
+			else if (file.loadState === 'unloaded') controller.requestFileDiff(file.fileID);
+			else controller.setFileCollapsed(file.fileID, false);
+		}
 		refresh();
 	};
 	const sourceModeLabel = (mode: 'working_tree' | 'staged') =>

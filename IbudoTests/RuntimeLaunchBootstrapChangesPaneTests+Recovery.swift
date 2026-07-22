@@ -111,6 +111,8 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   private var shouldSuspendRender = false
   private var shouldFailRender = false
   private var renderContinuation: CheckedContinuation<Void, Error>?
+  private var shouldSuspendChangesPaneUpdate = false
+  private var changesPaneUpdateContinuation: CheckedContinuation<Void, Never>?
 
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
     renderedDocuments.append(document)
@@ -131,9 +133,14 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
 
   func updateChangesPane(_ document: DiffDocument) async throws {
     changesPaneUpdates.append(document)
+    if shouldSuspendChangesPaneUpdate {
+      shouldSuspendChangesPaneUpdate = false
+      await withCheckedContinuation { changesPaneUpdateContinuation = $0 }
+    }
   }
 
   func replaceFile(_ file: DiffFile, in _: DiffDocument) async throws {
+    try Task.checkCancellation()
     replacedFiles.append(file)
   }
 
@@ -145,6 +152,14 @@ final class ChangesPaneRuntimeSession: DiffRendererRuntimeSession {
   func failSuspendedRender(_ error: Error) {
     renderContinuation?.resume(throwing: error)
     renderContinuation = nil
+  }
+  func suspendNextChangesPaneUpdate() { shouldSuspendChangesPaneUpdate = true }
+  func waitUntilChangesPaneUpdateSuspends() async {
+    while changesPaneUpdateContinuation == nil { await Task.yield() }
+  }
+  func resumeChangesPaneUpdate() {
+    changesPaneUpdateContinuation?.resume()
+    changesPaneUpdateContinuation = nil
   }
   func terminateContentProcess() { contentProcessTerminationHandler?() }
   func setVisible(_: Bool) {}

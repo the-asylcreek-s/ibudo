@@ -315,6 +315,48 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Waiting for diff content')).toBeNull();
 	});
 
+	it('requests every unloaded file when expanding all accordions', async () => {
+		const user = userEvent.setup();
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(await configureBridge()).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection()
+					})
+				})
+			)
+		).toBe(true);
+		const unloadedFiles = ['One.swift', 'Two.swift'].map((name, index) => ({
+			...normalFixture(),
+			fileID: `lazy-file-${index}`,
+			displayPath: `Sources/${name}`,
+			hunks: null,
+			loadState: 'unloaded' as const
+		}));
+		expect(
+			window.ibudoDiffRenderer?.receive(fixtureRequest('appendItems', { items: unloadedFiles }, 1))
+		).toBe(true);
+
+		await user.click(await within(page.container).findByRole('button', { name: 'Expand all' }));
+
+		await waitFor(() =>
+			expect(within(page.container).getAllByText('Loading diff…')).toHaveLength(2)
+		);
+		const requestedPaths = postMessage.mock.calls
+			.map(([message]) => message)
+			.filter(
+				(message) =>
+					message?.event === 'actionRequested' && message.payload.intent.type === 'requestFileDiff'
+			)
+			.map((message) => message.payload.intent.path);
+		expect(requestedPaths).toEqual(['Sources/One.swift', 'Sources/Two.swift']);
+	});
+
 	it('renders native-owned pane controls and emits typed current-identity intents', async () => {
 		const user = userEvent.setup();
 		const postMessage = vi.fn();

@@ -47,6 +47,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   private var mutationTasks: [GitOperationID: Task<Void, Never>] = [:]
   private var pendingFileOperations: [GitOperationID: GitChangesPendingFileOperation] = [:]
   var pendingProjectionTask: Task<Void, Never>?
+  var pendingFileUpdateTasks: [String: Task<Void, Never>] = [:]
   var requestID: GitRequestID?
   var presentedRequestID: GitRequestID?
   private var stateObservation: DiffRendererRuntimeStateObservation?
@@ -352,6 +353,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     pendingFileOperations.removeAll()
     pendingProjectionTask?.cancel()
     pendingProjectionTask = nil
+    cancelPendingFileUpdateTasks()
     currentSnapshot = nil
     baseSnapshot = nil
     requestID = nil
@@ -366,6 +368,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileDiffTasks.values.forEach { $0.cancel() }
     mutationTasks.values.forEach { $0.cancel() }
     pendingProjectionTask?.cancel()
+    pendingFileUpdateTasks.values.forEach { $0.cancel() }
   }
 
   private func startRefresh(
@@ -378,6 +381,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
     fileDiffTasks.removeAll()
     currentDiffRequest = nil
     pendingProjectionTask?.cancel()
+    cancelPendingFileUpdateTasks()
     let isInitialLoad = lastSafeDocument == nil
     generation += 1
     let refreshGeneration = generation
