@@ -4,7 +4,6 @@ import IbudoServices
 extension ChangesPaneDiffMode {
   var gitChangesSourceMode: GitChangesDiffSourceMode {
     switch self {
-    case .workingTreeCombined: .workingTreeCombined
     case .workingTree: .workingTree
     case .staged: .staged
     }

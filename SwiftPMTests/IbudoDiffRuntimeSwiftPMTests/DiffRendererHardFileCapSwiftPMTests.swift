@@ -48,11 +48,12 @@ struct DiffRendererHardFileCapSwiftPMTests {
     #expect(files.allSatisfy { $0.sizeClass == .unrenderable })
     #expect(files.allSatisfy { $0.sizeReasons.contains(.fileCount) })
     #expect(files.allSatisfy { $0.hunks == nil })
-    #expect(files.allSatisfy { file in
-      guard case .metadataOnly(let reason)? = file.fallback else { return false }
-      let omission = omittedCount == 1 ? "1 file omitted" : "\(omittedCount) files omitted"
-      return reason.contains(omission)
-    })
+    #expect(
+      files.allSatisfy { file in
+        guard case .metadataOnly(let reason)? = file.fallback else { return false }
+        let omission = omittedCount == 1 ? "1 file omitted" : "\(omittedCount) files omitted"
+        return reason.contains(omission)
+      })
     let rawFallbackBytes = files.reduce(0) { total, file in
       guard case .boundedRawPatch(_, let availableBytes, _, _)? = file.fallback else {
         return total
@@ -64,10 +65,11 @@ struct DiffRendererHardFileCapSwiftPMTests {
 
   private func expectBoundedBatches(_ envelopes: [DiffRendererRequestEnvelope]) {
     #expect(envelopes.allSatisfy { ($0.payload?.items?.count ?? 0) <= 128 })
-    #expect(envelopes.allSatisfy { envelope in
-      let encodedBytes = (try? JSONEncoder().encode(envelope).count) ?? Int.max
-      return encodedBytes <= 262_144
-    })
+    #expect(
+      envelopes.allSatisfy { envelope in
+        let encodedBytes = (try? JSONEncoder().encode(envelope).count) ?? Int.max
+        return encodedBytes <= 262_144
+      })
   }
 
   private func deliveredDocument(
@@ -96,11 +98,6 @@ private func hardCapBudgets(fileCount: Int) -> DiffRendererBridgeBudgets {
   return DiffRendererBridgeBudgets(
     renderPolicy: DiffRenderPolicy(
       budget: DiffRenderBudget(
-        normalSourceBytes: budget.normalSourceBytes,
-        normalFileCount: budget.normalFileCount,
-        normalLineCount: budget.normalLineCount,
-        normalMaximumLineBytes: budget.normalMaximumLineBytes,
-        highlightSourceBytes: budget.highlightSourceBytes,
         hardSourceBytes: budget.hardSourceBytes,
         hardFileCount: fileCount,
         hardLineCount: budget.hardLineCount,
@@ -162,7 +159,7 @@ private func hardCapFile(index: Int) -> DiffFile {
     language: "swift",
     isBinary: false,
     isGenerated: false,
-    sizeClass: .normal,
+    sizeClass: .renderable,
     sizeReasons: [],
     hunks: [
       DiffHunk(

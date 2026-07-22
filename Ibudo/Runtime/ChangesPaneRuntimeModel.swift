@@ -340,7 +340,7 @@ final class ChangesPaneRuntimeModel: ObservableObject {
   func isActionAvailable(_ kind: ChangesPaneActionKind) -> Bool {
     guard !isClosed else { return false }
     switch kind {
-    case .refresh, .selectCombinedMode, .selectUnstagedMode, .selectStagedMode,
+    case .refresh, .selectUnstagedMode, .selectStagedMode,
       .toggleFileRail:
       return true
     case .selectFile:

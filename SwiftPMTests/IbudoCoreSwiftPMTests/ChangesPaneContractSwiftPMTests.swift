@@ -5,34 +5,40 @@ import Testing
 @Suite("ChangesPaneContract")
 struct ChangesPaneContractSwiftPMTests {
   @Test
-  func legacyCombinedUnifiedContextDecodesWithDefaultRailState() throws {
+  func removedCombinedContextIsRejected() throws {
     let data = Data(
       """
       {"repoRoot":"/workspace/project","repositoryID":{"root":"/workspace/project"},"sourceWorkspaceID":"workspace-1","sourceWorkspaceTabID":"tab-1","sourcePaneContentID":"pane-1","openedFromPanelMode":"git","selectedFile":null,"diffMode":"working_tree_combined","displayMode":"unified","rendererRestoreState":{"values":{}}}
       """.utf8
     )
 
-    let context = try JSONDecoder().decode(ChangesPaneContext.self, from: data)
-
-    #expect(context.diffMode == .workingTreeCombined)
-    #expect(context.displayMode == .unified)
-    #expect(context.fileRailState == .default)
-    #expect(context.fileRailState.isVisible == false)
+    #expect(throws: (any Error).self) {
+      try JSONDecoder().decode(ChangesPaneContext.self, from: data)
+    }
   }
 
   @Test
   func sourceModesHaveStablePersistenceValuesAndPresentationLabels() throws {
-    #expect(ChangesPaneDiffMode.allCases == [.workingTreeCombined, .workingTree, .staged])
-    #expect(ChangesPaneDiffMode.allCases.map(\.rawValue) == [
-      "working_tree_combined", "working_tree", "staged",
-    ])
-    #expect(ChangesPaneDiffMode.allCases.map(\.presentationLabel) == [
-      "Combined", "Unstaged", "Staged",
-    ])
+    #expect(ChangesPaneDiffMode.allCases == [.workingTree, .staged])
+    #expect(
+      ChangesPaneDiffMode.allCases.map(\.rawValue) == [
+        "working_tree", "staged",
+      ])
+    #expect(
+      ChangesPaneDiffMode.allCases.map(\.presentationLabel) == [
+        "Unstaged", "Staged",
+      ])
     #expect(ChangesPaneDisplayMode.allCases == [.unified])
     for mode in ChangesPaneDiffMode.allCases {
-      #expect(try JSONDecoder().decode(ChangesPaneDiffMode.self, from: JSONEncoder().encode(mode)) == mode)
+      #expect(
+        try JSONDecoder().decode(ChangesPaneDiffMode.self, from: JSONEncoder().encode(mode)) == mode
+      )
     }
+  }
+
+  @Test
+  func newContextsDefaultToUnstaged() {
+    #expect(context().diffMode == .workingTree)
   }
 
   @Test
@@ -60,7 +66,8 @@ struct ChangesPaneContractSwiftPMTests {
     let original = context()
     let rail = try ChangesPaneFileRailState(isVisible: false, filterText: "swift")
     let hints = ChangesPaneRendererRestoreState(values: ["focused_file": "file-2"])
-    let changed = original
+    let changed =
+      original
       .replacingSelectedFile("Sources/Feature.swift")
       .replacingDiffMode(.workingTree)
       .replacingFileRailState(rail)
@@ -79,13 +86,21 @@ struct ChangesPaneContractSwiftPMTests {
 
   @Test
   func fileRailFilterIsBoundedAndRejectsControlCharacters() throws {
-    #expect(try ChangesPaneFileRailState(isVisible: true, filterText: "  Feature.swift  ").filterText == "Feature.swift")
+    #expect(
+      try ChangesPaneFileRailState(isVisible: true, filterText: "  Feature.swift  ").filterText
+        == "Feature.swift")
     #expect(throws: (any Error).self) {
       try ChangesPaneFileRailState(isVisible: true, filterText: String(repeating: "a", count: 257))
     }
     #expect(throws: (any Error).self) {
       try ChangesPaneFileRailState(isVisible: true, filterText: "bad\u{0000}filter")
     }
+  }
+
+  @Test
+  func fileRailStartsVisibleOnlyAboveTwentyFiles() {
+    #expect(!ChangesPaneFileRailState.initial(fileCount: 20).isVisible)
+    #expect(ChangesPaneFileRailState.initial(fileCount: 21).isVisible)
   }
 
   private func context(

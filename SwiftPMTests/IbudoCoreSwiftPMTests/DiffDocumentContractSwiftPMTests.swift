@@ -29,7 +29,7 @@ struct DiffDocumentContractSwiftPMTests {
       language: "swift",
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [hunk],
       fallback: nil
@@ -42,11 +42,6 @@ struct DiffDocumentContractSwiftPMTests {
       summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
       renderPolicy: DiffRenderPolicy(
         budget: DiffRenderBudget(
-          normalSourceBytes: 100,
-          normalFileCount: 2,
-          normalLineCount: 10,
-          normalMaximumLineBytes: 50,
-          highlightSourceBytes: 60,
           hardSourceBytes: 200,
           hardFileCount: 4,
           hardLineCount: 20,
@@ -66,6 +61,13 @@ struct DiffDocumentContractSwiftPMTests {
     #expect(json["documentID"] as? String == "document-1")
     #expect(json["sourceKey"] as? String == "captured-source-1")
     #expect(!String(decoding: data, as: UTF8.self).contains("/Users/"))
+    let wire = String(decoding: data, as: UTF8.self)
+    for removedBudgetKey in [
+      "normalSourceBytes", "normalFileCount", "normalLineCount",
+      "normalMaximumLineBytes", "highlightSourceBytes",
+    ] {
+      #expect(!wire.contains(removedBudgetKey))
+    }
   }
 
   @Test
@@ -111,13 +113,8 @@ struct DiffDocumentContractSwiftPMTests {
   }
 
   @Test
-  func injectedBudgetClassifiesExactNormalAndHardBoundaries() {
+  func injectedBudgetReportsOnlyExceededHardBoundaries() {
     let budget = DiffRenderBudget(
-      normalSourceBytes: 100,
-      normalFileCount: 2,
-      normalLineCount: 10,
-      normalMaximumLineBytes: 50,
-      highlightSourceBytes: 60,
       hardSourceBytes: 200,
       hardFileCount: 4,
       hardLineCount: 20,
@@ -125,65 +122,56 @@ struct DiffDocumentContractSwiftPMTests {
     )
 
     #expect(
-      budget.classify(
+      budget.exceededReasons(
         DiffDocumentMeasurements(
           sourceBytes: 100,
           fileCount: 2,
           lineCount: 10,
           maximumLineBytes: 50
         )
-      ) == DiffSizeClassification(sizeClass: .normal, reasons: [])
+      ).isEmpty
     )
     #expect(
-      budget.classify(
+      budget.exceededReasons(
         DiffDocumentMeasurements(
           sourceBytes: 101,
           fileCount: 2,
           lineCount: 10,
           maximumLineBytes: 50
         )
-      ) == DiffSizeClassification(sizeClass: .large, reasons: [.sourceBytes])
+      ).isEmpty
     )
     #expect(
-      budget.classify(
+      budget.exceededReasons(
         DiffDocumentMeasurements(
           sourceBytes: 201,
           fileCount: 2,
           lineCount: 10,
           maximumLineBytes: 50
         )
-      ) == DiffSizeClassification(sizeClass: .unrenderable, reasons: [.sourceBytes])
+      ) == [.sourceBytes]
     )
     #expect(
-      budget.classify(
+      budget.exceededReasons(
         DiffDocumentMeasurements(
           sourceBytes: 100,
           fileCount: 3,
           lineCount: 11,
           maximumLineBytes: 51
         )
-      )
-        == DiffSizeClassification(
-          sizeClass: .large,
-          reasons: [.fileCount, .lineCount, .maximumLineBytes]
-        )
+      ).isEmpty
     )
     #expect(
-      budget.classify(
+      budget.exceededReasons(
         DiffDocumentMeasurements(
           sourceBytes: 200,
           fileCount: 5,
           lineCount: 21,
           maximumLineBytes: 101
         )
-      )
-        == DiffSizeClassification(
-          sizeClass: .unrenderable,
-          reasons: [.fileCount, .lineCount, .maximumLineBytes]
-        )
+      ) == [.fileCount, .lineCount, .maximumLineBytes]
     )
-    #expect(budget.permitsHighlighting(sourceBytes: 60))
-    #expect(!budget.permitsHighlighting(sourceBytes: 61))
+    #expect(DiffSizeClass.renderable.rawValue == "renderable")
     #expect(DiffSizeClass.unrenderable.rawValue == "unrenderable")
   }
 
@@ -333,11 +321,6 @@ private struct StubDiffDocumentProvider: DiffDocumentProviding {
     _ request: DiffDocumentRequest
   ) -> any DiffDocumentProviderOperation {
     let budget = DiffRenderBudget(
-      normalSourceBytes: 100,
-      normalFileCount: 2,
-      normalLineCount: 10,
-      normalMaximumLineBytes: 50,
-      highlightSourceBytes: 60,
       hardSourceBytes: 200,
       hardFileCount: 4,
       hardLineCount: 20,

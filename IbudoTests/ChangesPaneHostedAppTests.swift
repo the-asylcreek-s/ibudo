@@ -99,10 +99,10 @@ final class ChangesPaneHostedAppTests: XCTestCase {
         mutations.operations == [.stage, .unstage]
           && coordinator.changesPresentationState(for: paneID) == .clean
       }
-      coordinator.selectChangesPaneMode(.workingTreeCombined, for: paneID)
-      try await waitUntil("combined") {
+      coordinator.selectChangesPaneMode(.staged, for: paneID)
+      try await waitUntil("staged reload") {
         coordinator.changesPresentationState(for: paneID) == .ready
-          && coordinator.changesContext(for: paneID)?.diffMode == .workingTreeCombined
+          && coordinator.changesContext(for: paneID)?.diffMode == .staged
       }
       XCTAssertEqual(mutations.repoRoots, [repo.root.path, repo.root.path])
 
@@ -176,7 +176,7 @@ final class ChangesPaneHostedAppTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     selectedFile: String,
-    mode: ChangesPaneDiffMode = .workingTreeCombined
+    mode: ChangesPaneDiffMode = .workingTree
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
       repoRoot: repoRoot,

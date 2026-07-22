@@ -46,7 +46,7 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
     harness.complete(at: 1, with: harness.snapshot(generation: 2, paths: ["New.swift"]))
     await harness.waitUntil { model.presentationState == .ready }
 
-    XCTAssertEqual(harness.acquiredModes, [.workingTreeCombined, .staged])
+    XCTAssertEqual(harness.acquiredModes, [.workingTree, .staged])
     XCTAssertEqual(model.lastSafeDocument?.fileRail?.rows.map(\.path.rawValue), ["New.swift"])
     XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
   }
@@ -171,11 +171,11 @@ final class RuntimeLaunchBootstrapChangesPaneTests: XCTestCase {
 
     model.toggleFileRail()
     await harness.waitUntil {
-      harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.isVisible == false
+      harness.sessionFactory.sessions.first?.renderedDocuments.last?.fileRail?.isVisible == true
     }
 
     XCTAssertEqual(harness.sessionFactory.sessions.count, 1)
-    XCTAssertEqual(model.context.fileRailState.isVisible, false)
+    XCTAssertEqual(model.context.fileRailState.isVisible, true)
   }
 
   func testPersistedFileTargetReuseReplacesPreviousRendererFocus() async throws {
@@ -820,7 +820,7 @@ final class ChangesPaneRuntimeHarness {
         fileID: "file-\(generation)-\(index)", displayPath: path, oldDisplayPath: nil,
         status: Self.diffStatus(for: path), stats: DiffStats(additions: 1, deletions: 0),
         language: "swift",
-        isBinary: false, isGenerated: false, sizeClass: .normal, sizeReasons: [],
+        isBinary: false, isGenerated: false, sizeClass: .renderable, sizeReasons: [],
         hunks: [
           DiffHunk(
             hunkID: "hunk-\(generation)-\(index)", header: "@@ -1 +1 @@",
@@ -892,7 +892,7 @@ final class ChangesPaneRuntimeHarness {
       generation: snapshot.document.generation,
       files: [
         DiffFile(
-          fileID: "aggregate-\(generation)", displayPath: "Combined patch", oldDisplayPath: nil,
+          fileID: "aggregate-\(generation)", displayPath: "Aggregate fallback", oldDisplayPath: nil,
           status: .unknown, stats: DiffStats(additions: 0, deletions: 0), language: nil,
           isBinary: false, isGenerated: false, sizeClass: .unrenderable,
           sizeReasons: [.sourceBytes], hunks: nil,

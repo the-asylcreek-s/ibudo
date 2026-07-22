@@ -2,7 +2,6 @@ import Foundation
 import IbudoCore
 
 public enum GitChangesDiffSourceMode: String, Sendable, Codable, Equatable, CaseIterable {
-  case workingTreeCombined = "working_tree_combined"
   case workingTree = "working_tree"
   case staged
 }
@@ -45,7 +44,6 @@ public struct GitChangesPendingFileOperation: Sendable, Equatable {
 
 public enum GitChangesDiffSnapshotClassification: Sendable, Equatable {
   case complete
-  case large([DiffSizeReason])
   case bounded([DiffSizeReason])
 }
 

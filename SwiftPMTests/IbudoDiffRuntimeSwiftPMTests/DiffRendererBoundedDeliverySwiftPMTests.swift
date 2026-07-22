@@ -24,7 +24,7 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
     #expect(try appends.allSatisfy { try JSONEncoder().encode($0).count <= 1_024 })
     let fragments = appends.flatMap { $0.payload?.items ?? [] }
     #expect(fragments.allSatisfy { $0.fileID == "long-file" })
-    #expect(fragments.allSatisfy { $0.sizeClass == .normal && $0.fallback == nil })
+    #expect(fragments.allSatisfy { $0.sizeClass == .renderable && $0.fallback == nil })
     #expect(fragments.flatMap { $0.hunks ?? [] }.flatMap(\.lines) == oversizedFile.hunks?[0].lines)
   }
 
@@ -71,7 +71,8 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
       stagedState: .unstaged, additions: 0, deletions: 0, isConflicted: false,
       isPending: false, contentState: .fallback, stageActionID: actionID,
       unstageActionID: nil)
-    let source = document(identity: identity, file: metadataFile(String(repeating: "meta", count: 1_000)))
+    let source = document(
+      identity: identity, file: metadataFile(String(repeating: "meta", count: 1_000)))
     let actionable = DiffDocument(
       documentID: source.documentID, sourceKey: source.sourceKey, generation: source.generation,
       files: source.files, summary: source.summary, renderPolicy: source.renderPolicy,
@@ -92,8 +93,7 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
     let identity = identity()
     let policy = DiffRenderPolicy(
       budget: DiffRenderBudget(
-        normalSourceBytes: 1, normalFileCount: 10, normalLineCount: 10,
-        normalMaximumLineBytes: 1, highlightSourceBytes: 1, hardSourceBytes: 2,
+        hardSourceBytes: 2,
         hardFileCount: 10, hardLineCount: 10, hardMaximumLineBytes: 2),
       boundedFallbackBytes: 5)
     let bridge = DiffRendererBridge(
@@ -103,22 +103,28 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
     let file = DiffFile(
       fileID: "unicode", displayPath: "Unicode.swift", oldDisplayPath: nil, status: .modified,
       stats: DiffStats(additions: 2, deletions: 0), language: "swift", isBinary: false,
-      isGenerated: false, sizeClass: .normal, sizeReasons: [],
-      hunks: [DiffHunk(
-        hunkID: "hunk", header: "@@ -0 +1,2 @@", oldRange: DiffRange(start: 0, count: 0),
-        newRange: DiffRange(start: 1, count: 2), lines: [
-          DiffLine(lineID: "one", kind: .addition, oldLineNumber: nil, newLineNumber: 1,
-            content: "éé"),
-          DiffLine(lineID: "two", kind: .addition, oldLineNumber: nil, newLineNumber: 2,
-            content: "tail"),
-        ])], fallback: nil)
+      isGenerated: false, sizeClass: .renderable, sizeReasons: [],
+      hunks: [
+        DiffHunk(
+          hunkID: "hunk", header: "@@ -0 +1,2 @@", oldRange: DiffRange(start: 0, count: 0),
+          newRange: DiffRange(start: 1, count: 2),
+          lines: [
+            DiffLine(
+              lineID: "one", kind: .addition, oldLineNumber: nil, newLineNumber: 1,
+              content: "éé"),
+            DiffLine(
+              lineID: "two", kind: .addition, oldLineNumber: nil, newLineNumber: 2,
+              content: "tail"),
+          ])
+      ], fallback: nil)
 
     try await bridge.deliver(document(identity: identity, file: file))
 
     let deliveredFiles = transport.envelopes.compactMap { $0.payload?.items?.first }
     let delivered = try #require(deliveredFiles.first)
-    guard case .boundedRawPatch(let content, let available, let total, let truncated)? =
-      delivered.fallback
+    guard
+      case .boundedRawPatch(let content, let available, let total, let truncated)? =
+        delivered.fallback
     else {
       Issue.record("expected bounded raw fallback")
       return
@@ -157,7 +163,7 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
       language: "swift",
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [
         DiffHunk(
@@ -190,7 +196,7 @@ struct DiffRendererBoundedDeliverySwiftPMTests {
       language: metadata,
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [
         DiffHunk(

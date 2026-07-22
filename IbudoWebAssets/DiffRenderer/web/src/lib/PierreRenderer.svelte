@@ -14,6 +14,7 @@
 
 	let {
 		files,
+		retainOnEmpty = false,
 		focusPath = null,
 		runtimeConfiguration,
 		renderRevision = 0,
@@ -27,6 +28,7 @@
 		createAdapter = (options) => new PierreRendererAdapter(options)
 	}: {
 		files: RendererFileSnapshot[];
+		retainOnEmpty?: boolean;
 		focusPath?: string | null;
 		runtimeConfiguration: RendererRuntimeConfiguration;
 		renderRevision?: number;
@@ -45,9 +47,29 @@
 	let deliveredRevision = -1;
 	let fallback = $state<string | null>(null);
 
+	const mountAdapter = () => {
+		adapter = createAdapter({
+			poolSize: runtimeConfiguration.workerPoolSize,
+			totalASTLRUCacheSize: runtimeConfiguration.highlightCacheEntries,
+			emit: (type, payload) => {
+				if (type === 'renderFailed') fallback = adapter?.fallback?.text ?? 'Highlighting failed';
+				onEvent(type, payload);
+			}
+		});
+		adapter.mount(host);
+		onAdapterMount();
+	};
+
+	const releaseAdapter = () => {
+		adapter?.release();
+		adapter = null;
+		onRelease();
+	};
+
 	const deliver = (currentFiles: RendererFileSnapshot[]) => {
 		if (!adapter) return;
 		const nextFiles = $state.snapshot(currentFiles);
+		if (retainOnEmpty && nextFiles.length === 0 && deliveredFiles.length > 0) return;
 		const keepsExactPrefix = deliveredFiles.every(
 			(file, index) => JSON.stringify(nextFiles[index]) === JSON.stringify(file)
 		);
@@ -83,21 +105,10 @@
 	};
 
 	onMount(() => {
-		adapter = createAdapter({
-			poolSize: runtimeConfiguration.workerPoolSize,
-			totalASTLRUCacheSize: runtimeConfiguration.highlightCacheEntries,
-			highlightSourceBytes: runtimeConfiguration.renderPolicy.budget.highlightSourceBytes,
-			emit: (type, payload) => {
-				if (type === 'renderFailed') fallback = adapter?.fallback?.text ?? 'Highlighting failed';
-				onEvent(type, payload);
-			}
-		});
-		adapter.mount(host);
-		onAdapterMount();
+		mountAdapter();
 		deliver(files);
 		return () => {
-			adapter?.release();
-			onRelease();
+			releaseAdapter();
 		};
 	});
 

@@ -17,7 +17,7 @@ export const normalFixture = (overrides: Partial<DiffFile> = {}): DiffFile => ({
 	language: 'swift',
 	isBinary: false,
 	isGenerated: false,
-	sizeClass: 'normal',
+	sizeClass: 'renderable',
 	sizeReasons: [],
 	hunks: [
 		{
@@ -51,8 +51,7 @@ export const rendererFixtures = {
 		hunks: null,
 		fallback: { type: 'metadataOnly', reason: 'Binary file' }
 	}),
-	generated: normalFixture({ fileID: 'generated', isGenerated: true, sizeReasons: ['generated'] }),
-	large: normalFixture({ fileID: 'large', sizeClass: 'large', sizeReasons: ['sourceBytes'] }),
+	generated: normalFixture({ fileID: 'generated', isGenerated: true }),
 	longLine: normalFixture({
 		fileID: 'long-line',
 		sizeClass: 'unrenderable',
@@ -65,11 +64,6 @@ export const rendererFixtures = {
 			totalBytes: 9,
 			isTruncated: true
 		}
-	}),
-	deletionHeavy: normalFixture({
-		fileID: 'deletion-heavy',
-		sizeClass: 'large',
-		sizeReasons: ['deletionHeavy']
 	}),
 	malformed: { fileID: '' },
 	stale: { contentState: 'stale' as const },
@@ -97,11 +91,6 @@ export const rendererFixtures = {
 
 export const fixtureRenderPolicy = {
 	budget: {
-		normalSourceBytes: 10,
-		normalFileCount: 1,
-		normalLineCount: 10,
-		normalMaximumLineBytes: 10,
-		highlightSourceBytes: 8,
 		hardSourceBytes: 20,
 		hardFileCount: 2,
 		hardLineCount: 20,
@@ -146,14 +135,14 @@ export const fixtureChangesPaneProjection = (overrides: Record<string, unknown> 
 	requestID: 'request-1',
 	documentID: 'document-1',
 	generation: 1,
-	sourceMode: 'working_tree_combined',
+	sourceMode: 'working_tree',
 	selectedRelativeFile: null,
 	phase: 'ready',
 	contentState: 'current',
 	summary: { filesChanged: 1, additions: 1, deletions: 1 },
 	fileRail: { rows: [], isVisible: true, filterText: '', selectedPath: null },
 	capabilities: {
-		availableSourceModes: ['working_tree_combined', 'working_tree', 'staged'],
+		availableSourceModes: ['working_tree', 'staged'],
 		canRefresh: true,
 		canRetry: false,
 		canToggleFileRail: true
@@ -196,11 +185,11 @@ export const fixtureRequest = (
 
 export const nativeWireJSON = {
 	beginCurrent:
-		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":0,"operation":"beginDocument","payload":{"documentMetadata":{"documentID":"document-1","sourceKey":"source-1","generation":1,"summary":{"filesChanged":1,"additions":1,"deletions":1},"options":{"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"current"},"fallback":null}}}',
+		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":0,"operation":"beginDocument","payload":{"documentMetadata":{"documentID":"document-1","sourceKey":"source-1","generation":1,"summary":{"filesChanged":1,"additions":1,"deletions":1},"options":{"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"current"},"fallback":null}}}',
 	beginStale:
-		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":0,"operation":"beginDocument","payload":{"documentMetadata":{"documentID":"document-1","sourceKey":"source-1","generation":1,"summary":{"filesChanged":1,"additions":1,"deletions":1},"options":{"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"stale"},"fallback":null}}}',
+		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":0,"operation":"beginDocument","payload":{"documentMetadata":{"documentID":"document-1","sourceKey":"source-1","generation":1,"summary":{"filesChanged":1,"additions":1,"deletions":1},"options":{"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"stale"},"fallback":null}}}',
 	updateCurrent:
-		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":1,"operation":"updateOptions","payload":{"options":{"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"current"}}}',
+		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":1,"operation":"updateOptions","payload":{"options":{"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"current"}}}',
 	updateStale:
-		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":1,"operation":"updateOptions","payload":{"options":{"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"stale"}}}'
+		'{"protocolVersion":1,"requestID":"request-1","paneID":"pane-1","documentID":"document-1","generation":1,"sequence":1,"operation":"updateOptions","payload":{"options":{"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":true,"copy":true,"fileAction":true,"discardHunk":true,"commentChip":true},"contentState":"stale"}}}'
 } as const;

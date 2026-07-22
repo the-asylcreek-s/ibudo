@@ -4,11 +4,6 @@ import IbudoCore
 public final class GitChangesDiffService: @unchecked Sendable {
   public static let defaultRenderPolicy = DiffRenderPolicy(
     budget: DiffRenderBudget(
-      normalSourceBytes: 1_048_576,
-      normalFileCount: 100,
-      normalLineCount: 20_000,
-      normalMaximumLineBytes: 16_384,
-      highlightSourceBytes: 524_288,
       hardSourceBytes: 8_388_608,
       hardFileCount: 500,
       hardLineCount: 100_000,
@@ -41,11 +36,11 @@ public final class GitChangesDiffService: @unchecked Sendable {
     guard !Task.isCancelled else { throw GitChangesDiffError.cancelled }
     var files: [DiffFile] = []
     var forcedBoundReasons: [DiffSizeReason] = []
-    if request.sourceMode == .workingTreeCombined || request.sourceMode == .staged {
+    if request.sourceMode == .staged {
       let stagedBase = try await resolveStagedBase(request)
       files += try await acquireLane(.staged, stagedBase: stagedBase, request: request)
     }
-    if request.sourceMode == .workingTreeCombined || request.sourceMode == .workingTree {
+    if request.sourceMode == .workingTree {
       files += try await acquireLane(.unstaged, stagedBase: nil, request: request)
       let untracked = try loadUntrackedFiles(request, existingFiles: files)
       files += untracked.files
@@ -285,8 +280,8 @@ public final class GitChangesDiffService: @unchecked Sendable {
     var result = files.filter { file in
       file.fallback == .metadataOnly(reason: "invalid_path")
         || request.workingTree.changedFiles.contains { status in
-        matches(file, status: status, mode: request.sourceMode)
-      }
+          matches(file, status: status, mode: request.sourceMode)
+        }
     }
     for (index, status) in request.workingTree.changedFiles.enumerated() {
       guard shouldInclude(status, mode: request.sourceMode),
@@ -373,8 +368,7 @@ public final class GitChangesDiffService: @unchecked Sendable {
     forcedReasons: [DiffSizeReason] = []
   ) -> (files: [DiffFile], classification: GitChangesDiffSnapshotClassification) {
     let measurements = aggregateMeasurements(files)
-    let classification = renderPolicy.budget.classify(measurements)
-    var reasons = classification.reasons
+    var reasons = renderPolicy.budget.exceededReasons(measurements)
     for reason in forcedReasons { appendUnique(reason, to: &reasons) }
     if !forcedReasons.isEmpty {
       return (
@@ -382,20 +376,13 @@ public final class GitChangesDiffService: @unchecked Sendable {
         .bounded(reasons)
       )
     }
-    switch classification.sizeClass {
-    case .normal:
-      return (files, .complete)
-    case .large:
+    if !reasons.isEmpty {
       return (
-        files.map { promoteToLarge($0, reasons: classification.reasons) },
-        .large(classification.reasons)
-      )
-    case .unrenderable:
-      return (
-        boundedFiles(files, generation: generation, reasons: classification.reasons),
-        .bounded(classification.reasons)
+        boundedFiles(files, generation: generation, reasons: reasons),
+        .bounded(reasons)
       )
     }
+    return (files, .complete)
   }
 
   private func boundedFiles(
@@ -447,28 +434,6 @@ public final class GitChangesDiffService: @unchecked Sendable {
       fileCount: files.count,
       lineCount: lineBytes.count,
       maximumLineBytes: lineBytes.max() ?? 0
-    )
-  }
-
-  private func promoteToLarge(_ file: DiffFile, reasons: [DiffSizeReason]) -> DiffFile {
-    guard file.sizeClass == .normal else { return file }
-    let combinedReasons = (file.sizeReasons + reasons).reduce(into: [DiffSizeReason]()) {
-      if !$0.contains($1) { $0.append($1) }
-    }
-    return DiffFile(
-      fileID: file.fileID,
-      displayPath: file.displayPath,
-      oldDisplayPath: file.oldDisplayPath,
-      status: file.status,
-      stats: file.stats,
-      language: file.language,
-      isBinary: file.isBinary,
-      isGenerated: file.isGenerated,
-      sizeClass: .large,
-      sizeReasons: combinedReasons,
-      hunks: file.hunks,
-      fallback: file.fallback,
-      lane: file.lane
     )
   }
 
@@ -593,8 +558,6 @@ public final class GitChangesDiffService: @unchecked Sendable {
   private func shouldInclude(_ status: GitChangedFile, mode: GitChangesDiffSourceMode) -> Bool {
     guard !isIgnored(status) else { return false }
     switch mode {
-    case .workingTreeCombined:
-      return status.stagedState != .none || status.unstagedState != .none || status.conflict != nil
     case .workingTree:
       return status.unstagedState != .none || status.conflict != nil
     case .staged:
@@ -616,8 +579,6 @@ public final class GitChangesDiffService: @unchecked Sendable {
     mode: GitChangesDiffSourceMode
   ) -> [DiffLaneIdentity] {
     switch mode {
-    case .workingTreeCombined:
-      return DiffLaneIdentity.allCases.filter { applies(status, to: $0) }
     case .workingTree:
       return applies(status, to: .unstaged) ? [.unstaged] : []
     case .staged:

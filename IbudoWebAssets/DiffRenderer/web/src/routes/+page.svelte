@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { flushSync, onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick, untrack } from 'svelte';
 
 	import FileRail from '$lib/FileRail.svelte';
 	import PierreRenderer from '$lib/PierreRenderer.svelte';
@@ -8,6 +8,7 @@
 	import { RendererController } from '$lib/renderer';
 
 	const maximumEmittedEventCount = 10_000;
+	const focusedFileThreshold = 20;
 	const defaultFilesSidebarWidth = 384;
 	const minimumFilesSidebarWidth = 300;
 	const maximumFilesSidebarWidth = 1_500;
@@ -47,7 +48,9 @@
 			deletions: snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)
 		}
 	);
-	let hasExpandedFiles = $derived(snapshot.files.some((file) => !file.collapsed));
+	let usesFocusedFilePresentation = $derived(
+		(snapshot.fileRail?.rows.length ?? 0) > focusedFileThreshold
+	);
 	let nativeRestorePath = $derived(
 		snapshot.files.find(
 			(file) =>
@@ -57,14 +60,50 @@
 		)?.displayPath ?? null
 	);
 	let nativeRailPath = $derived(snapshot.fileRail?.selectedPath ?? null);
-	let railPath = $derived(treeSelectedPath ?? nativeRailPath ?? nativeRestorePath);
-	let pierrePath = $derived(treeSelectedPath ?? nativeRestorePath ?? nativeRailPath);
+	let firstRailPath = $derived(snapshot.fileRail?.rows[0]?.path ?? null);
+	let requestedPresentedPath = $derived(
+		treeSelectedPath ?? pane?.selectedRelativeFile ?? nativeRailPath ?? nativeRestorePath ?? null
+	);
+	let presentedPath = $derived(
+		usesFocusedFilePresentation
+			? ([
+					treeSelectedPath,
+					pane?.selectedRelativeFile ?? null,
+					nativeRailPath,
+					nativeRestorePath
+				].find(
+					(candidate) =>
+						candidate !== null && orderedFiles.some((file) => file.displayPath === candidate)
+				) ??
+					firstRailPath ??
+					orderedFiles[0]?.displayPath ??
+					null)
+			: (requestedPresentedPath ?? orderedFiles[0]?.displayPath ?? null)
+	);
+	let presentedFiles = $derived(
+		usesFocusedFilePresentation
+			? orderedFiles.filter((file) => file.displayPath === presentedPath)
+			: orderedFiles
+	);
+	let hasExpandedFiles = $derived(presentedFiles.some((file) => !file.collapsed));
+	let railPath = $derived(presentedPath);
+	let pierrePath = $derived(presentedPath);
+	let nativeSelectedPath = $derived(
+		pane?.selectedRelativeFile ?? nativeRailPath ?? nativeRestorePath ?? null
+	);
 	let nativeSelectionProjection = $derived(
 		`${snapshot.renderRevision}:${nativeRailPath ?? ''}:${nativeRestorePath ?? ''}`
 	);
 
 	$effect(() => {
-		if (nativeSelectionProjection) treeSelectedPath = null;
+		if (usesFocusedFilePresentation) {
+			const selectedPath = nativeSelectedPath;
+			untrack(() => {
+				if (selectedPath === treeSelectedPath) treeSelectedPath = null;
+			});
+			return;
+		}
+		if (nativeSelectionProjection) untrack(() => (treeSelectedPath = null));
 	});
 
 	const refresh = () =>
@@ -131,7 +170,7 @@
 	const invokeFileAction = (actionID: string) => {
 		controller.requestAction({ type: 'invokeFileAction', actionID });
 	};
-	const selectSourceMode = (mode: 'working_tree_combined' | 'working_tree' | 'staged') =>
+	const selectSourceMode = (mode: 'working_tree' | 'staged') =>
 		controller.requestAction({ type: 'selectChangesPaneSourceMode', mode });
 	const refreshChanges = () => controller.requestAction({ type: 'refreshChangesPane' });
 	const retryChanges = () => controller.requestAction({ type: 'retryChangesPane' });
@@ -144,12 +183,11 @@
 		);
 	};
 	const toggleAllFiles = () => {
-		if (hasExpandedFiles) controller.collapseAll();
-		else controller.expandAll();
+		for (const file of presentedFiles) controller.setFileCollapsed(file.fileID, hasExpandedFiles);
 		refresh();
 	};
-	const sourceModeLabel = (mode: 'working_tree_combined' | 'working_tree' | 'staged') =>
-		mode === 'working_tree_combined' ? 'Combined' : mode === 'working_tree' ? 'Unstaged' : 'Staged';
+	const sourceModeLabel = (mode: 'working_tree' | 'staged') =>
+		mode === 'working_tree' ? 'Unstaged' : 'Staged';
 	const phaseLabel = (phase: string) => {
 		switch (phase) {
 			case 'loading':
@@ -238,8 +276,7 @@
 					value={pane.sourceMode}
 					onchange={(event) =>
 						selectSourceMode(
-							(event.currentTarget as HTMLSelectElement).value as
-								'working_tree_combined' | 'working_tree' | 'staged'
+							(event.currentTarget as HTMLSelectElement).value as 'working_tree' | 'staged'
 						)}
 				>
 					{#each pane.capabilities.availableSourceModes as mode (mode)}
@@ -302,7 +339,8 @@
 
 			{#if snapshot.runtimeConfiguration}
 				<PierreRenderer
-					files={orderedFiles}
+					files={presentedFiles}
+					retainOnEmpty={usesFocusedFilePresentation}
 					focusPath={pierrePath}
 					renderRevision={snapshot.renderRevision}
 					restoreHints={snapshot.restoreHints}
@@ -324,7 +362,7 @@
 				/>
 			{/if}
 
-			{#each orderedFiles.filter((file) => !isPierreRenderable(file) && file.fallbackReason) as file (file.fileID)}
+			{#each presentedFiles.filter((file) => !isPierreRenderable(file) && file.fallbackReason) as file (file.fileID)}
 				<article class="fallback-card" aria-labelledby={`heading-${file.fileID}`}>
 					<button
 						type="button"

@@ -188,7 +188,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
     (() => {
       const bridge = window.ibudoDiffRenderer;
       const capabilities = { navigation: true, copy: true, fileAction: true, discardHunk: false, commentChip: false };
-      const budget = { normalSourceBytes: 10000, normalFileCount: 10, normalLineCount: 1000, normalMaximumLineBytes: 1000, highlightSourceBytes: 10000, hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 };
+      const budget = { hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 };
       const base = { protocolVersion: 1, requestID: 'trees-request-1', paneID: 'trees-pane', documentID: 'trees-document-1', generation: 1 };
       bridge.receive({ ...base, sequence: 0, operation: 'beginDocument', payload: { documentMetadata: {
         documentID: base.documentID, sourceKey: 'trees-source', generation: 1,
@@ -202,21 +202,21 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
       bridge.receive({ ...base, sequence: 1, operation: 'appendItems', payload: { items: [{
         fileID: 'app-staged-file', displayPath: 'Sources/App.swift', oldDisplayPath: null, status: 'modified',
         stats: { additions: 1, deletions: 0 }, language: 'swift', isBinary: false, isGenerated: false,
-        sizeClass: 'normal', sizeReasons: [], fallback: null, lane: 'staged', hunks: [{
+        sizeClass: 'renderable', sizeReasons: [], fallback: null, lane: 'staged', hunks: [{
           hunkID: 'app-staged-hunk', header: '@@ -0,0 +1 @@', oldRange: { start: 0, count: 0 },
           newRange: { start: 1, count: 1 }, lines: [{ lineID: 'app-staged-line', kind: 'addition', oldLineNumber: null, newLineNumber: 1, content: 'let app = true' }]
         }]
       }, {
         fileID: 'app-unstaged-file', displayPath: 'Sources/App.swift', oldDisplayPath: null, status: 'modified',
         stats: { additions: 1, deletions: 1 }, language: 'swift', isBinary: false, isGenerated: false,
-        sizeClass: 'normal', sizeReasons: [], fallback: null, lane: 'unstaged', hunks: [{
+        sizeClass: 'renderable', sizeReasons: [], fallback: null, lane: 'unstaged', hunks: [{
           hunkID: 'app-unstaged-hunk', header: '@@ -1 +1 @@', oldRange: { start: 1, count: 1 },
           newRange: { start: 1, count: 1 }, lines: [{ lineID: 'app-unstaged-line', kind: 'addition', oldLineNumber: null, newLineNumber: 1, content: 'let app = false' }]
         }]
       }, {
         fileID: 'new-file', displayPath: 'Sources/New.swift', oldDisplayPath: null, status: 'added',
         stats: { additions: 1, deletions: 0 }, language: 'swift', isBinary: false, isGenerated: false,
-        sizeClass: 'normal', sizeReasons: [], fallback: null, lane: 'unstaged', hunks: [{
+        sizeClass: 'renderable', sizeReasons: [], fallback: null, lane: 'unstaged', hunks: [{
           hunkID: 'new-hunk', header: '@@ -0,0 +1 @@', oldRange: { start: 0, count: 0 },
           newRange: { start: 1, count: 1 }, lines: [{ lineID: 'new-line', kind: 'addition', oldLineNumber: null, newLineNumber: 1, content: 'let newFile = true' }]
         }]
@@ -237,7 +237,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
         documentID: 'trees-document-2', sourceKey: 'trees-source', generation: 2,
         summary: { filesChanged: 1, additions: 0, deletions: 0 },
         options: {
-          renderPolicy: { budget: { normalSourceBytes: 10000, normalFileCount: 10, normalLineCount: 1000, normalMaximumLineBytes: 1000, highlightSourceBytes: 10000, hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 }, boundedFallbackBytes: 1024 },
+          renderPolicy: { budget: { hardSourceBytes: 20000, hardFileCount: 20, hardLineCount: 2000, hardMaximumLineBytes: 2000 }, boundedFallbackBytes: 1024 },
           capabilities: { navigation: true, copy: true, fileAction: false, discardHunk: false, commentChip: false }, contentState: 'current'
         }, fallback: null, fileRail: { rows: [{
           rowID: 'next', path: 'Sources/Next.swift', status: 'added', stagedState: 'unstaged', additions: 0, deletions: 0, isConflicted: false, isPending: false, contentState: 'current', stageActionID: null, unstageActionID: null
@@ -247,7 +247,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
     bridge.receive({ ...base, sequence: 1, operation: 'appendItems', payload: { items: [{
       fileID: 'next-file', displayPath: 'Sources/Next.swift', oldDisplayPath: null, status: 'added',
       stats: { additions: 1, deletions: 0 }, language: 'swift', isBinary: false, isGenerated: false,
-      sizeClass: 'normal', sizeReasons: [], fallback: null, hunks: [{
+      sizeClass: 'renderable', sizeReasons: [], fallback: null, hunks: [{
         hunkID: 'next-hunk', header: '@@ -0,0 +1 @@', oldRange: { start: 0, count: 0 },
         newRange: { start: 1, count: 1 }, lines: [{ lineID: 'next-line', kind: 'addition', oldLineNumber: null, newLineNumber: 1, content: 'let next = true' }]
       }]
@@ -271,7 +271,7 @@ final class DiffRendererTreesWebKitTests: XCTestCase {
         language: "swift",
         isBinary: false,
         isGenerated: false,
-        sizeClass: .normal,
+        sizeClass: .renderable,
         sizeReasons: [],
         hunks: [
           DiffHunk(

@@ -6,7 +6,7 @@ extension DiffRendererBridgeContractSwiftPMTests {
     DiffFile(
       fileID: "file-1", displayPath: "Feature.swift", oldDisplayPath: nil,
       status: .modified, stats: DiffStats(additions: 0, deletions: 0), language: "swift",
-      isBinary: false, isGenerated: false, sizeClass: .normal, sizeReasons: [], hunks: [],
+      isBinary: false, isGenerated: false, sizeClass: .renderable, sizeReasons: [], hunks: [],
       fallback: nil, lane: .unstaged)
   }
 

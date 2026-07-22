@@ -41,7 +41,7 @@ final class DiffRendererChangesHostedWebKitTests: XCTestCase {
     await session.release()
   }
 
-  func testPartialLanesUntrackedStageAndReadOnlyHunkNavigation() async throws {
+  func testPartialLanesUntrackedStageAndCurrentFileAction() async throws {
     _ = NSApplication.shared
     let identity = DiffRendererIdentity(
       requestID: "changes-hosted-request", paneID: "changes-hosted-pane",
@@ -93,7 +93,7 @@ final class DiffRendererChangesHostedWebKitTests: XCTestCase {
     }
     let rendered = await waitUntil(shell) {
       """
-      document.querySelectorAll('article').length === 3 &&
+      document.querySelector('[role=status]')?.textContent === 'Ready: 3 files' &&
         document.querySelector('file-tree-container')?.shadowRoot
           ?.querySelector('[data-item-path="Sources/New.swift"]')
           ?.getAttribute('aria-selected') === 'true'
@@ -101,46 +101,21 @@ final class DiffRendererChangesHostedWebKitTests: XCTestCase {
     }
     XCTAssertTrue(rendered)
 
-    let controlState =
-      try await shell.evaluateJavaScript(
-        """
-        (() => ({
-          previousHunk: !!document.querySelector('button[aria-label="Previous hunk"]'),
-          nextHunk: !!document.querySelector('button[aria-label="Next hunk"]'),
-          hunkMutation: [...document.querySelectorAll('button')].some((button) =>
-            /stage hunk|unstage hunk/i.test(`${button.textContent} ${button.getAttribute('aria-label') ?? ''}`))
-        }))()
-        """) as? [String: Any]
-    XCTAssertEqual(controlState?["previousHunk"] as? Bool, true)
-    XCTAssertEqual(controlState?["nextHunk"] as? Bool, true)
-    XCTAssertEqual(controlState?["hunkMutation"] as? Bool, false)
-
-    _ = try await shell.evaluateJavaScript(
-      """
-      document.querySelector('button[aria-label="Previous hunk"]')?.click();
-      document.querySelector('button[aria-label="Next hunk"]')?.click();
-      true
-      """)
-    let receivedNavigation = await consumer.waitForCount(2)
-    XCTAssertTrue(receivedNavigation)
-
     _ = try await shell.evaluateJavaScript(
       actionScript(identity: identity, eventID: "current-stage", generation: 1))
-    let receivedStage = await consumer.waitForCount(3)
+    let receivedStage = await consumer.waitForCount(1)
     XCTAssertTrue(receivedStage)
     _ = try await shell.evaluateJavaScript(
       actionScript(identity: identity, eventID: "stale-stage", generation: 0))
     try await Task.sleep(for: .milliseconds(50))
 
     let records = await consumer.records
-    XCTAssertEqual(records.map(\.identity), [identity, identity, identity])
+    XCTAssertEqual(records.map(\.identity), [identity])
     XCTAssertEqual(
       records.map(\.intent),
       [
-        .navigate(DiffNavigationIntent(target: .previousHunk)),
-        .navigate(DiffNavigationIntent(target: .nextHunk)),
         .invokeFileAction(
-          DiffFileActionIntent(actionID: try DiffOpaqueActionID("stage-untracked"))),
+          DiffFileActionIntent(actionID: try DiffOpaqueActionID("stage-untracked")))
       ])
     try? await bridge.release()
     shell.detach()
@@ -209,7 +184,7 @@ final class DiffRendererChangesHostedWebKitTests: XCTestCase {
     DiffFile(
       fileID: id, displayPath: path, oldDisplayPath: nil, status: status,
       stats: DiffStats(additions: 1, deletions: 0), language: "swift", isBinary: false,
-      isGenerated: false, sizeClass: .normal, sizeReasons: [],
+      isGenerated: false, sizeClass: .renderable, sizeReasons: [],
       hunks: [
         DiffHunk(
           hunkID: "hunk-\(id)", header: "@@ -0,0 +1 @@",
@@ -263,7 +238,7 @@ private actor ChangesHostedIntentConsumer: DiffRendererIntentConsuming {
   func waitForCount(_ count: Int) async -> Bool {
     for _ in 0..<150 {
       if records.count >= count { return true }
-      await Task.yield()
+      try? await Task.sleep(for: .milliseconds(20))
     }
     return false
   }

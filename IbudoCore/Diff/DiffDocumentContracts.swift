@@ -19,8 +19,7 @@ public enum DiffLineKind: String, Sendable, Codable, Equatable, CaseIterable {
 }
 
 public enum DiffSizeClass: String, Sendable, Codable, Equatable, CaseIterable {
-  case normal
-  case large
+  case renderable
   case unrenderable
 }
 
@@ -30,8 +29,6 @@ public enum DiffSizeReason: String, Sendable, Codable, Equatable, CaseIterable {
   case lineCount
   case maximumLineBytes
   case binary
-  case generated
-  case deletionHeavy
 }
 
 public struct DiffRange: Sendable, Codable, Equatable {
@@ -294,76 +291,32 @@ public struct DiffDocumentMeasurements: Sendable, Codable, Equatable {
   }
 }
 
-public struct DiffSizeClassification: Sendable, Codable, Equatable {
-  public let sizeClass: DiffSizeClass
-  public let reasons: [DiffSizeReason]
-
-  public init(sizeClass: DiffSizeClass, reasons: [DiffSizeReason]) {
-    self.sizeClass = sizeClass
-    self.reasons = reasons
-  }
-}
-
 public struct DiffRenderBudget: Sendable, Codable, Equatable {
-  public let normalSourceBytes: Int
-  public let normalFileCount: Int
-  public let normalLineCount: Int
-  public let normalMaximumLineBytes: Int
-  public let highlightSourceBytes: Int
   public let hardSourceBytes: Int
   public let hardFileCount: Int
   public let hardLineCount: Int
   public let hardMaximumLineBytes: Int
 
   public init(
-    normalSourceBytes: Int,
-    normalFileCount: Int,
-    normalLineCount: Int,
-    normalMaximumLineBytes: Int,
-    highlightSourceBytes: Int,
     hardSourceBytes: Int,
     hardFileCount: Int,
     hardLineCount: Int,
     hardMaximumLineBytes: Int
   ) {
-    self.normalSourceBytes = normalSourceBytes
-    self.normalFileCount = normalFileCount
-    self.normalLineCount = normalLineCount
-    self.normalMaximumLineBytes = normalMaximumLineBytes
-    self.highlightSourceBytes = highlightSourceBytes
     self.hardSourceBytes = hardSourceBytes
     self.hardFileCount = hardFileCount
     self.hardLineCount = hardLineCount
     self.hardMaximumLineBytes = hardMaximumLineBytes
   }
 
-  public func classify(_ measurements: DiffDocumentMeasurements) -> DiffSizeClassification {
-    let hardReasons = reasons(
+  public func exceededReasons(_ measurements: DiffDocumentMeasurements) -> [DiffSizeReason] {
+    reasons(
       for: measurements,
       sourceBytes: hardSourceBytes,
       fileCount: hardFileCount,
       lineCount: hardLineCount,
       maximumLineBytes: hardMaximumLineBytes
     )
-    if !hardReasons.isEmpty {
-      return DiffSizeClassification(sizeClass: .unrenderable, reasons: hardReasons)
-    }
-
-    let normalReasons = reasons(
-      for: measurements,
-      sourceBytes: normalSourceBytes,
-      fileCount: normalFileCount,
-      lineCount: normalLineCount,
-      maximumLineBytes: normalMaximumLineBytes
-    )
-    return DiffSizeClassification(
-      sizeClass: normalReasons.isEmpty ? .normal : .large,
-      reasons: normalReasons
-    )
-  }
-
-  public func permitsHighlighting(sourceBytes: Int) -> Bool {
-    sourceBytes <= highlightSourceBytes
   }
 
   private func reasons(

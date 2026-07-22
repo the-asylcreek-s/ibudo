@@ -4,8 +4,7 @@ import {
 	type CodeViewOptions,
 	type CodeViewScrollTarget,
 	type SelectedLineRange,
-	parsePatchFiles,
-	setLanguageOverride
+	parsePatchFiles
 } from '@pierre/diffs';
 import { WorkerPoolManager } from '@pierre/diffs/worker';
 import pierreWorkerURL from '@pierre/diffs/worker/worker.js?worker&url';
@@ -51,7 +50,6 @@ export interface PoolConfiguration {
 export interface PierreRendererAdapterOptions {
 	poolSize: number;
 	totalASTLRUCacheSize: number;
-	highlightSourceBytes: number;
 	createPool?: (configuration: PoolConfiguration) => PoolPort;
 	createView?: (options: CodeViewOptions<undefined>, pool: PoolPort) => PierreViewPort;
 	emit?: (
@@ -118,8 +116,7 @@ const patchFor = (file: DiffFile) => {
 	].join('\n');
 };
 
-export const isPierreRenderable = (file: DiffFile) =>
-	file.hunks !== null && file.sizeClass !== 'unrenderable';
+export const isPierreRenderable = (file: DiffFile) => file.hunks !== null;
 
 const createDiffFileHeader = (
 	file: DiffFile,
@@ -254,15 +251,11 @@ const observeHighlightErrors = (
 const itemFor = (file: PierreFile, version: number): CodeViewItem | null => {
 	if (!isPierreRenderable(file)) return null;
 	const parsed = parsePatchFiles(patchFor(file))[0]?.files[0];
-	const renderable =
-		parsed && file.sizeClass === 'large' && file.sizeReasons.includes('sourceBytes')
-			? setLanguageOverride(parsed, 'text')
-			: parsed;
-	return renderable
+	return parsed
 		? {
 				id: file.fileID,
 				type: 'diff',
-				fileDiff: { ...renderable, cacheKey: `${file.fileID}:${contentRevision(file)}` },
+				fileDiff: { ...parsed, cacheKey: `${file.fileID}:${contentRevision(file)}` },
 				collapsed: file.collapsed ?? true,
 				version
 			}
@@ -460,16 +453,28 @@ export class PierreRendererAdapter {
 	}
 
 	replace(files: readonly DiffFile[]) {
-		this.stop();
-		this.files = [];
+		if (!this.active || !validatesUniqueDiffIDs([], files)) return false;
+		this.files = structuredClone(files) as PierreFile[];
 		this.itemVersions.clear();
 		this.index.clear();
+		this.index.append(this.files);
+		this.selection = null;
 		this.findResults = [];
 		this.findQuery = '';
 		this.findCursor = null;
 		this.findHasMore = false;
-		this.start();
-		return this.append(files);
+		const items = this.files.flatMap((file) => {
+			const item = itemFor(file, this.nextItemVersion(file.fileID));
+			return item ? [item] : [];
+		});
+		try {
+			this.view?.setItems(items);
+			this.options.emit?.('renderProgress', { completedItems: this.files.length });
+			return true;
+		} catch (error) {
+			this.fail(error);
+			return false;
+		}
 	}
 
 	focus(target: {

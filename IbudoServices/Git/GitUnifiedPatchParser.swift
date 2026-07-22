@@ -107,10 +107,10 @@ public struct GitUnifiedPatchParser: Sendable {
     let measurements = measurementsFor(
       section: section, lineCount: lines.count, maximumLineBytes: lines.map(\.utf8.count).max() ?? 0
     )
-    let size = renderPolicy.budget.classify(measurements)
+    let exceededReasons = renderPolicy.budget.exceededReasons(measurements)
     let requiresFallback =
-      isBinary || modeOnly || isSubmodule || malformed || size.sizeClass == .unrenderable
-    let reasons = size.reasons + (isBinary ? [.binary] : [])
+      isBinary || modeOnly || isSubmodule || malformed || !exceededReasons.isEmpty
+    let reasons = exceededReasons + (isBinary ? [.binary] : [])
     let fallback =
       requiresFallback
       ? fallbackFor(
@@ -120,7 +120,7 @@ public struct GitUnifiedPatchParser: Sendable {
           modeOnly: modeOnly,
           isSubmodule: isSubmodule,
           malformed: malformed,
-          sizeClass: size.sizeClass
+          exceedsSafetyLimit: !exceededReasons.isEmpty
         ),
         limit: renderPolicy.boundedFallbackBytes
       ) : nil
@@ -134,8 +134,7 @@ public struct GitUnifiedPatchParser: Sendable {
       language: language(for: displayPath),
       isBinary: isBinary,
       isGenerated: false,
-      sizeClass: requiresFallback
-        ? maxSizeClass(size.sizeClass, isBinary: isBinary) : size.sizeClass,
+      sizeClass: requiresFallback ? .unrenderable : .renderable,
       sizeReasons: reasons,
       hunks: requiresFallback ? nil : parsedHunks.hunks,
       fallback: fallback,
@@ -367,13 +366,13 @@ public struct GitUnifiedPatchParser: Sendable {
     modeOnly: Bool,
     isSubmodule: Bool,
     malformed: Bool,
-    sizeClass: DiffSizeClass
+    exceedsSafetyLimit: Bool
   ) -> String {
     if isBinary { return "binary" }
     if isSubmodule { return "submodule" }
     if modeOnly { return "mode_only" }
     if malformed { return "parse_failed" }
-    if sizeClass == .unrenderable { return "bounded" }
+    if exceedsSafetyLimit { return "bounded" }
     return "metadata"
   }
 
@@ -388,11 +387,6 @@ public struct GitUnifiedPatchParser: Sendable {
       lineCount: lineCount,
       maximumLineBytes: maximumLineBytes
     )
-  }
-
-  private func maxSizeClass(_ sizeClass: DiffSizeClass, isBinary: Bool) -> DiffSizeClass {
-    if sizeClass == .unrenderable { return .unrenderable }
-    return isBinary ? .unrenderable : .large
   }
 
   private func language(for path: String) -> String? {

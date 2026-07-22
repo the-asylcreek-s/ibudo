@@ -17,7 +17,7 @@ struct ChangesPaneProjectionSwiftPMTests {
       requestID: "request-1",
       documentID: "document-1",
       generation: 3,
-      sourceMode: .workingTreeCombined,
+      sourceMode: .workingTree,
       selectedRelativeFile: "Sources/App.swift",
       phase: .refreshing,
       contentState: .stale,

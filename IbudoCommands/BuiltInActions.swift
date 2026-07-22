@@ -876,10 +876,6 @@ public enum BuiltInActions {
         availability: actions.availability(for: .selectFile),
         handler: { request, context, _ in actions.selectFile(request, context) }),
       descriptor(
-        id: "git.changes.mode_combined", title: "Show Combined Changes", category: .git,
-        context: .changesPane, availability: actions.availability(for: .selectCombinedMode),
-        handler: { request, context, _ in actions.selectCombinedMode(request, context) }),
-      descriptor(
         id: "git.changes.mode_unstaged", title: "Show Unstaged Changes", category: .git,
         context: .changesPane, availability: actions.availability(for: .selectUnstagedMode),
         handler: { request, context, _ in actions.selectUnstagedMode(request, context) }),

@@ -154,8 +154,6 @@ struct GitChangesDiffServiceRegressionSwiftPMTests {
 
   private static let policy = DiffRenderPolicy(
     budget: DiffRenderBudget(
-      normalSourceBytes: 4_096, normalFileCount: 20, normalLineCount: 200,
-      normalMaximumLineBytes: 512, highlightSourceBytes: 2_048,
       hardSourceBytes: 16_384, hardFileCount: 100, hardLineCount: 1_000,
       hardMaximumLineBytes: 2_048),
     boundedFallbackBytes: 512)

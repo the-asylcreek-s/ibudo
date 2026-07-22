@@ -171,7 +171,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
 
     XCTAssertEqual(projection.repositoryDisplayLabel, "one")
     XCTAssertFalse(projection.repositoryID.contains("/repos/one"))
-    XCTAssertEqual(projection.sourceMode, .workingTreeCombined)
+    XCTAssertEqual(projection.sourceMode, .workingTree)
     XCTAssertEqual(projection.phase, .ready)
     XCTAssertEqual(projection.fileRail?.isVisible, false)
     XCTAssertEqual(
@@ -294,7 +294,7 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     paneID: PaneContentID,
     repoRoot: String,
     sourcePaneContentID: PaneContentID = "terminal",
-    mode: ChangesPaneDiffMode = .workingTreeCombined
+    mode: ChangesPaneDiffMode = .workingTree
   ) -> PaneContentRenderRequest {
     let context = ChangesPaneContext(
       repoRoot: repoRoot,

@@ -86,7 +86,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       sourcePaneContentID: "terminal-1",
       openedFromPanelMode: .git,
       selectedFile: "Sources/One.swift",
-      diffMode: .workingTreeCombined,
+      diffMode: .workingTree,
       displayMode: .unified,
       rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "one"]))
     let secondContext = ChangesPaneContext(
@@ -664,7 +664,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
           language: "swift",
           isBinary: false,
           isGenerated: false,
-          sizeClass: .normal,
+          sizeClass: .renderable,
           sizeReasons: [],
           hunks: [
             DiffHunk(

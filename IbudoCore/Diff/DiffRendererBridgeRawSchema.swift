@@ -77,9 +77,7 @@ enum DiffBridgeRawSchemaValidator {
       try validateObject(
         $0["budget"],
         allowed: [
-          "normalSourceBytes", "normalFileCount", "normalLineCount", "normalMaximumLineBytes",
-          "highlightSourceBytes", "hardSourceBytes", "hardFileCount", "hardLineCount",
-          "hardMaximumLineBytes",
+          "hardSourceBytes", "hardFileCount", "hardLineCount", "hardMaximumLineBytes",
         ]
       )
     }

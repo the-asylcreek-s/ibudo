@@ -648,7 +648,8 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     await #expect(throws: DiffRendererBridgeError.superseded) { try await retry.value }
   }
 
-  @Test("release cancels provider ticket and permits handle deallocation without provider completion")
+  @Test(
+    "release cancels provider ticket and permits handle deallocation without provider completion")
   func releaseCancelsProviderTicketWithoutCompletion() async throws {
     let factory = RecordingRuntimeSessionFactory()
     let provider = RecordingRuntimeDocumentProvider(document: document(generation: 1))
@@ -707,7 +708,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
         DiffFile(
           fileID: fileID, displayPath: fileID, oldDisplayPath: nil, status: .modified,
           stats: DiffStats(additions: 0, deletions: 1), language: nil, isBinary: false,
-          isGenerated: false, sizeClass: .normal, sizeReasons: [],
+          isGenerated: false, sizeClass: .renderable, sizeReasons: [],
           hunks: [
             DiffHunk(
               hunkID: "hunk", header: "header", oldRange: DiffRange(start: 1, count: 1),

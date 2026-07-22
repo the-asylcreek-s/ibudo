@@ -26,14 +26,7 @@ describe('Pierre renderer component integration', () => {
 		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
 		const runtimeConfiguration = fixtureRuntimeConfiguration({
 			workerPoolSize: 5,
-			highlightCacheEntries: 7,
-			renderPolicy: {
-				...fixtureRuntimeConfiguration().renderPolicy,
-				budget: {
-					...fixtureRuntimeConfiguration().renderPolicy.budget,
-					highlightSourceBytes: 9
-				}
-			}
+			highlightCacheEntries: 7
 		});
 		const createAdapter = vi.fn(() => adapter);
 		const result = render(PierreRenderer, {
@@ -46,8 +39,7 @@ describe('Pierre renderer component integration', () => {
 		expect(createAdapter).toHaveBeenCalledWith(
 			expect.objectContaining({
 				poolSize: 5,
-				totalASTLRUCacheSize: 7,
-				highlightSourceBytes: 9
+				totalASTLRUCacheSize: 7
 			})
 		);
 		expect(
@@ -213,6 +205,52 @@ describe('Pierre renderer component integration', () => {
 		]);
 		expect(onIncrementalUpdate).toHaveBeenCalledOnce();
 		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it('retains a focused file across a transient empty delivery', async () => {
+		const replace = vi.fn(() => true);
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update: vi.fn(() => true),
+			replace,
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const first = normalFixture();
+		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
+		const runtimeConfiguration = fixtureRuntimeConfiguration();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...first, collapsed: true, fallbackReason: null }],
+				retainOnEmpty: true,
+				runtimeConfiguration,
+				createAdapter: () => adapter
+			}
+		});
+
+		await result.rerender({
+			files: [],
+			retainOnEmpty: true,
+			runtimeConfiguration,
+			createAdapter: () => adapter
+		});
+		expect(replace).not.toHaveBeenCalled();
+
+		await result.rerender({
+			files: [{ ...second, collapsed: true, fallbackReason: null }],
+			retainOnEmpty: true,
+			runtimeConfiguration,
+			createAdapter: () => adapter
+		});
+		expect(replace).toHaveBeenCalledWith([
+			expect.objectContaining({ fileID: 'second-file', displayPath: 'Second.swift' })
+		]);
 	});
 
 	it('focuses a tree-selected file through Pierre without emitting a native focus echo', async () => {

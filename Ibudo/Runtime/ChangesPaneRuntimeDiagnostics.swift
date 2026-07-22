@@ -23,7 +23,6 @@ extension GitChangesDiffSnapshot {
     if !fallbacks.isEmpty { return "git_changes_diff_fallback" }
     return switch classification {
     case .complete: "git_changes_diff_complete"
-    case .large: "git_changes_diff_large"
     case .bounded: "git_changes_diff_bounded"
     }
   }

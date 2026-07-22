@@ -1,13 +1,11 @@
 import Foundation
 
 public enum ChangesPaneDiffMode: String, Sendable, Codable, Equatable, CaseIterable {
-  case workingTreeCombined = "working_tree_combined"
   case workingTree = "working_tree"
   case staged
 
   public var presentationLabel: String {
     switch self {
-    case .workingTreeCombined: "Combined"
     case .workingTree: "Unstaged"
     case .staged: "Staged"
     }
@@ -26,6 +24,7 @@ public enum ChangesPaneFileRailStateError: Error, Sendable, Equatable {
 public struct ChangesPaneFileRailState: Sendable, Codable, Equatable {
   public static let `default` = ChangesPaneFileRailState(validatedIsVisible: false, filterText: "")
   public static let maximumFilterLength = 256
+  public static let focusedFileThreshold = 20
 
   public let isVisible: Bool
   public let filterText: String
@@ -46,6 +45,10 @@ public struct ChangesPaneFileRailState: Sendable, Codable, Equatable {
   private init(validatedIsVisible: Bool, filterText: String) {
     isVisible = validatedIsVisible
     self.filterText = filterText
+  }
+
+  public static func initial(fileCount: Int) -> Self {
+    Self(validatedIsVisible: fileCount > focusedFileThreshold, filterText: "")
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -91,7 +94,7 @@ public struct ChangesPaneContext: Sendable, Codable, Equatable {
     sourcePaneContentID: PaneContentID,
     openedFromPanelMode: PanelModeID = .git,
     selectedFile: String? = nil,
-    diffMode: ChangesPaneDiffMode = .workingTreeCombined,
+    diffMode: ChangesPaneDiffMode = .workingTree,
     displayMode: ChangesPaneDisplayMode = .unified,
     fileRailState: ChangesPaneFileRailState = .default,
     rendererRestoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState()

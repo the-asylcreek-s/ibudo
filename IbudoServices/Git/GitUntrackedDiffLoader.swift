@@ -129,13 +129,13 @@ public struct GitUntrackedDiffLoader: Sendable {
       lineCount: lines.count,
       maximumLineBytes: lines.map { $0.utf8.count }.max() ?? 0
     )
-    let classification = renderPolicy.budget.classify(measurements)
-    guard classification.sizeClass != .unrenderable else {
+    let exceededReasons = renderPolicy.budget.exceededReasons(measurements)
+    guard exceededReasons.isEmpty else {
       return fallback(
         fileID: fileID,
         path: path.value,
         reason: "bounded",
-        reasons: classification.reasons,
+        reasons: exceededReasons,
         stats: DiffStats(additions: lines.count, deletions: 0)
       )
     }
@@ -158,8 +158,8 @@ public struct GitUntrackedDiffLoader: Sendable {
       language: fileURL.pathExtension.isEmpty ? nil : fileURL.pathExtension.lowercased(),
       isBinary: false,
       isGenerated: false,
-      sizeClass: classification.sizeClass,
-      sizeReasons: classification.reasons,
+      sizeClass: .renderable,
+      sizeReasons: [],
       hunks: [
         DiffHunk(
           hunkID: hunkID,

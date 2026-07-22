@@ -50,7 +50,6 @@ struct BuiltInActionCatalogSwiftPMTests {
     for actionID in [
       "git.changes.refresh",
       "git.changes.select_file",
-      "git.changes.mode_combined",
       "git.changes.mode_unstaged",
       "git.changes.mode_staged",
       "git.changes.toggle_file_rail",

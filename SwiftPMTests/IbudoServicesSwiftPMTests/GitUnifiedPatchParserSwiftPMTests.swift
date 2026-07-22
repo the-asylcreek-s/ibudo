@@ -232,11 +232,6 @@ struct GitUnifiedPatchParserSwiftPMTests {
 
   private static let policy = DiffRenderPolicy(
     budget: DiffRenderBudget(
-      normalSourceBytes: 1_024,
-      normalFileCount: 20,
-      normalLineCount: 100,
-      normalMaximumLineBytes: 256,
-      highlightSourceBytes: 512,
       hardSourceBytes: 4_096,
       hardFileCount: 40,
       hardLineCount: 400,

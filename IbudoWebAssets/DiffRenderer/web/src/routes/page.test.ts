@@ -12,6 +12,28 @@ import {
 } from '$lib/fixtures';
 import Page from './+page.svelte';
 
+const changesPaneRows = (count: number) =>
+	Array.from({ length: count }, (_, index) => ({
+		rowID: `row-${index}`,
+		path: `Sources/File-${index}.swift`,
+		status: 'modified' as const,
+		stagedState: 'unstaged' as const,
+		additions: 1,
+		deletions: 1,
+		isConflicted: false,
+		isPending: false,
+		contentState: 'current' as const,
+		stageActionID: null,
+		unstageActionID: null
+	}));
+
+const changesPaneItems = (count: number) =>
+	changesPaneRows(count).map((row, index) => ({
+		...rendererFixtures.longLine,
+		fileID: `file-${index}`,
+		displayPath: row.path
+	}));
+
 describe('diff renderer semantics', () => {
 	afterEach(() => {
 		cleanup();
@@ -217,7 +239,7 @@ describe('diff renderer semantics', () => {
 			contentState: 'stale',
 			summary: { filesChanged: 0, additions: 0, deletions: 0 },
 			capabilities: {
-				availableSourceModes: ['working_tree_combined', 'working_tree', 'staged'],
+				availableSourceModes: ['working_tree', 'staged'],
 				canRefresh: false,
 				canRetry: false,
 				canToggleFileRail: true
@@ -236,6 +258,163 @@ describe('diff renderer semantics', () => {
 		expect(await within(page.container).findByText('Loading changes…')).toBeTruthy();
 		expect(within(page.container).getByText('Waiting for diff content')).toBeTruthy();
 		expect(within(page.container).queryByText('No changes to display')).toBeNull();
+	});
+
+	it('rejects the removed Combined source mode', async () => {
+		render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							sourceMode: 'working_tree_combined'
+						})
+					})
+				})
+			)
+		).toBe(false);
+	});
+
+	it('presents only the selected collapsed accordion above 20 files', async () => {
+		const user = userEvent.setup();
+		const postMessage = vi.fn();
+		window.webkit = { messageHandlers: { ibudoDiffRenderer: { postMessage } } };
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const rows = changesPaneRows(21);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							sourceMode: 'working_tree',
+							selectedRelativeFile: 'Sources/File-5.swift',
+							fileRail: {
+								rows,
+								isVisible: false,
+								filterText: '',
+								selectedPath: 'Sources/File-5.swift'
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: changesPaneItems(21) }, 1)
+			)
+		).toBe(true);
+
+		const toggles = await within(page.container).findAllByRole('button', {
+			name: /fallback for Sources\/File-/
+		});
+		expect(toggles).toHaveLength(1);
+		expect(toggles[0].getAttribute('aria-label')).toBe('Expand fallback for Sources/File-5.swift');
+		expect(toggles[0].getAttribute('aria-expanded')).toBe('false');
+
+		await waitFor(() => expect(document.querySelector('file-tree-container')).toBeTruthy());
+		const fileTree = document.querySelector('file-tree-container') as HTMLElement;
+		const nextFile = await waitFor(() => {
+			const element = fileTree.shadowRoot?.querySelector<HTMLElement>(
+				'[data-item-path="Sources/File-8.swift"]'
+			);
+			expect(element).toBeTruthy();
+			return element!;
+		});
+		await user.click(nextFile);
+		await waitFor(() =>
+			expect(
+				within(page.container).getByRole('button', {
+					name: 'Expand fallback for Sources/File-8.swift'
+				})
+			).toBeTruthy()
+		);
+		expect(
+			within(page.container).queryByRole('button', {
+				name: 'Expand fallback for Sources/File-5.swift'
+			})
+		).toBeNull();
+		expect(postMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: 'actionRequested',
+				payload: {
+					intent: { type: 'selectFile', path: 'Sources/File-8.swift', origin: 'tree' }
+				}
+			})
+		);
+	});
+
+	it('falls back to the first file-rail path above 20 files', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		const rows = changesPaneRows(21);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							selectedRelativeFile: 'Sources/Missing.swift',
+							fileRail: {
+								rows,
+								isVisible: true,
+								filterText: '',
+								selectedPath: null
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: changesPaneItems(21) }, 1)
+			)
+		).toBe(true);
+
+		expect(
+			await within(page.container).findByRole('button', {
+				name: 'Expand fallback for Sources/File-0.swift'
+			})
+		).toBeTruthy();
+		expect(
+			within(page.container).queryByRole('button', {
+				name: 'Expand fallback for Sources/Missing.swift'
+			})
+		).toBeNull();
+	});
+
+	it('keeps all 20 file accordions collapsed at the threshold', async () => {
+		const page = render(Page);
+		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('beginDocument', {
+					documentMetadata: fixtureMetadata('current', {
+						changesPane: fixtureChangesPaneProjection({
+							fileRail: {
+								rows: changesPaneRows(20),
+								isVisible: false,
+								filterText: '',
+								selectedPath: null
+							}
+						})
+					})
+				})
+			)
+		).toBe(true);
+		expect(
+			window.ibudoDiffRenderer?.receive(
+				fixtureRequest('appendItems', { items: changesPaneItems(20) }, 1)
+			)
+		).toBe(true);
+
+		const toggles = await within(page.container).findAllByRole('button', {
+			name: /Expand fallback for Sources\/File-/
+		});
+		expect(toggles).toHaveLength(20);
+		expect(toggles.every((toggle) => toggle.getAttribute('aria-expanded') === 'false')).toBe(true);
 	});
 
 	it('renders changes as the main view with the file rail on the right', async () => {
@@ -291,7 +470,7 @@ describe('diff renderer semantics', () => {
 		expect(within(page.container).queryByText('Unified diff')).toBeNull();
 	});
 
-	it('keeps renderable large diffs out of the fallback-card path', async () => {
+	it('keeps structured diffs out of the fallback-card path', async () => {
 		const page = render(Page);
 		await waitFor(() => expect(window.ibudoDiffRenderer).toBeDefined());
 		const bridge = window.ibudoDiffRenderer;
@@ -301,7 +480,7 @@ describe('diff renderer semantics', () => {
 			)
 		).toBe(true);
 		expect(
-			bridge?.receive(fixtureRequest('appendItems', { items: [rendererFixtures.large] }, 1))
+			bridge?.receive(fixtureRequest('appendItems', { items: [rendererFixtures.normal] }, 1))
 		).toBe(true);
 
 		await waitFor(() => expect(within(page.container).getByText('Rendering 1 files')).toBeTruthy());
@@ -583,7 +762,7 @@ describe('diff renderer semantics', () => {
 				fixtureRequest(
 					'appendItems',
 					{
-						items: [normalFixture({ fileID: 'aggregate-file', displayPath: 'Combined patch' })]
+						items: [normalFixture({ fileID: 'aggregate-file', displayPath: 'Aggregate fallback' })]
 					},
 					1
 				)

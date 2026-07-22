@@ -10,21 +10,12 @@ struct DiffRendererContentNormalizer {
       return try deliveredBounded(hardBounded(document))
     }
     let measurements = measurements(for: document.files)
-    let measuredClassification = budgets.renderPolicy.budget.classify(measurements)
-    let highlightingAllowed = budgets.renderPolicy.budget.permitsHighlighting(
-      sourceBytes: measurements.sourceBytes)
+    let exceededReasons = budgets.renderPolicy.budget.exceededReasons(measurements)
     var remainingFallbackBytes = budgets.renderPolicy.boundedFallbackBytes
     let files = document.files.map { file in
-      let changedLines = file.stats.additions + file.stats.deletions
-      let deletionHeavy =
-        file.stats.deletions >= budgets.deletionHeavyDeletions
-        && changedLines > 0
-        && file.stats.deletions * 100 >= changedLines * budgets.deletionHeavyPercent
       let normalized = normalized(
         file,
-        measuredClassification: measuredClassification,
-        deletionHeavy: deletionHeavy,
-        highlightingAllowed: highlightingAllowed,
+        exceededReasons: exceededReasons,
         fallbackBytes: remainingFallbackBytes
       )
       remainingFallbackBytes -= fallbackContentBytes(normalized.fallback)
@@ -166,33 +157,17 @@ struct DiffRendererContentNormalizer {
 
   private func normalized(
     _ file: DiffFile,
-    measuredClassification: DiffSizeClassification,
-    deletionHeavy: Bool,
-    highlightingAllowed: Bool,
+    exceededReasons: [DiffSizeReason],
     fallbackBytes: Int
   ) -> DiffFile {
-    var sizeClass = measuredClassification.sizeClass
-    var reasons = measuredClassification.reasons
+    var reasons = file.sizeReasons + exceededReasons
     if file.isBinary {
-      sizeClass = .unrenderable
       reasons.append(.binary)
-    }
-    if file.isGenerated {
-      if sizeClass == .normal { sizeClass = .large }
-      reasons.append(.generated)
-    }
-    if deletionHeavy {
-      if sizeClass == .normal { sizeClass = .large }
-      reasons.append(.deletionHeavy)
-    }
-    if !highlightingAllowed, sizeClass != .unrenderable {
-      sizeClass = .large
-      reasons.append(.sourceBytes)
     }
     reasons = reasons.reduce(into: []) { unique, reason in
       if !unique.contains(reason) { unique.append(reason) }
     }
-    let requiresFallback = sizeClass == .unrenderable
+    let requiresFallback = file.sizeClass == .unrenderable || !reasons.isEmpty
     return DiffFile(
       fileID: file.fileID,
       displayPath: file.displayPath,
@@ -202,7 +177,7 @@ struct DiffRendererContentNormalizer {
       language: file.language,
       isBinary: file.isBinary,
       isGenerated: file.isGenerated,
-      sizeClass: sizeClass,
+      sizeClass: requiresFallback ? .unrenderable : .renderable,
       sizeReasons: reasons,
       hunks: requiresFallback ? nil : file.hunks,
       fallback: requiresFallback || file.fallback != nil

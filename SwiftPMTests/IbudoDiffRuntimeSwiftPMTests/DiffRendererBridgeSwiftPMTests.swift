@@ -72,36 +72,23 @@ struct DiffRendererBridgeSwiftPMTests {
     #expect(DiffRendererBridgeBudgets.default.workerPoolSize == 2)
     #expect(DiffRendererBridgeBudgets.default.highlightCacheEntries == 32)
     #expect(DiffRendererBridgeBudgets.default.hardDeliveredDocumentBytes == 8_388_608)
-    #expect(DiffRendererBridgeBudgets.default.deletionHeavyDeletions == 1_000)
-    #expect(DiffRendererBridgeBudgets.default.deletionHeavyPercent == 80)
-    #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.normalSourceBytes == 1_048_576)
-    #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.normalFileCount == 100)
-    #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.normalLineCount == 20_000)
-    #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.normalMaximumLineBytes == 16_384)
     #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.hardSourceBytes == 8_388_608)
     #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.hardFileCount == 500)
     #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.hardLineCount == 100_000)
     #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.hardMaximumLineBytes == 65_536)
-    #expect(DiffRendererBridgeBudgets.default.renderPolicy.budget.highlightSourceBytes == 524_288)
     #expect(DiffRendererBridgeBudgets.default.renderPolicy.boundedFallbackBytes == 262_144)
   }
 
-  @Test("injected highlight and hard byte boundaries normalize content before transport")
-  func normalizationBoundaries() async throws {
+  @Test("injected hard byte boundaries normalize content before transport")
+  func hardNormalizationBoundaries() async throws {
     let budgets = boundaryBudgets()
-    let below = try await deliveredFile(sourceBytes: 9, budgets: budgets)
-    let equal = try await deliveredFile(sourceBytes: 10, budgets: budgets)
-    let above = try await deliveredFile(sourceBytes: 11, budgets: budgets)
+    let below = try await deliveredFile(sourceBytes: 29, budgets: budgets)
     let hardEqual = try await deliveredFile(sourceBytes: 30, budgets: budgets)
     let hardAbove = try await deliveredFile(sourceBytes: 31, budgets: budgets)
 
     #expect(below.hunks != nil)
-    #expect(equal.hunks != nil)
-    #expect(above.sizeClass == .large)
-    #expect(above.sizeReasons.contains(.sourceBytes))
-    #expect(above.hunks != nil)
-    #expect(above.fallback == nil)
-    #expect(hardEqual.sizeClass == .large)
+    #expect(below.sizeClass == .renderable)
+    #expect(hardEqual.sizeClass == .renderable)
     #expect(hardAbove.sizeClass == .unrenderable)
     #expect(hardAbove.fallback != nil)
   }
@@ -114,11 +101,6 @@ struct DiffRendererBridgeSwiftPMTests {
     )
     let renderPolicy = DiffRenderPolicy(
       budget: DiffRenderBudget(
-        normalSourceBytes: 1,
-        normalFileCount: 1,
-        normalLineCount: 1,
-        normalMaximumLineBytes: 1,
-        highlightSourceBytes: 1,
         hardSourceBytes: 1,
         hardFileCount: 500,
         hardLineCount: 1_000,
@@ -172,11 +154,6 @@ struct DiffRendererBridgeSwiftPMTests {
     )
     let renderPolicy = DiffRenderPolicy(
       budget: DiffRenderBudget(
-        normalSourceBytes: 1_000,
-        normalFileCount: 100,
-        normalLineCount: 100,
-        normalMaximumLineBytes: 100,
-        highlightSourceBytes: 1_000,
         hardSourceBytes: 2_000,
         hardFileCount: 200,
         hardLineCount: 200,
@@ -233,55 +210,6 @@ struct DiffRendererBridgeSwiftPMTests {
     }
     #expect(delivered.allSatisfy { $0.hunks != nil })
     #expect(rawFallbackBytes == 64)
-  }
-
-  @Test("deletion-heavy count and ratio boundaries and generated flag are authoritative")
-  func typedClassificationBoundaries() async throws {
-    let budgets = boundaryBudgets()
-    let belowCount = try await deliveredFile(
-      sourceBytes: 1, additions: 0, deletions: 999, budgets: budgets)
-    let exact = try await deliveredFile(
-      sourceBytes: 1, additions: 250, deletions: 1_000, budgets: budgets)
-    let belowRatio = try await deliveredFile(
-      sourceBytes: 1, additions: 251, deletions: 1_000, budgets: budgets)
-    let generated = try await deliveredFile(
-      sourceBytes: 1, isGenerated: true, budgets: budgets)
-
-    #expect(!belowCount.sizeReasons.contains(.deletionHeavy))
-    #expect(exact.sizeClass == .large)
-    #expect(exact.sizeReasons.contains(.deletionHeavy))
-    #expect(!belowRatio.sizeReasons.contains(.deletionHeavy))
-    #expect(generated.sizeClass == .large)
-    #expect(generated.sizeReasons.contains(.generated))
-  }
-
-  @Test("deletion-heavy classification is independent for each file")
-  func deletionHeavyClassificationIsPerFile() async throws {
-    let transport = RecordingDiffRendererTransport()
-    let identity = DiffRendererIdentity(
-      requestID: "request-1", paneID: "pane-1", documentID: "document-1", generation: 1
-    )
-    let bridge = DiffRendererBridge(identity: identity, transport: transport)
-    _ = await bridge.receiveReady(identity, isMainFrame: true)
-    let heavy = classifiedFile(id: "heavy", additions: 250, deletions: 1_000)
-    let normal = classifiedFile(id: "normal", additions: 0, deletions: 0)
-    let document = DiffDocument(
-      documentID: identity.documentID,
-      sourceKey: "mixed",
-      generation: identity.generation,
-      files: [heavy, normal],
-      summary: DiffDocumentSummary(filesChanged: 2, additions: 250, deletions: 1_000),
-      renderPolicy: DiffRendererBridgeBudgets.default.renderPolicy,
-      capabilities: .disabled
-    )
-
-    try await bridge.deliver(document)
-
-    let delivered = await transport.envelopes.compactMap(\.payload?.items).flatMap { $0 }
-    #expect(delivered[0].sizeClass == .large)
-    #expect(delivered[0].sizeReasons.contains(.deletionHeavy))
-    #expect(delivered[1].sizeClass == .normal)
-    #expect(!delivered[1].sizeReasons.contains(.deletionHeavy))
   }
 
   @Test("superseding a generation cancels the old request before readiness resets")
@@ -790,7 +718,7 @@ private func makeDocument(
       language: "swift",
       isBinary: false,
       isGenerated: false,
-      sizeClass: .normal,
+      sizeClass: .renderable,
       sizeReasons: [],
       hunks: [],
       fallback: nil
@@ -817,7 +745,7 @@ private func measuredFile(id: String, content: String) -> DiffFile {
     language: "swift",
     isBinary: false,
     isGenerated: false,
-    sizeClass: .normal,
+    sizeClass: .renderable,
     sizeReasons: [],
     hunks: [
       DiffHunk(
@@ -840,33 +768,10 @@ private func measuredFile(id: String, content: String) -> DiffFile {
   )
 }
 
-private func classifiedFile(id: String, additions: Int, deletions: Int) -> DiffFile {
-  let file = measuredFile(id: id, content: "value")
-  return DiffFile(
-    fileID: file.fileID,
-    displayPath: file.displayPath,
-    oldDisplayPath: file.oldDisplayPath,
-    status: file.status,
-    stats: DiffStats(additions: additions, deletions: deletions),
-    language: file.language,
-    isBinary: file.isBinary,
-    isGenerated: file.isGenerated,
-    sizeClass: file.sizeClass,
-    sizeReasons: file.sizeReasons,
-    hunks: file.hunks,
-    fallback: file.fallback
-  )
-}
-
 private func boundaryBudgets() -> DiffRendererBridgeBudgets {
   DiffRendererBridgeBudgets(
     renderPolicy: DiffRenderPolicy(
       budget: DiffRenderBudget(
-        normalSourceBytes: 20,
-        normalFileCount: 10,
-        normalLineCount: 10,
-        normalMaximumLineBytes: 100,
-        highlightSourceBytes: 10,
         hardSourceBytes: 30,
         hardFileCount: 20,
         hardLineCount: 20,
@@ -879,9 +784,6 @@ private func boundaryBudgets() -> DiffRendererBridgeBudgets {
 
 private func deliveredFile(
   sourceBytes: Int,
-  additions: Int = 1,
-  deletions: Int = 0,
-  isGenerated: Bool = false,
   budgets: DiffRendererBridgeBudgets
 ) async throws -> DiffFile {
   let transport = RecordingDiffRendererTransport()
@@ -895,12 +797,12 @@ private func deliveredFile(
     displayPath: "Measured.swift",
     oldDisplayPath: nil,
     status: .modified,
-    stats: DiffStats(additions: additions, deletions: deletions),
+    stats: DiffStats(additions: 1, deletions: 0),
     language: "swift",
     isBinary: false,
-    isGenerated: isGenerated,
-    sizeClass: .unrenderable,
-    sizeReasons: [.maximumLineBytes],
+    isGenerated: false,
+    sizeClass: .renderable,
+    sizeReasons: [],
     hunks: [
       DiffHunk(
         hunkID: "measured-hunk",
@@ -925,8 +827,7 @@ private func deliveredFile(
     sourceKey: "measured-source",
     generation: identity.generation,
     files: [file],
-    summary: DiffDocumentSummary(
-      filesChanged: 1, additions: additions, deletions: deletions),
+    summary: DiffDocumentSummary(filesChanged: 1, additions: 1, deletions: 0),
     renderPolicy: budgets.renderPolicy,
     capabilities: .disabled
   )

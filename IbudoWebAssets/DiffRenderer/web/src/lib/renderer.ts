@@ -67,16 +67,8 @@ export interface DiffFile {
 	language: string | null;
 	isBinary: boolean;
 	isGenerated: boolean;
-	sizeClass: 'normal' | 'large' | 'unrenderable';
-	sizeReasons: Array<
-		| 'sourceBytes'
-		| 'fileCount'
-		| 'lineCount'
-		| 'maximumLineBytes'
-		| 'binary'
-		| 'generated'
-		| 'deletionHeavy'
-	>;
+	sizeClass: 'renderable' | 'unrenderable';
+	sizeReasons: Array<'sourceBytes' | 'fileCount' | 'lineCount' | 'maximumLineBytes' | 'binary'>;
 	hunks: DiffHunk[] | null;
 	fallback: DiffFallback | null;
 	lane?: 'staged' | 'unstaged' | null;
@@ -114,11 +106,6 @@ export interface DiffFileRailSnapshot {
 }
 
 export interface RenderBudget {
-	normalSourceBytes: number;
-	normalFileCount: number;
-	normalLineCount: number;
-	normalMaximumLineBytes: number;
-	highlightSourceBytes: number;
 	hardSourceBytes: number;
 	hardFileCount: number;
 	hardLineCount: number;
@@ -136,7 +123,7 @@ interface DocumentMetadata {
 	changesPane?: ChangesPaneProjection | null;
 }
 
-export type ChangesPaneSourceMode = 'working_tree_combined' | 'working_tree' | 'staged';
+export type ChangesPaneSourceMode = 'working_tree' | 'staged';
 export type ChangesPanePhase =
 	'loading' | 'clean' | 'ready' | 'refreshing' | 'pending' | 'unavailable' | 'failure' | 'degraded';
 
@@ -359,18 +346,10 @@ const parseFile = (value: unknown): value is DiffFile =>
 	optionalText(value.language) &&
 	typeof value.isBinary === 'boolean' &&
 	typeof value.isGenerated === 'boolean' &&
-	enumValue(value.sizeClass, ['normal', 'large', 'unrenderable']) &&
+	enumValue(value.sizeClass, ['renderable', 'unrenderable']) &&
 	Array.isArray(value.sizeReasons) &&
 	value.sizeReasons.every((reason) =>
-		enumValue(reason, [
-			'sourceBytes',
-			'fileCount',
-			'lineCount',
-			'maximumLineBytes',
-			'binary',
-			'generated',
-			'deletionHeavy'
-		])
+		enumValue(reason, ['sourceBytes', 'fileCount', 'lineCount', 'maximumLineBytes', 'binary'])
 	) &&
 	(value.lane === undefined ||
 		value.lane === null ||
@@ -446,17 +425,7 @@ const parseFileRail = (value: unknown): value is DiffFileRailSnapshot =>
 			value.rows.some((row) => row.path === value.selectedPath)));
 
 const parseBudget = (value: unknown): value is RenderBudget => {
-	const keys = [
-		'normalSourceBytes',
-		'normalFileCount',
-		'normalLineCount',
-		'normalMaximumLineBytes',
-		'highlightSourceBytes',
-		'hardSourceBytes',
-		'hardFileCount',
-		'hardLineCount',
-		'hardMaximumLineBytes'
-	];
+	const keys = ['hardSourceBytes', 'hardFileCount', 'hardLineCount', 'hardMaximumLineBytes'];
 	return object(value) && exactKeys(value, keys) && keys.every((key) => integer(value[key]));
 };
 
@@ -511,7 +480,7 @@ function parseChangesPane(value: unknown): value is ChangesPaneProjection {
 		!identifier(value.requestID) ||
 		!identifier(value.documentID) ||
 		!integer(value.generation) ||
-		!enumValue(value.sourceMode, ['working_tree_combined', 'working_tree', 'staged']) ||
+		!enumValue(value.sourceMode, ['working_tree', 'staged']) ||
 		!(
 			value.selectedRelativeFile === undefined ||
 			value.selectedRelativeFile === null ||
@@ -541,7 +510,7 @@ function parseChangesPane(value: unknown): value is ChangesPaneProjection {
 		]) ||
 		!Array.isArray(value.capabilities.availableSourceModes) ||
 		!value.capabilities.availableSourceModes.every((mode) =>
-			enumValue(mode, ['working_tree_combined', 'working_tree', 'staged'])
+			enumValue(mode, ['working_tree', 'staged'])
 		) ||
 		typeof value.capabilities.canRefresh !== 'boolean' ||
 		typeof value.capabilities.canRetry !== 'boolean' ||
@@ -680,8 +649,7 @@ const parseIntent = (value: unknown) => {
 			return exactKeys(value, ['type']);
 		case 'selectChangesPaneSourceMode':
 			return (
-				exactKeys(value, ['type', 'mode']) &&
-				enumValue(value.mode, ['working_tree_combined', 'working_tree', 'staged'])
+				exactKeys(value, ['type', 'mode']) && enumValue(value.mode, ['working_tree', 'staged'])
 			);
 		case 'setChangesPaneFileRailVisibility':
 			return exactKeys(value, ['type', 'isVisible']) && typeof value.isVisible === 'boolean';

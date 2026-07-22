@@ -121,13 +121,17 @@ final class GitRuntimeCoordinator {
       recordChangesPaneCaptureUnavailable(actionContext: actionContext)
       return .unavailable(GitActionHandlers.missingResolvedRepo())
     }
+    let unstagedFileCount = resolvedContext.snapshot?.workingTree.changedFiles.filter {
+      $0.unstagedState != .none || $0.partiallyStaged
+    }.count ?? 0
     let changesContext = ChangesPaneContext(
       repoRoot: resolvedContext.repoRoot,
       repositoryID: resolvedContext.repositoryID,
       sourceWorkspaceID: resolvedContext.workspaceID,
       sourceWorkspaceTabID: resolvedContext.workspaceTabID,
       sourcePaneContentID: resolvedContext.sourcePaneContentID,
-      selectedFile: selectedFile
+      selectedFile: selectedFile,
+      fileRailState: .initial(fileCount: unstagedFileCount)
     )
     switch createOrFocusChangesPane(
       context: changesContext,

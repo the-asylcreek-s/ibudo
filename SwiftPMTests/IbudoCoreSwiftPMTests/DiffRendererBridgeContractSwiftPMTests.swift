@@ -107,12 +107,12 @@ struct DiffRendererBridgeContractSwiftPMTests {
     #expect(try sortedJSON(current).contains("\"contentState\":\"current\""))
     #expect(
       try sortedJSON(stale)
-        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"fileAction\":false,\"navigation\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5,\"budget\":{\"hardFileCount\":2,\"hardLineCount\":20,\"hardMaximumLineBytes\":20,\"hardSourceBytes\":20,\"highlightSourceBytes\":8,\"normalFileCount\":1,\"normalLineCount\":10,\"normalMaximumLineBytes\":10,\"normalSourceBytes\":10}}}"
+        == "{\"capabilities\":{\"commentChip\":false,\"copy\":false,\"discardHunk\":false,\"fileAction\":false,\"navigation\":false},\"contentState\":\"stale\",\"renderPolicy\":{\"boundedFallbackBytes\":5,\"budget\":{\"hardFileCount\":2,\"hardLineCount\":20,\"hardMaximumLineBytes\":20,\"hardSourceBytes\":20}}}"
     )
 
     let unknownState = Data(
       """
-      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
+      {"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false},"contentState":"future"}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -120,7 +120,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
     }
     let missingState = Data(
       """
-      {"renderPolicy":{"budget":{"normalSourceBytes":10,"normalFileCount":1,"normalLineCount":10,"normalMaximumLineBytes":10,"highlightSourceBytes":8,"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false}}
+      {"renderPolicy":{"budget":{"hardSourceBytes":20,"hardFileCount":2,"hardLineCount":20,"hardMaximumLineBytes":20},"boundedFallbackBytes":5},"capabilities":{"navigation":false,"copy":false,"fileAction":false,"discardHunk":false,"commentChip":false}}
       """.utf8
     )
     #expect(throws: (any Error).self) {
@@ -624,7 +624,7 @@ struct DiffRendererBridgeContractSwiftPMTests {
       (begin, "filesChanged"),
       (begin, "contentState"),
       (begin, "boundedFallbackBytes"),
-      (begin, "normalSourceBytes"),
+      (begin, "hardSourceBytes"),
       (begin, "commentChip"),
       (beginWithFallback, "reason"),
       (append, "displayPath"),
@@ -885,11 +885,6 @@ struct DiffRendererBridgeContractSwiftPMTests {
 
   private func renderPolicy() -> DiffRenderPolicy {
     let budget = DiffRenderBudget(
-      normalSourceBytes: 10,
-      normalFileCount: 1,
-      normalLineCount: 10,
-      normalMaximumLineBytes: 10,
-      highlightSourceBytes: 8,
       hardSourceBytes: 20,
       hardFileCount: 2,
       hardLineCount: 20,

@@ -133,7 +133,7 @@ private func operationDocument() -> DiffDocument {
         language: "swift",
         isBinary: false,
         isGenerated: false,
-        sizeClass: .normal,
+        sizeClass: .renderable,
         sizeReasons: [],
         hunks: [],
         fallback: nil

@@ -31,7 +31,6 @@ const setup = (limits: { poolSize?: number; totalASTLRUCacheSize?: number } = {}
 	const adapter = new PierreRendererAdapter({
 		poolSize: limits.poolSize ?? 2,
 		totalASTLRUCacheSize: limits.totalASTLRUCacheSize ?? 32,
-		highlightSourceBytes: 524_288,
 		createPool: (configuration) => {
 			calls.push({ kind: 'pool', value: configuration });
 			return { terminate };
@@ -165,7 +164,6 @@ describe('production Pierre adapter', () => {
 		const current = new PierreRendererAdapter({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32,
-			highlightSourceBytes: 524_288,
 			createPool: () => ({
 				terminate: vi.fn(),
 				highlightDiffAST(instance: { onHighlightSuccess(): void }) {
@@ -213,16 +211,23 @@ describe('production Pierre adapter', () => {
 		expect(adapter.index.lineByID('normal-file', 'added-line')).toBeDefined();
 	});
 
-	it('uses bounded real pool settings and terminates on replacement, failure, and release', () => {
+	it('replaces files in the existing view and terminates on failure and release', () => {
 		const first = setup();
 		expect(first.calls.find((call) => call.kind === 'pool')?.value).toMatchObject({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32
 		});
 		expect(first.options.disableErrorHandling).toBe(true);
-		first.adapter.replace([normalFixture()]);
-		expect(first.terminate).toHaveBeenCalledOnce();
+		const replacement = normalFixture({ fileID: 'replacement', displayPath: 'Replacement.swift' });
+		first.adapter.replace([replacement]);
+		expect(first.view.setItems).toHaveBeenCalledWith([
+			expect.objectContaining({ id: 'replacement' })
+		]);
+		expect(first.adapter.index.lineByID('replacement', 'added-line')).toBeDefined();
+		expect(first.view.cleanUp).not.toHaveBeenCalled();
+		expect(first.terminate).not.toHaveBeenCalled();
 		first.adapter.fail(new Error('highlight failed'));
+		expect(first.terminate).toHaveBeenCalledOnce();
 		expect(first.events.at(-1)).toMatchObject({ type: 'renderFailed' });
 		expect(first.adapter.fallback).toMatchObject({ code: 'workerFailed', phase: 'degraded' });
 		first.adapter.release();
@@ -253,7 +258,6 @@ describe('production Pierre adapter', () => {
 		const adapter = new PierreRendererAdapter({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32,
-			highlightSourceBytes: 524_288,
 			createPool: () => pool,
 			createView: (_options, observedPool) => ({
 				setup: () => undefined,
@@ -298,13 +302,12 @@ describe('production Pierre adapter', () => {
 		});
 	});
 
-	it('keeps structured large hunks and forces plain text above the highlight budget', () => {
+	it('leaves syntax-language decisions to CodeView', () => {
 		const { adapter, view } = setup();
-		adapter.append([
-			normalFixture({ sizeClass: 'large', sizeReasons: ['sourceBytes'], fallback: null })
-		]);
+		adapter.append([normalFixture()]);
 		const item = vi.mocked(view.addItems).mock.calls[0][0][0];
-		expect(item).toMatchObject({ type: 'diff', fileDiff: { lang: 'text' } });
+		expect(item).toMatchObject({ type: 'diff' });
+		expect(item).not.toMatchObject({ fileDiff: { lang: 'text' } });
 	});
 
 	it('restores and finds through the sidecar without scraping shadow DOM', () => {
