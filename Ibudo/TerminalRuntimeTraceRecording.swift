@@ -9,7 +9,7 @@ extension TerminalRuntimeBootstrap {
     runtimeTraceRecorder: RuntimeTraceRecorder,
     activityEventStore: ActivityEventStore?
   ) {
-    let attributes = event.attributes.reduce(
+    let attributes = traceAttributes(for: event).reduce(
       into: [String: RuntimeTraceAttributeValue]()
     ) { result, pair in
       result[pair.key] = .string(pair.value)
@@ -29,11 +29,97 @@ extension TerminalRuntimeBootstrap {
     span.finish(status: runtimeTraceStatus(for: event))
   }
 
+  private static func traceAttributes(for event: TerminalRuntimeTraceEvent) -> [String: String] {
+    guard event.name == "terminal.ssh.remote_capability_operation" else {
+      return event.attributes
+    }
+
+    var attributes = [
+      "pane_content_id": event.paneContentID.rawValue,
+      "terminal_state": event.state.rawValue,
+      "pane_kind": PaneKind.sshTerminal.rawValue,
+    ]
+    if let workspaceTabID = event.workspaceTabID {
+      attributes["workspace_tab_id"] = workspaceTabID.rawValue
+    }
+    copyAllowedValue(
+      from: event,
+      key: "ssh_capability_operation",
+      allowed: Set(SSHRemoteCapabilityDiagnosticOperation.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_capability_state",
+      allowed: Set(SSHRemoteCapabilityState.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_capability_result",
+      allowed: Set(SSHRemoteCapabilityDiagnosticResult.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_capability_role",
+      allowed: Set(SSHCapabilityProcessRole.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "diagnostic.code",
+      allowed: Set(SSHRemoteCapabilityDiagnostic.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_protocol_version_category",
+      allowed: [SSHRemoteCapabilityProtocolCategory.version1.rawValue],
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_helper_version_category",
+      allowed: [SSHRemoteHelperVersionCategory.bundledCompatible.rawValue],
+      into: &attributes
+    )
+    if let rawCount = event.metadataAttributes["ssh_capability_count"],
+      let count = Int(rawCount),
+      (0...SSHRemoteHelperCapability.allCases.count).contains(count)
+    {
+      attributes["ssh_capability_count"] = String(count)
+    }
+    if let rawDuration = event.metadataAttributes["ssh_capability_duration_ms"],
+      let duration = Int(rawDuration),
+      (0...SSHRemoteCapabilityDiagnosticEvent.maximumDurationMilliseconds).contains(duration)
+    {
+      attributes["ssh_capability_duration_ms"] = String(duration)
+    }
+    return attributes
+  }
+
+  private static func copyAllowedValue(
+    from event: TerminalRuntimeTraceEvent,
+    key: String,
+    allowed: Set<String>,
+    into attributes: inout [String: String]
+  ) {
+    guard let value = event.metadataAttributes[key], allowed.contains(value) else { return }
+    attributes[key] = value
+  }
+
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus
   {
     switch event.name {
     case "terminal.lifecycle.surface_failed", "terminal.restore.launch_failed",
       "ssh.launch_failed", "ssh.restore.launch_failed":
+      .failed
+    case "terminal.ssh.remote_capability_operation"
+    where event.metadataAttributes["ssh_capability_result"]
+      == SSHRemoteCapabilityDiagnosticResult.failed.rawValue
+      || event.metadataAttributes["ssh_capability_result"]
+        == SSHRemoteCapabilityDiagnosticResult.degraded.rawValue:
       .failed
     default:
       .succeeded

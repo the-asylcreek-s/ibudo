@@ -26,6 +26,7 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
   let runtime: IbudoRuntime
 
   private let profileRuntime: SSHProfileRuntimeStore
+  private let traceWriter: RuntimeTraceFileWriter
 
   init(
     root: URL,
@@ -73,8 +74,8 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
     profile = creation.profile
     let profileStore = SSHProfileStore(database: database)
     profileRuntime = SSHProfileRuntimeStore(loadProfiles: profileStore.listProfiles)
-    let traceRecorder = RuntimeTraceRecorder(
-      writer: RuntimeTraceFileWriter(traceURL: traceURL))
+    traceWriter = RuntimeTraceFileWriter(traceURL: traceURL)
+    let traceRecorder = RuntimeTraceRecorder(writer: traceWriter)
     let activityStore = ActivityEventStore(database: database)
     runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: Self.configuration(root: root),
@@ -90,6 +91,10 @@ final class SSHSecretInsertionEvidenceRuntimeFixture {
       recorder: recorder,
       terminalRuntimeAdapterFactory: { _, _, _ in adapter },
       localControlEndpointFactory: { _, _, _, _, _, _, _, _ in nil })
+  }
+
+  func flushTrace() {
+    traceWriter.flushForTesting()
   }
 
   func connectProfile() async throws -> PaneContentID {

@@ -174,12 +174,13 @@ final class SSHSecretInsertionPrivacyAcceptanceTests: XCTestCase {
       XCTAssertEqual(matchingIndexes.count, 1)
       fixture.runtime.commandPaletteController.moveSelection(try XCTUnwrap(matchingIndexes.first))
       try await Task.sleep(for: .milliseconds(50))
+      fixture.flushTrace()
       let baselineTrace = (try? Data(contentsOf: fixture.traceURL)) ?? Data()
       let baselineLifecycleCount = lifecycle.events.count
       let baselineActivityRows = try Self.activityRows(in: fixture.database)
       fixture.runtime.commandPaletteController.runSelected()
       await fixture.runtime.commandPaletteController.waitForPendingDispatchForTesting()
-      try await Task.sleep(for: .milliseconds(50))
+      fixture.flushTrace()
       let currentTrace = try Data(contentsOf: fixture.traceURL)
       XCTAssertTrue(currentTrace.starts(with: baselineTrace))
       insertionSurfaces.append(contentsOf: [

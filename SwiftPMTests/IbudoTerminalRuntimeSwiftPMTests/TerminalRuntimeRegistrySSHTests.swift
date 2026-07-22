@@ -6,6 +6,175 @@ import Testing
 
 @MainActor
 struct TerminalRuntimeRegistrySSHTests {
+  @Test func capabilityConfigResolutionFailuresKeepTypedDiagnostics() {
+    let cases: [(any Error, SSHRemoteCapabilityDiagnostic)] = [
+      (SSHCapabilityLaunchResolverError.unsupportedMatchExec, .unsupportedMatchExec),
+      (SSHCapabilityLaunchResolverError.unsupportedDynamicInclude, .unsupportedDynamicInclude),
+      (SSHCapabilityLaunchResolverError.unsupportedDynamicMatch, .unsupportedDynamicMatch),
+      (SSHCapabilityLaunchResolverError.effectiveProxyUnsupported, .unsupportedProxyConfiguration),
+      (SSHCapabilityLaunchResolverError.manualConfigDrift, .manualConfigDrift),
+      (SSHCapabilityLaunchResolverError.configEvaluationUnavailable, .localProcessLaunchFailure),
+      (SSHCapabilityLaunchResolverError.invalidEffectiveConfiguration, .localProcessLaunchFailure),
+      (SSHCapabilityLaunchResolverError.generationEnded, .staleGeneration),
+    ]
+
+    for (error, expected) in cases {
+      #expect(SSHRemoteCapabilityRuntimeCoordinator.diagnostic(for: error) == expected)
+    }
+  }
+
+  @Test func capabilityTracesContainOnlyTypedBoundedFacts() async throws {
+    let sentinel = "SSH_REMOTE_CAPABILITY_FORBIDDEN_HOST_USER_PATH_ARGV_SECRET"
+    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(),
+      sshRemoteCapabilityRuntime: capabilityRuntime,
+      traceRecorder: { traces.append($0) }
+    )
+    let request = SSHTerminalPreparationRequest(
+      workspaceTabID: "workspace",
+      paneContentID: "ssh-capability-private-trace",
+      paneIndex: 0,
+      launchIdentity: .manual(SSHHostIntent(rawHost: sentinel)),
+      argv: SSHInvocation(executable: sentinel + "/executable", arguments: [sentinel]),
+      environment: ["HOME": sentinel + "/home", "SSH_AUTH_SOCK": sentinel]
+    )
+
+    _ = registry.prepareSSHTerminal(request)
+    let start = try #require(capabilityRuntime.starts.first)
+    start.diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .evaluateConfiguration,
+        role: .evaluation,
+        state: .evaluating,
+        result: .started
+      ))
+    capabilityRuntime.publishUnavailable(start, diagnostic: .preHandshakeUnavailable)
+    start.diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .sessionTransition,
+        role: nil,
+        state: .unavailable,
+        result: .failed,
+        diagnostic: .preHandshakeUnavailable
+      ))
+    for _ in 0..<20 {
+      if traces.contains(where: { $0.metadataAttributes["ssh_capability_result"] == "failed" }) {
+        break
+      }
+      await Task.yield()
+    }
+
+    let capabilityTraces = traces.filter { $0.name == "terminal.ssh.remote_capability_operation" }
+    #expect(
+      capabilityTraces.map { $0.metadataAttributes["ssh_capability_state"] } == [
+        "evaluating", "unavailable",
+      ])
+    let serialized = capabilityTraces.flatMap { trace in
+      trace.attributes.flatMap { [$0.key, $0.value] }
+    }.joined(separator: "|")
+    #expect(!serialized.contains(sentinel))
+    #expect(!capabilityTraces.flatMap { $0.attributes.keys }.contains { $0.contains("generation") })
+    #expect(
+      capabilityTraces.last?.metadataAttributes["diagnostic.code"] == "pre_handshake_unavailable")
+  }
+
+  @Test func readyCapabilityTraceUsesVersionCategoriesAndBoundedCapabilityCount() async throws {
+    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(),
+      sshRemoteCapabilityRuntime: capabilityRuntime,
+      traceRecorder: { traces.append($0) }
+    )
+    let request = sshLaunchRequest(paneContentID: "ssh-capability-ready-trace")
+
+    _ = registry.prepareSSHTerminal(request)
+    let generation = try #require(capabilityRuntime.starts.first?.generation)
+    capabilityRuntime.publish(
+      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: generation),
+      state: .ready
+    )
+    let start = try #require(capabilityRuntime.starts.first)
+    start.diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .sessionTransition,
+        role: nil,
+        state: .ready,
+        result: .succeeded,
+        durationMilliseconds: Int.max,
+        protocolCategory: .version1,
+        helperVersionCategory: .bundledCompatible,
+        capabilityCount: Int.max
+      ))
+    for _ in 0..<20 {
+      if traces.contains(where: { $0.metadataAttributes["ssh_capability_state"] == "ready" }) {
+        break
+      }
+      await Task.yield()
+    }
+
+    let trace = try #require(
+      traces.last { $0.metadataAttributes["ssh_capability_state"] == "ready" })
+    #expect(trace.metadataAttributes["ssh_capability_operation"] == "session_transition")
+    #expect(trace.metadataAttributes["ssh_capability_result"] == "succeeded")
+    #expect(trace.metadataAttributes["ssh_protocol_version_category"] == "version_1")
+    #expect(trace.metadataAttributes["ssh_helper_version_category"] == "bundled_compatible")
+    #expect(
+      trace.metadataAttributes["ssh_capability_count"]
+        == String(SSHRemoteHelperCapability.allCases.count))
+    #expect(trace.metadataAttributes["ssh_capability_duration_ms"] == "300000")
+  }
+
+  @Test(arguments: [
+    [
+      SSHRemoteHelperCapability.control, .filesystemTransport, .remoteToolIngress,
+    ],
+    [.control, .filesystemTransport],
+  ])
+  func readyCapabilityTraceUsesTruthfulSummaryCount(
+    _ capabilities: [SSHRemoteHelperCapability]
+  ) async throws {
+    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: RecordingProcessEvidenceSSHTerminalRuntimeAdapter(),
+      sshRemoteCapabilityRuntime: capabilityRuntime,
+      traceRecorder: { traces.append($0) }
+    )
+    let request = sshLaunchRequest(paneContentID: "ssh-capability-summary-count")
+
+    _ = registry.prepareSSHTerminal(request)
+    let generation = try #require(capabilityRuntime.starts.first?.generation)
+    capabilityRuntime.publish(
+      SSHRemoteCapabilitySnapshot(paneContentID: request.paneContentID, generation: generation),
+      state: .ready,
+      capabilities: capabilities
+    )
+    let start = try #require(capabilityRuntime.starts.first)
+    start.diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .sessionTransition,
+        role: nil,
+        state: .ready,
+        result: .succeeded,
+        protocolCategory: .version1,
+        helperVersionCategory: .bundledCompatible,
+        capabilityCount: capabilities.count
+      ))
+    for _ in 0..<20 {
+      if traces.contains(where: { $0.metadataAttributes["ssh_capability_state"] == "ready" }) {
+        break
+      }
+      await Task.yield()
+    }
+
+    let trace = try #require(
+      traces.last { $0.metadataAttributes["ssh_capability_state"] == "ready" })
+    #expect(trace.metadataAttributes["ssh_capability_count"] == String(capabilities.count))
+  }
+
   @Test func freshPrepareAllocatesOneGenerationAndBeginsLaunching() throws {
     let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
     let registry = TerminalRuntimeRegistry(adapter: adapter)
@@ -100,8 +269,9 @@ struct TerminalRuntimeRegistrySSHTests {
     let request = sshLaunchRequest(paneContentID: "ssh-preflight-state-change")
 
     _ = registry.prepareSSHTerminal(request)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .notRunning(request.paneContentID))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .notRunning(request.paneContentID))
     let generation = try #require(adapter.sshPrepareRequests.first?.generation)
     let prompt = workspaceClosePrompt(for: request.paneContentID)
     adapter.closePreflightResult = .requiresConfirmation(prompt)
@@ -111,8 +281,9 @@ struct TerminalRuntimeRegistrySSHTests {
       evidence: .execSucceeded
     )
 
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .requiresConfirmation(prompt))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .requiresConfirmation(prompt))
     #expect(adapter.preflightedPaneContentIDs == [request.paneContentID, request.paneContentID])
     #expect(adapter.terminatedPaneContentIDs.isEmpty)
     #expect(registry.sshProcessSnapshot(for: request.paneContentID)?.state == .running)
@@ -125,13 +296,15 @@ struct TerminalRuntimeRegistrySSHTests {
     let registry = TerminalRuntimeRegistry(adapter: adapter)
 
     _ = registry.prepareSSHTerminal(request)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .closed(request.paneContentID))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .closed(request.paneContentID))
     let prompt = workspaceClosePrompt(for: request.paneContentID)
     adapter.closePreflightResult = .requiresConfirmation(prompt)
 
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .requiresConfirmation(prompt))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .requiresConfirmation(prompt))
     #expect(adapter.preflightedPaneContentIDs == [request.paneContentID, request.paneContentID])
   }
 
@@ -144,16 +317,19 @@ struct TerminalRuntimeRegistrySSHTests {
     let registry = TerminalRuntimeRegistry(adapter: adapter)
 
     _ = registry.prepareSSHTerminal(request)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .requiresConfirmation(prompt))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .requiresConfirmation(prompt))
     adapter.closePreflightResult = .closed(request.paneContentID)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userConfirmed(prompt.id))
-      == .closed(request.paneContentID))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userConfirmed(prompt.id))
+        == .closed(request.paneContentID))
     adapter.closePreflightResult = .failed(
       .init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID)
     )
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .closed(request.paneContentID))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .closed(request.paneContentID))
     #expect(adapter.preflightedPaneContentIDs == [request.paneContentID, request.paneContentID])
   }
 
@@ -165,8 +341,9 @@ struct TerminalRuntimeRegistrySSHTests {
     let registry = TerminalRuntimeRegistry(adapter: adapter)
 
     _ = registry.prepareSSHTerminal(request)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .requiresConfirmation(prompt))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .requiresConfirmation(prompt))
     let generation = try #require(adapter.sshPrepareRequests.first?.generation)
     adapter.reportProcessEvidence(
       request.paneContentID,
@@ -175,10 +352,11 @@ struct TerminalRuntimeRegistrySSHTests {
     )
     adapter.closePreflightResult = .closed(request.paneContentID)
 
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userConfirmed(prompt.id))
-      == .failed(
-        .init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID)
-      ))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userConfirmed(prompt.id))
+        == .failed(
+          .init(code: .terminalRuntimeUnavailable, paneContentID: request.paneContentID)
+        ))
     #expect(adapter.preflightedPaneContentIDs == [request.paneContentID])
     #expect(adapter.terminatedPaneContentIDs.isEmpty)
   }
@@ -192,8 +370,9 @@ struct TerminalRuntimeRegistrySSHTests {
     _ = registry.prepareSSHTerminal(request)
     let firstGeneration = try #require(registry.sshProcessSnapshot(for: request.paneContentID))
       .generation
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .notRunning(request.paneContentID))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .notRunning(request.paneContentID))
     registry.destroy(request.paneContentID)
     let prompt = workspaceClosePrompt(for: request.paneContentID)
     adapter.closePreflightResult = .requiresConfirmation(prompt)
@@ -201,8 +380,9 @@ struct TerminalRuntimeRegistrySSHTests {
     _ = registry.prepareSSHTerminal(request)
 
     #expect(registry.sshProcessSnapshot(for: request.paneContentID)?.generation != firstGeneration)
-    #expect(registry.preflightUserClose(request.paneContentID, reason: .userRequested)
-      == .requiresConfirmation(prompt))
+    #expect(
+      registry.preflightUserClose(request.paneContentID, reason: .userRequested)
+        == .requiresConfirmation(prompt))
     #expect(adapter.preflightedPaneContentIDs == [request.paneContentID, request.paneContentID])
   }
 
@@ -340,7 +520,8 @@ struct TerminalRuntimeRegistrySSHTests {
 
     _ = registry.prepareSSHTerminal(request)
     let generation = try #require(adapter.sshPrepareRequests.first?.generation)
-    adapter.reportProcessEvidence(request.paneContentID, generation: generation, evidence: .execSucceeded)
+    adapter.reportProcessEvidence(
+      request.paneContentID, generation: generation, evidence: .execSucceeded)
     adapter.reportProcessEvidence(
       request.paneContentID,
       generation: generation,
@@ -385,8 +566,12 @@ struct TerminalRuntimeRegistrySSHTests {
       evidence: .exited(status: .exited(code: 0), runtimeDurationNanos: 0)
     )
 
-    #expect(registry.sshProcessSnapshot(for: unknownDurationRequest.paneContentID)?.runtimeDurationNanos == nil)
-    #expect(registry.sshProcessSnapshot(for: zeroDurationRequest.paneContentID)?.runtimeDurationNanos == 0)
+    #expect(
+      registry.sshProcessSnapshot(for: unknownDurationRequest.paneContentID)?.runtimeDurationNanos
+        == nil)
+    #expect(
+      registry.sshProcessSnapshot(for: zeroDurationRequest.paneContentID)?.runtimeDurationNanos == 0
+    )
   }
 
   @Test func terminalTextNeverChangesSSHProcessLifecycle() {
@@ -500,7 +685,142 @@ struct TerminalRuntimeRegistrySSHTests {
   }
 }
 
-private func sshLaunchRequest(
+final class RecordingSSHRemoteCapabilityRuntime: SSHRemoteCapabilityRuntimeManaging,
+  @unchecked Sendable
+{
+  struct Start {
+    let paneContentID: PaneContentID
+    let generation: SSHCapabilityConnectionGeneration
+    let sessionID: String
+    let handler: @Sendable (SSHRemoteCapabilitySnapshot) -> Void
+    let diagnosticHandler: @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+  }
+
+  enum Event: Equatable {
+    case started(SSHCapabilityConnectionGeneration)
+    case ended(SSHCapabilityConnectionGeneration)
+  }
+
+  private(set) var starts: [Start] = []
+  private(set) var events: [Event] = []
+
+  func start(
+    paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration,
+    launchIdentity _: SSHPaneLaunchIdentity,
+    environment _: [String: String],
+    snapshotHandler: @escaping @Sendable (SSHRemoteCapabilitySnapshot) -> Void,
+    diagnosticHandler: @escaping @Sendable (SSHRemoteCapabilityDiagnosticEvent) -> Void
+  ) {
+    starts.append(
+      Start(
+        paneContentID: paneContentID,
+        generation: generation,
+        sessionID: "registry-session-\(starts.count + 1)",
+        handler: snapshotHandler,
+        diagnosticHandler: diagnosticHandler
+      ))
+    events.append(.started(generation))
+  }
+
+  func end(
+    paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) -> SSHRemoteCapabilitySnapshot {
+    events.append(.ended(generation))
+    return SSHRemoteCapabilitySnapshot(paneContentID: paneContentID, generation: generation)
+      .applyingEndedForTesting()
+  }
+
+  func publish(
+    _ snapshot: SSHRemoteCapabilitySnapshot,
+    state: SSHRemoteCapabilityState,
+    capabilities: [SSHRemoteHelperCapability] = [.control, .filesystemTransport]
+  ) {
+    guard let start = starts.first(where: { $0.generation == snapshot.generation }) else { return }
+    let summary = try! SSHRemoteCapabilitySessionSummary(
+      protocolCategory: .version1,
+      helperVersionCategory: .bundledCompatible,
+      capabilities: capabilities
+    )
+    switch state {
+    case .ready:
+      var current = SSHRemoteCapabilityReducer.reduce(
+        snapshot,
+        event: .evaluationStarted(
+          paneContentID: snapshot.paneContentID, generation: snapshot.generation)
+      )!
+      current = SSHRemoteCapabilityReducer.reduce(
+        current,
+        event: .probeStarted(paneContentID: snapshot.paneContentID, generation: snapshot.generation)
+      )!
+      current = SSHRemoteCapabilityReducer.reduce(
+        current,
+        event: .bootstrapStarted(
+          paneContentID: snapshot.paneContentID, generation: snapshot.generation))!
+      current = SSHRemoteCapabilityReducer.reduce(
+        current,
+        event: .helperStartBegan(
+          paneContentID: snapshot.paneContentID, generation: snapshot.generation))!
+      start.handler(
+        SSHRemoteCapabilityReducer.reduce(
+          current,
+          event: .becameReady(
+            paneContentID: snapshot.paneContentID,
+            generation: snapshot.generation,
+            sessionID: start.sessionID,
+            summary: summary
+          ))!)
+    default:
+      return
+    }
+  }
+
+  func publishUnavailable(
+    _ start: Start,
+    diagnostic: SSHRemoteCapabilityDiagnostic
+  ) {
+    let initial = SSHRemoteCapabilitySnapshot(
+      paneContentID: start.paneContentID,
+      generation: start.generation
+    )
+    let evaluating = SSHRemoteCapabilityReducer.reduce(
+      initial,
+      event: .evaluationStarted(
+        paneContentID: start.paneContentID,
+        generation: start.generation
+      ))!
+    start.handler(evaluating)
+    start.handler(
+      SSHRemoteCapabilityReducer.reduce(
+        evaluating,
+        event: .failedBeforeReady(
+          paneContentID: start.paneContentID,
+          generation: start.generation,
+          diagnostic: diagnostic
+        ))!)
+  }
+
+  func publishEnded(_ generation: SSHCapabilityConnectionGeneration) {
+    guard let start = starts.first(where: { $0.generation == generation }) else { return }
+    let snapshot = SSHRemoteCapabilitySnapshot(
+      paneContentID: start.paneContentID,
+      generation: generation
+    ).applyingEndedForTesting()
+    start.handler(snapshot)
+  }
+}
+
+extension SSHRemoteCapabilitySnapshot {
+  fileprivate func applyingEndedForTesting() -> Self {
+    SSHRemoteCapabilityReducer.reduce(
+      self,
+      event: .owningEnded(paneContentID: paneContentID, generation: generation)
+    )!
+  }
+}
+
+func sshLaunchRequest(
   paneContentID: PaneContentID = "ssh-pane"
 ) -> SSHTerminalPreparationRequest {
   SSHTerminalPreparationRequest(
@@ -522,7 +842,7 @@ private func workspaceClosePrompt(for paneContentID: PaneContentID) -> ActionCon
 }
 
 @MainActor
-private final class RecordingProcessEvidenceSSHTerminalRuntimeAdapter: TerminalRuntimeAdapter,
+final class RecordingProcessEvidenceSSHTerminalRuntimeAdapter: TerminalRuntimeAdapter,
   SSHTerminalRuntimeAdapter,
   TerminalLifecycleReportingAdapter,
   SSHProcessEvidenceReportingAdapter,
@@ -578,7 +898,9 @@ private final class RecordingProcessEvidenceSSHTerminalRuntimeAdapter: TerminalR
   func focus(_ paneContentID: PaneContentID) {}
   func blur(_ paneContentID: PaneContentID) {}
   func resize(_ paneContentID: PaneContentID, to size: CGSize, scale: CGFloat) {}
-  func close(_ paneContentID: PaneContentID, reason: TerminalCloseReason) -> TerminalClosePolicyResult {
+  func close(_ paneContentID: PaneContentID, reason: TerminalCloseReason)
+    -> TerminalClosePolicyResult
+  {
     legacyCloseRequests.append(paneContentID)
     return .closed(paneContentID)
   }

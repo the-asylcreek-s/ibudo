@@ -56,6 +56,12 @@ final class SSHOpenSSHFixture {
 
   private let markerURL: URL
   private let homeURL: URL
+  private let remoteHomeURL: URL
+  private let forceCommandURL: URL
+  private let ingressAliasURL: URL
+  let controlMasterSocketURL: URL
+  private let capabilitySSHURL: URL
+  private let capabilityInvocationLogURL: URL
   private let hostKeyAURL: URL
   private let hostKeyBURL: URL
   private let clientKeyURL: URL
@@ -65,7 +71,9 @@ final class SSHOpenSSHFixture {
   private let logURL: URL
   private var daemon: Process?
   private var daemonPipe: Pipe?
+  private var controlMasterProcesses: [Process] = []
   private var daemonOutput = SSHOpenSSHLockedBuffer()
+  private var capabilityIsolationEnabled = false
 
   static func make(initialPort: UInt16? = nil) throws -> SSHOpenSSHFixture {
     let fileManager = FileManager.default
@@ -89,6 +97,16 @@ final class SSHOpenSSHFixture {
     username = NSUserName()
     markerURL = self.rootURL.appendingPathComponent(".ibudo-ssh09-fixture")
     homeURL = self.rootURL.appendingPathComponent("home")
+    remoteHomeURL = self.rootURL.appendingPathComponent("remote-home")
+    forceCommandURL = self.rootURL.appendingPathComponent("force-command")
+    ingressAliasURL = URL(
+      fileURLWithPath: "/private/tmp/i12-\(UUID().uuidString.prefix(8))"
+    )
+    controlMasterSocketURL = URL(
+      fileURLWithPath: "/private/tmp/i12m-\(UUID().uuidString.prefix(8))"
+    )
+    capabilitySSHURL = self.rootURL.appendingPathComponent("capability-ssh")
+    capabilityInvocationLogURL = self.rootURL.appendingPathComponent("capability-ssh-argv")
     hostKeyAURL = self.rootURL.appendingPathComponent("host-a")
     hostKeyBURL = self.rootURL.appendingPathComponent("host-b")
     clientKeyURL = self.rootURL.appendingPathComponent("client")
@@ -104,11 +122,38 @@ final class SSHOpenSSHFixture {
     try preflightBinaries()
     try safeWrite(Data("ibudo-ssh09\n".utf8), to: markerURL, mode: 0o600)
     try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: false)
+    try FileManager.default.createDirectory(at: remoteHomeURL, withIntermediateDirectories: false)
+    try FileManager.default.createDirectory(
+      at: remoteHomeURL.appendingPathComponent("tmp"),
+      withIntermediateDirectories: false
+    )
     try setPermissions(rootURL, mode: 0o700)
     try setPermissions(homeURL, mode: 0o700)
+    try setPermissions(remoteHomeURL, mode: 0o700)
+    try setPermissions(remoteHomeURL.appendingPathComponent("tmp"), mode: 0o700)
+    try safeWrite(
+      Data(
+        "#!/bin/sh\nHOME='\(remoteHomeURL.path)'\nTMPDIR='\(ingressAliasURL.path)'\nexport HOME TMPDIR\nexec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n"
+          .utf8
+      ),
+      to: forceCommandURL,
+      mode: 0o700
+    )
     try generateKeys()
     try safeWrite(Data(), to: knownHostsURL, mode: 0o600)
     try safeWrite(Data(), to: revokedHostsURL, mode: 0o600)
+    try safeWrite(
+      Data(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '\(capabilityInvocationLogURL.path)'\nexec /usr/bin/ssh -o UserKnownHostsFile='\(knownHostsURL.path)' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \"$@\"\n"
+          .utf8
+      ),
+      to: capabilitySSHURL,
+      mode: 0o700
+    )
+    try FileManager.default.createSymbolicLink(
+      at: ingressAliasURL,
+      withDestinationURL: remoteHomeURL.appendingPathComponent("tmp")
+    )
   }
 
   func startDaemon(hostKey: HostKey) throws {
@@ -142,6 +187,11 @@ final class SSHOpenSSHFixture {
       try stopDaemon()
     }
     throw FixtureError.daemonFailed(failures.joined(separator: " | "))
+  }
+
+  func enableRemoteCapabilityIsolation() {
+    precondition(daemon == nil)
+    capabilityIsolationEnabled = true
   }
 
   func stopDaemon() throws {
@@ -193,7 +243,14 @@ final class SSHOpenSSHFixture {
   }
 
   func cleanup() throws {
+    for process in controlMasterProcesses where process.isRunning {
+      process.terminate()
+      _ = Self.waitForExit(process, timeout: 2)
+    }
+    controlMasterProcesses.removeAll()
     try stopDaemon()
+    try removeControlMasterSocket()
+    try removeIngressAlias()
     var rootInformation = stat()
     if lstat(rootURL.path, &rootInformation) == -1 {
       guard errno == ENOENT else { throw FixtureError.unsafePath(rootURL.path) }
@@ -202,6 +259,72 @@ final class SSHOpenSSHFixture {
     try validateRoot()
     try validateCleanupRoot()
     try FileManager.default.removeItem(at: rootURL)
+  }
+
+  func startControlMaster(configURL: URL, host: String) throws -> (processID: pid_t, socket: URL) {
+    try validateExistingDescendant(configURL)
+    let socket = controlMasterSocketURL
+    let process = Process()
+    process.executableURL = Self.sshURL
+    process.arguments = ["-F", configURL.path, "-M", "-N", host]
+    process.environment = clientEnvironment()
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    controlMasterProcesses.append(process)
+    let deadline = Date().addingTimeInterval(5)
+    while Date() < deadline {
+      if FileManager.default.fileExists(atPath: socket.path) {
+        return (process.processIdentifier, socket)
+      }
+      if !process.isRunning { break }
+      usleep(20_000)
+    }
+    throw FixtureError.unavailable("control master did not become ready")
+  }
+
+  func controlMasterIsRunning(configURL: URL, host: String, socket: URL) throws -> Bool {
+    try validateExistingDescendant(configURL)
+    guard socket == controlMasterSocketURL else { throw FixtureError.unsafePath(socket.path) }
+    let result = try Self.command(
+      Self.sshURL,
+      ["-F", configURL.path, "-S", socket.path, "-O", "check", host],
+      acceptsStderr: true)
+    return result.status == 0
+  }
+
+  func ingressSocketURL(for directory: URL) throws -> URL {
+    try validateExistingDescendant(directory)
+    return ingressAliasURL.appendingPathComponent(directory.lastPathComponent)
+      .appendingPathComponent("remote-tool-v1.sock")
+  }
+
+  private func removeIngressAlias() throws {
+    var information = stat()
+    if lstat(ingressAliasURL.path, &information) == -1 {
+      guard errno == ENOENT else { throw FixtureError.unsafePath(ingressAliasURL.path) }
+      return
+    }
+    guard ingressAliasURL.deletingLastPathComponent().path == "/private/tmp",
+      ingressAliasURL.lastPathComponent.hasPrefix("i12-"),
+      information.st_mode & S_IFMT == S_IFLNK,
+      try FileManager.default.destinationOfSymbolicLink(atPath: ingressAliasURL.path)
+        == remoteHomeURL.appendingPathComponent("tmp").path
+    else { throw FixtureError.unsafePath(ingressAliasURL.path) }
+    try FileManager.default.removeItem(at: ingressAliasURL)
+  }
+
+  private func removeControlMasterSocket() throws {
+    var information = stat()
+    if lstat(controlMasterSocketURL.path, &information) == -1 {
+      guard errno == ENOENT else { throw FixtureError.unsafePath(controlMasterSocketURL.path) }
+      return
+    }
+    guard controlMasterSocketURL.deletingLastPathComponent().path == "/private/tmp",
+      controlMasterSocketURL.lastPathComponent.hasPrefix("i12m-"),
+      information.st_mode & S_IFMT == S_IFSOCK
+    else { throw FixtureError.unsafePath(controlMasterSocketURL.path) }
+    try FileManager.default.removeItem(at: controlMasterSocketURL)
   }
 
   func fingerprint(for hostKey: HostKey) throws -> String {
@@ -274,6 +397,96 @@ final class SSHOpenSSHFixture {
     ]
   }
 
+  func makeRemoteCapabilityAcceptanceFixture(
+    trustHost: Bool = true
+  ) throws -> SSHRemoteCapabilityAcceptanceFixture {
+    let sshDirectoryURL = homeURL.appendingPathComponent(".ssh")
+    let includeDirectoryURL = sshDirectoryURL.appendingPathComponent("config.d")
+    let temporaryDirectoryURL = rootURL.appendingPathComponent("capability-temp")
+    let systemConfigURL = rootURL.appendingPathComponent("ssh_config")
+    for directory in [
+      sshDirectoryURL, includeDirectoryURL, temporaryDirectoryURL,
+    ] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+      try setPermissions(directory, mode: 0o700)
+    }
+
+    let clientKnownHostsURL = sshDirectoryURL.appendingPathComponent("known_hosts")
+    let knownHosts = trustHost ? try knownHostsContents() : ""
+    try safeWrite(Data(knownHosts.utf8), to: clientKnownHostsURL, mode: 0o600)
+    let includedConfigURL = includeDirectoryURL.appendingPathComponent("connection.conf")
+    let strictHostKeyChecking = trustHost ? "yes" : "ask"
+    let includedConfig = """
+      Host ssh-remote-capability-loopback
+        HostName 127.0.0.1
+        User \(username)
+        Port \(port)
+        IdentityFile \(clientKeyURL.path)
+        IdentitiesOnly yes
+        UserKnownHostsFile \(clientKnownHostsURL.path)
+        GlobalKnownHostsFile /dev/null
+        StrictHostKeyChecking \(strictHostKeyChecking)
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PreferredAuthentications publickey
+        ConnectTimeout 3
+        ConnectionAttempts 1
+        SetEnv HOME=\(remoteHomeURL.path)
+      """
+    try safeWrite(Data(includedConfig.utf8), to: includedConfigURL, mode: 0o600)
+    let rootConfigURL = sshDirectoryURL.appendingPathComponent("config")
+    try safeWrite(
+      Data("Include config.d/connection.conf\n".utf8),
+      to: rootConfigURL,
+      mode: 0o600
+    )
+    try safeWrite(Data(), to: systemConfigURL, mode: 0o600)
+    let askpassSentinelURL = rootURL.appendingPathComponent("askpass-called")
+    let askpassURL = rootURL.appendingPathComponent("askpass")
+    try safeWrite(
+      Data("#!/bin/sh\nprintf called > '\(askpassSentinelURL.path)'\nexit 1\n".utf8),
+      to: askpassURL,
+      mode: 0o700
+    )
+    let profile = try SSHProfile(
+      displayName: "SSH remote capability loopback",
+      address: "127.0.0.1",
+      username: username,
+      port: port,
+      authenticationMode: .identityFile,
+      identityFileReferences: [try SSHIdentityFileReference(path: clientKeyURL.path)],
+      supportedOptions: try SSHProfileOptions(
+        identitiesOnly: .yes,
+        setEnv: [try SSHEnvironmentAssignment(name: "HOME", value: remoteHomeURL.path)]
+      ),
+      createdAt: .distantPast,
+      updatedAt: .distantPast
+    )
+    let repositoryRootURL = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+    var environment = clientEnvironment()
+    environment["HOME"] = homeURL.path
+    environment["PATH"] = SSHCapabilityEnvironmentPolicy.systemPath
+    environment["SSH_ASKPASS"] = askpassURL.path
+    environment["SSH_ASKPASS_REQUIRE"] = "force"
+    environment["DISPLAY"] = "SSH_REMOTE_CAPABILITY_SHOULD_NOT_ENABLE_ASKPASS"
+    return SSHRemoteCapabilityAcceptanceFixture(
+      fixture: self,
+      manualIdentity: .manual(SSHHostIntent(rawHost: "ssh-remote-capability-loopback")),
+      profileIdentity: try SSHPaneLaunchIdentity(profile: profile),
+      clientEnvironment: environment,
+      bundleRootURL: repositoryRootURL.appendingPathComponent("Ibudo/remote-helpers"),
+      temporaryDirectoryURL: temporaryDirectoryURL,
+      systemConfigURL: systemConfigURL,
+      remoteHomeURL: remoteHomeURL,
+      askpassSentinelURL: askpassSentinelURL,
+      capabilityInvocationLogURL: capabilityInvocationLogURL,
+      sshExecutablePath: capabilitySSHURL.path
+    )
+  }
+
   func safetySnapshot(invocation: SSHInvocation) -> [String] {
     [rootURL.path, invocation.executable] + invocation.arguments
   }
@@ -322,6 +535,7 @@ final class SSHOpenSSHFixture {
   private func writeConfig(hostKeyURL: URL) throws {
     for url in [hostKeyURL, authorizedKeysURL] { try validateExistingDescendant(url) }
     for url in [pidURL, logURL, configURL] { try validateCreateTarget(url) }
+    let forceCommand = capabilityIsolationEnabled ? "ForceCommand \(forceCommandURL.path)" : ""
     let config = """
       Port \(port)
       ListenAddress 127.0.0.1
@@ -341,6 +555,7 @@ final class SSHOpenSSHFixture {
       LogLevel VERBOSE
       AllowUsers \(username)
       Subsystem sftp \(Self.sftpServerURL.path)
+      \(forceCommand)
       """
     try safeWrite(Data(config.utf8), to: configURL, mode: 0o600)
   }

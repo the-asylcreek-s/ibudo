@@ -90,6 +90,49 @@ extension TerminalRuntimeRegistry {
     )
   }
 
+  internal func recordSSHRemoteCapabilityDiagnostic(
+    _ diagnosticEvent: SSHRemoteCapabilityDiagnosticEvent,
+    paneContentID: PaneContentID,
+    generation: SSHCapabilityConnectionGeneration
+  ) {
+    guard sshRemoteCapabilityGenerations[paneContentID] == generation else { return }
+    var attributes = [
+      "pane_kind": PaneKind.sshTerminal.rawValue,
+      "ssh_capability_operation": diagnosticEvent.operation.rawValue,
+      "ssh_capability_state": diagnosticEvent.state.rawValue,
+      "ssh_capability_result": diagnosticEvent.result.rawValue,
+    ]
+    if let role = diagnosticEvent.role {
+      attributes["ssh_capability_role"] = role.rawValue
+    }
+    if let diagnostic = diagnosticEvent.diagnostic {
+      attributes["diagnostic.code"] = diagnostic.rawValue
+    }
+    if let durationMilliseconds = diagnosticEvent.durationMilliseconds {
+      attributes["ssh_capability_duration_ms"] = String(durationMilliseconds)
+    }
+    if let protocolCategory = diagnosticEvent.protocolCategory {
+      attributes["ssh_protocol_version_category"] = protocolCategory.rawValue
+    }
+    if let helperVersionCategory = diagnosticEvent.helperVersionCategory {
+      attributes["ssh_helper_version_category"] = helperVersionCategory.rawValue
+    }
+    if let capabilityCount = diagnosticEvent.capabilityCount {
+      attributes["ssh_capability_count"] = String(capabilityCount)
+    }
+
+    let entry = entries[paneContentID]
+    traceRecorder?(
+      TerminalRuntimeTraceEvent(
+        name: "terminal.ssh.remote_capability_operation",
+        workspaceTabID: entry?.workspaceTabID,
+        paneContentID: paneContentID,
+        state: entry?.state ?? .recorded,
+        metadataAttributes: attributes
+      )
+    )
+  }
+
   internal func recordReload(
     _ configuration: EffectiveTerminalConfiguration,
     paneContentID: PaneContentID,

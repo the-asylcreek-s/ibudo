@@ -107,8 +107,10 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
   public var resolvedDisplayLabel: String
   public var requestedRemoteCWD: RemoteLocation?
   public var reportedRemoteCWD: RemoteLocation?
-  public var remoteCapabilitySessionID: String?
+  public private(set) var remoteCapabilitySessionID: String?
   public var remoteCapabilityState: SSHRemoteCapabilityState
+  public var remoteCapabilityDiagnostic: SSHRemoteCapabilityDiagnostic?
+  public var remoteCapabilitySummary: SSHRemoteCapabilitySessionSummary?
   public var processState: SSHProcessState
   public var titleMetadata: TerminalTitleMetadata
   public var startupIntent: SSHStartupIntent
@@ -120,6 +122,8 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     reportedRemoteCWD: RemoteLocation? = nil,
     remoteCapabilitySessionID: String? = nil,
     remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
+    remoteCapabilityDiagnostic: SSHRemoteCapabilityDiagnostic? = nil,
+    remoteCapabilitySummary: SSHRemoteCapabilitySessionSummary? = nil,
     processState: SSHProcessState = .notStarted,
     titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
     startupIntent: SSHStartupIntent = .sshSession
@@ -128,8 +132,11 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     self.resolvedDisplayLabel = resolvedDisplayLabel ?? launchIdentity.displayLabel
     self.requestedRemoteCWD = requestedRemoteCWD
     self.reportedRemoteCWD = reportedRemoteCWD
-    self.remoteCapabilitySessionID = remoteCapabilitySessionID
+    self.remoteCapabilitySessionID =
+      SSHRemoteCapabilityProjectionLimits.validatedSessionIdentifier(remoteCapabilitySessionID)
     self.remoteCapabilityState = remoteCapabilityState
+    self.remoteCapabilityDiagnostic = remoteCapabilityDiagnostic
+    self.remoteCapabilitySummary = remoteCapabilitySummary
     self.processState = processState
     self.titleMetadata = titleMetadata
     self.startupIntent = startupIntent
@@ -142,6 +149,8 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     reportedRemoteCWD: RemoteLocation? = nil,
     remoteCapabilitySessionID: String? = nil,
     remoteCapabilityState: SSHRemoteCapabilityState = .notStarted,
+    remoteCapabilityDiagnostic: SSHRemoteCapabilityDiagnostic? = nil,
+    remoteCapabilitySummary: SSHRemoteCapabilitySessionSummary? = nil,
     processState: SSHProcessState = .notStarted,
     titleMetadata: TerminalTitleMetadata = TerminalTitleMetadata(),
     startupIntent: SSHStartupIntent = .sshSession
@@ -153,10 +162,17 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
       reportedRemoteCWD: reportedRemoteCWD,
       remoteCapabilitySessionID: remoteCapabilitySessionID,
       remoteCapabilityState: remoteCapabilityState,
+      remoteCapabilityDiagnostic: remoteCapabilityDiagnostic,
+      remoteCapabilitySummary: remoteCapabilitySummary,
       processState: processState,
       titleMetadata: titleMetadata,
       startupIntent: startupIntent
     )
+  }
+
+  public mutating func updateRemoteCapabilitySessionID(_ sessionID: String?) {
+    remoteCapabilitySessionID =
+      SSHRemoteCapabilityProjectionLimits.validatedSessionIdentifier(sessionID)
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -165,8 +181,6 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     case resolvedDisplayLabel
     case requestedRemoteCWD
     case reportedRemoteCWD
-    case remoteCapabilitySessionID
-    case remoteCapabilityState
     case processState
     case titleMetadata
     case startupIntent
@@ -192,13 +206,10 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
       try container.decodeIfPresent(RemoteLocation.self, forKey: .requestedRemoteCWD)
     self.reportedRemoteCWD =
       try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD)
-    self.remoteCapabilitySessionID =
-      try container.decodeIfPresent(String.self, forKey: .remoteCapabilitySessionID)
-    self.remoteCapabilityState =
-      try container.decodeIfPresent(
-        SSHRemoteCapabilityState.self,
-        forKey: .remoteCapabilityState
-      ) ?? .notStarted
+    self.remoteCapabilitySessionID = nil
+    self.remoteCapabilityState = .notStarted
+    self.remoteCapabilityDiagnostic = nil
+    self.remoteCapabilitySummary = nil
     self.processState =
       (try? container.decodeIfPresent(SSHProcessState.self, forKey: .processState)) ?? .notStarted
     self.titleMetadata =
@@ -214,8 +225,6 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
     try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)
     try container.encodeIfPresent(reportedRemoteCWD, forKey: .reportedRemoteCWD)
-    try container.encodeIfPresent(remoteCapabilitySessionID, forKey: .remoteCapabilitySessionID)
-    try container.encode(remoteCapabilityState, forKey: .remoteCapabilityState)
     try container.encode(processState, forKey: .processState)
     try container.encode(titleMetadata, forKey: .titleMetadata)
     try container.encode(startupIntent, forKey: .startupIntent)
@@ -269,11 +278,6 @@ public enum RemoteLocationTrust: String, Sendable, Codable, Equatable {
   case untrusted
   case requested
   case reported
-}
-
-public enum SSHRemoteCapabilityState: String, Sendable, Codable, Equatable {
-  case notStarted = "not_started"
-  case unavailable
 }
 
 public enum SSHStartupIntent: String, Sendable, Codable, Equatable {

@@ -11,8 +11,10 @@ final class LocalPortScannerEnvironmentTests: XCTestCase {
     let scanner = LocalPortScanner()
 
     let first = await scanner.scan()
+    let firstFound = first.listeners.contains { $0.port == listener.port }
+    let observed = firstFound ? first : await scanner.scan()
 
-    let found = try XCTUnwrap(first.listeners.first { $0.port == listener.port })
+    let found = try XCTUnwrap(observed.listeners.first { $0.port == listener.port })
     XCTAssertTrue(found.endpoints.contains { $0.scope == .loopback })
     if found.process.pid != nil {
       XCTAssertTrue(found.process.quality == .complete || found.process.quality == .partial)

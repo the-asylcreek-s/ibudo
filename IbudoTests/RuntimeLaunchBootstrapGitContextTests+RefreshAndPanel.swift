@@ -315,6 +315,12 @@ extension RuntimeLaunchBootstrapGitContextTests {
     )
     await reconcile.value
 
+    let snapshotPublished = await waitUntilGitContext {
+      (try? resolvedContext(in: runtime).snapshot?.workingTree.changedFiles)
+        == [GitChangedFile(path: "README.md", unstagedState: .modified, bucket: .unstaged)]
+    }
+    XCTAssertTrue(snapshotPublished)
+
     XCTAssertEqual(
       runtime.actionDispatcher.dispatch(
         ActionRequest(id: "git.stage_file", payload: ["path": .string("README.md")]),

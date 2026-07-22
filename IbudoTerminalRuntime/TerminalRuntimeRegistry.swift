@@ -12,6 +12,10 @@ public final class TerminalRuntimeRegistry {
   internal let pasteboard: TerminalPasteboard
   internal let traceRecorder: TerminalRuntimeTraceRecorder?
   internal let sshProcessLifecycleStore = SSHProcessLifecycleStore()
+  internal let sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)?
+  internal var sshRemoteCapabilityGenerations: [PaneContentID: SSHCapabilityConnectionGeneration] =
+    [:]
+  internal var sshRemoteCapabilitySnapshots: [PaneContentID: SSHRemoteCapabilitySnapshot] = [:]
   internal var entries: [PaneContentID: Entry] = [:]
   internal var hostViews: [PaneContentID: NSView] = [:]
   internal var focusedPaneContentID: PaneContentID?
@@ -21,13 +25,17 @@ public final class TerminalRuntimeRegistry {
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
   internal var metadataHandler: TerminalMetadataHandler?
   internal var sshProcessTransitionHandler: SSHProcessTransitionHandler?
+  internal var sshRemoteCapabilityTransitionHandler:
+    (@MainActor (PaneContentID, SSHRemoteCapabilitySnapshot) -> Void)?
   internal var isApplyingProgrammaticFocus = false
 
   public init(
     adapter: TerminalRuntimeAdapter,
+    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
+    self.sshRemoteCapabilityRuntime = sshRemoteCapabilityRuntime
     pasteboard = AppKitTerminalPasteboard()
     self.traceRecorder = traceRecorder
     bindSSHProcessLifecycleStore()
@@ -77,10 +85,12 @@ public final class TerminalRuntimeRegistry {
   public init(
     adapter: TerminalRuntimeAdapter,
     pasteboard: TerminalPasteboard,
+    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil,
     traceRecorder: TerminalRuntimeTraceRecorder? = nil
   ) {
     self.adapter = adapter
     self.pasteboard = pasteboard
+    self.sshRemoteCapabilityRuntime = sshRemoteCapabilityRuntime
     self.traceRecorder = traceRecorder
     bindSSHProcessLifecycleStore()
     bindProcessExitHandler { [weak self] paneContentID, report in
@@ -163,6 +173,12 @@ public final class TerminalRuntimeRegistry {
     sshProcessLifecycleStore.transitionHandler = { [weak self] paneContentID, snapshot in
       self?.recordSSHProcessTransition(paneContentID, snapshot: snapshot)
       self?.sshProcessTransitionHandler?(paneContentID, snapshot)
+      switch snapshot.state {
+      case .exited, .cancelled, .launchFailed:
+        self?.endSSHRemoteCapability(for: paneContentID)
+      case .notStarted, .launching, .running:
+        break
+      }
     }
   }
 
@@ -389,6 +405,10 @@ public final class TerminalRuntimeRegistry {
         paneContentID: request.paneContentID,
         generation: processSnapshot.generation
       )
+    } else if let acceptedProcess = sshProcessLifecycleStore.snapshot(
+      for: request.paneContentID
+    ), acceptedProcess.state == .launching || acceptedProcess.state == .running {
+      startSSHRemoteCapability(for: request)
     }
     recordSurfaceLifecycle(for: request.paneContentID)
 

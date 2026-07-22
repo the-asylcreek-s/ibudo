@@ -193,6 +193,7 @@ public final class TerminalRuntimeBootstrap {
   private let runtimeTraceRecorder: RuntimeTraceRecorder?
   private let activityEventStore: ActivityEventStore?
   private let localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider?
+  private let processEnvironmentProvider: @MainActor () -> [String: String]
   private let hostRepairCoordinator = TerminalHostRepairCoordinator()
   private var recordedRestoredLaunchPaneIDs = Set<PaneContentID>()
 
@@ -204,7 +205,10 @@ public final class TerminalRuntimeBootstrap {
     cwdResolver: TerminalLaunchCWDResolver? = nil,
     configuration: ConfigurationBootstrapResult? = nil,
     configResolver: TerminalRuntimeConfigResolver? = nil,
-    localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider? = nil
+    localControlEnvironmentProvider: TerminalLocalControlEnvironmentProvider? = nil,
+    processEnvironmentProvider: @escaping @MainActor () -> [String: String] = {
+      ProcessInfo.processInfo.environment
+    }
   ) {
     self.registry = registry
     self.defaultTerminalCWD = defaultTerminalCWD
@@ -213,6 +217,7 @@ public final class TerminalRuntimeBootstrap {
     self.configuration = configuration
     self.configResolver = configResolver
     self.localControlEnvironmentProvider = localControlEnvironmentProvider
+    self.processEnvironmentProvider = processEnvironmentProvider
     self.cwdResolver =
       cwdResolver
       ?? TerminalLaunchCWDResolver(
@@ -434,7 +439,11 @@ public final class TerminalRuntimeBootstrap {
     else {
       return
     }
-    let environment = terminalEnvironment(for: paneContent, in: workspaceTabID)
+    let environment = terminalEnvironment(
+      for: paneContent,
+      in: workspaceTabID,
+      processEnvironment: processEnvironmentProvider()
+    )
     let result = registry.prepareSSHTerminal(
       SSHTerminalPreparationRequest(
         workspaceTabID: workspaceTabID,
@@ -525,7 +534,17 @@ public final class TerminalRuntimeBootstrap {
     adapterFactory: TerminalRuntimeAdapterFactory
   ) -> TerminalRuntimeRegistry {
     let adapter = adapterFactory(configuration, runtimeTraceRecorder, activityEventStore)
-    return TerminalRuntimeRegistry(adapter: adapter) { event in
+    let capabilityRuntime: SSHRemoteCapabilityRuntimeCoordinator? =
+      Bundle.main.bundleURL.pathExtension == "app"
+      ? SSHRemoteCapabilityRuntimeCoordinator(
+        bundleRootURL: (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+          .appending(path: "remote-helpers", directoryHint: .isDirectory)
+      )
+      : nil
+    return TerminalRuntimeRegistry(
+      adapter: adapter,
+      sshRemoteCapabilityRuntime: capabilityRuntime
+    ) { event in
       recordTraceEvent(
         event,
         runtimeTraceRecorder: runtimeTraceRecorder,
@@ -561,21 +580,27 @@ public final class TerminalRuntimeBootstrap {
 
   private func terminalEnvironment(
     for paneContent: PaneContentRecord,
-    in workspaceTabID: WorkspaceTabID
+    in workspaceTabID: WorkspaceTabID,
+    processEnvironment: [String: String] = [:]
   ) -> [String: String] {
     Self.terminalEnvironment(
       for: paneContent,
       in: workspaceTabID,
-      localControl: localControlEnvironmentProvider?(workspaceTabID, paneContent)
+      localControl: localControlEnvironmentProvider?(workspaceTabID, paneContent),
+      processEnvironment: processEnvironment
     )
   }
 
   static func terminalEnvironment(
     for paneContent: PaneContentRecord,
     in workspaceTabID: WorkspaceTabID,
-    localControl: TerminalLocalControlEnvironmentContext? = nil
+    localControl: TerminalLocalControlEnvironmentContext? = nil,
+    processEnvironment: [String: String] = [:]
   ) -> [String: String] {
-    var environment = paneContent.terminalContext?.environmentOverrides ?? [:]
+    var environment = processEnvironment
+    environment.merge(paneContent.terminalContext?.environmentOverrides ?? [:]) {
+      _, override in override
+    }
     if let localControl {
       environment["IBUDO_SOCKET_PATH"] = localControl.socketPath
       environment["IBUDO_APP_BOOT_ID"] = localControl.appBootID

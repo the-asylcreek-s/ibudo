@@ -127,6 +127,7 @@ final class PaneContentRendererTests: XCTestCase {
       requests,
       [
         PaneContentRenderRequest(
+          workspaceTabID: "tab-1",
           paneContentID: "pane-1",
           displayIndex: 1,
           title: "Terminal 1",
@@ -154,6 +155,7 @@ final class PaneContentRendererTests: XCTestCase {
     XCTAssertEqual(
       surface.renderRequest(for: tabID, in: paneID),
       PaneContentRenderRequest(
+        workspaceTabID: "tab-1",
         paneContentID: "pane-1",
         displayIndex: 1,
         title: "Terminal 1",
@@ -210,6 +212,7 @@ final class PaneContentRendererTests: XCTestCase {
     XCTAssertEqual(
       surface.renderRequest(for: tabID, in: paneID),
       PaneContentRenderRequest(
+        workspaceTabID: "tab-1",
         paneContentID: "pane-1",
         displayIndex: 1,
         title: "Browser",
@@ -278,6 +281,7 @@ final class PaneContentRendererTests: XCTestCase {
       browserRequests,
       [
         PaneContentRenderRequest(
+          workspaceTabID: "tab-1",
           paneContentID: "pane-1",
           displayIndex: 1,
           title: "Docs",
@@ -311,6 +315,7 @@ final class PaneContentRendererTests: XCTestCase {
       requests,
       [
         PaneContentRenderRequest(
+          workspaceTabID: "tab-1",
           paneContentID: "pane-1",
           displayIndex: 1,
           title: "ssh",
@@ -359,6 +364,7 @@ final class PaneContentRendererTests: XCTestCase {
       previewRequests,
       [
         PaneContentRenderRequest(
+          workspaceTabID: "tab-1",
           paneContentID: "pane-1",
           displayIndex: 1,
           title: "README.md",
@@ -395,6 +401,7 @@ final class PaneContentRendererTests: XCTestCase {
       [
         [
           PaneContentRenderRequest(
+            workspaceTabID: "tab-1",
             paneContentID: "pane-1",
             displayIndex: 1,
             title: "ssh",

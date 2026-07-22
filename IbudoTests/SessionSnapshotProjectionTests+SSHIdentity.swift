@@ -6,6 +6,27 @@ import XCTest
 @MainActor
 extension SessionSnapshotProjectionTests {
   func testProjectionPersistsSSHTerminalContextSeparatelyFromLocalTerminalContext() throws {
+    let liveSentinels = [
+      "remoteCapabilitySessionID": "SSH_REMOTE_CAPABILITY_LIVE_SESSION_ID_SENTINEL",
+      "generation": "SSH_REMOTE_CAPABILITY_LIVE_GENERATION_SENTINEL",
+      "processID": "SSH_REMOTE_CAPABILITY_LIVE_PROCESS_ID_SENTINEL",
+      "exitReport": "SSH_REMOTE_CAPABILITY_LIVE_EXIT_REPORT_SENTINEL",
+      "terminalBytes": "SSH_REMOTE_CAPABILITY_LIVE_TERMINAL_BYTES_SENTINEL",
+      "promptState": "SSH_REMOTE_CAPABILITY_LIVE_PROMPT_SENTINEL",
+      "trustState": "SSH_REMOTE_CAPABILITY_LIVE_TRUST_SENTINEL",
+      "authenticationState": "SSH_REMOTE_CAPABILITY_LIVE_AUTH_SENTINEL",
+      "helperVersion": "SSH_REMOTE_CAPABILITY_LIVE_HELPER_VERSION_SENTINEL",
+      "helperPath": "SSH_REMOTE_CAPABILITY_LIVE_HELPER_PATH_SENTINEL",
+      "manifestDigest": "SSH_REMOTE_CAPABILITY_LIVE_DIGEST_SENTINEL",
+      "socketPath": "SSH_REMOTE_CAPABILITY_LIVE_SOCKET_SENTINEL",
+      "requests": "SSH_REMOTE_CAPABILITY_LIVE_REQUEST_SENTINEL",
+      "frames": "SSH_REMOTE_CAPABILITY_LIVE_FRAME_SENTINEL",
+      "challenge": "SSH_REMOTE_CAPABILITY_LIVE_CHALLENGE_SENTINEL",
+      "sessionSecret": "SSH_REMOTE_CAPABILITY_LIVE_SECRET_SENTINEL",
+      "registrations": "SSH_REMOTE_CAPABILITY_LIVE_REGISTRATION_SENTINEL",
+      "environment": "SSH_REMOTE_CAPABILITY_LIVE_ENVIRONMENT_SENTINEL",
+      "credentialLinks": "SSH_REMOTE_CAPABILITY_LIVE_CREDENTIAL_SENTINEL",
+    ]
     let store = sshProjectionStore(
       pane: PaneContentRecord(
         id: "pane-ssh",
@@ -18,7 +39,7 @@ extension SessionSnapshotProjectionTests {
             path: "/reported",
             trust: .reported
           ),
-          remoteCapabilitySessionID: "old-session",
+          remoteCapabilitySessionID: liveSentinels["remoteCapabilitySessionID"],
           remoteCapabilityState: .unavailable,
           processState: .launchFailed,
           programTitle: "ssh prod"
@@ -52,6 +73,9 @@ extension SessionSnapshotProjectionTests {
     XCTAssertNil(payload.sshTerminalContext?.remoteCapabilitySessionID)
     XCTAssertEqual(payload.sshTerminalContext?.remoteCapabilityState, .notStarted)
     XCTAssertEqual(payload.sshTerminalContext?.processState, .notStarted)
+    for sentinel in liveSentinels.values {
+      XCTAssertFalse(payloadJSON.contains(sentinel), sentinel)
+    }
 
     let payloadObject = try XCTUnwrap(
       JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [String: Any]
@@ -79,11 +103,47 @@ extension SessionSnapshotProjectionTests {
       "authenticationState",
       "remoteCapabilitySessionID",
       "remoteCapabilityState",
+      "remoteCapabilityDiagnostic",
+      "remoteCapabilitySummary",
+      "helperVersion",
+      "helperPath",
+      "manifestDigest",
+      "socketPath",
+      "requests",
+      "frames",
+      "challenge",
+      "sessionSecret",
+      "registrations",
       "reportedRemoteCWD",
       "environment",
       "credentialLinks",
     ] {
       XCTAssertNil(sshContext[liveKey], liveKey)
+    }
+
+    var restorationObject = payloadObject
+    var restorationContext = sshContext
+    for (key, sentinel) in liveSentinels where key != "remoteCapabilitySessionID" {
+      restorationContext[key] = sentinel
+    }
+    restorationContext["remoteCapabilitySessionID"] = liveSentinels["remoteCapabilitySessionID"]
+    restorationContext["reportedRemoteCWD"] = [
+      "authority": "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_AUTHORITY_SENTINEL",
+      "path": "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_PATH_SENTINEL",
+      "trust": "reported",
+    ]
+    restorationObject["sshTerminalContext"] = restorationContext
+    let restorationData = try JSONSerialization.data(withJSONObject: restorationObject)
+    let restoredPayload = try sshProjectionDecoder().decode(
+      SessionPanePayloadV1.self,
+      from: restorationData
+    )
+    let restoredJSON = String(decoding: try JSONEncoder().encode(restoredPayload), as: UTF8.self)
+    for sentinel in Array(liveSentinels.values) + [
+      "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_AUTHORITY_SENTINEL",
+      "SSH_REMOTE_CAPABILITY_LIVE_REPORTED_PATH_SENTINEL",
+    ] {
+      XCTAssertFalse(restoredJSON.contains(sentinel), sentinel)
     }
   }
 

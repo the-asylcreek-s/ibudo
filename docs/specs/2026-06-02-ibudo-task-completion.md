@@ -119,7 +119,7 @@ Status values:
 | `git-changes.07` | History And Stash Workflows | Git and Changes | Not started |  |
 | `git-changes.08` | Branch Workflows | Git and Changes | Not started |  |
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |
-| `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Not started |  |
+| `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Complete | Design: `docs/specs/2026-07-21-ibudo-ssh-12-design.md`; Plan: `docs/plans/2026-07-21-ibudo-ssh-12.md`; Completion: `docs/specs/2026-07-21-ibudo-ssh-12-completion.md` |
 | `ssh.03` | Remote Cwd Tracking | SSH | Not started |  |
 | `terminal-context.06` | Remote Tmux And Nvim Tool Bridge | Terminal Context | Not started |  |
 | `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |

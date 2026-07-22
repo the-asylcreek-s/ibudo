@@ -71,12 +71,16 @@ targets:
           - Info.plist
           - shell-integration
           - tool-integrations
+          - remote-helpers
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
         type: folder
         buildPhase: resources
       - path: Ibudo/tool-integrations
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/remote-helpers
         type: folder
         buildPhase: resources
     info:
@@ -154,12 +158,16 @@ targets:
           - Info.plist
           - shell-integration
           - tool-integrations
+          - remote-helpers
       - path: Ibudo/Assets.xcassets
         buildPhase: resources
       - path: Ibudo/shell-integration
         type: folder
         buildPhase: resources
       - path: Ibudo/tool-integrations
+        type: folder
+        buildPhase: resources
+      - path: Ibudo/remote-helpers
         type: folder
         buildPhase: resources
     info:
@@ -577,6 +585,9 @@ targets:
           - SSHProfilesPrivacyAcceptanceTests.swift
           - SSHProfilesPrivacyAcceptanceSentinels.swift
           - SSHOpenSSHAcceptanceTests.swift
+          - SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
+          - SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
+          - SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
           - StorageLaunchBootstrapTests.swift
           - TerminalConfigReloadCoordinatorTests.swift
           - TerminalMetadataCoordinatorTests.swift
@@ -584,6 +595,9 @@ targets:
           - TestSupport/EnvironmentSessionPersistenceScheduler.swift
           - TestSupport/SSHOpenSSHFixture.swift
           - TestSupport/SSHOpenSSHAcceptanceSupport.swift
+          - TestSupport/SSHRemoteCapabilityAcceptanceFixture.swift
+          - TestSupport/SSHRemoteCapabilityProcessEvidence.swift
+          - TestSupport/SSHRemoteCapabilityRecordingExecutor.swift
           - TerminalRuntime/TerminalMetadataAppHostTests.swift
           - TerminalRuntime/TerminalRuntimeFocusAttachmentTests.swift
           - TerminalRuntime/TerminalRuntimeClosePolicyTests.swift
@@ -747,6 +761,7 @@ targets:
       - IbudoTests/SessionPersistenceCoordinatorTests+PoliciesAndReset.swift
       - IbudoTests/IbudoAppDispatchSupportSessionPersistenceTests.swift
       - IbudoTests/SSH09RuntimeIntegrationTests.swift
+      - IbudoTests/SSHRemoteCapabilityRuntimeIntegrationTests.swift
       - IbudoTests/SSHSecretInsertionRuntimeCompositionTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests.swift
       - IbudoTests/SSHProfilesRuntimeIntegrationTests+AppShell.swift
@@ -852,8 +867,14 @@ targets:
       - IbudoTests/TestSupport/TestFixtures.swift
       - IbudoTests/TestSupport/SessionRestoreFixture.swift
       - IbudoTests/SSHOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteCapabilityOpenSSHAcceptanceTests.swift
+      - IbudoTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests.swift
       - IbudoTests/TestSupport/SSHOpenSSHFixture.swift
       - IbudoTests/TestSupport/SSHOpenSSHAcceptanceSupport.swift
+      - IbudoTests/TestSupport/SSHRemoteCapabilityAcceptanceFixture.swift
+      - IbudoTests/TestSupport/SSHRemoteCapabilityProcessEvidence.swift
+      - IbudoTests/TestSupport/SSHRemoteCapabilityRecordingExecutor.swift
     settings:
       groups:
         - unit_test_settings
@@ -1048,6 +1069,7 @@ schemes:
       config: Debug
       environmentVariables:
         IBUDO_SSH09_ACCEPTANCE: "$(IBUDO_SSH09_ACCEPTANCE)"
+        IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE: "$(IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE)"
         IBUDO_REAL_FILE_WATCHER_SMOKE: "$(IBUDO_REAL_FILE_WATCHER_SMOKE)"
         IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL: "$(IBUDO_SESSION_RESTORE_SQLITE_INSPECTION_DATABASE_URL)"
       targets:

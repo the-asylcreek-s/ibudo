@@ -1,0 +1,81 @@
+#!/usr/bin/env sh
+set -eu
+
+repo_root="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
+module_root="$repo_root/RemoteHelpers/ibudo-remote"
+destination="$repo_root/Ibudo/remote-helpers"
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$repo_root/Ibudo/Info.plist")"
+stage_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-stage.XXXXXX")"
+repeat_root="$(mktemp -d "$repo_root/Ibudo/.remote-helpers-repeat.XXXXXX")"
+trap 'rm -rf "$stage_root" "$repeat_root"' EXIT HUP INT TERM
+
+atomic_swap() {
+  old="$1"
+  new="$2"
+  if [ "${IBUDO_REMOTE_SWAP_FAIL:-0}" = 1 ]; then
+    echo "Injected remote-helper swap failure" >&2
+    return 1
+  fi
+  if [ ! -e "$old" ]; then
+    mv "$new" "$old"
+    return
+  fi
+  /usr/bin/python3 - "$old" "$new" <<'PY'
+import ctypes
+import os
+import sys
+
+old, new = (os.fsencode(path) for path in sys.argv[1:])
+libc = ctypes.CDLL(None, use_errno=True)
+renamex_np = libc.renamex_np
+renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+renamex_np.restype = ctypes.c_int
+if renamex_np(old, new, 0x00000002) != 0:
+    errno = ctypes.get_errno()
+    raise OSError(errno, os.strerror(errno))
+PY
+}
+
+if [ "${1:-}" = "--test-swap" ]; then
+  test "$#" -eq 3
+  atomic_swap "$2" "$3"
+  exit
+fi
+
+build_platform() {
+  output_root="$1"
+  platform="$2"
+  goos="${platform%-*}"
+  goarch="${platform#*-}"
+  output="$output_root/bin/ibudo-remote/$platform/ibudo-remote"
+  mkdir -p "$(dirname "$output")"
+  (cd "$module_root" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false -ldflags=-buildid= -o "$output" ./cmd/ibudo-remote)
+  chmod 0755 "$output"
+}
+
+for platform in linux-amd64 linux-arm64 darwin-arm64; do
+  build_platform "$stage_root" "$platform"
+  build_platform "$repeat_root" "$platform"
+  cmp "$stage_root/bin/ibudo-remote/$platform/ibudo-remote" "$repeat_root/bin/ibudo-remote/$platform/ibudo-remote"
+done
+find "$stage_root" "$repeat_root" -type d -exec chmod 0755 {} +
+
+manifest="$stage_root/helper-manifest.json"
+{
+  printf '{"format":1,"appVersion":"%s","helperVersion":"0.1.0","protocolVersion":1,"artifacts":[' "$app_version"
+  separator=""
+  for platform in linux-amd64 linux-arm64 darwin-arm64; do
+    artifact="$stage_root/bin/ibudo-remote/$platform/ibudo-remote"
+    size="$(stat -f %z "$artifact")"
+    digest="$(shasum -a 256 "$artifact" | awk '{print $1}')"
+    printf '%s{"platform":"%s","path":"bin/ibudo-remote/%s/ibudo-remote","size":%s,"sha256":"%s","executable":true,"capabilities":["control","filesystem.transport","remote_tool.ingress"]}' "$separator" "$platform" "$platform" "$size" "$digest"
+    separator=,
+  done
+  printf ']}\n'
+} > "$manifest"
+chmod 0644 "$manifest"
+
+"$repo_root/scripts/verify-ibudo-remote-bundle.sh" "$stage_root"
+atomic_swap "$destination" "$stage_root"
+rm -rf "$stage_root"
+trap 'rm -rf "$repeat_root"' EXIT HUP INT TERM

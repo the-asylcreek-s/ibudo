@@ -41,6 +41,36 @@ diff-renderer-verify:
 diff-renderer-sync:
     cd IbudoWebAssets/DiffRenderer/web && mise exec -- node scripts/sync-bundle.mjs
 
+remote-helper-format:
+    cd RemoteHelpers/ibudo-remote && go fmt ./...
+
+remote-helper-lint:
+    cd RemoteHelpers/ibudo-remote && go vet ./...
+
+remote-helper-test:
+    cd RemoteHelpers/ibudo-remote && go test ./...
+
+remote-helper-sync:
+    ./scripts/build-ibudo-remote.sh
+
+remote-helper-verify:
+    ./scripts/verify-ibudo-remote-bundle.sh
+
+remote-helper-verify-app-bundles: build build-debug-app
+    #!/usr/bin/env sh
+    set -eu
+    product_path() {
+      scheme_name="$1"
+      settings="$(xcodebuild -project "{{project}}" -scheme "$scheme_name" -destination "{{destination}}" -derivedDataPath {{derived_data}} -showBuildSettings)"
+      target_build_dir="$(printf '%s\n' "$settings" | sed -n 's/^[[:space:]]*TARGET_BUILD_DIR = //p' | head -n 1)"
+      full_product_name="$(printf '%s\n' "$settings" | sed -n 's/^[[:space:]]*FULL_PRODUCT_NAME = //p' | head -n 1)"
+      test -n "$target_build_dir"
+      test -n "$full_product_name"
+      printf '%s/%s\n' "$target_build_dir" "$full_product_name"
+    }
+    ./scripts/verify-ibudo-remote-bundle.sh "$(product_path "{{scheme}}")/Contents/Resources/remote-helpers"
+    ./scripts/verify-ibudo-remote-bundle.sh "$(product_path "{{debug_scheme}}")/Contents/Resources/remote-helpers"
+
 generate:
     xcodegen generate --spec project.yml
 
@@ -124,6 +154,9 @@ component-test: generate
 
 environment-test: generate
     xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}}
+
+ssh-remote-capability-acceptance-test: generate
+    IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests
 
 file-watch-smoke-test: generate
     IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests

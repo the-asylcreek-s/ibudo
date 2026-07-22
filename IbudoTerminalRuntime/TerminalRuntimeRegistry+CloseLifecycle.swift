@@ -253,6 +253,7 @@ extension TerminalRuntimeRegistry {
 
     cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
+    endSSHRemoteCapability(for: paneContentID)
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
     var entry = entries[paneContentID] ?? Entry(paneContentID: paneContentID, state: .destroyed)
@@ -299,6 +300,7 @@ extension TerminalRuntimeRegistry {
 
     cancelPendingFocus(for: paneContentID)
     blur(paneContentID)
+    endSSHRemoteCapability(for: paneContentID)
     adapter.destroy(paneContentID)
     hostViews[paneContentID] = makeRetiredHostView(for: paneContentID)
     entry.state = .destroyed
@@ -341,6 +343,7 @@ extension TerminalRuntimeRegistry {
     if next.state == .failed {
       cancelPendingFocus(for: paneContentID)
       blur(paneContentID)
+      endSSHRemoteCapability(for: paneContentID)
       hostViews[paneContentID] = nil
     }
     entry.state = next.state

@@ -6,6 +6,74 @@ import Testing
 
 @MainActor
 struct WorkspaceStoreSwiftPMTests {
+  @Test func sshCapabilityProjectionOwnsCurrentSessionAcrossReplacementDegradeAndEnd() throws {
+    let store = WorkspaceStore(paneContentIDGenerator: .deterministic(prefix: "pane"))
+    let tabStore = try #require(store.selectedWorkspace?.tabStore)
+    let tabID = tabStore.selectedTabID
+    let created = tabStore.createSSHTerminalPane(
+      hostIntent: SSHHostIntent(rawHost: "prod"),
+      in: tabID
+    )
+    guard case .created(let paneID) = created else {
+      Issue.record("Expected SSH pane creation")
+      return
+    }
+    let oldGeneration = SSHCapabilityConnectionGeneration()
+    let newGeneration = SSHCapabilityConnectionGeneration()
+    let ready = readyCapabilitySnapshot(
+      paneID: paneID,
+      generation: oldGeneration,
+      sessionID: "pane-session-old"
+    )
+
+    #expect(tabStore.updateSSHTerminalRemoteCapability(ready, for: paneID))
+    #expect(
+      tabStore.tabs.flatMap(\.paneContents).first(where: { $0.id == paneID })?
+        .sshTerminalContext?.remoteCapabilitySessionID == "pane-session-old"
+    )
+    #expect(
+      tabStore.updateSSHTerminalRemoteCapability(
+        SSHRemoteCapabilitySnapshot(paneContentID: paneID, generation: newGeneration),
+        for: paneID
+      ))
+    #expect(!tabStore.updateSSHTerminalRemoteCapability(ready, for: paneID))
+    #expect(
+      tabStore.tabs.flatMap(\.paneContents).first(where: { $0.id == paneID })?
+        .sshTerminalContext?.remoteCapabilitySessionID == nil
+    )
+    let newReady = readyCapabilitySnapshot(
+      paneID: paneID,
+      generation: newGeneration,
+      sessionID: "pane-session-new"
+    )
+    #expect(tabStore.updateSSHTerminalRemoteCapability(newReady, for: paneID))
+    let degraded = SSHRemoteCapabilityReducer.reduce(
+      newReady,
+      event: .requiredTransportFailed(
+        paneContentID: paneID,
+        generation: newGeneration,
+        diagnostic: .malformedFrame
+      )
+    )!
+    #expect(tabStore.updateSSHTerminalRemoteCapability(degraded, for: paneID))
+    #expect(
+      tabStore.tabs.flatMap(\.paneContents).first(where: { $0.id == paneID })?
+        .sshTerminalContext?.remoteCapabilitySessionID == "pane-session-new"
+    )
+    let ended = SSHRemoteCapabilityReducer.reduce(
+      degraded,
+      event: .owningEnded(paneContentID: paneID, generation: newGeneration)
+    )!
+    #expect(tabStore.updateSSHTerminalRemoteCapability(ended, for: paneID))
+
+    let context = tabStore.tabs.flatMap(\.paneContents)
+      .first(where: { $0.id == paneID })?.sshTerminalContext
+    #expect(context?.remoteCapabilityState == .ended)
+    #expect(context?.remoteCapabilitySessionID == nil)
+    #expect(context?.remoteCapabilitySummary == nil)
+    #expect(context?.remoteCapabilityDiagnostic == nil)
+  }
+
   @Test func testDefaultInitializationCreatesSelectedBaseWorkspace() {
     let store = WorkspaceStore(
       idGenerator: .deterministic(prefix: "workspace"),
@@ -531,4 +599,33 @@ struct WorkspaceStoreSwiftPMTests {
     )
   }
 
+}
+
+private func readyCapabilitySnapshot(
+  paneID: PaneContentID,
+  generation: SSHCapabilityConnectionGeneration,
+  sessionID: String = "pane-session"
+) -> SSHRemoteCapabilitySnapshot {
+  let summary = try! SSHRemoteCapabilitySessionSummary(
+    protocolCategory: .version1,
+    helperVersionCategory: .bundledCompatible,
+    capabilities: [.control, .filesystemTransport]
+  )
+  var snapshot = SSHRemoteCapabilitySnapshot(paneContentID: paneID, generation: generation)
+  let events: [SSHRemoteCapabilityEvent] = [
+    .evaluationStarted(paneContentID: paneID, generation: generation),
+    .probeStarted(paneContentID: paneID, generation: generation),
+    .bootstrapStarted(paneContentID: paneID, generation: generation),
+    .helperStartBegan(paneContentID: paneID, generation: generation),
+    .becameReady(
+      paneContentID: paneID,
+      generation: generation,
+      sessionID: sessionID,
+      summary: summary
+    ),
+  ]
+  for event in events {
+    snapshot = SSHRemoteCapabilityReducer.reduce(snapshot, event: event)!
+  }
+  return snapshot
 }

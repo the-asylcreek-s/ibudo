@@ -9,6 +9,8 @@ public final class WorkspaceTabStore {
   internal weak var paneLifecycleRecorder: PaneContentLifecycleRecording?
   internal var nextPaneSlotIndex: Int
   internal let defaultTerminalCWD: String
+  internal var sshRemoteCapabilityGenerations: [PaneContentID: SSHCapabilityConnectionGeneration] =
+    [:]
 
   internal var idGenerator: WorkspaceTabIDGenerator
   internal var paneContentIDGenerator: PaneContentIDGenerator
@@ -560,6 +562,27 @@ public final class WorkspaceTabStore {
     }
     tabs[tabIndex].paneContents[paneIndex].sshTerminalContext = context
     return true
+  }
+
+  @discardableResult
+  public func updateSSHTerminalRemoteCapability(
+    _ snapshot: SSHRemoteCapabilitySnapshot,
+    for paneContentID: PaneContentID
+  ) -> Bool {
+    guard snapshot.paneContentID == paneContentID else { return false }
+    if let currentGeneration = sshRemoteCapabilityGenerations[paneContentID],
+      currentGeneration != snapshot.generation,
+      snapshot.state != .notStarted
+    {
+      return false
+    }
+    sshRemoteCapabilityGenerations[paneContentID] = snapshot.generation
+    return updateSSHTerminalContext(for: paneContentID) { context in
+      context.updateRemoteCapabilitySessionID(snapshot.sessionID)
+      context.remoteCapabilityState = snapshot.state
+      context.remoteCapabilityDiagnostic = snapshot.state == .ended ? nil : snapshot.diagnostic
+      context.remoteCapabilitySummary = snapshot.state == .ended ? nil : snapshot.summary
+    }
   }
 
   internal func updateBrowserContext(
