@@ -19,19 +19,17 @@ public enum DiffLineKind: String, Sendable, Codable, Equatable, CaseIterable {
 }
 
 public enum DiffSizeClass: String, Sendable, Codable, Equatable, CaseIterable {
-  case normal
-  case large
+  case renderable
   case unrenderable
 }
 
 public enum DiffSizeReason: String, Sendable, Codable, Equatable, CaseIterable {
-  case sourceBytes
-  case fileCount
-  case lineCount
-  case maximumLineBytes
   case binary
-  case generated
-  case deletionHeavy
+}
+
+public enum DiffFileLoadState: String, Sendable, Codable, Equatable, CaseIterable {
+  case unloaded
+  case loading
 }
 
 public struct DiffRange: Sendable, Codable, Equatable {
@@ -216,6 +214,8 @@ public struct DiffFile: Sendable, Codable, Equatable {
   public let sizeReasons: [DiffSizeReason]
   public let hunks: [DiffHunk]?
   public let fallback: DiffFallback?
+  public let lane: DiffLaneIdentity?
+  public let loadState: DiffFileLoadState?
 
   public init(
     fileID: String,
@@ -231,6 +231,40 @@ public struct DiffFile: Sendable, Codable, Equatable {
     hunks: [DiffHunk]?,
     fallback: DiffFallback?
   ) {
+    self.init(
+      fileID: fileID,
+      displayPath: displayPath,
+      oldDisplayPath: oldDisplayPath,
+      status: status,
+      stats: stats,
+      language: language,
+      isBinary: isBinary,
+      isGenerated: isGenerated,
+      sizeClass: sizeClass,
+      sizeReasons: sizeReasons,
+      hunks: hunks,
+      fallback: fallback,
+      lane: nil,
+      loadState: nil
+    )
+  }
+
+  public init(
+    fileID: String,
+    displayPath: String,
+    oldDisplayPath: String?,
+    status: DiffFileStatus,
+    stats: DiffStats,
+    language: String?,
+    isBinary: Bool,
+    isGenerated: Bool,
+    sizeClass: DiffSizeClass,
+    sizeReasons: [DiffSizeReason],
+    hunks: [DiffHunk]?,
+    fallback: DiffFallback?,
+    lane: DiffLaneIdentity?,
+    loadState: DiffFileLoadState? = nil
+  ) {
     self.fileID = fileID
     self.displayPath = displayPath
     self.oldDisplayPath = oldDisplayPath
@@ -243,117 +277,15 @@ public struct DiffFile: Sendable, Codable, Equatable {
     self.sizeReasons = sizeReasons
     self.hunks = hunks
     self.fallback = fallback
-  }
-}
-
-public struct DiffDocumentMeasurements: Sendable, Codable, Equatable {
-  public let sourceBytes: Int
-  public let fileCount: Int
-  public let lineCount: Int
-  public let maximumLineBytes: Int
-
-  public init(sourceBytes: Int, fileCount: Int, lineCount: Int, maximumLineBytes: Int) {
-    self.sourceBytes = sourceBytes
-    self.fileCount = fileCount
-    self.lineCount = lineCount
-    self.maximumLineBytes = maximumLineBytes
-  }
-}
-
-public struct DiffSizeClassification: Sendable, Codable, Equatable {
-  public let sizeClass: DiffSizeClass
-  public let reasons: [DiffSizeReason]
-
-  public init(sizeClass: DiffSizeClass, reasons: [DiffSizeReason]) {
-    self.sizeClass = sizeClass
-    self.reasons = reasons
-  }
-}
-
-public struct DiffRenderBudget: Sendable, Codable, Equatable {
-  public let normalSourceBytes: Int
-  public let normalFileCount: Int
-  public let normalLineCount: Int
-  public let normalMaximumLineBytes: Int
-  public let highlightSourceBytes: Int
-  public let hardSourceBytes: Int
-  public let hardFileCount: Int
-  public let hardLineCount: Int
-  public let hardMaximumLineBytes: Int
-
-  public init(
-    normalSourceBytes: Int,
-    normalFileCount: Int,
-    normalLineCount: Int,
-    normalMaximumLineBytes: Int,
-    highlightSourceBytes: Int,
-    hardSourceBytes: Int,
-    hardFileCount: Int,
-    hardLineCount: Int,
-    hardMaximumLineBytes: Int
-  ) {
-    self.normalSourceBytes = normalSourceBytes
-    self.normalFileCount = normalFileCount
-    self.normalLineCount = normalLineCount
-    self.normalMaximumLineBytes = normalMaximumLineBytes
-    self.highlightSourceBytes = highlightSourceBytes
-    self.hardSourceBytes = hardSourceBytes
-    self.hardFileCount = hardFileCount
-    self.hardLineCount = hardLineCount
-    self.hardMaximumLineBytes = hardMaximumLineBytes
-  }
-
-  public func classify(_ measurements: DiffDocumentMeasurements) -> DiffSizeClassification {
-    let hardReasons = reasons(
-      for: measurements,
-      sourceBytes: hardSourceBytes,
-      fileCount: hardFileCount,
-      lineCount: hardLineCount,
-      maximumLineBytes: hardMaximumLineBytes
-    )
-    if !hardReasons.isEmpty {
-      return DiffSizeClassification(sizeClass: .unrenderable, reasons: hardReasons)
-    }
-
-    let normalReasons = reasons(
-      for: measurements,
-      sourceBytes: normalSourceBytes,
-      fileCount: normalFileCount,
-      lineCount: normalLineCount,
-      maximumLineBytes: normalMaximumLineBytes
-    )
-    return DiffSizeClassification(
-      sizeClass: normalReasons.isEmpty ? .normal : .large,
-      reasons: normalReasons
-    )
-  }
-
-  public func permitsHighlighting(sourceBytes: Int) -> Bool {
-    sourceBytes <= highlightSourceBytes
-  }
-
-  private func reasons(
-    for measurements: DiffDocumentMeasurements,
-    sourceBytes: Int,
-    fileCount: Int,
-    lineCount: Int,
-    maximumLineBytes: Int
-  ) -> [DiffSizeReason] {
-    var reasons: [DiffSizeReason] = []
-    if measurements.sourceBytes > sourceBytes { reasons.append(.sourceBytes) }
-    if measurements.fileCount > fileCount { reasons.append(.fileCount) }
-    if measurements.lineCount > lineCount { reasons.append(.lineCount) }
-    if measurements.maximumLineBytes > maximumLineBytes { reasons.append(.maximumLineBytes) }
-    return reasons
+    self.lane = lane
+    self.loadState = loadState
   }
 }
 
 public struct DiffRenderPolicy: Sendable, Codable, Equatable {
-  public let budget: DiffRenderBudget
   public let boundedFallbackBytes: Int
 
-  public init(budget: DiffRenderBudget, boundedFallbackBytes: Int) {
-    self.budget = budget
+  public init(boundedFallbackBytes: Int) {
     self.boundedFallbackBytes = boundedFallbackBytes
   }
 }
@@ -362,31 +294,27 @@ public struct DiffRendererCapabilities: Sendable, Codable, Equatable {
   public static let disabled = DiffRendererCapabilities(
     navigation: false,
     copy: false,
-    stageHunk: false,
-    unstageHunk: false,
+    fileAction: false,
     discardHunk: false,
     commentChip: false
   )
 
   public let navigation: Bool
   public let copy: Bool
-  public let stageHunk: Bool
-  public let unstageHunk: Bool
+  public let fileAction: Bool
   public let discardHunk: Bool
   public let commentChip: Bool
 
   public init(
     navigation: Bool = false,
     copy: Bool = false,
-    stageHunk: Bool = false,
-    unstageHunk: Bool = false,
+    fileAction: Bool = false,
     discardHunk: Bool = false,
     commentChip: Bool = false
   ) {
     self.navigation = navigation
     self.copy = copy
-    self.stageHunk = stageHunk
-    self.unstageHunk = unstageHunk
+    self.fileAction = fileAction
     self.discardHunk = discardHunk
     self.commentChip = commentChip
   }
@@ -400,6 +328,8 @@ public struct DiffDocument: Sendable, Codable, Equatable {
   public let summary: DiffDocumentSummary
   public let renderPolicy: DiffRenderPolicy
   public let capabilities: DiffRendererCapabilities
+  public let fileRail: DiffFileRailSnapshot?
+  public let changesPane: ChangesPaneProjection?
 
   public init(
     documentID: String,
@@ -410,6 +340,30 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     renderPolicy: DiffRenderPolicy,
     capabilities: DiffRendererCapabilities
   ) {
+    self.init(
+      documentID: documentID,
+      sourceKey: sourceKey,
+      generation: generation,
+      files: files,
+      summary: summary,
+      renderPolicy: renderPolicy,
+      capabilities: capabilities,
+      fileRail: nil,
+      changesPane: nil
+    )
+  }
+
+  public init(
+    documentID: String,
+    sourceKey: String,
+    generation: Int,
+    files: [DiffFile],
+    summary: DiffDocumentSummary,
+    renderPolicy: DiffRenderPolicy,
+    capabilities: DiffRendererCapabilities,
+    fileRail: DiffFileRailSnapshot?,
+    changesPane: ChangesPaneProjection? = nil
+  ) {
     self.documentID = documentID
     self.sourceKey = sourceKey
     self.generation = generation
@@ -417,6 +371,8 @@ public struct DiffDocument: Sendable, Codable, Equatable {
     self.summary = summary
     self.renderPolicy = renderPolicy
     self.capabilities = capabilities
+    self.fileRail = fileRail
+    self.changesPane = changesPane
   }
 }
 

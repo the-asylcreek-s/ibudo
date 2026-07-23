@@ -16,12 +16,15 @@ enum DiffBridgeRawSchemaValidator {
       ]
     )
     try validateObject(
-      object["payload"], allowed: ["documentMetadata", "items", "options", "restoreHints"]
+      object["payload"],
+      allowed: ["documentMetadata", "items", "options", "restoreHints", "changesPane", "fileID"]
     ) {
       try validateDocumentMetadata($0["documentMetadata"])
       try validateArray($0["items"], element: validateFile)
       try validateOptions($0["options"])
       try validateRestoreHints($0["restoreHints"])
+      try validateChangesPane($0["changesPane"])
+      if $0["fileID"] != nil { try validateIdentifier($0["fileID"]) }
     }
   }
 
@@ -53,12 +56,15 @@ enum DiffBridgeRawSchemaValidator {
     try validateObject(
       value,
       allowed: [
-        "documentID", "sourceKey", "generation", "summary", "options", "fallback",
+        "documentID", "sourceKey", "generation", "summary", "options", "fallback", "fileRail",
+        "changesPane",
       ]
     ) {
       try validateObject($0["summary"], allowed: ["filesChanged", "additions", "deletions"])
       try validateOptions($0["options"])
       try validateFallback($0["fallback"])
+      try validateFileRail($0["fileRail"])
+      try validateChangesPane($0["changesPane"])
     }
   }
 
@@ -70,22 +76,13 @@ enum DiffBridgeRawSchemaValidator {
   }
 
   private static func validateRenderPolicy(_ value: Any?) throws {
-    try validateObject(value, allowed: ["budget", "boundedFallbackBytes"]) {
-      try validateObject(
-        $0["budget"],
-        allowed: [
-          "normalSourceBytes", "normalFileCount", "normalLineCount", "normalMaximumLineBytes",
-          "highlightSourceBytes", "hardSourceBytes", "hardFileCount", "hardLineCount",
-          "hardMaximumLineBytes",
-        ]
-      )
-    }
+    try validateObject(value, allowed: ["boundedFallbackBytes"])
   }
 
   private static func validateCapabilities(_ value: Any?) throws {
     try validateObject(
       value,
-      allowed: ["navigation", "copy", "stageHunk", "unstageHunk", "discardHunk", "commentChip"]
+      allowed: ["navigation", "copy", "fileAction", "discardHunk", "commentChip"]
     )
   }
 
@@ -94,16 +91,30 @@ enum DiffBridgeRawSchemaValidator {
       object,
       allowed: [
         "fileID", "displayPath", "oldDisplayPath", "status", "stats", "language", "isBinary",
-        "isGenerated", "sizeClass", "sizeReasons", "hunks", "fallback",
+        "isGenerated", "sizeClass", "sizeReasons", "hunks", "fallback", "lane",
+        "loadState",
       ]
     )
     try validateObject(object["stats"], allowed: ["additions", "deletions"])
     try validateArray(object["hunks"], element: validateHunk)
     try validateFallback(object["fallback"])
+    if let lane = object["lane"] {
+      guard let lane = lane as? String, DiffLaneIdentity(rawValue: lane) != nil else {
+        throw DiffBridgeRawSchemaError.invalidValue
+      }
+    }
+    if let loadState = object["loadState"], !(loadState is NSNull) {
+      guard let loadState = loadState as? String,
+        DiffFileLoadState(rawValue: loadState) != nil
+      else { throw DiffBridgeRawSchemaError.invalidValue }
+    }
   }
 
   private static func validateHunk(_ object: [String: Any]) throws {
-    try validateKeys(object, allowed: ["hunkID", "header", "oldRange", "newRange", "lines"])
+    try validateKeys(
+      object,
+      allowed: ["hunkID", "header", "oldRange", "newRange", "lines"]
+    )
     try validateRange(object["oldRange"])
     try validateRange(object["newRange"])
     try validateArray(object["lines"]) {
@@ -231,12 +242,111 @@ enum DiffBridgeRawSchemaValidator {
       if let range = object["range"], !(range is NSNull) {
         try validateSelection(range)
       }
-    case "stageHunk", "unstageHunk", "discardHunk":
+    case "discardHunk":
       try validateKeys(object, allowed: ["type", "fileID", "hunkID"])
+    case "selectFile":
+      try validateKeys(object, allowed: ["type", "path", "origin", "revision"])
+      try validateRepositoryRelativePath(object["path"])
+      try validateOrigin(object["origin"])
+    case "changeFileRailFilter":
+      try validateKeys(object, allowed: ["type", "filterText", "origin", "revision"])
+      try validateFilterText(object["filterText"])
+      try validateOrigin(object["origin"])
+    case "invokeFileAction":
+      try validateKeys(object, allowed: ["type", "actionID"])
+      try validateIdentifier(object["actionID"])
+    case "requestFileDiff":
+      try validateKeys(object, allowed: ["type", "path"])
+      try validateRepositoryRelativePath(object["path"])
     case "requestCommentChip":
       try validateKeys(object, allowed: ["type", "fileID", "lineID", "side"])
+    case "refreshChangesPane", "retryChangesPane":
+      try validateKeys(object, allowed: ["type"])
+    case "selectChangesPaneSourceMode":
+      try validateKeys(object, allowed: ["type", "mode", "revision"])
+    case "setChangesPaneFileRailVisibility":
+      try validateKeys(object, allowed: ["type", "isVisible", "revision"])
     default:
       return
+    }
+  }
+
+  private static func validateFileRail(_ value: Any?) throws {
+    try validateObject(value, allowed: ["rows", "isVisible", "filterText", "selectedPath"]) {
+      if let isVisible = $0["isVisible"], !(isVisible is Bool) {
+        throw DiffBridgeRawSchemaError.invalidValue
+      }
+      if let filterText = $0["filterText"] { try validateFilterText(filterText) }
+      if let selectedPath = $0["selectedPath"], !(selectedPath is NSNull) {
+        try validateRepositoryRelativePath(selectedPath)
+        guard let selectedPath = selectedPath as? String,
+          let rows = $0["rows"] as? [[String: Any]],
+          rows.contains(where: { $0["path"] as? String == selectedPath })
+        else { throw DiffBridgeRawSchemaError.invalidValue }
+      }
+      try validateArray($0["rows"]) { row in
+        try validateKeys(
+          row,
+          allowed: [
+            "rowID", "path", "status", "stagedState", "additions", "deletions",
+            "isConflicted", "isPending", "contentState", "stageActionID", "unstageActionID",
+          ]
+        )
+        try validateIdentifier(row["rowID"])
+        try validateRepositoryRelativePath(row["path"])
+        try validateNonnegativeInteger(row["additions"])
+        try validateNonnegativeInteger(row["deletions"])
+        try validateOptionalIdentifier(row["stageActionID"])
+        try validateOptionalIdentifier(row["unstageActionID"])
+      }
+    }
+  }
+
+  private static func validateChangesPane(_ value: Any?) throws {
+    try validateObject(
+      value,
+      allowed: [
+        "protocolVersion", "paneContentID", "repositoryID", "repositoryDisplayLabel",
+        "revision", "requestID", "documentID", "generation", "sourceMode",
+        "selectedRelativeFile", "phase", "contentState", "summary", "fileRail",
+        "capabilities", "pendingOperation", "failure", "restoreValues",
+      ]
+    ) {
+      try validateObject($0["summary"], allowed: ["filesChanged", "additions", "deletions"])
+      try validateFileRail($0["fileRail"])
+      try validateObject(
+        $0["capabilities"],
+        allowed: ["availableSourceModes", "canRefresh", "canRetry", "canToggleFileRail"])
+      try validateObject($0["pendingOperation"], allowed: ["operationID", "family"])
+      try validateObject($0["failure"], allowed: ["message", "diagnosticCode"])
+      try validateStringMap($0["restoreValues"])
+    }
+  }
+
+  private static func validateStringMap(_ value: Any?) throws {
+    guard let value else { return }
+    guard let values = value as? [String: Any], values.values.allSatisfy({ $0 is String }) else {
+      throw DiffBridgeRawSchemaError.invalidValue
+    }
+  }
+
+  private static func validateRepositoryRelativePath(_ value: Any?) throws {
+    guard let value = value as? String, RepositoryRelativePath(rawValue: value) != nil else {
+      throw DiffBridgeRawSchemaError.invalidValue
+    }
+  }
+
+  private static func validateOrigin(_ value: Any?) throws {
+    guard let value = value as? String, DiffFileRailSelectionOrigin(rawValue: value) != nil else {
+      throw DiffBridgeRawSchemaError.invalidValue
+    }
+  }
+
+  private static func validateFilterText(_ value: Any?) throws {
+    guard let value = value as? String,
+      (try? DiffFileRailFilterState(filterText: value, origin: .tree)) != nil
+    else {
+      throw DiffBridgeRawSchemaError.invalidValue
     }
   }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	fixtureCapabilities,
+	fixtureChangesPaneProjection,
 	fixtureMetadata,
 	fixtureOptions,
 	fixtureRequest,
@@ -66,6 +67,108 @@ describe('strict native renderer wire', () => {
 				...fixtureRequest('completeDocument', null),
 				extra: true
 			}).ok
+		).toBe(false);
+	});
+
+	it('strictly parses file rail rows and rail/file action intents without retired hunk mutation fields', () => {
+		const fileRail = {
+			selectedPath: 'Sources/App.swift',
+			rows: [
+				{
+					rowID: 'rail-app',
+					path: 'Sources/App.swift',
+					status: 'modified',
+					stagedState: 'partial',
+					additions: 3,
+					deletions: 2,
+					isConflicted: false,
+					isPending: true,
+					contentState: 'stale',
+					stageActionID: 'stage-app',
+					unstageActionID: 'unstage-app'
+				}
+			]
+		};
+		expect(
+			StrictRendererSchema.parseRequest(
+				begin('current', {
+					payload: { documentMetadata: fixtureMetadata('current', { fileRail }) }
+				})
+			).ok
+		).toBe(true);
+		const duplicateActionRail = {
+			rows: [
+				...fileRail.rows,
+				{
+					...fileRail.rows[0],
+					rowID: 'rail-other',
+					path: 'Sources/Other.swift',
+					stageActionID: null,
+					unstageActionID: 'stage-app'
+				}
+			]
+		};
+		expect(
+			StrictRendererSchema.parseRequest(
+				begin('current', {
+					payload: {
+						documentMetadata: fixtureMetadata('current', { fileRail: duplicateActionRail })
+					}
+				})
+			).ok
+		).toBe(false);
+		expect(
+			StrictRendererSchema.parseRequest(
+				begin('current', {
+					payload: {
+						documentMetadata: fixtureMetadata('current', {
+							fileRail: { ...fileRail, selectedPath: 'Sources/Missing.swift' }
+						})
+					}
+				})
+			).ok
+		).toBe(false);
+		for (const intent of [
+			{ type: 'selectFile', path: 'Sources/App.swift', origin: 'tree', revision: 1 },
+			{ type: 'changeFileRailFilter', filterText: 'App', origin: 'tree', revision: 1 },
+			{ type: 'invokeFileAction', actionID: 'stage-app' },
+			{ type: 'navigate', target: 'nextHunk' }
+		])
+			expect(
+				StrictRendererSchema.parseEvent({
+					protocolVersion: 1,
+					requestID: 'request-1',
+					paneID: 'pane-1',
+					documentID: 'document-1',
+					generation: 1,
+					eventID: `event-${intent.type}`,
+					event: 'actionRequested',
+					payload: { intent }
+				}).ok
+			).toBe(true);
+		for (const retired of ['stageHunk', 'unstageHunk'])
+			expect(
+				StrictRendererSchema.parseEvent({
+					protocolVersion: 1,
+					requestID: 'request-1',
+					paneID: 'pane-1',
+					documentID: 'document-1',
+					generation: 1,
+					eventID: `event-${retired}`,
+					event: 'actionRequested',
+					payload: { intent: { type: retired, fileID: 'normal-file', hunkID: 'normal-hunk' } }
+				}).ok
+			).toBe(false);
+		expect(
+			StrictRendererSchema.parseRequest(
+				begin('current', {
+					payload: {
+						documentMetadata: fixtureMetadata('current', {
+							fileRail: { rows: [{ ...fileRail.rows[0], path: '../App.swift' }] }
+						})
+					}
+				})
+			).ok
 		).toBe(false);
 	});
 
@@ -214,6 +317,51 @@ describe('normalized source model', () => {
 });
 
 describe('renderer request lifecycle', () => {
+	it('applies native restoration without echoing selection, focus, or restore events', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1));
+		const emittedBeforeRestore = emitted.length;
+
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'restoreHints',
+					{
+						restoreHints: {
+							focusedTarget: {
+								fileID: 'normal-file',
+								hunkID: 'normal-hunk',
+								lineID: 'added-line'
+							},
+							selection: null
+						}
+					},
+					2
+				)
+			)
+		).toBe(true);
+		expect(emitted.slice(emittedBeforeRestore)).toEqual([]);
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'restoreHints',
+					{
+						restoreHints: {
+							focusedTarget: {
+								fileID: 'normal-file',
+								hunkID: 'normal-hunk',
+								lineID: 'added-line'
+							}
+						}
+					},
+					3
+				)
+			)
+		).toBe(true);
+	});
+
 	it('reconfigures one renderer lifetime with exact injected runtime values and a fresh ready', () => {
 		const emitted: RendererEvent[] = [];
 		const controller = new RendererController((event) => emitted.push(event));
@@ -280,7 +428,7 @@ describe('renderer request lifecycle', () => {
 		).toBe(true);
 	});
 
-	it('tombstones superseded requests across generations and after successor cancellation', () => {
+	it('allows only a strictly newer generation to reuse a cancelled request identity', () => {
 		const controller = new RendererController(() => {});
 		expect(controller.receive(begin())).toBe(true);
 		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 2 }))).toBe(
@@ -293,11 +441,29 @@ describe('renderer request lifecycle', () => {
 			)
 		).toBe(true);
 		expect(controller.receive(begin('current', {}, 3))).toBe(false);
-		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 3 }, 2))).toBe(
+		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 1 }, 2))).toBe(
 			false
 		);
-		expect(controller.receive(begin('current', { requestID: 'request-3', generation: 2 }))).toBe(
+		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 2 }, 2))).toBe(
+			false
+		);
+		expect(
+			controller.configure(
+				fixtureRuntimeConfiguration({
+					identity: {
+						requestID: 'request-2',
+						paneID: 'pane-1',
+						documentID: 'document-1',
+						generation: 3
+					}
+				})
+			)
+		).toBe(true);
+		expect(controller.receive(begin('current', { requestID: 'request-2', generation: 3 }, 2))).toBe(
 			true
+		);
+		expect(controller.receive(begin('current', { requestID: 'request-3', generation: 2 }))).toBe(
+			false
 		);
 	});
 
@@ -452,6 +618,144 @@ describe('renderer request lifecycle', () => {
 });
 
 describe('renderer presentation and event parity', () => {
+	it('updates Changes pane state without replacing files or unchanged rail rows', () => {
+		const controller = new RendererController(() => {});
+		const changesPane = fixtureChangesPaneProjection({
+			fileRail: {
+				rows: [
+					{
+						rowID: 'rail-app',
+						path: 'Sources/App.swift',
+						status: 'modified',
+						stagedState: 'partial',
+						additions: 1,
+						deletions: 1,
+						isConflicted: false,
+						isPending: false,
+						contentState: 'current',
+						stageActionID: 'stage-app',
+						unstageActionID: null
+					}
+				],
+				isVisible: true,
+				filterText: '',
+				selectedPath: 'Sources/App.swift'
+			}
+		});
+		controller.receive(
+			fixtureRequest('beginDocument', {
+				documentMetadata: fixtureMetadata('current', { changesPane })
+			})
+		);
+		controller.receive(fixtureRequest('appendItems', { items: [normalFixture()] }, 1));
+		const files = controller.snapshot.files;
+		const rail = controller.snapshot.fileRail;
+		const rows = rail?.rows;
+		const paneWithoutRail: Record<string, unknown> = { ...changesPane };
+		delete paneWithoutRail.fileRail;
+
+		expect(
+			controller.receive(
+				fixtureRequest(
+					'updateChangesPane',
+					{
+						changesPane: {
+							...paneWithoutRail,
+							revision: 2,
+							selectedRelativeFile: 'Sources/App.swift',
+							phase: 'refreshing'
+						}
+					},
+					2
+				)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toBe(files);
+		expect(controller.snapshot.fileRail).toBe(rail);
+		expect(controller.snapshot.fileRail?.rows).toBe(rows);
+		expect(controller.snapshot.changesPane?.phase).toBe('refreshing');
+	});
+
+	it('replaces one file atomically after receiving all update fragments', () => {
+		const controller = new RendererController(() => {});
+		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
+		controller.receive(begin());
+		controller.receive(fixtureRequest('appendItems', { items: [normalFixture(), second] }, 1));
+		const files = controller.snapshot.files;
+		const secondSnapshot = files[1];
+		const loaded = normalFixture({ loadState: null, stats: { additions: 2, deletions: 1 } });
+
+		expect(
+			controller.receive(fixtureRequest('beginFileUpdate', { fileID: 'normal-file' }, 2))
+		).toBe(true);
+		expect(
+			controller.receive(
+				fixtureRequest('appendFileUpdate', { fileID: 'normal-file', items: [loaded] }, 3)
+			)
+		).toBe(true);
+		expect(controller.snapshot.files).toBe(files);
+		expect(controller.snapshot.files[0].stats.additions).toBe(1);
+
+		expect(
+			controller.receive(fixtureRequest('completeFileUpdate', { fileID: 'normal-file' }, 4))
+		).toBe(true);
+		expect(controller.snapshot.files).not.toBe(files);
+		expect(controller.snapshot.files[0].stats.additions).toBe(2);
+		expect(controller.snapshot.files[1]).toBe(secondSnapshot);
+	});
+
+	it('keeps individual and toolbar collapse state controlled by the web renderer', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
+				1
+			)
+		);
+
+		expect(controller.setFileCollapsed('normal-file', false)).toBe(true);
+		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
+			false
+		);
+		expect(controller.setFileCollapsed('missing-file', false)).toBe(false);
+
+		controller.expandAll();
+		expect(controller.snapshot.files.every((file) => !file.collapsed)).toBe(true);
+		controller.collapseAll();
+		expect(controller.snapshot.files.every((file) => file.collapsed)).toBe(true);
+	});
+
+	it('preserves accordion state when native redelivers the current document', () => {
+		const controller = new RendererController(() => {});
+		controller.receive(begin());
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
+				1
+			)
+		);
+		controller.setFileCollapsed('normal-file', false);
+
+		controller.receive(begin('current', {}, 2));
+		controller.receive(
+			fixtureRequest(
+				'appendItems',
+				{ items: [rendererFixtures.normal, rendererFixtures.rawFallback] },
+				3
+			)
+		);
+
+		expect(controller.snapshot.files.find((file) => file.fileID === 'normal-file')?.collapsed).toBe(
+			false
+		);
+		expect(
+			controller.snapshot.files.find((file) => file.fileID === 'raw-fallback')?.collapsed
+		).toBe(true);
+	});
+
 	it('completes an empty delivered revision exactly once without a renderer commit', () => {
 		const emitted: RendererEvent[] = [];
 		const controller = new RendererController((event) => emitted.push(event));
@@ -577,13 +881,12 @@ describe('renderer presentation and event parity', () => {
 			documentID: 'document-1',
 			stale: true,
 			phase: 'degraded',
-			announcement: 'Stale content; changes are disabled'
+			announcement: 'Stale content; stage and unstage actions are disabled'
 		});
 		expect(controller.requestAction({ type: 'navigate', target: 'nextFile' })).toBe(true);
 		expect(controller.requestAction({ type: 'copy', range: null })).toBe(true);
 		for (const intent of [
-			{ type: 'stageHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
-			{ type: 'unstageHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
+			{ type: 'invokeFileAction', actionID: 'stage-normal-file' },
 			{ type: 'discardHunk', fileID: 'normal-file', hunkID: 'normal-hunk' },
 			{ type: 'requestCommentChip', fileID: 'normal-file', lineID: 'added-line', side: 'new' }
 		] as const)
@@ -630,5 +933,21 @@ describe('renderer presentation and event parity', () => {
 			'code',
 			'message'
 		]);
+	});
+
+	it('emits the exact bounded file rail degradation payload', () => {
+		const emitted: RendererEvent[] = [];
+		const controller = new RendererController((event) => emitted.push(event));
+		controller.receive(begin());
+
+		expect(controller.markFileRailDegraded()).toBe(true);
+		expect(emitted.at(-1)).toMatchObject({
+			event: 'renderProgress',
+			payload: {
+				progress: { phase: 'degraded', completedItems: 0, totalItems: null },
+				degradedCode: 'fileRailUnavailable'
+			}
+		});
+		expect(Object.keys(emitted.at(-1)?.payload ?? {})).toEqual(['progress', 'degradedCode']);
 	});
 });

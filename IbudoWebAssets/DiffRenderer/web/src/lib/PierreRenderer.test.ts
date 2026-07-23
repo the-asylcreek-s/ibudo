@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { render } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import PierreRenderer from './PierreRenderer.svelte';
@@ -7,10 +7,8 @@ import type { PierreRendererPort } from './pierre-adapter';
 import type { DiffFile } from './renderer';
 
 describe('Pierre renderer component integration', () => {
-	it('delivers ordered append-only updates and routes find, keyboard, and copy controls', async () => {
+	it('delivers ordered append-only updates without renderer-local action controls', async () => {
 		const append = vi.fn<(files: readonly DiffFile[]) => boolean>(() => true);
-		const findNext = vi.fn();
-		const onCopy = vi.fn();
 		const adapter: PierreRendererPort = {
 			selection: null,
 			fallback: null,
@@ -20,7 +18,7 @@ describe('Pierre renderer component integration', () => {
 			update: vi.fn(() => true),
 			replace: vi.fn(() => true),
 			find: vi.fn(() => [{}]),
-			findNext,
+			findNext: vi.fn(),
 			restore: vi.fn(),
 			release: vi.fn()
 		};
@@ -28,29 +26,20 @@ describe('Pierre renderer component integration', () => {
 		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
 		const runtimeConfiguration = fixtureRuntimeConfiguration({
 			workerPoolSize: 5,
-			highlightCacheEntries: 7,
-			renderPolicy: {
-				...fixtureRuntimeConfiguration().renderPolicy,
-				budget: {
-					...fixtureRuntimeConfiguration().renderPolicy.budget,
-					highlightSourceBytes: 9
-				}
-			}
+			highlightCacheEntries: 7
 		});
 		const createAdapter = vi.fn(() => adapter);
 		const result = render(PierreRenderer, {
 			props: {
 				files: [{ ...first, collapsed: false, fallbackReason: null }],
 				runtimeConfiguration,
-				onCopy,
 				createAdapter
 			}
 		});
 		expect(createAdapter).toHaveBeenCalledWith(
 			expect.objectContaining({
 				poolSize: 5,
-				totalASTLRUCacheSize: 7,
-				highlightSourceBytes: 9
+				totalASTLRUCacheSize: 7
 			})
 		);
 		expect(
@@ -62,7 +51,6 @@ describe('Pierre renderer component integration', () => {
 				{ ...second, collapsed: false, fallbackReason: null }
 			],
 			runtimeConfiguration,
-			onCopy,
 			createAdapter
 		});
 		expect(
@@ -75,19 +63,13 @@ describe('Pierre renderer component integration', () => {
 				{ ...second, collapsed: false, fallbackReason: null }
 			],
 			runtimeConfiguration,
-			onCopy,
 			createAdapter
 		});
 		expect(append).toHaveBeenCalledTimes(appendCount);
-		const input = screen.getByRole('searchbox', { name: 'Find in diff' });
-		await fireEvent.input(input, { target: { value: 'shared' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Find' }));
-		expect(adapter.find).toHaveBeenCalledWith('shared');
-		expect(screen.getByRole('status').textContent).toBe('1 matches');
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(findNext).toHaveBeenCalledTimes(2);
-		await fireEvent.click(screen.getByRole('button', { name: 'Copy selection' }));
-		expect(onCopy).toHaveBeenCalledWith(null);
+		expect(createAdapter).toHaveBeenCalledOnce();
+		expect(adapter.release).not.toHaveBeenCalled();
+		expect(result.container.querySelector('button')).toBeNull();
+		expect(result.container.querySelector('input[type="search"]')).toBeNull();
 	});
 
 	it('reports only successfully committed current revisions', async () => {
@@ -223,5 +205,150 @@ describe('Pierre renderer component integration', () => {
 		]);
 		expect(onIncrementalUpdate).toHaveBeenCalledOnce();
 		expect(replace).not.toHaveBeenCalled();
+	});
+
+	it('replaces a loaded file when incremental update rejects its unloaded placeholder', async () => {
+		const replace = vi.fn(() => true);
+		const update = vi.fn(() => false);
+		const onRenderCommitted = vi.fn();
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update,
+			replace,
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const loaded = normalFixture();
+		const unloaded = { ...loaded, hunks: null, loadState: 'unloaded' as const };
+		const runtimeConfiguration = fixtureRuntimeConfiguration();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...unloaded, collapsed: true, fallbackReason: null }],
+				renderRevision: 1,
+				runtimeConfiguration,
+				onRenderCommitted,
+				createAdapter: () => adapter
+			}
+		});
+		onRenderCommitted.mockClear();
+
+		await result.rerender({
+			files: [{ ...loaded, collapsed: false, fallbackReason: null }],
+			renderRevision: 2,
+			runtimeConfiguration,
+			onRenderCommitted,
+			createAdapter: () => adapter
+		});
+
+		expect(update).toHaveBeenCalled();
+		expect(replace).toHaveBeenCalledWith([
+			expect.objectContaining({ fileID: loaded.fileID, hunks: loaded.hunks })
+		]);
+		expect(onRenderCommitted).toHaveBeenCalledWith(2);
+	});
+
+	it('retains a focused file across a transient empty delivery', async () => {
+		const replace = vi.fn(() => true);
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update: vi.fn(() => true),
+			replace,
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const first = normalFixture();
+		const second = normalFixture({ fileID: 'second-file', displayPath: 'Second.swift' });
+		const runtimeConfiguration = fixtureRuntimeConfiguration();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...first, collapsed: true, fallbackReason: null }],
+				retainOnEmpty: true,
+				runtimeConfiguration,
+				createAdapter: () => adapter
+			}
+		});
+
+		await result.rerender({
+			files: [],
+			retainOnEmpty: true,
+			runtimeConfiguration,
+			createAdapter: () => adapter
+		});
+		expect(replace).not.toHaveBeenCalled();
+
+		await result.rerender({
+			files: [{ ...second, collapsed: true, fallbackReason: null }],
+			retainOnEmpty: true,
+			runtimeConfiguration,
+			createAdapter: () => adapter
+		});
+		expect(replace).toHaveBeenCalledWith([
+			expect.objectContaining({ fileID: 'second-file', displayPath: 'Second.swift' })
+		]);
+	});
+
+	it('focuses a tree-selected file through Pierre without emitting a native focus echo', async () => {
+		const focusFile = vi.fn(() => true);
+		const adapter: PierreRendererPort = {
+			selection: null,
+			fallback: null,
+			findHasMore: false,
+			mount: vi.fn(),
+			append: vi.fn(() => true),
+			update: vi.fn(() => true),
+			replace: vi.fn(() => true),
+			find: vi.fn(() => []),
+			findNext: vi.fn(),
+			focusFile,
+			restore: vi.fn(),
+			release: vi.fn()
+		};
+		const onEvent = vi.fn();
+		const onFocus = vi.fn();
+		const result = render(PierreRenderer, {
+			props: {
+				files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+				focusPath: null,
+				runtimeConfiguration: fixtureRuntimeConfiguration(),
+				onEvent,
+				onFocus,
+				createAdapter: () => adapter
+			}
+		});
+
+		await result.rerender({
+			files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+			focusPath: 'Sources/App.swift',
+			runtimeConfiguration: fixtureRuntimeConfiguration(),
+			onEvent,
+			onFocus,
+			createAdapter: () => adapter
+		});
+
+		expect(focusFile).toHaveBeenCalledWith('Sources/App.swift');
+		expect(onFocus).toHaveBeenCalledOnce();
+		focusFile.mockReturnValue(false);
+		await result.rerender({
+			files: [{ ...normalFixture(), collapsed: false, fallbackReason: null }],
+			focusPath: 'Sources/Missing.swift',
+			runtimeConfiguration: fixtureRuntimeConfiguration(),
+			onEvent,
+			onFocus,
+			createAdapter: () => adapter
+		});
+		expect(onFocus).toHaveBeenCalledOnce();
+		expect(onEvent).not.toHaveBeenCalledWith('focusedTargetChanged', expect.anything());
 	});
 });

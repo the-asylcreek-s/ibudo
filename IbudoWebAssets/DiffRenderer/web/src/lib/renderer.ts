@@ -67,39 +67,43 @@ export interface DiffFile {
 	language: string | null;
 	isBinary: boolean;
 	isGenerated: boolean;
-	sizeClass: 'normal' | 'large' | 'unrenderable';
-	sizeReasons: Array<
-		| 'sourceBytes'
-		| 'fileCount'
-		| 'lineCount'
-		| 'maximumLineBytes'
-		| 'binary'
-		| 'generated'
-		| 'deletionHeavy'
-	>;
+	sizeClass: 'renderable' | 'unrenderable';
+	sizeReasons: Array<'binary'>;
 	hunks: DiffHunk[] | null;
 	fallback: DiffFallback | null;
+	lane?: 'staged' | 'unstaged' | null;
+	loadState?: 'unloaded' | 'loading' | null;
 }
 
 export interface DiffRendererCapabilities {
 	navigation: boolean;
 	copy: boolean;
-	stageHunk: boolean;
-	unstageHunk: boolean;
+	fileAction: boolean;
 	discardHunk: boolean;
 	commentChip: boolean;
 }
 
-export interface RenderBudget {
-	normalSourceBytes: number;
-	normalFileCount: number;
-	normalLineCount: number;
-	normalMaximumLineBytes: number;
-	highlightSourceBytes: number;
-	hardSourceBytes: number;
-	hardFileCount: number;
-	hardLineCount: number;
-	hardMaximumLineBytes: number;
+export type DiffFileRailSelectionOrigin = 'native' | 'tree';
+
+export interface DiffFileRailRow {
+	rowID: string;
+	path: string;
+	status: DiffFile['status'];
+	stagedState: 'unstaged' | 'staged' | 'partial';
+	additions: number;
+	deletions: number;
+	isConflicted: boolean;
+	isPending: boolean;
+	contentState: 'current' | 'stale' | 'fallback';
+	stageActionID: string | null;
+	unstageActionID: string | null;
+}
+
+export interface DiffFileRailSnapshot {
+	rows: DiffFileRailRow[];
+	isVisible?: boolean;
+	filterText?: string;
+	selectedPath?: string | null;
 }
 
 interface DocumentMetadata {
@@ -109,10 +113,41 @@ interface DocumentMetadata {
 	summary: { filesChanged: number; additions: number; deletions: number };
 	options: DiffRendererOptions;
 	fallback: DiffFallback | null;
+	fileRail: DiffFileRailSnapshot | null;
+	changesPane?: ChangesPaneProjection | null;
+}
+
+export type ChangesPaneSourceMode = 'working_tree' | 'staged';
+export type ChangesPanePhase =
+	'loading' | 'clean' | 'ready' | 'refreshing' | 'pending' | 'unavailable' | 'failure' | 'degraded';
+
+export interface ChangesPaneProjection {
+	protocolVersion: 1;
+	paneContentID: string;
+	repositoryID: string;
+	repositoryDisplayLabel: string;
+	revision: number;
+	requestID: string;
+	documentID: string;
+	generation: number;
+	sourceMode: ChangesPaneSourceMode;
+	selectedRelativeFile?: string | null;
+	phase: ChangesPanePhase;
+	contentState: 'current' | 'stale';
+	summary: { filesChanged: number; additions: number; deletions: number };
+	fileRail?: DiffFileRailSnapshot | null;
+	capabilities: {
+		availableSourceModes: ChangesPaneSourceMode[];
+		canRefresh: boolean;
+		canRetry: boolean;
+		canToggleFileRail: boolean;
+	};
+	pendingOperation?: { operationID: string; family: string } | null;
+	failure?: { message: string; diagnosticCode: string } | null;
+	restoreValues: Record<string, string>;
 }
 
 export interface DiffRenderPolicy {
-	budget: RenderBudget;
 	boundedFallbackBytes: number;
 }
 
@@ -145,6 +180,11 @@ interface RendererRequest {
 		| 'beginDocument'
 		| 'appendItems'
 		| 'completeDocument'
+		| 'updateChangesPane'
+		| 'beginFileUpdate'
+		| 'appendFileUpdate'
+		| 'completeFileUpdate'
+		| 'activateFile'
 		| 'updateOptions'
 		| 'restoreHints'
 		| 'cancelRequest'
@@ -155,8 +195,21 @@ interface RendererRequest {
 export type DiffRendererIntent =
 	| { type: 'navigate'; target: 'previousFile' | 'nextFile' | 'previousHunk' | 'nextHunk' }
 	| { type: 'copy'; range?: DiffSelectionAnchor | null }
-	| { type: 'stageHunk' | 'unstageHunk' | 'discardHunk'; fileID: string; hunkID: string }
-	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide };
+	| { type: 'selectFile'; path: string; origin: DiffFileRailSelectionOrigin; revision?: number }
+	| {
+			type: 'changeFileRailFilter';
+			filterText: string;
+			origin: DiffFileRailSelectionOrigin;
+			revision?: number;
+	  }
+	| { type: 'invokeFileAction'; actionID: string }
+	| { type: 'requestFileDiff'; path: string }
+	| { type: 'discardHunk'; fileID: string; hunkID: string }
+	| { type: 'requestCommentChip'; fileID: string; lineID: string; side: DiffLineSide }
+	| { type: 'refreshChangesPane' }
+	| { type: 'selectChangesPaneSourceMode'; mode: ChangesPaneSourceMode; revision?: number }
+	| { type: 'setChangesPaneFileRailVisibility'; isVisible: boolean; revision?: number }
+	| { type: 'retryChangesPane' };
 
 export interface RendererEvent {
 	protocolVersion: 1;
@@ -201,6 +254,18 @@ const optionalInteger = (value: unknown) => value === undefined || nullableInteg
 const optionalText = (value: unknown) => value === undefined || nullableText(value);
 const nullableIdentifier = (value: unknown) => value === null || identifier(value);
 const optionalIdentifier = (value: unknown) => value === undefined || nullableIdentifier(value);
+const hasControlCharacters = (value: string) =>
+	[...value].some((character) => {
+		const code = character.codePointAt(0) ?? 0;
+		return code <= 31 || code === 127;
+	});
+const repositoryRelativePath = (value: unknown): value is string =>
+	typeof value === 'string' &&
+	value.length > 0 &&
+	!value.startsWith('/') &&
+	!value.includes('\\') &&
+	!hasControlCharacters(value) &&
+	value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..');
 
 const parseFallback = (value: unknown): value is DiffFallback => {
 	if (!object(value) || typeof value.type !== 'string') return false;
@@ -263,7 +328,7 @@ const parseFile = (value: unknown): value is DiffFile =>
 			'sizeClass',
 			'sizeReasons'
 		],
-		['oldDisplayPath', 'language', 'hunks', 'fallback']
+		['oldDisplayPath', 'language', 'hunks', 'fallback', 'lane', 'loadState']
 	) &&
 	typeof value.fileID === 'string' &&
 	typeof value.displayPath === 'string' &&
@@ -285,19 +350,15 @@ const parseFile = (value: unknown): value is DiffFile =>
 	optionalText(value.language) &&
 	typeof value.isBinary === 'boolean' &&
 	typeof value.isGenerated === 'boolean' &&
-	enumValue(value.sizeClass, ['normal', 'large', 'unrenderable']) &&
+	enumValue(value.sizeClass, ['renderable', 'unrenderable']) &&
 	Array.isArray(value.sizeReasons) &&
-	value.sizeReasons.every((reason) =>
-		enumValue(reason, [
-			'sourceBytes',
-			'fileCount',
-			'lineCount',
-			'maximumLineBytes',
-			'binary',
-			'generated',
-			'deletionHeavy'
-		])
-	) &&
+	value.sizeReasons.every((reason) => enumValue(reason, ['binary'])) &&
+	(value.lane === undefined ||
+		value.lane === null ||
+		enumValue(value.lane, ['staged', 'unstaged'])) &&
+	(value.loadState === undefined ||
+		value.loadState === null ||
+		enumValue(value.loadState, ['unloaded', 'loading'])) &&
 	(value.hunks === undefined ||
 		value.hunks === null ||
 		(Array.isArray(value.hunks) && value.hunks.every(parseHunk))) &&
@@ -305,34 +366,76 @@ const parseFile = (value: unknown): value is DiffFile =>
 
 const parseCapabilities = (value: unknown): value is DiffRendererCapabilities =>
 	object(value) &&
-	exactKeys(value, [
-		'navigation',
-		'copy',
-		'stageHunk',
-		'unstageHunk',
-		'discardHunk',
-		'commentChip'
-	]) &&
+	exactKeys(value, ['navigation', 'copy', 'fileAction', 'discardHunk', 'commentChip']) &&
 	Object.values(value).every((item) => typeof item === 'boolean');
 
-const parseBudget = (value: unknown): value is RenderBudget => {
-	const keys = [
-		'normalSourceBytes',
-		'normalFileCount',
-		'normalLineCount',
-		'normalMaximumLineBytes',
-		'highlightSourceBytes',
-		'hardSourceBytes',
-		'hardFileCount',
-		'hardLineCount',
-		'hardMaximumLineBytes'
-	];
-	return object(value) && exactKeys(value, keys) && keys.every((key) => integer(value[key]));
+const parseFileRailRow = (value: unknown): value is DiffFileRailRow =>
+	object(value) &&
+	exactKeys(
+		value,
+		[
+			'rowID',
+			'path',
+			'status',
+			'stagedState',
+			'additions',
+			'deletions',
+			'isConflicted',
+			'isPending',
+			'contentState'
+		],
+		['stageActionID', 'unstageActionID']
+	) &&
+	identifier(value.rowID) &&
+	repositoryRelativePath(value.path) &&
+	enumValue(value.status, [
+		'added',
+		'modified',
+		'deleted',
+		'renamed',
+		'copied',
+		'typeChanged',
+		'unmerged',
+		'unknown'
+	]) &&
+	enumValue(value.stagedState, ['unstaged', 'staged', 'partial']) &&
+	integer(value.additions) &&
+	integer(value.deletions) &&
+	typeof value.isConflicted === 'boolean' &&
+	typeof value.isPending === 'boolean' &&
+	enumValue(value.contentState, ['current', 'stale', 'fallback']) &&
+	(value.stageActionID === undefined || nullableIdentifier(value.stageActionID)) &&
+	(value.unstageActionID === undefined || nullableIdentifier(value.unstageActionID));
+
+const uniqueFileActionIDs = (rows: readonly DiffFileRailRow[]) => {
+	const actionIDs = rows.flatMap((row) =>
+		[row.stageActionID, row.unstageActionID].filter((value): value is string => value != null)
+	);
+	return new Set(actionIDs).size === actionIDs.length;
 };
+
+const parseFileRail = (value: unknown): value is DiffFileRailSnapshot =>
+	object(value) &&
+	exactKeys(value, ['rows'], ['isVisible', 'filterText', 'selectedPath']) &&
+	Array.isArray(value.rows) &&
+	value.rows.every(parseFileRailRow) &&
+	new Set(value.rows.map((row) => row.rowID)).size === value.rows.length &&
+	uniqueFileActionIDs(value.rows) &&
+	(value.isVisible === undefined || typeof value.isVisible === 'boolean') &&
+	(value.filterText === undefined ||
+		(typeof value.filterText === 'string' && value.filterText.length <= 256)) &&
+	(value.selectedPath === undefined ||
+		value.selectedPath === null ||
+		(repositoryRelativePath(value.selectedPath) &&
+			value.rows.some((row) => row.path === value.selectedPath)));
 
 const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	object(value) &&
-	exactKeys(value, ['documentID', 'sourceKey', 'generation', 'summary', 'options'], ['fallback']) &&
+	exactKeys(
+		value,
+		['documentID', 'sourceKey', 'generation', 'summary', 'options'],
+		['fallback', 'fileRail', 'changesPane']
+	) &&
 	identifier(value.documentID) &&
 	typeof value.sourceKey === 'string' &&
 	integer(value.generation) &&
@@ -340,7 +443,100 @@ const parseMetadata = (value: unknown): value is DocumentMetadata =>
 	exactKeys(value.summary, ['filesChanged', 'additions', 'deletions']) &&
 	Object.values(value.summary).every(integer) &&
 	parseOptions(value.options) &&
-	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback));
+	(value.fallback === undefined || value.fallback === null || parseFallback(value.fallback)) &&
+	(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail)) &&
+	(value.changesPane === undefined ||
+		value.changesPane === null ||
+		parseChangesPane(value.changesPane));
+
+function parseChangesPane(value: unknown): value is ChangesPaneProjection {
+	if (
+		!object(value) ||
+		!exactKeys(
+			value,
+			[
+				'protocolVersion',
+				'paneContentID',
+				'repositoryID',
+				'repositoryDisplayLabel',
+				'revision',
+				'requestID',
+				'documentID',
+				'generation',
+				'sourceMode',
+				'phase',
+				'contentState',
+				'summary',
+				'capabilities',
+				'restoreValues'
+			],
+			['selectedRelativeFile', 'fileRail', 'pendingOperation', 'failure']
+		) ||
+		value.protocolVersion !== 1 ||
+		!identifier(value.paneContentID) ||
+		!identifier(value.repositoryID) ||
+		typeof value.repositoryDisplayLabel !== 'string' ||
+		!integer(value.revision) ||
+		!identifier(value.requestID) ||
+		!identifier(value.documentID) ||
+		!integer(value.generation) ||
+		!enumValue(value.sourceMode, ['working_tree', 'staged']) ||
+		!(
+			value.selectedRelativeFile === undefined ||
+			value.selectedRelativeFile === null ||
+			repositoryRelativePath(value.selectedRelativeFile)
+		) ||
+		!enumValue(value.phase, [
+			'loading',
+			'clean',
+			'ready',
+			'refreshing',
+			'pending',
+			'unavailable',
+			'failure',
+			'degraded'
+		]) ||
+		!enumValue(value.contentState, ['current', 'stale']) ||
+		!object(value.summary) ||
+		!exactKeys(value.summary, ['filesChanged', 'additions', 'deletions']) ||
+		!Object.values(value.summary).every(integer) ||
+		!(value.fileRail === undefined || value.fileRail === null || parseFileRail(value.fileRail)) ||
+		!object(value.capabilities) ||
+		!exactKeys(value.capabilities, [
+			'availableSourceModes',
+			'canRefresh',
+			'canRetry',
+			'canToggleFileRail'
+		]) ||
+		!Array.isArray(value.capabilities.availableSourceModes) ||
+		!value.capabilities.availableSourceModes.every((mode) =>
+			enumValue(mode, ['working_tree', 'staged'])
+		) ||
+		typeof value.capabilities.canRefresh !== 'boolean' ||
+		typeof value.capabilities.canRetry !== 'boolean' ||
+		typeof value.capabilities.canToggleFileRail !== 'boolean' ||
+		!object(value.restoreValues) ||
+		!Object.values(value.restoreValues).every((entry) => typeof entry === 'string')
+	)
+		return false;
+	if (
+		value.pendingOperation !== undefined &&
+		value.pendingOperation !== null &&
+		(!object(value.pendingOperation) ||
+			!exactKeys(value.pendingOperation, ['operationID', 'family']) ||
+			!identifier(value.pendingOperation.operationID) ||
+			!identifier(value.pendingOperation.family))
+	)
+		return false;
+	return (
+		value.failure === undefined ||
+		value.failure === null ||
+		(object(value.failure) &&
+			exactKeys(value.failure, ['message', 'diagnosticCode']) &&
+			typeof value.failure.message === 'string' &&
+			identifier(value.failure.diagnosticCode))
+	);
+}
 
 const parseFocusedTarget = (value: unknown): value is DiffFocusedTargetAnchor =>
 	object(value) &&
@@ -419,20 +615,57 @@ const parseIntent = (value: unknown) => {
 				exactKeys(value, ['type'], ['range']) &&
 				(value.range === undefined || value.range === null || parseSelection(value.range))
 			);
-		case 'stageHunk':
-		case 'unstageHunk':
 		case 'discardHunk':
 			return (
 				exactKeys(value, ['type', 'fileID', 'hunkID']) &&
 				identifier(value.fileID) &&
 				identifier(value.hunkID)
 			);
+		case 'selectFile':
+			return (
+				exactKeys(value, ['type', 'path', 'origin', 'revision']) &&
+				repositoryRelativePath(value.path) &&
+				enumValue(value.origin, ['native', 'tree']) &&
+				integer(value.revision) &&
+				value.revision > 0
+			);
+		case 'changeFileRailFilter':
+			return (
+				exactKeys(value, ['type', 'filterText', 'origin', 'revision']) &&
+				typeof value.filterText === 'string' &&
+				value.filterText.length <= 256 &&
+				!hasControlCharacters(value.filterText) &&
+				enumValue(value.origin, ['native', 'tree']) &&
+				integer(value.revision) &&
+				value.revision > 0
+			);
+		case 'invokeFileAction':
+			return exactKeys(value, ['type', 'actionID']) && identifier(value.actionID);
+		case 'requestFileDiff':
+			return exactKeys(value, ['type', 'path']) && repositoryRelativePath(value.path);
 		case 'requestCommentChip':
 			return (
 				exactKeys(value, ['type', 'fileID', 'lineID', 'side']) &&
 				identifier(value.fileID) &&
 				identifier(value.lineID) &&
 				enumValue(value.side, ['old', 'new'])
+			);
+		case 'refreshChangesPane':
+		case 'retryChangesPane':
+			return exactKeys(value, ['type']);
+		case 'selectChangesPaneSourceMode':
+			return (
+				exactKeys(value, ['type', 'mode', 'revision']) &&
+				enumValue(value.mode, ['working_tree', 'staged']) &&
+				integer(value.revision) &&
+				value.revision > 0
+			);
+		case 'setChangesPaneFileRailVisibility':
+			return (
+				exactKeys(value, ['type', 'isVisible', 'revision']) &&
+				typeof value.isVisible === 'boolean' &&
+				integer(value.revision) &&
+				value.revision > 0
 			);
 		default:
 			return false;
@@ -452,7 +685,8 @@ const parseEventPayload = (event: RendererEvent['event'], value: unknown) => {
 					enumValue(value.degradedCode, [
 						'boundedFallback',
 						'highlightingUnavailable',
-						'staleContent'
+						'staleContent',
+						'fileRailUnavailable'
 					]))
 			);
 		case 'renderFailed':
@@ -475,8 +709,7 @@ const parseEventPayload = (event: RendererEvent['event'], value: unknown) => {
 
 const parseRenderPolicy = (value: unknown) =>
 	object(value) &&
-	exactKeys(value, ['budget', 'boundedFallbackBytes']) &&
-	parseBudget(value.budget) &&
+	exactKeys(value, ['boundedFallbackBytes']) &&
 	integer(value.boundedFallbackBytes);
 
 const parseOptions = (value: unknown): value is DiffRendererOptions =>
@@ -514,6 +747,21 @@ const parsePayload = (
 		case 'appendItems':
 			return (
 				exactKeys(value, ['items']) && Array.isArray(value.items) && value.items.every(parseFile)
+			);
+		case 'updateChangesPane':
+			return exactKeys(value, ['changesPane']) && parseChangesPane(value.changesPane);
+		case 'beginFileUpdate':
+		case 'completeFileUpdate':
+		case 'activateFile':
+			return exactKeys(value, ['fileID']) && identifier(value.fileID);
+		case 'appendFileUpdate':
+			return (
+				exactKeys(value, ['fileID', 'items']) &&
+				identifier(value.fileID) &&
+				Array.isArray(value.items) &&
+				value.items.length > 0 &&
+				value.items.every(parseFile) &&
+				value.items.every((file) => file.fileID === value.fileID)
 			);
 		case 'updateOptions':
 			return exactKeys(value, ['options']) && parseOptions(value.options);
@@ -554,6 +802,11 @@ export const StrictRendererSchema = {
 				'beginDocument',
 				'appendItems',
 				'completeDocument',
+				'updateChangesPane',
+				'beginFileUpdate',
+				'appendFileUpdate',
+				'completeFileUpdate',
+				'activateFile',
 				'updateOptions',
 				'restoreHints',
 				'cancelRequest',
@@ -636,6 +889,7 @@ const fileMetadataEqual = (left: DiffFile, right: DiffFile) =>
 	left.sizeClass === right.sizeClass &&
 	left.sizeReasons.length === right.sizeReasons.length &&
 	left.sizeReasons.every((reason, index) => reason === right.sizeReasons[index]) &&
+	(left.lane ?? null) === (right.lane ?? null) &&
 	fallbackEqual(left.fallback ?? null, right.fallback ?? null);
 
 const hunkMetadataEqual = (left: DiffHunk, right: DiffHunk) =>
@@ -788,12 +1042,16 @@ export class NormalizedDiffModel {
 	restore(hints: DiffRestoreHints) {
 		const focused =
 			hints.focusedTarget !== null &&
+			hints.focusedTarget !== undefined &&
 			this.lines.some(
 				(line) =>
 					line.fileID === hints.focusedTarget?.fileID &&
 					(!hints.focusedTarget.lineID || line.lineID === hints.focusedTarget.lineID)
 			);
-		const selected = hints.selection !== null && this.copy(hints.selection).length > 0;
+		const selected =
+			hints.selection !== null &&
+			hints.selection !== undefined &&
+			this.copy(hints.selection).length > 0;
 		return { focused, selected };
 	}
 }
@@ -810,9 +1068,13 @@ export interface RendererSnapshot {
 	phase: 'loading' | 'receiving' | 'rendering' | 'ready' | 'degraded' | 'failed';
 	announcement: string;
 	files: RendererFileSnapshot[];
+	fileRail: DiffFileRailSnapshot | null;
+	changesPane: ChangesPaneProjection | null;
 	capabilities: DiffRendererCapabilities;
 	stale: boolean;
 	restoreHints: DiffRestoreHints | null;
+	activatedFileID: string | null;
+	fileActivationRevision: number;
 	runtimeConfiguration: RendererRuntimeConfiguration | null;
 	renderRevision: number;
 }
@@ -827,8 +1089,7 @@ export interface RendererCommitRevision {
 const disabledCapabilities: DiffRendererCapabilities = {
 	navigation: false,
 	copy: false,
-	stageHunk: false,
-	unstageHunk: false,
+	fileAction: false,
 	discardHunk: false,
 	commentChip: false
 };
@@ -842,9 +1103,13 @@ export class RendererController {
 		phase: 'loading',
 		announcement: 'Loading diff',
 		files: [],
+		fileRail: null,
+		changesPane: null,
 		capabilities: disabledCapabilities,
 		stale: false,
 		restoreHints: null,
+		activatedFileID: null,
+		fileActivationRevision: 0,
 		runtimeConfiguration: null,
 		renderRevision: 0
 	};
@@ -852,10 +1117,13 @@ export class RendererController {
 	private eventSequence = 0;
 	private requestSequence = -1;
 	private lifecycle: 'idle' | 'active' | 'cancelled' | 'released' = 'idle';
-	private retiredRequestIDs = new Set<string>();
+	private retiredRequestGenerations = new Map<string, number>();
 	private committedRevision = -1;
 	private completedDeliveryRevision: number | null = null;
 	private didEmitCompletion = false;
+	private preservedCollapseState = new Map<string, boolean>();
+	private fileUpdate: { fileID: string; fragments: DiffFile[] } | null = null;
+	private interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 
 	constructor(private readonly emit: (event: RendererEvent) => void) {}
 
@@ -867,6 +1135,9 @@ export class RendererController {
 		)
 			this.retire(this.identity.requestID);
 		this.model.clear();
+		this.preservedCollapseState.clear();
+		this.fileUpdate = null;
+		this.interactionRevisions = { selection: 0, filter: 0, sourceMode: 0, visibility: 0 };
 		this.identity = { ...runtimeConfiguration.identity };
 		this.requestSequence = -1;
 		this.eventSequence = 0;
@@ -877,9 +1148,13 @@ export class RendererController {
 		this.snapshot.phase = 'loading';
 		this.snapshot.announcement = 'Renderer configured';
 		this.snapshot.files = [];
+		this.snapshot.fileRail = null;
+		this.snapshot.changesPane = null;
 		this.snapshot.capabilities = disabledCapabilities;
 		this.snapshot.stale = false;
 		this.snapshot.restoreHints = null;
+		this.snapshot.activatedFileID = null;
+		this.snapshot.fileActivationRevision = 0;
 		this.snapshot.runtimeConfiguration = structuredClone(runtimeConfiguration);
 		this.snapshot.renderRevision = 0;
 		this.resetRenderHandshake();
@@ -897,9 +1172,36 @@ export class RendererController {
 		}
 		const request = parsed.value;
 		if (!this.accepts(request)) return false;
+		const isCurrentDocumentRedelivery =
+			request.operation === 'beginDocument' &&
+			this.lifecycle === 'active' &&
+			request.requestID === this.identity.requestID &&
+			request.paneID === this.identity.paneID &&
+			request.documentID === this.identity.documentID &&
+			request.generation === this.identity.generation;
 		if (
 			request.operation === 'appendItems' &&
 			!mergeDiffFiles(this.snapshot.files, request.payload?.items as unknown as DiffFile[])
+		)
+			return false;
+		if (
+			request.operation === 'appendFileUpdate' &&
+			(this.fileUpdate?.fileID !== request.payload?.fileID ||
+				mergeDiffFiles(
+					this.fileUpdate?.fragments ?? [],
+					request.payload?.items as unknown as DiffFile[]
+				) === null)
+		)
+			return false;
+		if (
+			request.operation === 'completeFileUpdate' &&
+			(this.fileUpdate?.fileID !== request.payload?.fileID ||
+				this.fileUpdate?.fragments.length !== 1)
+		)
+			return false;
+		if (
+			request.operation === 'activateFile' &&
+			!this.snapshot.files.some((file) => file.fileID === request.payload?.fileID)
 		)
 			return false;
 		if (
@@ -918,12 +1220,20 @@ export class RendererController {
 		switch (request.operation) {
 			case 'beginDocument': {
 				const metadata = request.payload?.documentMetadata as DocumentMetadata;
+				this.preservedCollapseState = isCurrentDocumentRedelivery
+					? new Map(this.snapshot.files.map((file) => [file.fileID, file.collapsed]))
+					: new Map();
 				this.model.clear();
+				this.fileUpdate = null;
 				this.snapshot.requestID = request.requestID;
 				this.snapshot.documentID = metadata.documentID;
 				this.snapshot.generation = metadata.generation;
 				this.snapshot.files = [];
+				this.snapshot.changesPane = metadata.changesPane ?? null;
+				this.snapshot.fileRail = metadata.changesPane?.fileRail ?? metadata.fileRail ?? null;
 				this.snapshot.restoreHints = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.renderRevision = 0;
 				this.resetRenderHandshake();
 				this.lifecycle = 'active';
@@ -949,7 +1259,7 @@ export class RendererController {
 					};
 					return {
 						...normalized,
-						collapsed: true,
+						collapsed: this.preservedCollapseState.get(file.fileID) ?? true,
 						fallbackReason: this.fallbackReason(normalized)
 					};
 				});
@@ -964,21 +1274,99 @@ export class RendererController {
 			}
 			case 'completeDocument':
 				this.completedDeliveryRevision = this.snapshot.renderRevision;
+				this.preservedCollapseState.clear();
 				if (this.snapshot.files.length === 0)
 					this.committedRevision = this.completedDeliveryRevision;
 				this.finishCurrentRender();
 				break;
+			case 'updateChangesPane': {
+				const changesPane = request.payload?.changesPane as unknown as ChangesPaneProjection;
+				if (
+					changesPane.requestID !== request.requestID ||
+					changesPane.paneContentID !== request.paneID ||
+					changesPane.documentID !== request.documentID ||
+					changesPane.generation !== request.generation
+				)
+					return false;
+				this.snapshot.changesPane = changesPane;
+				if (changesPane.fileRail !== undefined)
+					this.snapshot.fileRail = changesPane.fileRail ?? null;
+				break;
+			}
+			case 'beginFileUpdate': {
+				const fileID = request.payload?.fileID as string;
+				if (!this.snapshot.files.some((file) => file.fileID === fileID)) return false;
+				this.fileUpdate = { fileID, fragments: [] };
+				break;
+			}
+			case 'appendFileUpdate':
+				this.fileUpdate!.fragments = mergeDiffFiles(
+					this.fileUpdate!.fragments,
+					request.payload?.items as unknown as DiffFile[]
+				)!;
+				break;
+			case 'completeFileUpdate': {
+				const update = this.fileUpdate!;
+				const index = this.snapshot.files.findIndex((file) => file.fileID === update.fileID);
+				if (index < 0) return false;
+				const current = this.snapshot.files[index];
+				const replacement = update.fragments[0];
+				const files = [...this.snapshot.files];
+				files[index] = {
+					...replacement,
+					oldDisplayPath: replacement.oldDisplayPath ?? null,
+					language: replacement.language ?? null,
+					hunks: replacement.hunks ?? null,
+					fallback: replacement.fallback ?? null,
+					collapsed: current.collapsed,
+					fallbackReason: this.fallbackReason(replacement)
+				};
+				this.model.clear();
+				if (!this.model.append(files)) return false;
+				this.snapshot.files = files;
+				this.snapshot.renderRevision += 1;
+				this.fileUpdate = null;
+				break;
+			}
+			case 'activateFile': {
+				const fileID = request.payload?.fileID as string;
+				const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID)!;
+				const selectedPath = file.displayPath;
+				this.snapshot.activatedFileID = fileID;
+				this.snapshot.fileActivationRevision += 1;
+				if (this.snapshot.fileRail)
+					this.snapshot.fileRail = { ...this.snapshot.fileRail, selectedPath };
+				if (this.snapshot.changesPane) {
+					const fileRail = this.snapshot.changesPane.fileRail
+						? { ...this.snapshot.changesPane.fileRail, selectedPath }
+						: this.snapshot.changesPane.fileRail;
+					this.snapshot.changesPane = {
+						...this.snapshot.changesPane,
+						selectedRelativeFile: selectedPath,
+						fileRail
+					};
+				}
+				if (file.loadState === 'unloaded') this.requestFileDiff(fileID);
+				else file.collapsed = false;
+				break;
+			}
 			case 'restoreHints':
 				this.snapshot.restoreHints = request.payload?.restoreHints as unknown as DiffRestoreHints;
-				this.restore(this.snapshot.restoreHints);
+				this.model.restore(this.snapshot.restoreHints);
 				break;
 			case 'updateOptions':
 				this.applyOptions(request.payload?.options as unknown as DiffRendererOptions);
 				break;
 			case 'cancelRequest':
 				this.retire(this.identity.requestID);
+				this.preservedCollapseState.clear();
+				this.fileUpdate = null;
 				this.model.clear();
 				this.snapshot.files = [];
+				this.snapshot.fileRail = null;
+				this.snapshot.changesPane = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.lifecycle = 'cancelled';
@@ -986,9 +1374,15 @@ export class RendererController {
 				break;
 			case 'release':
 				this.model.clear();
+				this.preservedCollapseState.clear();
+				this.fileUpdate = null;
 				this.snapshot.requestID = null;
 				this.snapshot.documentID = null;
 				this.snapshot.files = [];
+				this.snapshot.fileRail = null;
+				this.snapshot.changesPane = null;
+				this.snapshot.activatedFileID = null;
+				this.snapshot.fileActivationRevision = 0;
 				this.snapshot.phase = 'loading';
 				this.snapshot.announcement = 'Loading diff';
 				this.snapshot.stale = false;
@@ -996,7 +1390,7 @@ export class RendererController {
 				this.snapshot.runtimeConfiguration = null;
 				this.lifecycle = 'released';
 				this.requestSequence = -1;
-				this.retiredRequestIDs.clear();
+				this.retiredRequestGenerations.clear();
 				this.resetRenderHandshake();
 				break;
 		}
@@ -1028,35 +1422,118 @@ export class RendererController {
 		return true;
 	}
 
-	expandAll() {
-		for (const file of this.snapshot.files)
-			if (file.sizeClass === 'normal' && !file.isGenerated && !file.isBinary && file.hunks !== null)
-				file.collapsed = false;
+	markFileRailDegraded() {
+		if (this.lifecycle !== 'active') return false;
+		this.emitEvent('renderProgress', {
+			progress: { phase: 'degraded', completedItems: 0, totalItems: null },
+			degradedCode: 'fileRailUnavailable'
+		});
+		return true;
 	}
 
-	toggleFallback(fileID: string) {
+	expandAll() {
+		for (const file of this.snapshot.files) file.collapsed = false;
+	}
+
+	collapseAll() {
+		for (const file of this.snapshot.files) file.collapsed = true;
+	}
+
+	setFileCollapsed(fileID: string, collapsed: boolean) {
 		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
-		if (!file || file.fallbackReason === null) return false;
-		file.collapsed = !file.collapsed;
+		if (!file) return false;
+		file.collapsed = collapsed;
 		return true;
 	}
 
 	requestAction(intent: DiffRendererIntent) {
 		if (this.lifecycle !== 'active') return false;
+		if (intent.type === 'requestFileDiff') {
+			const file = this.snapshot.files.find((candidate) => candidate.displayPath === intent.path);
+			if (!file || this.snapshot.stale || file.loadState !== 'loading') return false;
+			this.emitEvent('actionRequested', { intent });
+			return true;
+		}
+		if (
+			intent.type === 'refreshChangesPane' ||
+			intent.type === 'retryChangesPane' ||
+			intent.type === 'selectChangesPaneSourceMode' ||
+			intent.type === 'setChangesPaneFileRailVisibility'
+		) {
+			const pane = this.snapshot.changesPane;
+			if (!pane) return false;
+			const permitted =
+				intent.type === 'refreshChangesPane'
+					? pane.capabilities.canRefresh
+					: intent.type === 'retryChangesPane'
+						? pane.capabilities.canRetry
+						: intent.type === 'setChangesPaneFileRailVisibility'
+							? pane.capabilities.canToggleFileRail
+							: pane.capabilities.availableSourceModes.includes(intent.mode);
+			if (!permitted) return false;
+			if (intent.type === 'selectChangesPaneSourceMode')
+				this.snapshot.changesPane = { ...pane, sourceMode: intent.mode };
+			if (intent.type === 'setChangesPaneFileRailVisibility') {
+				if (this.snapshot.fileRail)
+					this.snapshot.fileRail = { ...this.snapshot.fileRail, isVisible: intent.isVisible };
+				this.snapshot.changesPane = {
+					...pane,
+					fileRail: pane.fileRail
+						? { ...pane.fileRail, isVisible: intent.isVisible }
+						: pane.fileRail
+				};
+			}
+			this.emitEvent('actionRequested', { intent: this.revisioned(intent) });
+			return true;
+		}
 		const capability: keyof DiffRendererCapabilities =
 			intent.type === 'navigate'
 				? 'navigation'
-				: intent.type === 'requestCommentChip'
-					? 'commentChip'
-					: intent.type;
+				: intent.type === 'selectFile' || intent.type === 'changeFileRailFilter'
+					? 'navigation'
+					: intent.type === 'invokeFileAction'
+						? 'fileAction'
+						: intent.type === 'requestCommentChip'
+							? 'commentChip'
+							: intent.type;
 		if (
 			!this.snapshot.capabilities[capability] ||
-			(this.snapshot.stale &&
-				['stageHunk', 'unstageHunk', 'discardHunk', 'commentChip'].includes(capability))
+			(this.snapshot.stale && ['fileAction', 'discardHunk', 'commentChip'].includes(capability))
 		)
 			return false;
-		this.emitEvent('actionRequested', { intent });
+		if (intent.type === 'selectFile' && this.snapshot.changesPane)
+			this.snapshot.changesPane = {
+				...this.snapshot.changesPane,
+				selectedRelativeFile: intent.path
+			};
+		this.emitEvent('actionRequested', { intent: this.revisioned(intent) });
 		return true;
+	}
+
+	private revisioned(intent: DiffRendererIntent): DiffRendererIntent {
+		switch (intent.type) {
+			case 'selectFile':
+				return { ...intent, revision: ++this.interactionRevisions.selection };
+			case 'changeFileRailFilter':
+				return { ...intent, revision: ++this.interactionRevisions.filter };
+			case 'selectChangesPaneSourceMode':
+				return { ...intent, revision: ++this.interactionRevisions.sourceMode };
+			case 'setChangesPaneFileRailVisibility':
+				return { ...intent, revision: ++this.interactionRevisions.visibility };
+			default:
+				return intent;
+		}
+	}
+
+	requestFileDiff(fileID: string) {
+		const file = this.snapshot.files.find((candidate) => candidate.fileID === fileID);
+		if (!file || file.loadState !== 'unloaded') return false;
+		file.loadState = 'loading';
+		file.collapsed = false;
+		if (this.requestAction({ type: 'requestFileDiff', path: file.displayPath })) return true;
+		file.loadState = 'unloaded';
+		file.collapsed = true;
+		return false;
 	}
 
 	setSelection(selection: DiffSelectionAnchor | null) {
@@ -1106,7 +1583,8 @@ export class RendererController {
 			const metadata = request.payload?.documentMetadata as DocumentMetadata;
 			if (metadata.documentID !== request.documentID || metadata.generation !== request.generation)
 				return false;
-			if (this.retiredRequestIDs.has(request.requestID)) return false;
+			const retiredGeneration = this.retiredRequestGenerations.get(request.requestID);
+			if (retiredGeneration !== undefined && request.generation <= retiredGeneration) return false;
 			if (this.lifecycle === 'idle') return true;
 			if (this.lifecycle === 'cancelled') return request.generation >= this.identity.generation;
 			const currentIdentity =
@@ -1131,11 +1609,15 @@ export class RendererController {
 	}
 
 	private retire(requestID: string) {
-		this.retiredRequestIDs.add(requestID);
-		while (this.retiredRequestIDs.size > 32) {
-			const oldest = this.retiredRequestIDs.values().next().value;
+		const retiredGeneration = this.retiredRequestGenerations.get(requestID) ?? -1;
+		this.retiredRequestGenerations.set(
+			requestID,
+			Math.max(retiredGeneration, this.identity.generation)
+		);
+		while (this.retiredRequestGenerations.size > 32) {
+			const oldest = this.retiredRequestGenerations.keys().next().value;
 			if (typeof oldest !== 'string') break;
-			this.retiredRequestIDs.delete(oldest);
+			this.retiredRequestGenerations.delete(oldest);
 		}
 	}
 
@@ -1155,7 +1637,7 @@ export class RendererController {
 
 	private emitStaleProgress() {
 		this.snapshot.phase = 'degraded';
-		this.snapshot.announcement = 'Stale content; changes are disabled';
+		this.snapshot.announcement = 'Stale content; stage and unstage actions are disabled';
 		this.emitEvent('renderProgress', {
 			progress: {
 				phase: 'degraded',

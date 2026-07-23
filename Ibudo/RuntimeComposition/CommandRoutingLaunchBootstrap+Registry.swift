@@ -84,6 +84,7 @@ extension CommandRoutingLaunchBootstrap {
         nvimActions: dependencies.lateHandlers.nvimActions,
         tmuxActions: makeTmuxActions(),
         gitActions: makeGitActions(),
+        changesPaneActions: makeChangesPaneActions(),
         sessionRestoreDiagnosticActions: makeSessionRestoreDiagnosticActions(),
         snippetActions: dependencies.earlyHandlers.snippetActions
       )
@@ -420,6 +421,23 @@ extension CommandRoutingLaunchBootstrap {
           return runtime.gitFocusedRepoRuntimeStore.commit(message: message, context: context)
         }
       )
+    }
+
+    private func makeChangesPaneActions() -> ChangesPaneActionHandlers {
+      let runtimeReference = foundation.runtimeReference
+      return ChangesPaneActionHandlers(
+        availability: { paneID, kind in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+          }
+          return runtime.changesPaneActionAvailability(kind, paneID: paneID)
+        },
+        dispatch: { paneID, action in
+          guard let runtime = runtimeReference.runtime else {
+            return .unavailable(ChangesPaneActionHandlers.missingRuntime())
+          }
+          return runtime.dispatchChangesPaneAction(action, paneID: paneID)
+        })
     }
 
     private func makeSessionRestoreDiagnosticActions()

@@ -1,10 +1,16 @@
 <script lang="ts">
-	import { flushSync, onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick, untrack } from 'svelte';
 
+	import FileRail from '$lib/FileRail.svelte';
 	import PierreRenderer from '$lib/PierreRenderer.svelte';
+	import ResizeHandle from '$lib/ResizeHandle.svelte';
 	import { RendererController } from '$lib/renderer';
 
 	const maximumEmittedEventCount = 10_000;
+	const focusedFileThreshold = 20;
+	const defaultFilesSidebarWidth = 384;
+	const minimumFilesSidebarWidth = 300;
+	const maximumFilesSidebarWidth = 1_500;
 	let emittedEventCount = 0;
 	const controller = new RendererController((event) => {
 		emittedEventCount = Math.min(emittedEventCount + 1, maximumEmittedEventCount);
@@ -16,9 +22,99 @@
 	let snapshot = $state(controller.snapshot);
 	let workerPoolReleaseCount = 0;
 	let incrementalUpdateCount = 0;
+	let treeCleanupCount = 0;
+	let treeMountCount = 0;
+	let pierreMountCount = 0;
+	let treeFocusCount = 0;
+	let pierreFocusCount = 0;
+	let treeSelectedPath = $state<string | null>(null);
+	let railFilter = $state('');
+	let filesSidebarWidth = $state(defaultFilesSidebarWidth);
+	let pane = $derived(snapshot.changesPane);
+	let orderedFiles = $derived(
+		[...snapshot.files].sort(
+			(left, right) =>
+				left.displayPath.localeCompare(right.displayPath, undefined, {
+					numeric: true,
+					sensitivity: 'base'
+				}) || left.fileID.localeCompare(right.fileID)
+		)
+	);
+	let summary = $derived(
+		pane?.summary ?? {
+			filesChanged: snapshot.files.length,
+			additions: snapshot.files.reduce((sum, file) => sum + file.stats.additions, 0),
+			deletions: snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)
+		}
+	);
+	let usesFocusedFilePresentation = $derived(
+		(snapshot.fileRail?.rows.length ?? 0) > focusedFileThreshold
+	);
+	let nativeRestorePath = $derived(
+		snapshot.files.find(
+			(file) =>
+				file.fileID ===
+				(snapshot.restoreHints?.focusedTarget?.fileID ??
+					snapshot.restoreHints?.selection?.start.fileID)
+		)?.displayPath ?? null
+	);
+	let nativeRailPath = $derived(snapshot.fileRail?.selectedPath ?? null);
+	let activatedPath = $derived(
+		snapshot.files.find((file) => file.fileID === snapshot.activatedFileID)?.displayPath ?? null
+	);
+	let firstRailPath = $derived(snapshot.fileRail?.rows[0]?.path ?? null);
+	let requestedPresentedPath = $derived(
+		activatedPath ??
+			treeSelectedPath ??
+			pane?.selectedRelativeFile ??
+			nativeRailPath ??
+			nativeRestorePath ??
+			null
+	);
+	let presentedPath = $derived(
+		usesFocusedFilePresentation
+			? ([
+					activatedPath,
+					treeSelectedPath,
+					pane?.selectedRelativeFile ?? null,
+					nativeRailPath,
+					nativeRestorePath
+				].find(
+					(candidate) =>
+						candidate !== null && orderedFiles.some((file) => file.displayPath === candidate)
+				) ??
+					firstRailPath ??
+					orderedFiles[0]?.displayPath ??
+					null)
+			: (requestedPresentedPath ?? orderedFiles[0]?.displayPath ?? null)
+	);
+	let presentedFiles = $derived(
+		usesFocusedFilePresentation
+			? orderedFiles.filter((file) => file.displayPath === presentedPath)
+			: orderedFiles
+	);
+	let hasExpandedFiles = $derived(presentedFiles.some((file) => !file.collapsed));
+	let railPath = $derived(presentedPath);
+	let pierrePath = $derived(presentedPath);
+	let nativeSelectedPath = $derived(
+		pane?.selectedRelativeFile ?? nativeRailPath ?? nativeRestorePath ?? null
+	);
+	let nativeSelectionProjection = $derived(
+		`${snapshot.renderRevision}:${nativeRailPath ?? ''}:${nativeRestorePath ?? ''}`
+	);
 
-	const refresh = () =>
-		(snapshot = { ...controller.snapshot, files: [...controller.snapshot.files] });
+	$effect(() => {
+		if (usesFocusedFilePresentation) {
+			const selectedPath = nativeSelectedPath;
+			untrack(() => {
+				if (selectedPath === treeSelectedPath) treeSelectedPath = null;
+			});
+			return;
+		}
+		if (nativeSelectionProjection) untrack(() => (treeSelectedPath = null));
+	});
+
+	const refresh = () => (snapshot = { ...controller.snapshot });
 	const receive = (request: unknown) => {
 		const accepted = controller.receive(request);
 		refresh();
@@ -37,14 +133,23 @@
 		};
 	};
 
-	const navigate = (target: 'previousFile' | 'nextFile' | 'previousHunk' | 'nextHunk') => {
-		controller.requestAction({ type: 'navigate', target });
-	};
 	const rendererEvent = (type: string, payload?: unknown) => {
 		if (type === 'selectionChanged')
 			controller.setSelection(payload as Parameters<RendererController['setSelection']>[0]);
-		if (type === 'focusedTargetChanged')
+		if (type === 'focusedTargetChanged') {
+			const fileID = (payload as { fileID?: string } | undefined)?.fileID;
+			treeSelectedPath = snapshot.files.find((file) => file.fileID === fileID)?.displayPath ?? null;
 			controller.setFocusedTarget(payload as Parameters<RendererController['setFocusedTarget']>[0]);
+		}
+		if (type === 'fileCollapsedChanged') {
+			const change = payload as { fileID?: unknown; collapsed?: unknown } | undefined;
+			if (typeof change?.fileID === 'string' && typeof change.collapsed === 'boolean')
+				controller.setFileCollapsed(change.fileID, change.collapsed);
+		}
+		if (type === 'requestFileDiff') {
+			const fileID = (payload as { fileID?: unknown } | undefined)?.fileID;
+			if (typeof fileID === 'string') controller.requestFileDiff(fileID);
+		}
 		if (type === 'renderFailed') {
 			const message =
 				(payload as { message?: string } | undefined)?.message ?? 'Highlighting failed';
@@ -65,11 +170,65 @@
 		}
 		refresh();
 	};
-	const copySelection = (range: Parameters<RendererController['setSelection']>[0]) => {
-		controller.requestAction({ type: 'copy', range });
+	const selectFile = (selection: { path: string; origin: 'tree' }) => {
+		treeSelectedPath = selection.path;
+		controller.requestAction({ type: 'selectFile', ...selection });
 	};
-	const toggleFallback = (fileID: string) => {
-		if (controller.toggleFallback(fileID)) refresh();
+	const changeRailFilter = (state: { filterText: string; origin: 'tree' }) => {
+		railFilter = state.filterText;
+		controller.requestAction({ type: 'changeFileRailFilter', ...state });
+	};
+	const invokeFileAction = (actionID: string) => {
+		controller.requestAction({ type: 'invokeFileAction', actionID });
+	};
+	const selectSourceMode = (mode: 'working_tree' | 'staged') => {
+		controller.requestAction({ type: 'selectChangesPaneSourceMode', mode });
+		refresh();
+	};
+	const refreshChanges = () => controller.requestAction({ type: 'refreshChangesPane' });
+	const retryChanges = () => controller.requestAction({ type: 'retryChangesPane' });
+	const setFileRailVisible = (isVisible: boolean) => {
+		controller.requestAction({ type: 'setChangesPaneFileRailVisibility', isVisible });
+		refresh();
+	};
+	const resizeFilesSidebar = (width: number) => {
+		filesSidebarWidth = Math.min(
+			maximumFilesSidebarWidth,
+			Math.max(minimumFilesSidebarWidth, width)
+		);
+	};
+	const toggleAllFiles = () => {
+		for (const file of presentedFiles) {
+			if (hasExpandedFiles) controller.setFileCollapsed(file.fileID, true);
+			else if (file.loadState === 'unloaded') controller.requestFileDiff(file.fileID);
+			else controller.setFileCollapsed(file.fileID, false);
+		}
+		refresh();
+	};
+	const sourceModeLabel = (mode: 'working_tree' | 'staged') =>
+		mode === 'working_tree' ? 'Unstaged' : 'Staged';
+	const phaseLabel = (phase: string) => {
+		switch (phase) {
+			case 'loading':
+				return 'Loading changes…';
+			case 'clean':
+				return 'No changes';
+			case 'refreshing':
+				return 'Refreshing changes…';
+			case 'pending':
+				return 'Updating file…';
+			case 'unavailable':
+				return 'Repository unavailable';
+			case 'failure':
+				return 'Refresh failed';
+			case 'degraded':
+				return 'Renderer degraded';
+			default:
+				return '';
+		}
+	};
+	const fileRailDegraded = () => {
+		controller.markFileRailDegraded();
 	};
 	let shellAnnounced = false;
 	const configure = async (configuration: unknown) => {
@@ -106,6 +265,11 @@
 			configure,
 			lifecycleSnapshot: () => ({
 				workerPoolReleaseCount,
+				treeCleanupCount,
+				treeMountCount,
+				pierreMountCount,
+				treeFocusCount,
+				pierreFocusCount,
 				incrementalUpdateCount,
 				emittedEventCount
 			})
@@ -117,105 +281,133 @@
 
 <svelte:head><title>Ibudo Diff Renderer</title></svelte:head>
 
-<main aria-label="Diff renderer" class="min-h-screen bg-zinc-950 px-4 py-3 text-zinc-100">
-	<header
-		class="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-700 pb-3"
-	>
-		<div>
-			<h1 class="text-base font-semibold">Unified diff</h1>
-			{#if snapshot.stale}<p role="status" class="text-sm text-amber-300">
-					Stale content; changes are disabled
-				</p>{/if}
-			<p class="text-sm text-zinc-300">
-				{snapshot.files.length} files, {snapshot.files.reduce(
-					(sum, file) => sum + file.stats.additions,
-					0
-				)} additions,
-				{snapshot.files.reduce((sum, file) => sum + file.stats.deletions, 0)} deletions
+<main aria-label="Diff renderer" class="changes-shell">
+	<header class="changes-toolbar">
+		{#if pane}
+			<strong class="repository-label">{pane.repositoryDisplayLabel}</strong>
+			<label class="source-control">
+				<span>Source</span>
+				<select
+					aria-label="Source"
+					value={pane.sourceMode}
+					onchange={(event) =>
+						selectSourceMode(
+							(event.currentTarget as HTMLSelectElement).value as 'working_tree' | 'staged'
+						)}
+				>
+					{#each pane.capabilities.availableSourceModes as mode (mode)}
+						<option value={mode}>{sourceModeLabel(mode)}</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
+		<div class="changes-summary-group">
+			<p aria-label="Change summary" class="changes-summary">
+				<span>{summary.filesChanged} {summary.filesChanged === 1 ? 'file' : 'files'}</span>
+				<span class="summary-separator">|</span>
+				<span class="summary-additions">+{summary.additions}</span>
+				<span class="summary-deletions">−{summary.deletions}</span>
 			</p>
+			{#if snapshot.stale && pane?.phase !== 'refreshing'}<p role="status" class="stale-status">
+					Stale content; stage and unstage actions are disabled
+				</p>{/if}
 		</div>
-		<nav aria-label="Diff traversal" class="flex gap-2">
-			<button
-				type="button"
-				aria-label="Previous file"
-				disabled={!snapshot.capabilities.navigation}
-				onclick={() => navigate('previousFile')}>Previous</button
-			>
-			<button
-				type="button"
-				aria-label="Next file"
-				disabled={!snapshot.capabilities.navigation}
-				onclick={() => navigate('nextFile')}>Next</button
-			>
-		</nav>
+		{#if pane}
+			<div class="changes-toolbar-actions">
+				<button type="button" onclick={toggleAllFiles} disabled={snapshot.files.length === 0}>
+					{hasExpandedFiles ? 'Collapse all' : 'Expand all'}
+				</button>
+				<button type="button" onclick={refreshChanges} disabled={!pane.capabilities.canRefresh}
+					>Refresh</button
+				>
+				<button
+					type="button"
+					onclick={() => setFileRailVisible(pane.fileRail?.isVisible === false)}
+					disabled={!pane.capabilities.canToggleFileRail}
+				>
+					{pane.fileRail?.isVisible === false ? 'Show files' : 'Hide files'}
+				</button>
+			</div>
+		{/if}
 	</header>
 
-	<p role="status" aria-live="polite" class="sr-only">{snapshot.announcement}</p>
+	{#if pane && (pane.failure || phaseLabel(pane.phase))}
+		<div class="changes-status" role="status">
+			<span>{pane.failure?.message ?? phaseLabel(pane.phase)}</span>
+			{#if pane.capabilities.canRetry}
+				<button type="button" onclick={retryChanges}>Retry</button>
+			{/if}
+		</div>
+	{/if}
 
-	<section aria-labelledby="diff-files-heading">
-		<h2 id="diff-files-heading" class="sr-only">Changed files</h2>
-		{#if snapshot.files.length === 0}
-			<p class="rounded border border-zinc-700 p-6 text-center text-zinc-300">
-				{snapshot.phase === 'ready' ? 'No changes to display' : 'Waiting for diff content'}
-			</p>
-		{:else}
-			{#each snapshot.files as file (file.fileID)}
-				<article
-					id={`file-${file.fileID}`}
-					aria-labelledby={`heading-${file.fileID}`}
-					class="mb-3 rounded border border-zinc-700"
-				>
-					<header class="flex flex-wrap items-center justify-between gap-2 bg-zinc-900 px-3 py-2">
-						<h3 id={`heading-${file.fileID}`} class="font-medium">{file.displayPath}</h3>
-						<div class="flex flex-wrap items-center gap-2">
-							<p class="text-sm">
-								<span>{file.status}</span> · <span>{file.stats.additions} additions</span> ·
-								<span>{file.stats.deletions} deletions</span>
-							</p>
-							{#if file.fallbackReason}
-								<button
-									type="button"
-									aria-label={`${file.collapsed ? 'Expand' : 'Collapse'} fallback for ${file.displayPath}`}
-									aria-expanded={!file.collapsed}
-									onclick={() => toggleFallback(file.fileID)}
-								>
-									{file.collapsed ? 'Show fallback' : 'Hide fallback'}
-								</button>
-							{/if}
-						</div>
-					</header>
-					{#if file.fallbackReason && !file.collapsed}
-						<section aria-label={`Fallback for ${file.displayPath}`} class="p-3">
-							<h4 class="font-medium">Plain-text fallback</h4>
-							<p>{file.fallbackReason}</p>
-							{#if file.fallback?.type === 'boundedRawPatch'}<pre
-									class="max-h-80 overflow-auto whitespace-pre-wrap">{file.fallback
-										.content}</pre>{/if}
-						</section>
-					{/if}
-				</article>
-			{/each}
-			{#if snapshot.runtimeConfiguration}{#key `${snapshot.requestID}:${snapshot.documentID}:${snapshot.generation}`}
-					<PierreRenderer
-						files={snapshot.files}
-						renderRevision={snapshot.renderRevision}
-						restoreHints={snapshot.restoreHints}
-						runtimeConfiguration={snapshot.runtimeConfiguration}
-						onEvent={rendererEvent}
-						onCopy={copySelection}
-						onRelease={() => (workerPoolReleaseCount += 1)}
-						onIncrementalUpdate={() => (incrementalUpdateCount += 1)}
-						onRenderCommitted={(revision) => {
-							controller.rendererDidCommit({
-								requestID: snapshot.requestID ?? '',
-								documentID: snapshot.documentID ?? '',
-								generation: snapshot.generation,
-								revision
-							});
-							refresh();
-						}}
-					/>
-				{/key}{/if}
+	{#if pane?.phase !== 'refreshing'}
+		<p role="status" aria-live="polite" class="sr-only">{snapshot.announcement}</p>
+	{/if}
+
+	<div class="changes-workspace">
+		<section aria-labelledby="diff-files-heading" class="changes-main" data-changes-main>
+			<h1 id="diff-files-heading" class="sr-only">Changed files</h1>
+			{#if snapshot.files.length === 0}
+				<p class="empty-state">
+					{pane?.phase === 'clean' || (!pane && snapshot.phase === 'ready')
+						? 'No changes to display'
+						: 'Waiting for diff content'}
+				</p>
+			{/if}
+
+			{#if snapshot.runtimeConfiguration}
+				<PierreRenderer
+					files={presentedFiles}
+					retainOnEmpty={usesFocusedFilePresentation}
+					focusPath={pierrePath}
+					focusRevision={snapshot.fileActivationRevision}
+					renderRevision={snapshot.renderRevision}
+					restoreHints={snapshot.restoreHints}
+					runtimeConfiguration={snapshot.runtimeConfiguration}
+					onEvent={rendererEvent}
+					onAdapterMount={() => (pierreMountCount += 1)}
+					onFocus={() => (pierreFocusCount += 1)}
+					onRelease={() => (workerPoolReleaseCount += 1)}
+					onIncrementalUpdate={() => (incrementalUpdateCount += 1)}
+					onRenderCommitted={(revision) => {
+						controller.rendererDidCommit({
+							requestID: snapshot.requestID ?? '',
+							documentID: snapshot.documentID ?? '',
+							generation: snapshot.generation,
+							revision
+						});
+						refresh();
+					}}
+				/>
+			{/if}
+		</section>
+
+		{#if snapshot.fileRail}
+			{#if snapshot.fileRail.isVisible !== false}
+				<ResizeHandle initialSize={filesSidebarWidth} onResize={resizeFilesSidebar} />
+			{/if}
+			<div
+				class="files-sidebar"
+				data-files-sidebar
+				hidden={snapshot.fileRail.isVisible === false}
+				style:width={`${filesSidebarWidth}px`}
+			>
+				<header class="files-sidebar-header">
+					<h2>Files</h2>
+					<span>{snapshot.fileRail.rows.length}</span>
+				</header>
+				<FileRail
+					rows={snapshot.fileRail.rows}
+					selectedPath={railPath}
+					filter={snapshot.fileRail.filterText ?? railFilter}
+					onSelectFile={selectFile}
+					onFilterChange={changeRailFilter}
+					onFileAction={invokeFileAction}
+					onAdapterMount={() => (treeMountCount += 1)}
+					onRelease={() => (treeCleanupCount += 1)}
+					onDegraded={fileRailDegraded}
+				/>
+			</div>
 		{/if}
-	</section>
+	</div>
 </main>

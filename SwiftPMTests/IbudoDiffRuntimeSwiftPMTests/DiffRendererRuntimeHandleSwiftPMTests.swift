@@ -9,15 +9,12 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
   @Test("pre-render and unattached focus remain pending until attachment succeeds")
   func pendingFocusAcrossAttachment() async throws {
     let factory = RecordingRuntimeSessionFactory()
-    let focusClaim = FocusClaim()
     let handle = DiffRendererRuntimeHandle(
       paneID: "pane-1",
-      sessionFactory: factory,
-      paneFocusClaim: { focusClaim.isAllowed }
+      sessionFactory: factory
     )
 
-    focusClaim.isAllowed = true
-    #expect(!handle.focus())
+    #expect(!handle.realizeFocus())
     #expect(handle.hasPendingFocus)
     try await handle.render(document(generation: 1), requestID: "request-1")
     let session = try #require(factory.sessions.first)
@@ -31,14 +28,12 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(session.focusCount == 2)
   }
 
-  @Test("visibility and authorization transitions never falsely clear pending focus")
+  @Test("authorized focus requested during visibility transition realizes when shown")
   func visibilityAndAuthorizationFocus() async throws {
     let factory = RecordingRuntimeSessionFactory()
-    let focusClaim = FocusClaim()
     let handle = DiffRendererRuntimeHandle(
       paneID: "pane-1",
-      sessionFactory: factory,
-      paneFocusClaim: { focusClaim.isAllowed }
+      sessionFactory: factory
     )
     try await handle.render(document(generation: 1), requestID: "request-1")
     let session = try #require(factory.sessions.first)
@@ -47,25 +42,46 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     let stableHost = try #require(handle.hostView)
     #expect(stableHost.subviews == [session.hostView])
     #expect(session.visibility == [true, false])
-    #expect(!handle.focus())
+    #expect(!handle.realizeFocus(intendedWindowID: "window-1"))
     #expect(handle.hasPendingFocus)
     #expect(session.focusCount == 0)
 
     handle.setVisible(true)
     #expect(handle.hostView === stableHost)
     #expect(session.visibility == [true, false, true])
-    #expect(session.focusCount == 0)
-    #expect(handle.hasPendingFocus)
-
-    focusClaim.isAllowed = true
-    handle.focusAuthorizationDidChange()
-    #expect(!handle.hasPendingFocus)
     #expect(session.focusCount == 1)
+    #expect(!handle.hasPendingFocus)
+    #expect(handle.isFocusRealized(intendedWindowID: "window-1"))
+  }
 
-    focusClaim.isAllowed = false
-    #expect(!handle.focus())
-    handle.focusAuthorizationDidChange()
+  @Test("rejected focus remains pending until a later attachment succeeds")
+  func rejectedFocusRetriesOnAttachment() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    let session = try #require(factory.sessions.first)
+    session.focusOutcome = .rejected
+
+    #expect(!handle.realizeFocus())
     #expect(handle.hasPendingFocus)
+
+    session.focusOutcome = .focused
+    handle.attachmentDidChange()
+
+    #expect(!handle.hasPendingFocus)
+    #expect(session.focusCount == 2)
+  }
+
+  @Test("unchanged visibility does not retry pending focus")
+  func unchangedVisibilityDoesNotRetryPendingFocus() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    let session = try #require(factory.sessions.first)
+
+    #expect(!handle.realizeFocus())
+    #expect(handle.hasPendingFocus)
+    handle.setVisible(true)
     #expect(session.focusCount == 1)
   }
 
@@ -134,6 +150,34 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(factory.sessions[1].restoredHints == [newHints])
   }
 
+  @Test("current session applies newer native restore hints after render")
+  func currentSessionAppliesNativeRestoreHints() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let document = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
+    try await handle.render(document, requestID: "request-1")
+    let hints = restoreHints(startOffset: 2)
+
+    try await handle.render(document, requestID: "request-1", restoreIntent: .native(hints))
+
+    #expect(factory.sessions.count == 1)
+    #expect(factory.sessions[0].restoredHints == [hints])
+  }
+
+  @Test("ordinary refresh preserves live session restore hints")
+  func ordinaryRefreshPreservesLiveRestoreHints() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let document = anchoredDocument(generation: 1, fileID: "file-1", lineID: "line-1")
+    try await handle.render(document, requestID: "request-1")
+    let liveHints = restoreHints(startOffset: 2)
+    factory.sessions[0].returnedRestoreHints = liveHints
+
+    try await handle.render(document, requestID: "request-2")
+
+    #expect(factory.sessions[0].restoredHints == [liveHints])
+  }
+
   @Test("stale validated snapshot cannot replace current hints before recovery")
   func staleValidatedSnapshotCannotReplaceCurrentHints() async throws {
     let factory = RecordingRuntimeSessionFactory()
@@ -182,7 +226,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     await factory.waitForSessionCount(2)
     while handle.state != .ready { await Task.yield() }
     first.resumeRestoreHints()
-    await #expect(throws: DiffRendererBridgeError.superseded) { try await staleRender.value }
+    try await staleRender.value
     factory.sessions[1].terminateContentProcess()
     await Task.yield()
     try await handle.retry()
@@ -231,7 +275,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
       focusedTarget: DiffFocusedTargetAnchor(
         fileID: "file-1", hunkID: "hunk", lineID: "line-1"),
       selection: nil)
-    try await handle.render(current, requestID: "request-1", restoreHints: hints)
+    try await handle.render(current, requestID: "request-1", restoreIntent: .native(hints))
     let first = factory.sessions[0]
     first.suspendNextRestoreHints()
 
@@ -274,6 +318,44 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     observation.cancel()
   }
 
+  @Test("content recovery invalidates realization and retries on the replacement session")
+  func recoveryRetriesRealizedFocus() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    factory.sessions[0].focusOutcome = .focused
+    #expect(handle.realizeFocus())
+    #expect(handle.isFocusRealized())
+
+    factory.sessions[0].terminateContentProcess()
+    await factory.waitForSessionCount(2)
+    while handle.state != .ready { await Task.yield() }
+
+    #expect(!handle.isFocusRealized())
+    #expect(handle.hasPendingFocus)
+    #expect(factory.sessions[1].focusCount == 1)
+  }
+
+  @Test("content termination during render completes through same-identity recovery")
+  func contentTerminationDuringRenderCompletesThroughRecovery() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    factory.suspendNextCreatedSessionRender = true
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    let current = document(generation: 1)
+    let render = Task { try await handle.render(current, requestID: "request-1") }
+    await factory.waitForSessionCount(1)
+    await factory.sessions[0].waitUntilRenderSuspends()
+
+    factory.sessions[0].terminateContentProcess()
+    await factory.waitForSessionCount(2)
+    while handle.state != .ready { await Task.yield() }
+    factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.superseded)
+
+    try await render.value
+    #expect(handle.state == .ready)
+    #expect(factory.sessions[1].documents == [current])
+  }
+
   @Test("retry creates a fresh renderer and requests current native data")
   func retry() async throws {
     let factory = RecordingRuntimeSessionFactory()
@@ -300,8 +382,8 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     #expect(stableHost.subviews == [factory.sessions[2].hostView])
   }
 
-  @Test("focus authorization precedes session focus and rejected focus remains pending")
-  func focusAuthorizationOrdering() async throws {
+  @Test("focus request claims once while authorized realization never reclaims pane focus")
+  func separatesFocusRequestFromRealization() async throws {
     let factory = RecordingRuntimeSessionFactory()
     let events = FocusEvents()
     let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
@@ -310,22 +392,63 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     session.focusOutcome = .focused
     session.onFocus = { events.values.append("session") }
 
-    #expect(!handle.focus())
-    #expect(handle.hasPendingFocus)
-    #expect(events.values.isEmpty)
-
     handle.setPaneFocusClaim {
       events.values.append("claim")
       return events.isAllowed
     }
-    handle.focusAuthorizationDidChange()
+    #expect(!handle.requestFocus())
     #expect(events.values == ["claim"])
-    #expect(handle.hasPendingFocus)
+    #expect(!handle.hasPendingFocus)
 
     events.isAllowed = true
-    handle.focusAuthorizationDidChange()
+    #expect(handle.requestFocus())
     #expect(events.values == ["claim", "claim", "session"])
     #expect(!handle.hasPendingFocus)
+
+    #expect(handle.realizeFocus())
+    #expect(events.values == ["claim", "claim", "session"])
+  }
+
+  @Test("verified realization reports its window once and rejects another window")
+  func verifiesFocusWindow() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    let session = try #require(factory.sessions.first)
+    let window = NSWindow()
+    window.contentView = NSView()
+    window.contentView?.addSubview(session.hostView)
+    let windowID = String(window.windowNumber)
+    var realizedWindows: [String] = []
+    handle.setFocusRealizedHandler { _, realizedWindowID in
+      realizedWindows.append(realizedWindowID)
+    }
+    session.focusOutcome = .focused
+
+    #expect(handle.realizeFocus(intendedWindowID: windowID))
+    #expect(handle.isFocusRealized(intendedWindowID: windowID))
+    #expect(realizedWindows == [windowID])
+
+    #expect(!handle.realizeFocus(intendedWindowID: "different-window"))
+    #expect(!handle.isFocusRealized(intendedWindowID: "different-window"))
+    #expect(session.focusCount == 1)
+    #expect(realizedWindows == [windowID])
+  }
+
+  @Test("cancelling pending realization prevents later attachment from focusing")
+  func cancelsPendingFocus() async throws {
+    let factory = RecordingRuntimeSessionFactory()
+    let handle = DiffRendererRuntimeHandle(paneID: "pane-1", sessionFactory: factory)
+
+    #expect(!handle.realizeFocus(intendedWindowID: "window-1"))
+    #expect(handle.hasPendingFocus)
+    handle.cancelPendingFocus()
+    #expect(!handle.hasPendingFocus)
+
+    try await handle.render(document(generation: 1), requestID: "request-1")
+    handle.attachmentDidChange()
+
+    #expect(factory.sessions[0].focusCount == 0)
   }
 
   @Test("supersession drains terminated session release before successor render")
@@ -466,7 +589,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     while handle.state != .ready { await Task.yield() }
     factory.sessions[0].failSuspendedRender(DiffRendererBridgeError.mismatchedAcknowledgement)
 
-    await #expect(throws: DiffRendererBridgeError.superseded) { try await render.value }
+    try await render.value
     #expect(handle.state == .ready)
   }
 
@@ -550,7 +673,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     let handle = DiffRendererRuntimeHandle(
       paneID: "pane-1", sessionFactory: factory, paneFocusClaim: { focusClaim.isAllowed })
     try await handle.render(document(generation: 1), requestID: "request-1")
-    _ = handle.focus()
+    _ = handle.realizeFocus()
     factory.nextCreatedSessionFocusOutcome = .focused
 
     factory.sessions[0].terminateContentProcess()
@@ -600,7 +723,8 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
     await #expect(throws: DiffRendererBridgeError.superseded) { try await retry.value }
   }
 
-  @Test("release cancels provider ticket and permits handle deallocation without provider completion")
+  @Test(
+    "release cancels provider ticket and permits handle deallocation without provider completion")
   func releaseCancelsProviderTicketWithoutCompletion() async throws {
     let factory = RecordingRuntimeSessionFactory()
     let provider = RecordingRuntimeDocumentProvider(document: document(generation: 1))
@@ -659,7 +783,7 @@ struct DiffRendererRuntimeHandleSwiftPMTests {
         DiffFile(
           fileID: fileID, displayPath: fileID, oldDisplayPath: nil, status: .modified,
           stats: DiffStats(additions: 0, deletions: 1), language: nil, isBinary: false,
-          isGenerated: false, sizeClass: .normal, sizeReasons: [],
+          isGenerated: false, sizeClass: .renderable, sizeReasons: [],
           hunks: [
             DiffHunk(
               hunkID: "hunk", header: "header", oldRange: DiffRange(start: 1, count: 1),
@@ -698,7 +822,7 @@ private final class FocusEvents {
 }
 
 @MainActor
-private final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
+final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCreating {
   var sessions: [RecordingRuntimeSession] = []
   var suspendNextCreatedSessionRender = false
   var suspendCreatedSessionRelease = false
@@ -726,7 +850,7 @@ private final class RecordingRuntimeSessionFactory: DiffRendererRuntimeSessionCr
 }
 
 @MainActor
-private final class RecordingRuntimeSession: DiffRendererRuntimeSession {
+final class RecordingRuntimeSession: DiffRendererRuntimeSession {
   let hostView = NSView()
   var contentProcessTerminationHandler: (@MainActor () -> Void)?
   var rendererFailureHandler: (@MainActor (DiffRendererIdentity) -> Void)?

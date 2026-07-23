@@ -90,7 +90,8 @@ export const verifyDirectory = (directory) => {
 			if (
 				!Array.isArray(node.imports) ||
 				!Array.isArray(node.assets) ||
-				!Array.isArray(node.packages)
+				!Array.isArray(node.packages) ||
+				!Array.isArray(node.packageEntries)
 			)
 				throw new Error(`Malformed ${label} graph node: ${node.file}`);
 			for (const dependency of node.imports)
@@ -151,8 +152,13 @@ export const verifyDirectory = (directory) => {
 		if (!mainReachable.has(resource.path) && !workerReachable.has(resource.path))
 			throw new Error(`Unreachable loadable production resource: ${resource.path}`);
 
-	if (!main.usedPackages.has('svelte') || !main.usedPackages.has('@pierre/diffs'))
-		throw new Error('Svelte or vanilla Pierre missing from emitted module graph');
+	if (
+		!main.usedPackages.has('svelte') ||
+		!main.usedPackages.has('@pierre/diffs') ||
+		!main.usedPackages.has('@pierre/trees') ||
+		!main.usedPackages.has('preact')
+	)
+		throw new Error('Svelte, vanilla Pierre, Trees, or Preact missing from emitted module graph');
 	if (
 		!worker.usedPackages.has('@pierre/diffs') ||
 		![...worker.usedPackages].some((name) => name === 'shiki' || name.startsWith('@shikijs/'))
@@ -161,6 +167,18 @@ export const verifyDirectory = (directory) => {
 	const unionPackages = new Set([...main.usedPackages, ...worker.usedPackages]);
 	if ([...unionPackages].some((name) => name === 'react' || name === 'react-dom'))
 		throw new Error('React package reached production graph');
+	const treesEntries = [...graph.nodes, ...workerGraph.nodes].flatMap(
+		(node) => node.packageEntries
+	);
+	if (
+		treesEntries.length === 0 ||
+		treesEntries.some((entry) =>
+			/@pierre\/trees\/(?:dist\/)?(?:react|ssr|web-components)(?:\/|\.|$)/.test(entry)
+		)
+	)
+		throw new Error(
+			'Trees production graph is missing vanilla root or includes a non-vanilla entry'
+		);
 	const notices = JSON.parse(
 		readFileSync(join(directory, 'licenses/THIRD-PARTY-NOTICES.json'), 'utf8')
 	);
@@ -176,6 +194,13 @@ export const verifyDirectory = (directory) => {
 			readFileSync(join(directory, item.licenseFile)).length === 0
 		)
 			throw new Error(`Missing complete license evidence: ${item.name}`);
+		if (
+			item.name === '@pierre/trees' &&
+			(typeof item.noticeFile !== 'string' ||
+				!declared.has(item.noticeFile) ||
+				readFileSync(join(directory, item.noticeFile)).length === 0)
+		)
+			throw new Error('Missing exact @pierre/trees notice evidence');
 	}
 	return manifest;
 };

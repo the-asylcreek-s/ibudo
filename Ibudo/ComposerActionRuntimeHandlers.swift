@@ -146,9 +146,8 @@ extension ComposerActionHandlers {
       },
       onToggleHidden: { state, _ in
         mainActorResult(fallback: ()) {
-          if let handle = focusRestorations.take(for: state.workspaceTabID),
-            finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
-          {
+          if let handle = focusRestorations.take(for: state.workspaceTabID) {
+            _ = finishComposerFocusRestoration(state.workspaceTabID, handle, .composerAction)
             return
           }
           guard case .available(let target) = state.targetAvailability,

@@ -7,6 +7,8 @@ import XCTest
 
 @MainActor
 final class DiffRendererHostedAppTests: XCTestCase {
+  private static var retainedWindows: [NSWindow] = []
+
   func testDebugAppContainsCompleteOfflineRendererCatalog() throws {
     let catalog = try DiffRendererAssetCatalog(bundle: .main)
 
@@ -37,6 +39,21 @@ final class DiffRendererHostedAppTests: XCTestCase {
       ),
       diagnostics: diagnostics
     )
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.borderless],
+      backing: .buffered,
+      defer: false
+    )
+    window.animationBehavior = .none
+    window.isReleasedWhenClosed = false
+    window.contentView = handle.hostView
+    Self.retainedWindows.append(window)
+    window.orderFrontRegardless()
+    defer {
+      window.orderOut(nil)
+      window.contentView = nil
+    }
 
     try await handle.render(Self.document(), requestID: "hosted-request")
     for _ in 0..<100 where !(await events.phases()).contains(.completion) { await Task.yield() }
@@ -47,10 +64,17 @@ final class DiffRendererHostedAppTests: XCTestCase {
     XCTAssertTrue(phases.contains(.progress))
     XCTAssertTrue(phases.contains(.completion))
     let webView = try XCTUnwrap(handle.hostView?.descendant(of: WKWebView.self))
-    let headingCount =
-      try await webView.evaluateJavaScript(
-        "document.querySelectorAll('article').length") as? Int
-    XCTAssertGreaterThan(headingCount ?? 0, 0)
+    let renderedDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+    var renderedFileCount = 0
+    while renderedFileCount == 0, ContinuousClock.now < renderedDeadline {
+      renderedFileCount =
+        try await webView.evaluateJavaScript(
+          "document.querySelectorAll('.diff-host diffs-container').length") as? Int ?? 0
+      if renderedFileCount == 0 {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+    XCTAssertGreaterThan(renderedFileCount, 0)
     let workerDeadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !catalog.manifest.workers.contains(where: { servedResources.paths.contains($0) }),
       ContinuousClock.now < workerDeadline
@@ -131,7 +155,7 @@ final class DiffRendererHostedAppTests: XCTestCase {
           language: "swift",
           isBinary: false,
           isGenerated: false,
-          sizeClass: .normal,
+          sizeClass: .renderable,
           sizeReasons: [],
           hunks: [
             DiffHunk(

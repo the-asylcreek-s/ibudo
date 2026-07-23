@@ -11,6 +11,44 @@ import XCTest
 @testable import IbudoAppShell
 
 extension RuntimeLaunchBootstrapTests {
+  func testWorkspaceTabSelectClaimsSelectedNonTerminalPaneFocus() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    let firstTabID = store.selectedTabID
+    let browserPaneID: PaneContentID
+    switch store.createBrowserPane(context: BrowserPaneContext()) {
+    case .created(let paneID):
+      browserPaneID = paneID
+    default:
+      return XCTFail("Expected browser pane creation")
+    }
+    _ = store.createTab()
+    var focusedPaneIDs: [PaneContentID] = []
+    let handlers = WorkspaceTabActionHandlers.storeBacked(
+      storeProvider: { store },
+      terminalRuntimeBootstrap: nil,
+      terminalRuntimeRegistry: nil,
+      focusPaneKeyboardOwner: { _, paneID, _ in
+        focusedPaneIDs.append(paneID)
+        return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
+      }
+    )
+
+    let result = handlers.select(
+      ActionRequest(
+        id: "workspace_tab.select",
+        payload: ["workspace_tab_id": .string(firstTabID.rawValue)]
+      ),
+      ActionContextSnapshot(),
+      .none
+    )
+
+    XCTAssertEqual(result, .succeeded(ActionDispatchReceipt(actionID: "workspace_tab.select")))
+    XCTAssertEqual(focusedPaneIDs, [browserPaneID])
+  }
+
   func testWorkspaceTabNavigationUsesSelectedWorkspaceOnly() throws {
     let runtime = try RuntimeLaunchBootstrap.runtime(
       configuration: nil,

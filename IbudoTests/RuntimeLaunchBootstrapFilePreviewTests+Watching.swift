@@ -169,6 +169,10 @@ extension RuntimeLaunchBootstrapFilePreviewTests {
     else {
       return XCTFail("Expected preview pane focus to succeed")
     }
+    runtime.focusTransitionCoordinator.realizePendingPaneFocus(
+      previewPaneID,
+      windowID: "window-1"
+    )
     XCTAssertEqual(
       runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
       previewPaneID

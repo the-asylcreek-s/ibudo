@@ -1,0 +1,239 @@
+import Foundation
+import IbudoCore
+
+extension BuiltInActions {
+  private static let sshNewPanePayloadSchema = ActionPayloadSchema(fields: [
+    "host": ActionPayloadField(.string),
+    "user": ActionPayloadField(.string, required: false),
+    "port": ActionPayloadField(.number, required: false),
+  ])
+
+  private static let sshConnectProfilePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string)
+  ])
+
+  private static let sshProfileDraftPayloadSchema = ActionPayloadSchema(fields: [
+    "draft": ActionPayloadField(.string)
+  ])
+
+  private static let sshProfileIDPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string)
+  ])
+
+  private static let sshProfileUpdatePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "draft": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileRecoveryPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "recovery_token": ActionPayloadField(.string),
+    "draft": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileRevisionPayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+  ])
+
+  private static let sshProfileDeletePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string, required: false),
+    "invalid_row_token": ActionPayloadField(.string, required: false),
+  ])
+
+  private static let sshProfileFavoritePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "is_favorite": ActionPayloadField(.bool),
+  ])
+
+  private static let sshCredentialDeletePayloadSchema = ActionPayloadSchema(fields: [
+    "profile_id": ActionPayloadField(.string),
+    "expected_revision": ActionPayloadField(.string),
+    "purpose": ActionPayloadField(.string),
+  ])
+
+  static func sshDescriptors(actions: SSHActionHandlers) -> [ActionDescriptor] {
+    [
+      descriptor(
+        id: "ssh.open_create_profile_modal",
+        title: "Create SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.openCreateProfile
+      ),
+      descriptor(
+        id: "ssh.create_profile",
+        title: "Save SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileDraftPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.createProfile
+      ),
+      descriptor(
+        id: "ssh.edit_profile",
+        title: "Edit SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileIDPayloadSchema,
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.editProfile
+      ),
+      descriptor(
+        id: "ssh.view_remote_cwd_setup_guide",
+        title: "View Remote Cwd Setup Guide",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileIDPayloadSchema,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.openRemoteCWDSetupGuide
+      ),
+      descriptor(
+        id: "ssh.update_profile",
+        title: "Update SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileUpdatePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.updateProfile
+      ),
+      descriptor(
+        id: "ssh.recover_profile",
+        title: "Recover SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileRecoveryPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.recoverProfile
+      ),
+      descriptor(
+        id: "ssh.duplicate_profile",
+        title: "Duplicate SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileRevisionPayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.duplicateProfile
+      ),
+      descriptor(
+        id: "ssh.delete_profile",
+        title: "Delete SSH Profile",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileDeletePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        asyncHandler: actions.profileActions.deleteProfileAsync,
+        handler: actions.profileActions.deleteProfile
+      ),
+      descriptor(
+        id: "ssh.delete_profile_credential",
+        title: "Delete Saved SSH Credential",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshCredentialDeletePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        asyncHandler: actions.profileActions.deleteCredentialAsync,
+        handler: actions.profileActions.deleteCredential
+      ),
+      descriptor(
+        id: SSHSecretInsertionActionID.loginPassword,
+        title: "Insert SSH Login Password",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.secretInsertionActions.loginPasswordAvailability,
+        asyncHandler: actions.secretInsertionActions.insertLoginPassword
+      ),
+      descriptor(
+        id: SSHSecretInsertionActionID.privateKeyPassphrase,
+        title: "Insert SSH Key Passphrase",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.secretInsertionActions.keyPassphraseAvailability,
+        asyncHandler: actions.secretInsertionActions.insertKeyPassphrase
+      ),
+      descriptor(
+        id: SSHSecretInsertionActionID.administratorPassword,
+        title: "Insert SSH Administrator Password",
+        category: .ssh,
+        context: .sshPane,
+        sideEffects: [.mutatesExternalState],
+        availability: actions.secretInsertionActions.administratorPasswordAvailability,
+        asyncHandler: actions.secretInsertionActions.insertAdministratorPassword
+      ),
+      descriptor(
+        id: "ssh.set_profile_favorite",
+        title: "Set SSH Profile Favorite",
+        category: .ssh,
+        context: .workspace,
+        payloadSchema: sshProfileFavoritePayloadSchema,
+        sideEffects: [.mutatesExternalState],
+        recordsActivity: true,
+        availability: actions.profileActions.availability,
+        handler: actions.profileActions.setProfileFavorite
+      ),
+      descriptor(
+        id: "ssh.import_openssh_config",
+        title: "Import OpenSSH Config",
+        category: .ssh,
+        context: .workspace,
+        availability: actions.importOpenSSHConfigAvailability,
+        handler: { request, context, _ in actions.importOpenSSHConfig(request, context) }
+      ),
+      descriptor(
+        id: "ssh.open_new_pane_modal",
+        title: "Open New SSH Pane Modal",
+        category: .ssh,
+        context: .workspaceTab,
+        availability: actions.openNewPaneModalAvailability,
+        handler: { request, context, _ in actions.openNewPaneModal(request, context) }
+      ),
+      descriptor(
+        id: "ssh.connect_profile",
+        title: "Connect SSH Profile",
+        category: .ssh,
+        context: .workspaceTab,
+        payloadSchema: sshConnectProfilePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.connectProfileAvailability,
+        asyncHandler: { request, context, _, execute in
+          let preparation = try await actions.prepareConnectProfile(request)
+          try Task.checkCancellation()
+          return execute {
+            actions.connectPreparedProfile(preparation, request, context)
+          }
+        },
+        handler: { request, context, _ in actions.connectProfile(request, context) }
+      ),
+      descriptor(
+        id: "ssh.new_pane",
+        title: "New SSH Pane",
+        category: .ssh,
+        context: .workspaceTab,
+        payloadSchema: sshNewPanePayloadSchema,
+        sideEffects: [.mutatesSession],
+        availability: actions.newPaneAvailability,
+        handler: { request, context, _ in actions.newPane(request, context) }
+      ),
+    ]
+  }
+}

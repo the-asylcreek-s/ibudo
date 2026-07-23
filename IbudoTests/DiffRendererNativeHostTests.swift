@@ -4,6 +4,55 @@ import XCTest
 
 @MainActor
 final class DiffRendererNativeHostTests: XCTestCase {
+  func testFocusRealizationRunsOnlyWhenHostBecomesEligible() {
+    let container = DiffRendererHostContainerView()
+    var focusCount = 0
+
+    container.updateFocus(isVisible: true, isKeyboardFocused: false) { focusCount += 1 }
+    container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
+    container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
+    container.layout()
+
+    XCTAssertEqual(focusCount, 1)
+
+    container.updateFocus(isVisible: false, isKeyboardFocused: true) { focusCount += 1 }
+    container.updateFocus(isVisible: true, isKeyboardFocused: true) { focusCount += 1 }
+    container.layout()
+
+    XCTAssertEqual(focusCount, 2)
+  }
+
+  func testInstallingRuntimeNotifiesCurrentAttachmentHandler() {
+    let container = DiffRendererHostContainerView()
+    var attachmentCount = 0
+
+    container.install(NSView()) {
+      attachmentCount += 1
+    }
+
+    XCTAssertEqual(attachmentCount, 1)
+  }
+
+  func testFocusCoordinatorResolvesItsBoundMainWindow() {
+    let coordinator = FocusTransitionCoordinator()
+    let window = NSWindow()
+    coordinator.bindMainWindow(window)
+
+    XCTAssertEqual(
+      coordinator.resolvedWindowID("main-window"),
+      String(window.windowNumber)
+    )
+  }
+
+  func testWebContentTextInputRemainsOwnedByChangesPane() {
+    let container = DiffRendererHostContainerView()
+    let textInput = NSTextView()
+    container.addSubview(textInput)
+
+    XCTAssertTrue(FocusResponderAdapter.isPaneOwnedTextInput(textInput))
+    XCTAssertFalse(FocusResponderAdapter.isNativeTextInput(textInput))
+  }
+
   func testRejectedMouseDownIsNotDeliveredAndRetriesOnNextEvent() {
     let container = DiffRendererHostContainerView()
     let authorization = DiffHostFocusAuthorization()

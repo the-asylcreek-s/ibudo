@@ -33,6 +33,7 @@ public final class TerminalRuntimeRegistry {
   internal weak var mainWindow: NSWindow?
   internal var focusRealizedHandler: (@MainActor (PaneContentID, String) -> Void)?
   internal var observedFocusHandler: (@MainActor (PaneContentID) -> Void)?
+  internal var observedFocusEligibility: @MainActor (PaneContentID) -> Bool = { _ in true }
   internal var metadataHandler: TerminalMetadataHandler?
   internal var sshProcessTransitionHandler: SSHProcessTransitionHandler?
   internal var sshRemoteCapabilityTransitionHandler:
@@ -198,6 +199,12 @@ public final class TerminalRuntimeRegistry {
     _ handler: (@MainActor (PaneContentID) -> Void)?
   ) {
     observedFocusHandler = handler
+  }
+
+  public func bindObservedFocusEligibility(
+    _ eligibility: @escaping @MainActor (PaneContentID) -> Bool
+  ) {
+    observedFocusEligibility = eligibility
   }
 
   public func bindFocusRealizedHandler(

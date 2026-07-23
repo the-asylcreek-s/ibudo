@@ -86,7 +86,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       sourcePaneContentID: "terminal-1",
       openedFromPanelMode: .git,
       selectedFile: "Sources/One.swift",
-      diffMode: .workingTreeCombined,
+      diffMode: .workingTree,
       displayMode: .unified,
       rendererRestoreState: ChangesPaneRendererRestoreState(values: ["focused_file": "one"]))
     let secondContext = ChangesPaneContext(
@@ -355,51 +355,6 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     XCTAssertTrue(invalidSession.restoredHints.isEmpty)
   }
 
-  func testCoordinatorCommitsValidatedLiveHintsWithoutRequestingAnotherDocument() async throws {
-    let document = Self.documentWithAnchors()
-    let provider = DiffRendererFixtureProvider(document: document)
-    let sessionFactory = DiffRendererFixtureSessionFactory()
-    let workspaceStore = WorkspaceStore()
-    let tab = try XCTUnwrap(workspaceStore.selectedTabStore.selectedTab)
-    let originalPane = try XCTUnwrap(tab.paneContents.first)
-    let request = Self.renderRequest(paneID: originalPane.id)
-    XCTAssertEqual(
-      workspaceStore.selectedTabStore.replacePaneContent(
-        originalPane.id, with: request.paneContent, in: tab.id),
-      .replaced(oldPaneContentID: originalPane.id, newPaneContentID: originalPane.id)
-    )
-    let runtimeStore = DiffRendererRuntimeStore { paneID in
-      DiffRendererRuntimeHandle(
-        paneID: paneID, sessionFactory: sessionFactory, documentProvider: provider)
-    }
-    let coordinator = DiffRuntimeCoordinator(
-      workspaceStore: workspaceStore, runtimeStore: runtimeStore, documentProvider: provider)
-    let render = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })
-    _ = render(request)
-    for _ in 0..<100 where coordinator.state(for: originalPane.id) != .ready {
-      await Task.yield()
-    }
-    sessionFactory.session.latestRestoreHints = DiffRestoreHints(
-      focusedTarget: DiffFocusedTargetAnchor(
-        fileID: "file-1", hunkID: "hunk-1", lineID: "line-1"),
-      selection: DiffSelectionAnchor(
-        start: DiffLineAnchor(fileID: "file-1", lineID: "line-1", side: .old, offset: 1),
-        end: DiffLineAnchor(fileID: "file-1", lineID: "line-2", side: .new, offset: 2)
-      )
-    )
-
-    await coordinator.commitRestoreHints()
-
-    let persistedPane = try XCTUnwrap(
-      workspaceStore.selectedTabStore.selectedTab?.paneContents.first)
-    XCTAssertEqual(
-      persistedPane.changesContext?.rendererRestoreState.values["focused_file"], "file-1")
-    XCTAssertEqual(
-      persistedPane.changesContext?.rendererRestoreState.values["selection_end_offset"], "2")
-    let providerRequestCount = await provider.requestCount
-    XCTAssertEqual(providerRequestCount, 1)
-  }
-
   func testCoordinatorDiscardsSupersededHintSnapshotBeforeTerminationCommit() async throws {
     let document = Self.documentWithAnchors()
     let provider = DiffRendererFixtureProvider(document: document)
@@ -459,6 +414,9 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
         await hints.persist(captured)
         await events.append("commit.completed")
       },
+      cancelRuntimes: {
+        await events.append("cancel")
+      },
       flushPersistence: {
         await events.append("flush.started")
         await flushGate.enterAndWait()
@@ -488,7 +446,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let flushStartedEvents = await events.snapshot()
     XCTAssertEqual(
       flushStartedEvents,
-      ["commit.started", "commit.completed", "flush.started"]
+      ["commit.started", "commit.completed", "cancel", "flush.started"]
     )
     await flushGate.open()
     await first.value
@@ -497,7 +455,10 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     let completedEvents = await events.snapshot()
     XCTAssertEqual(
       completedEvents,
-      ["commit.started", "commit.completed", "flush.started", "flush.completed", "release"]
+      [
+        "commit.started", "commit.completed", "cancel", "flush.started", "flush.completed",
+        "release",
+      ]
     )
   }
 
@@ -507,6 +468,9 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
       commitRestoreHints: {
         await events.append("commit.failed")
         throw DiffTerminationFailure.expected
+      },
+      cancelRuntimes: {
+        await events.append("cancel")
       },
       flushPersistence: {
         await events.append("flush.failed")
@@ -523,7 +487,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     await second.value
 
     let completedEvents = await events.snapshot()
-    XCTAssertEqual(completedEvents, ["commit.failed", "flush.failed", "release"])
+    XCTAssertEqual(completedEvents, ["commit.failed", "cancel", "flush.failed", "release"])
   }
 
   func testAppDelegateDefersTerminationUntilSharedSequenceCompletesAndRepliesOnce() async {
@@ -641,7 +605,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     XCTAssertNil(draft?.message)
   }
 
-  private static func renderRequest(
+  static func renderRequest(
     paneID: PaneContentID = "pane-1",
     restoreState: ChangesPaneRendererRestoreState = ChangesPaneRendererRestoreState(),
     context suppliedContext: ChangesPaneContext? = nil,
@@ -685,7 +649,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
     )
   }
 
-  private static func documentWithAnchors(generation: Int = 0) -> DiffDocument {
+  static func documentWithAnchors(generation: Int = 0) -> DiffDocument {
     DiffDocument(
       documentID: "diff-document:pane-1",
       sourceKey: "fixture",
@@ -700,7 +664,7 @@ final class RuntimeLaunchBootstrapDiffRendererTests: XCTestCase {
           language: "swift",
           isBinary: false,
           isGenerated: false,
-          sizeClass: .normal,
+          sizeClass: .renderable,
           sizeReasons: [],
           hunks: [
             DiffHunk(
@@ -799,7 +763,7 @@ private final class DiffTerminationLifecycleRecorder: AppLifecycleRecording {
   func record(_: LifecycleEvent) {}
 }
 
-private final class DiffRendererFixtureProvider: DiffDocumentProviding, @unchecked Sendable {
+final class DiffRendererFixtureProvider: DiffDocumentProviding, @unchecked Sendable {
   let documentValue: DiffDocument
   private let lock = NSLock()
   private var recordedRequestCount = 0
@@ -901,7 +865,7 @@ private final class SuspendedDiffRendererProvider: DiffDocumentProviding, @unche
 }
 
 @MainActor
-private final class DiffRendererFixtureSessionFactory: DiffRendererRuntimeSessionCreating {
+final class DiffRendererFixtureSessionFactory: DiffRendererRuntimeSessionCreating {
   private(set) var sessions: [DiffRendererFixtureSession] = []
   var session: DiffRendererFixtureSession { sessions[0] }
   var suspendNextCreatedSessionRender = false
@@ -922,7 +886,7 @@ private final class DiffRendererFixtureSessionFactory: DiffRendererRuntimeSessio
 }
 
 @MainActor
-private final class DiffRendererFixtureSession: DiffRendererRuntimeSession {
+final class DiffRendererFixtureSession: DiffRendererRuntimeSession {
   let hostView = NSView()
   var contentProcessTerminationHandler: (@MainActor () -> Void)?
   private(set) var renderedDocuments: [DiffDocument] = []

@@ -48,7 +48,7 @@ extension RuntimeLaunchBootstrapTests {
 
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "ssh.connect_profile"))
   }
-  func testComposerCloseFallsBackToPaneWhenOriginalRestorationWasSuperseded() {
+  func testComposerCloseDoesNotOverrideFocusWhenOriginalRestorationWasSuperseded() {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       defaultTerminalCWD: "/tmp/ibudo-composer-focus"
@@ -108,7 +108,7 @@ extension RuntimeLaunchBootstrapTests {
     )
 
     _ = handlers.toggle(ActionRequest(id: "composer.toggle"), context, .none)
-    XCTAssertEqual(focusedPaneIDs, [paneID, paneID])
+    XCTAssertEqual(focusedPaneIDs, [paneID])
 
     coordinator.finishRestorableFocusClaim(
       paletteHandle,
@@ -368,7 +368,7 @@ extension RuntimeLaunchBootstrapTests {
       runtime.workspaceTabStore.selectedTab?.focusState.selectedPaneContentID,
       previewPane.id
     )
-    XCTAssertEqual(runtime.currentActionContext().keyboardOwnerPane?.id, previewPane.id)
+    XCTAssertNil(runtime.currentActionContext().keyboardOwnerPane)
     XCTAssertNil(try runtime.commandUsageStore.usageEntry(actionID: "file_preview.open"))
 
     runtime.recordNvimTerminalContextProvider(

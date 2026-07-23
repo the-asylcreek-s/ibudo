@@ -43,7 +43,7 @@ extension WorkspaceTabStoreSwiftPMTests {
     #expect(PaneKind.changes.isTerminalLike == false)
   }
 
-  @Test func focusesExistingChangesPaneOnlyWhenCapturedContextIsUnchanged() throws {
+  @Test func reusesSameRepoPaneAndUpdatesMutableIntent() throws {
     let store = WorkspaceTabStore(
       idGenerator: .deterministic(prefix: "tab"),
       paneContentIDGenerator: .deterministic(prefix: "pane"),
@@ -89,12 +89,12 @@ extension WorkspaceTabStoreSwiftPMTests {
     )
     let second = store.createOrFocusChangesPane(context: fileScopedContext)
 
-    guard case .created(let secondPaneID) = second else {
-      Issue.record("Expected second Changes pane creation, got \(second)")
-      return
-    }
-    #expect(secondPaneID != firstPaneID)
-    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 2)
+    #expect(second == .focusedExisting(firstPaneID))
+    #expect(store.selectedTab?.paneContents.filter { $0.kind == .changes }.count == 1)
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == firstPaneID }?.changesContext?.selectedFile
+        == "Sources/App.swift"
+    )
   }
 
   @Test func refusesChangesPaneCreationWithoutResolvedRepoContext() {
@@ -119,5 +119,64 @@ extension WorkspaceTabStoreSwiftPMTests {
 
     #expect(result == .tabNotFound("missing-tab"))
     #expect(store.tabs.flatMap(\.paneContents).allSatisfy { $0.kind != .changes })
+  }
+
+  @Test func duplicateChangesPanesPreferFocusedThenMostRecentWithoutMutatingOthers() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane"),
+      defaultTerminalCWD: "/workspace"
+    )
+    let context = ChangesPaneContext(
+      repoRoot: "/workspace/project",
+      sourceWorkspaceID: "workspace-1",
+      sourceWorkspaceTabID: "tab-1",
+      sourcePaneContentID: "pane-1"
+    )
+    guard case .created(let firstID) = store.createOrFocusChangesPane(context: context),
+      case .created(let secondID) = store.createBrowserPane(context: BrowserPaneContext()),
+      let browser = store.selectedTab?.paneContents.first(where: { $0.id == secondID })
+    else {
+      Issue.record("Expected duplicate Changes pane fixtures")
+      return
+    }
+    let second = PaneContentRecord(
+      id: browser.id,
+      displayIndex: browser.displayIndex,
+      kind: .changes,
+      changesContext: context,
+      fallbackTitle: browser.fallbackTitle
+    )
+    #expect(
+      store.replacePaneContent(secondID, with: second, in: "tab-1")
+        == .replaced(oldPaneContentID: secondID, newPaneContentID: secondID)
+    )
+
+    _ = store.focusPaneContent(firstID, in: "tab-1")
+    let focusedContext = context.replacingSelectedFile("Focused.swift")
+    #expect(store.createOrFocusChangesPane(context: focusedContext) == .focusedExisting(firstID))
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == firstID }?.changesContext?.selectedFile
+        == "Focused.swift"
+    )
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == second.id }?.changesContext?.selectedFile
+        == nil
+    )
+
+    _ = store.focusPaneContent(second.id, in: "tab-1")
+    _ = store.focusPaneContent("pane-1", in: "tab-1")
+    let recentContext = context.replacingSelectedFile("Recent.swift")
+    #expect(
+      store.createOrFocusChangesPane(context: recentContext) == .focusedExisting(second.id)
+    )
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == second.id }?.changesContext?.selectedFile
+        == "Recent.swift"
+    )
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == firstID }?.changesContext?.selectedFile
+        == "Focused.swift"
+    )
   }
 }

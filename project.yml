@@ -450,6 +450,7 @@ targets:
         excludes:
           - ActivityLaunchRecorderTests.swift
           - AppBundleExportTests.swift
+          - AppShellBonsplitFocusRealizationTests.swift
           - AppShellWorkspaceTabIntegrationTests.swift
           - AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
           - AppShellSSHImportTests.swift
@@ -480,8 +481,17 @@ targets:
           - SSHRemoteCWDRuntimeIntegrationTests.swift
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
+          - DiffRendererChangesHostedWebKitTests.swift
+          - DiffRendererNativeHostTests.swift
+          - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - RuntimeLaunchBootstrapGitSSHPrivacyTests.swift
+          - RuntimeLaunchBootstrapChangesPaneTests.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
+          - RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
+          - RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
           - SSHSecretInsertionPrivacyAcceptanceTests.swift
           - SSHSecretInsertionProductionCompositionIntegrationTests.swift
           - SSHSecretInsertionSignedHostAcceptanceTests.swift
@@ -539,7 +549,9 @@ targets:
           - RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
           - RuntimeLaunchBootstrapGitContextTests+Support.swift
           - RuntimeLaunchBootstrapDiffRendererTests.swift
+          - RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
           - DiffRendererHostedAppTests.swift
+          - ChangesPaneHostedAppTests.swift
           - RuntimeLaunchBootstrapNvimTests.swift
           - RuntimeLaunchBootstrapNvimTests+Navigation.swift
           - RuntimeLaunchBootstrapNvimTests+OpenFile.swift
@@ -567,6 +579,7 @@ targets:
           - RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
           - RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
           - RuntimeLaunchBootstrapSessionRestoreTests.swift
+          - RuntimeLaunchBootstrapSessionRestoreTests+Changes.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+FilesAndFocus.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
           - RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
@@ -684,6 +697,7 @@ targets:
       - IbudoTests/ActivityLaunchRecorderTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests.swift
       - IbudoTests/AppShellWorkspaceTabIntegrationTests+WorkspaceSwitcher.swift
+      - IbudoTests/AppShellBonsplitFocusRealizationTests.swift
       - IbudoTests/AppShellSSHImportTests.swift
       - IbudoTests/FilePreviewLocalServiceTests.swift
       - IbudoTests/FileWatchRefreshCoordinatorTests.swift
@@ -736,7 +750,15 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+StaleResultsAndFailures.swift
       - IbudoTests/RuntimeLaunchBootstrapGitContextTests+Support.swift
       - IbudoTests/RuntimeLaunchBootstrapGitChangesIdentityTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Diagnostics.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Loading.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
+      - IbudoTests/RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
+      - IbudoTests/DiffRendererNativeHostTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+Navigation.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests+OpenFile.swift
@@ -763,6 +785,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceNavigation.swift
       - IbudoTests/RuntimeLaunchBootstrapTests+WorkspaceTracing.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests.swift
+      - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+Changes.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+FilesAndFocus.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+LaunchAndRecovery.swift
       - IbudoTests/RuntimeLaunchBootstrapSessionRestoreTests+Persistence.swift
@@ -804,6 +827,8 @@ targets:
       - IbudoTests/WindowAppearancePlanComponentTests.swift
       - IbudoTests/DiffRendererBundleWebKitTests.swift
       - IbudoTests/DiffRendererBridgeWebKitTests.swift
+      - IbudoTests/DiffRendererChangesHostedWebKitTests.swift
+      - IbudoTests/DiffRendererTreesWebKitTests.swift
       - path: IbudoWebAssets/DiffRenderer/web/build
         name: DiffRenderer
         type: folder
@@ -951,6 +976,7 @@ targets:
       - IbudoTests/Diagnostics/DiagnosticLifecycleRecorderTests.swift
       - IbudoTests/AppBundleExportTests.swift
       - IbudoTests/DiffRendererHostedAppTests.swift
+      - IbudoTests/ChangesPaneHostedAppTests.swift
       - IbudoTests/FilePreviewPaneViewTests.swift
       - IbudoTests/WindowAppearancePlanTests.swift
       - IbudoTests/PaneRuntime/WorkspaceTabActionContextTests.swift

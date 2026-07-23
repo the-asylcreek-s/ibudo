@@ -213,8 +213,12 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       attributes["workspace_tab.id"] as? String, runtime.workspaceTabStore.selectedTabID.rawValue)
     XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
     XCTAssertEqual(attributes["panel.mode"] as? String, "git")
-    XCTAssertEqual(attributes["cwd.source"] as? String, "requested")
-    XCTAssertEqual(attributes["repo.root"] as? String, canonicalPath(repo))
+    XCTAssertEqual(
+      attributes["repository.identity"] as? String,
+      ChangesPaneRuntimeDiagnostic.repositoryIdentity(for: canonicalPath(repo)))
+    XCTAssertNil(attributes["cwd.path"])
+    XCTAssertNil(attributes["cwd.source"])
+    XCTAssertNil(attributes["repo.root"])
     XCTAssertNotNil(attributes["request.id"] as? String)
     XCTAssertNotNil(attributes["context.generation"] as? Double)
     XCTAssertNil(attributes["diagnostic.code"])
@@ -244,7 +248,7 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(pane.changesContext?.selectedFile, "README.md")
   }
 
-  func testOpenChangesActionAppendsAndFocusesCapturedPaneThroughRegisteredSurface()
+  func testOpenChangesActionSelectsCapturedPaneWithFocusPendingWithoutHost()
     async throws
   {
     let repo = try makeGitRepository()
@@ -279,11 +283,8 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     let surfaceTabID = try XCTUnwrap(surface.tabID(for: pane.id))
     XCTAssertEqual(pane.changesContext?.repoRoot, canonicalPath(repo))
     XCTAssertEqual(surface.controller.selectedTab(inPane: surfacePaneID)?.id, surfaceTabID)
-    XCTAssertEqual(surface.controller.keyboardFocusedPaneId, surfacePaneID)
-    XCTAssertEqual(
-      runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane?.id,
-      pane.id
-    )
+    XCTAssertNil(surface.controller.keyboardFocusedPaneId)
+    XCTAssertNil(runtime.currentActionContext(focusedWindowID: "window-1").keyboardOwnerPane)
   }
 
   func testOpenChangesActionUnavailableWithoutResolvedRepoDoesNotCreatePane() async throws {
@@ -320,7 +321,9 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       attributes["workspace_tab.id"] as? String, runtime.workspaceTabStore.selectedTabID.rawValue)
     XCTAssertEqual(attributes["pane.id"] as? String, "pane-1")
     XCTAssertEqual(attributes["panel.mode"] as? String, "git")
-    XCTAssertEqual(attributes["cwd.source"] as? String, "requested")
+    XCTAssertNil(attributes["cwd.path"])
+    XCTAssertNil(attributes["cwd.source"])
+    XCTAssertNil(attributes["repo.root"])
     XCTAssertEqual(attributes["diagnostic.code"] as? String, "missing_resolved_git_context")
     let events = try runtime.activityEventStore.recent(limit: 10)
     XCTAssertEqual(events.count, 1)
@@ -331,6 +334,9 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     XCTAssertEqual(event.diagnosticCode, "missing_resolved_git_context")
     XCTAssertEqual(event.context.scopeType, .panel)
     XCTAssertEqual(event.context.scopeID, "git")
+    XCTAssertNil(event.context.cwd)
+    XCTAssertNil(event.context.repoPath)
+    XCTAssertFalse(String(describing: event).contains(directory.path))
   }
 
   func testRefreshFailedFocusedRepoPreservesSafeActionContextRepo() async throws {

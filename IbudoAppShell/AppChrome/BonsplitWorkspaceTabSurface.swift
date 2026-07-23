@@ -34,6 +34,7 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   public let workspaceTabID: WorkspaceTabID
   public let controller: BonsplitController
   @ObservationIgnored public var paneContentRenderer: PaneContentRenderer
+  public private(set) var keyboardFocusRevision: UInt64 = 0
 
   let reservePane: (PaneContentID?) -> ReservedPanePlaceholder
   let applySnapshot:
@@ -46,6 +47,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
   let recordIgnoredFocusCallback: (PaneContentID?, PaneSlotID?) -> Void
   let dispatchAction: @MainActor (ActionRequest, ActionDispatchConfirmation) -> ActionDispatchResult
   @ObservationIgnored public var confirmAction: ActionConfirmationRequester
+  @ObservationIgnored private var interactionFocusRealizedHandler:
+    ((PaneContentID, String) -> Void)?
   weak var layoutLifecycleRecorder: PaneLayoutLifecycleRecording?
 
   var paneIDMap: [PaneID: PaneSlotID] = [:]
@@ -78,6 +81,24 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     controller.keyboardFocusedPaneId = paneID(for: paneContentID)
   }
 
+  public func setKeyboardFocusRevision(
+    _ revision: UInt64,
+    paneContentID: PaneContentID,
+    intendedWindowID: String?
+  ) {
+    keyboardFocusRevision = max(keyboardFocusRevision, revision)
+    guard contentByID[paneContentID]?.kind == .filePreview,
+      let paneID = paneID(for: paneContentID)
+    else {
+      return
+    }
+    controller.requestPaneInteractionFocusReverification(
+      paneID,
+      intendedWindowID: intendedWindowID,
+      revision: revision
+    )
+  }
+
   public func isKeyboardFocusedPaneContentID(_ paneContentID: PaneContentID) -> Bool {
     guard
       let paneID = paneID(for: paneContentID),
@@ -87,6 +108,57 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
     }
     return controller.keyboardFocusedPaneId == paneID
       && controller.selectedTab(inPane: paneID)?.id == tabID
+  }
+
+  @discardableResult
+  public func realizeInteractionFocus(
+    paneContentID: PaneContentID,
+    intendedWindowID: String? = nil
+  ) -> Bool {
+    guard contentByID[paneContentID]?.kind == .filePreview,
+      let paneID = paneID(for: paneContentID)
+    else {
+      return false
+    }
+    return controller.realizePaneInteractionFocus(
+      paneID,
+      intendedWindowID: intendedWindowID
+    )
+  }
+
+  public func isInteractionFocusRealized(
+    paneContentID: PaneContentID,
+    intendedWindowID: String? = nil
+  ) -> Bool {
+    guard contentByID[paneContentID]?.kind == .filePreview,
+      let paneID = paneID(for: paneContentID)
+    else {
+      return false
+    }
+    return controller.isPaneInteractionFocusRealized(
+      paneID,
+      intendedWindowID: intendedWindowID
+    )
+  }
+
+  public func bindInteractionFocusRealizedHandler(
+    _ handler: ((PaneContentID, String) -> Void)?
+  ) {
+    interactionFocusRealizedHandler = handler
+  }
+
+  public func cancelPendingInteractionFocus() {
+    controller.cancelPendingPaneInteractionFocus()
+  }
+
+  public func isVisiblePaneContentID(_ paneContentID: PaneContentID) -> Bool {
+    guard controller.isInteractive,
+      let paneID = paneID(for: paneContentID),
+      let tabID = tabID(for: paneContentID)
+    else {
+      return false
+    }
+    return controller.selectedTab(inPane: paneID)?.id == tabID
   }
 
   public init(
@@ -134,6 +206,12 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       ?? PaneContentRenderer.placeholder(splitRight: { _ in }, splitDown: { _ in })
     self.controller = BonsplitController(configuration: Self.configuration)
     super.init()
+    self.controller.onPaneInteractionFocusRealized = { [weak self] paneID, windowID in
+      guard let self, let paneContentID = self.selectedPaneContentID(for: paneID) else {
+        return
+      }
+      self.interactionFocusRealizedHandler?(paneContentID, windowID)
+    }
     if paneContentRenderer == nil {
       self.paneContentRenderer = PaneContentRenderer.placeholder(
         splitRight: { [weak self] paneContentID in
@@ -253,7 +331,8 @@ public final class BonsplitWorkspaceTabSurface: NSObject, @MainActor BonsplitDel
       kind: content.kind,
       paneContent: content,
       isVisible: selectedTabID == tabID,
-      isKeyboardFocused: isKeyboardFocused
+      isKeyboardFocused: isKeyboardFocused,
+      keyboardFocusRevision: keyboardFocusRevision
     )
   }
 

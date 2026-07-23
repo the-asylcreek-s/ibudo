@@ -7,6 +7,115 @@ import Testing
 @Suite("GitRepositoryRefreshServiceSwiftPMTests")
 struct GitRepositoryRefreshServiceSwiftPMTests {
   @Test
+  func concurrentSameRepositoryRefreshesReturnCurrentSuccessfulTruth() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let runner = ControlledRefreshRunner()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let first = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(1)
+    let second = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(2)
+    await runner.complete(at: 1)
+    let secondOutcome = await second.value
+    await runner.complete(at: 0)
+    let firstOutcome = await first.value
+
+    #expect(firstOutcome.error == nil)
+    #expect(secondOutcome.error == nil)
+    #expect(firstOutcome.snapshot == secondOutcome.snapshot)
+    #expect(firstOutcome.snapshot?.availability.state == .available)
+  }
+
+  @Test
+  func supersededRefreshWaitsForNewerSuccessfulTruthWhenItCompletesFirst() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let runner = ControlledRefreshRunner()
+    let service = GitRepositoryRefreshService(
+      repositoryStore: GitRepositoryStore(), commandRunner: runner)
+
+    let first = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(1)
+    let second = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(2)
+    await runner.complete(at: 0)
+    await runner.complete(at: 1)
+    let firstOutcome = await first.value
+    let secondOutcome = await second.value
+
+    #expect(firstOutcome.error == nil)
+    #expect(secondOutcome.error == nil)
+    #expect(firstOutcome.snapshot == secondOutcome.snapshot)
+    #expect(firstOutcome.snapshot?.availability.state == .available)
+  }
+
+  @Test
+  func seededSnapshotDoesNotResolveSupersededRefreshBeforeNewerSuccess() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let store = GitRepositoryStore()
+    let seed = await store.beginRefresh(repoRoot: repo.root.path, slices: [.workingTree])
+    _ = await store.completeRefresh(
+      request: seed,
+      result: .success(GitRepositorySnapshot(
+        repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
+        availability: GitRepositoryAvailability(state: .available))),
+      slices: [.workingTree])
+    let runner = ControlledRefreshRunner()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+    let completion = RefreshCompletionProbe()
+
+    let first = Task {
+      let outcome = await service.refresh(repoRoot: repo.root.path, slices: [.workingTree])
+      await completion.recordFirst()
+      return outcome
+    }
+    await runner.waitForRequestCount(1)
+    let second = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(2)
+    await runner.complete(at: 0)
+    for _ in 0..<50 { await Task.yield() }
+    #expect(await completion.firstCompleted == false)
+
+    await runner.complete(at: 1)
+    let firstOutcome = await first.value
+    let secondOutcome = await second.value
+    #expect(firstOutcome.error == nil)
+    #expect(firstOutcome.snapshot == secondOutcome.snapshot)
+  }
+
+  @Test
+  func seededSnapshotDoesNotConvertNewerRefreshFailureIntoSuccess() async throws {
+    let repo = try RefreshTemporaryGitRepository()
+    defer { try? repo.remove() }
+    let store = GitRepositoryStore()
+    let seed = await store.beginRefresh(repoRoot: repo.root.path, slices: [.workingTree])
+    _ = await store.completeRefresh(
+      request: seed,
+      result: .success(GitRepositorySnapshot(
+        repositoryID: GitRepositoryID(root: seed.repoRoot), displayName: "seed",
+        availability: GitRepositoryAvailability(state: .available))),
+      slices: [.workingTree])
+    let runner = ControlledRefreshRunner()
+    let service = GitRepositoryRefreshService(repositoryStore: store, commandRunner: runner)
+
+    let first = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(1)
+    let second = Task { await service.refresh(repoRoot: repo.root.path, slices: [.workingTree]) }
+    await runner.waitForRequestCount(2)
+    await runner.complete(at: 0)
+    await runner.fail(at: 1)
+    let firstOutcome = await first.value
+    let secondOutcome = await second.value
+
+    #expect(firstOutcome.error?.code == .staleResult)
+    #expect(secondOutcome.error != nil)
+  }
+
+  @Test
   func workingTreeRefreshDoesNotReadHistoryOrStash() async throws {
     let repo = try RefreshTemporaryGitRepository()
     defer { try? repo.remove() }
@@ -377,6 +486,40 @@ private actor SelectiveFailureGitCommandRunner: GitCommandRunning {
       commandSummary: "git \(failingCommand)",
       stderrPreview: "forced failure"
     )
+  }
+}
+
+private actor ControlledRefreshRunner: GitCommandRunning {
+  private var continuations: [CheckedContinuation<GitCommandResult, Never>?] = []
+
+  func run(_: GitCommandRequest) async -> GitCommandResult {
+    await withCheckedContinuation { continuation in
+      continuations.append(continuation)
+    }
+  }
+
+  func waitForRequestCount(_ count: Int) async {
+    while continuations.count < count { await Task.yield() }
+  }
+
+  func complete(at index: Int) {
+    continuations[index]?.resume(
+      returning: .succeeded(stdout: Data(), stderr: Data()))
+    continuations[index] = nil
+  }
+
+  func fail(at index: Int) {
+    continuations[index]?.resume(
+      returning: .failed(exitCode: 1, stdout: Data(), stderr: Data("failed".utf8)))
+    continuations[index] = nil
+  }
+}
+
+private actor RefreshCompletionProbe {
+  private(set) var firstCompleted = false
+
+  func recordFirst() {
+    firstCompleted = true
   }
 }
 

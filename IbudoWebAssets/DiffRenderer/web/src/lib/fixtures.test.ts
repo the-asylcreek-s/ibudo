@@ -54,29 +54,15 @@ describe('named deterministic production fixtures', () => {
 	it('generated stays collapsed despite renderable hunks', () => {
 		expect(render([rendererFixtures.generated]).snapshot.files[0]).toMatchObject({
 			collapsed: true,
-			isGenerated: true,
-			sizeReasons: ['generated']
+			isGenerated: true
 		});
 	});
 
-	it('large stays collapsed and remains semantically searchable', () => {
-		const controller = render([rendererFixtures.large]);
-		expect(controller.snapshot.files[0]).toMatchObject({ collapsed: true, sizeClass: 'large' });
-		expect(controller.model.find('shared')).toHaveLength(1);
-	});
-
-	it('long-line exposes the bounded visible fallback', () => {
-		expect(render([rendererFixtures.longLine]).snapshot.files[0]).toMatchObject({
+	it('raw fallback exposes bounded plain text', () => {
+		expect(render([rendererFixtures.rawFallback]).snapshot.files[0]).toMatchObject({
 			collapsed: true,
 			fallbackReason: 'Showing bounded plain text',
 			fallback: { type: 'boundedRawPatch', content: 'bounded', isTruncated: true }
-		});
-	});
-
-	it('deletion-heavy is collapsed while retaining native hunks', () => {
-		expect(render([rendererFixtures.deletionHeavy]).snapshot.files[0]).toMatchObject({
-			collapsed: true,
-			sizeReasons: ['deletionHeavy']
 		});
 	});
 
@@ -100,9 +86,8 @@ describe('named deterministic production fixtures', () => {
 		expect(controller.requestAction({ type: 'navigate', target: 'nextFile' })).toBe(true);
 		expect(
 			controller.requestAction({
-				type: 'stageHunk',
-				fileID: 'normal-file',
-				hunkID: 'normal-hunk'
+				type: 'invokeFileAction',
+				actionID: 'stage-normal-file'
 			})
 		).toBe(false);
 	});
@@ -132,7 +117,6 @@ describe('named deterministic production fixtures', () => {
 		const adapter = new PierreRendererAdapter({
 			poolSize: 2,
 			totalASTLRUCacheSize: 32,
-			highlightSourceBytes: 524_288,
 			createPool: () => ({ terminate }),
 			createView: () => ({
 				setup: () => undefined,

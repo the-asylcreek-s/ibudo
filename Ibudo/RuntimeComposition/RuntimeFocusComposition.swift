@@ -77,6 +77,54 @@ enum RuntimeFocusComposition {
         }
         terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
       }
+      func focusChangesRuntimeIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore,
+        intendedWindowID: String?
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind == .changes
+        else {
+          return
+        }
+        let resolvedWindowID =
+          foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+            intendedWindowID)
+          ?? intendedWindowID
+        _ = foundation.runtimeReference.runtime?.diffRuntimeCoordinator.realizeFocus(
+          for: paneID,
+          intendedWindowID: resolvedWindowID)
+      }
+      func focusFilePreviewIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore,
+        intendedWindowID: String?
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind == .filePreview
+        else {
+          return
+        }
+        let resolvedWindowID =
+          foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+            intendedWindowID)
+          ?? intendedWindowID
+        _ = bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
+          .realizeInteractionFocus(
+            paneContentID: paneID,
+            intendedWindowID: resolvedWindowID
+          )
+      }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
           let tabID =
@@ -111,6 +159,16 @@ enum RuntimeFocusComposition {
                 paneKeyboardFocusState: paneKeyboardFocusState
               )
             }
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
+            focusFilePreviewIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
           if let tab = store.tabs.first(where: { $0.id == tabID }),
@@ -133,6 +191,16 @@ enum RuntimeFocusComposition {
                 paneKeyboardFocusState: paneKeyboardFocusState
               )
             }
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
+            focusFilePreviewIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
           let request = ActionRequest(
@@ -163,6 +231,16 @@ enum RuntimeFocusComposition {
               store: store,
               paneKeyboardFocusState: paneKeyboardFocusState
             )
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
+            focusFilePreviewIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
           }
           return result
         },
@@ -203,6 +281,16 @@ enum RuntimeFocusComposition {
           bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
             .setKeyboardFocusedPaneContentID(paneID)
         },
+        focusRevisionUpdater: { revision, paneID, context in
+          let tabID =
+            context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+          bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
+            .setKeyboardFocusRevision(
+              revision,
+              paneContentID: paneID,
+              intendedWindowID: context.focusedWindowID
+            )
+        },
         isPaneFocusRealized: { paneID, context in
           let paneKind =
             context.deliveryTargetPane?.id == paneID
@@ -212,14 +300,53 @@ enum RuntimeFocusComposition {
               : context.keyboardOwnerPane?.id == paneID
                 ? context.keyboardOwnerPane?.kind
                 : nil
-          return paneKind?.isTerminalLike != true
-            || terminalRuntimeRegistry.focusedPaneID == paneID
+          if paneKind?.isTerminalLike == true {
+            return terminalRuntimeRegistry.focusedPaneID == paneID
+          }
+          if paneKind == .changes {
+            let resolvedWindowID =
+              foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+                context.focusedWindowID)
+              ?? context.focusedWindowID
+            return foundation.runtimeReference.runtime?.diffRuntimeCoordinator.isFocusRealized(
+              for: paneID,
+              intendedWindowID: resolvedWindowID) == true
+          }
+          if paneKind == .filePreview {
+            let tabID =
+              context.workspaceTab?.id ?? workspaceRuntimeAccess.selectedTabStore.selectedTabID
+            let resolvedWindowID =
+              foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+                context.focusedWindowID)
+              ?? context.focusedWindowID
+            return bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)?
+              .isInteractionFocusRealized(
+                paneContentID: paneID,
+                intendedWindowID: resolvedWindowID
+              ) == true
+          }
+          return true
         },
         cancelPendingPaneFocus: {
           terminalRuntimeRegistry.cancelPendingFocus()
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.cancelPendingFocus()
+          bonsplitWorkspaceTabSurfaceRegistry.cancelPendingInteractionFocus()
         }
       )
       terminalRuntimeRegistry.bindFocusRealizedHandler {
+        [weak focusTransitionCoordinator] paneID, windowID in
+        focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
+      }
+      terminalRuntimeRegistry.bindObservedFocusEligibility { paneID in
+        guard let runtime = foundation.runtimeReference.runtime,
+          let tabID = runtime.paneOwner(for: paneID)?.workspaceTabID,
+          let surface = bonsplitWorkspaceTabSurfaceRegistry.surface(for: tabID)
+        else {
+          return true
+        }
+        return surface.isVisiblePaneContentID(paneID)
+      }
+      bonsplitWorkspaceTabSurfaceRegistry.bindInteractionFocusRealized {
         [weak focusTransitionCoordinator] paneID, windowID in
         focusTransitionCoordinator?.realizePendingPaneFocus(paneID, windowID: windowID)
       }

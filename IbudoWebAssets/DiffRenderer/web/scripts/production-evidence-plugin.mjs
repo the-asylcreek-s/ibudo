@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
-/** @typedef {{ name: string, version: string, license: string, text: string }} PackageDetails */
-/** @typedef {{ file: string, entry: boolean, imports: string[], assets: string[], packages: string[] }} GraphNode */
+/** @typedef {{ name: string, version: string, license: string, text: string, notice: string | null }} PackageDetails */
+/** @typedef {{ file: string, entry: boolean, imports: string[], assets: string[], packages: string[], packageEntries: string[] }} GraphNode */
 /** @typedef {{ version: number, nodes: GraphNode[], packages: PackageDetails[] }} WorkerEvidence */
 
 /** @param {string} moduleID @returns {PackageDetails | null} */
@@ -30,13 +30,29 @@ const packageDetails = (moduleID) => {
 				: null;
 	if (!licenseName && !generatedLicense)
 		throw new Error(`Production package lacks license text: ${name} (${declaredLicense})`);
+	const noticeName = ['NOTICE', 'NOTICE.md', 'NOTICE.txt'].find((file) =>
+		existsSync(join(root, file))
+	);
 	return {
 		name,
 		version: packageJSON.version,
 		license: declaredLicense,
-		text: licenseName ? readFileSync(join(root, licenseName), 'utf8') : (generatedLicense ?? '')
+		text: licenseName ? readFileSync(join(root, licenseName), 'utf8') : (generatedLicense ?? ''),
+		notice: noticeName ? readFileSync(join(root, noticeName), 'utf8') : null
 	};
 };
+
+/** @param {string[]} modules @returns {string[]} */
+const packageEntriesFor = (modules) =>
+	modules
+		.flatMap((moduleID) => {
+			const marker = '/node_modules/';
+			const index = moduleID.lastIndexOf(marker);
+			if (index < 0) return [];
+			const entry = moduleID.slice(index + marker.length);
+			return entry.startsWith('@pierre/trees/') ? [entry] : [];
+		})
+		.sort();
 
 /** @param {string[]} modules @returns {PackageDetails[]} */
 const packagesFor = (modules) => {
@@ -74,7 +90,8 @@ export const productionEvidencePlugin = ({ worker = false } = {}) => {
 							...(chunk.viteMetadata?.importedCss ?? []),
 							...(chunk.viteMetadata?.importedAssets ?? [])
 						].sort(),
-						packages: packages.map((item) => item.name)
+						packages: packages.map((item) => item.name),
+						packageEntries: packageEntriesFor(Object.keys(chunk.modules))
 					};
 				});
 				workerEvidence = {
@@ -108,7 +125,8 @@ export const productionEvidencePlugin = ({ worker = false } = {}) => {
 						...(chunk.viteMetadata?.importedCss ?? []),
 						...(chunk.viteMetadata?.importedAssets ?? [])
 					].sort(),
-					packages: packages.map((item) => item.name)
+					packages: packages.map((item) => item.name),
+					packageEntries: packageEntriesFor(Object.keys(chunk.modules))
 				};
 			});
 			const mainPackages = [...allPackages.values()].sort((left, right) =>
@@ -122,10 +140,20 @@ export const productionEvidencePlugin = ({ worker = false } = {}) => {
 				name: item.name,
 				version: item.version,
 				license: item.license,
-				licenseFile: `licenses/${safeName(item.name)}-${item.version}.txt`
+				licenseFile: `licenses/${safeName(item.name)}-${item.version}.txt`,
+				...(item.notice
+					? { noticeFile: `licenses/${safeName(item.name)}-${item.version}-NOTICE.txt` }
+					: {})
 			}));
-			for (const [index, item] of packages.entries())
+			for (const [index, item] of packages.entries()) {
 				this.emitFile({ type: 'asset', fileName: evidence[index].licenseFile, source: item.text });
+				if (item.notice)
+					this.emitFile({
+						type: 'asset',
+						fileName: evidence[index].noticeFile,
+						source: item.notice
+					});
+			}
 			this.emitFile({
 				type: 'asset',
 				fileName: 'licenses/THIRD-PARTY-NOTICES.json',

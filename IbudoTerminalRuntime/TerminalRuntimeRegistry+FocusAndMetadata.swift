@@ -68,6 +68,10 @@ extension TerminalRuntimeRegistry {
       return
     }
 
+    guard observedFocusEligibility(paneContentID) else {
+      return
+    }
+
     guard focusedPaneContentID != paneContentID else {
       return
     }
