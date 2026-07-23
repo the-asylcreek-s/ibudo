@@ -162,6 +162,8 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(
       invocation.arguments == [
         "-F", "/dev/null",
+        "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=5",
         "-l", "deploy",
         "-p", "2222",
         "-i", "~/.ssh/first key",
@@ -193,6 +195,8 @@ struct SSHPaneLaunchIdentitySwiftPMTests {
     #expect(
       invocation.arguments == [
         "-F", "/dev/null",
+        "-o", "ServerAliveInterval=15",
+        "-o", "ServerAliveCountMax=5",
         "-p", "22",
         "-o", "SendEnv=LC_CTYPE",
         "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",

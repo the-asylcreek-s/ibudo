@@ -52,7 +52,11 @@ public struct SSHArgvBuilder: Sendable, Equatable {
   {
     try validateHost(snapshot.address)
 
-    var arguments = ["-F", "/dev/null"]
+    var arguments = [
+      "-F", "/dev/null",
+      "-o", "ServerAliveInterval=15",
+      "-o", "ServerAliveCountMax=5",
+    ]
     if let username = snapshot.username {
       arguments.append(contentsOf: ["-l", username])
     }
