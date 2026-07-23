@@ -159,6 +159,7 @@ public final class SSHProfilesPanelState {
   public var failedRequest: ActionRequest?
   public private(set) var failedRequestNeedsConfirmation: Bool
   public var invalidProfileReview: SSHInvalidProfileReview?
+  public var remoteCWDSetupGuide: SSHRemoteCWDSetupGuideContent?
   public private(set) var mutationPending = false
   @ObservationIgnored private var credentialSaveAuthorizationInvalidation: @MainActor () -> Void
   @ObservationIgnored private var presentationGeneration = 0
@@ -172,7 +173,8 @@ public final class SSHProfilesPanelState {
     pendingConfirmation: SSHProfilesPendingConfirmation? = nil,
     failureMessage: String? = nil,
     failedRequest: ActionRequest? = nil,
-    invalidProfileReview: SSHInvalidProfileReview? = nil
+    invalidProfileReview: SSHInvalidProfileReview? = nil,
+    remoteCWDSetupGuide: SSHRemoteCWDSetupGuideContent? = nil
   ) {
     self.query = query
     self.favoritesOnly = favoritesOnly
@@ -187,6 +189,7 @@ public final class SSHProfilesPanelState {
     self.failedRequest = failedRequest
     failedRequestNeedsConfirmation = false
     self.invalidProfileReview = invalidProfileReview
+    self.remoteCWDSetupGuide = remoteCWDSetupGuide
     credentialSaveAuthorizationInvalidation = {}
     bindEditorFormInvalidation()
   }
@@ -402,6 +405,7 @@ public final class SSHProfilesPanelState {
     case .create:
       editor = SSHProfileEditorState(operation: .create, form: SSHProfileEditorForm())
       invalidProfileReview = nil
+      remoteCWDSetupGuide = nil
     case .edit(let profileID, let expectedRevision, let draft):
       let provenance = profile?.id == profileID ? profile?.sourceProvenance : nil
       editor = SSHProfileEditorState(
@@ -415,6 +419,7 @@ public final class SSHProfilesPanelState {
         administratorUsesLogin: profile?.credentialLinks.administratorUsesLogin ?? false
       )
       invalidProfileReview = nil
+      remoteCWDSetupGuide = nil
     case .recovery(let intent):
       editor = SSHProfileEditorState(
         operation: .recovery(
@@ -426,12 +431,18 @@ public final class SSHProfilesPanelState {
         form: SSHProfileEditorForm(recoveryValues: intent.values)
       )
       invalidProfileReview = nil
+      remoteCWDSetupGuide = nil
     case .deleteOrReimport(let profileID, let invalidRowToken):
       editor = nil
       invalidProfileReview = SSHInvalidProfileReview(
         profileID: profileID,
         deletionToken: invalidRowToken
       )
+      remoteCWDSetupGuide = nil
+    case .remoteCWDSetup(let profile):
+      editor = nil
+      invalidProfileReview = nil
+      remoteCWDSetupGuide = SSHRemoteCWDSetupGuideContent(profile: profile)
     }
   }
 
@@ -463,7 +474,7 @@ public final class SSHProfilesPanelState {
         failedRequestNeedsConfirmation = false
         return false
       }
-    case .create, .recovery, .deleteOrReimport:
+    case .create, .recovery, .deleteOrReimport, .remoteCWDSetup:
       present(request, matching: profile)
       return true
     }

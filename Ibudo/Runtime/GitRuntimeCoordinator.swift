@@ -354,6 +354,7 @@ final class GitRuntimeCoordinator {
       workspaceID: resolvedContext?.workspaceID ?? actionContext.workspace?.id,
       workspaceTabID: resolvedContext?.workspaceTabID ?? actionContext.workspaceTab?.id,
       paneID: resolvedContext?.sourcePaneContentID ?? pane?.id,
+      paneKind: pane?.resolvedTerminalContext?.paneKind,
       scopeType: .panel,
       scopeID: PanelModeID.git.rawValue
     )

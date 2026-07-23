@@ -17,6 +17,8 @@ struct SSHOpenSSHTerminalResult {
   let generation: String
   let clientPID: Int32
   let daemonPID: Int32
+  let metadataSignals: [TerminalMetadataSignal]
+  let finalRemoteCWD: SSHRemoteCWDSnapshot?
 }
 
 @MainActor
@@ -37,7 +39,8 @@ enum SSHOpenSSHTerminalHarness {
     cleanupWaitAttempts: Int = 300,
     cleanupProbe: SSHOpenSSHClientCleanupProbe? = nil,
     cancelAfterPrompt: Bool = false,
-    cleanupFixtureOnFailure: Bool = false
+    cleanupFixtureOnFailure: Bool = false,
+    sshRemoteCapabilityRuntime: (any SSHRemoteCapabilityRuntimeManaging)? = nil
   ) async throws -> SSHOpenSSHTerminalResult {
     let factory = SSHOpenSSHCapturingSessionFactory(cleanupWaitAttempts: cleanupWaitAttempts)
     let adapter = GhosttyTerminalRuntimeAdapter(sshSessionFactory: factory)
@@ -45,6 +48,7 @@ enum SSHOpenSSHTerminalHarness {
     let runtimeTraceRecorder = RuntimeTraceRecorder(lineSink: traceSink.append)
     let registry = TerminalRuntimeRegistry(
       adapter: adapter,
+      sshRemoteCapabilityRuntime: sshRemoteCapabilityRuntime,
       traceRecorder: { event in
         TerminalRuntimeBootstrap.recordTraceEvent(
           event,
@@ -53,6 +57,8 @@ enum SSHOpenSSHTerminalHarness {
         )
       }
     )
+    var metadataSignals: [TerminalMetadataSignal] = []
+    registry.bindMetadataHandler { _, signal in metadataSignals.append(signal) }
     let paneID = PaneContentID("ssh-open-ssh-\(UUID().uuidString)")
     let request = SSHTerminalPreparationRequest(
       workspaceTabID: WorkspaceTabID("ssh-open-ssh-tab"),
@@ -90,6 +96,7 @@ enum SSHOpenSSHTerminalHarness {
       let states = lifecycleAttributes.compactMap { $0["ssh_process_state"] as? String }
       let exitAttributes = records.last?["attributes"] as? [String: Any]
       let clientPID = try await factory.waitForClientPID()
+      let finalRemoteCWD = registry.sshRemoteCWDSnapshot(for: paneID)
       let result = SSHOpenSSHTerminalResult(
         output: output,
         exitDisposition: snapshot.exitDisposition,
@@ -99,7 +106,9 @@ enum SSHOpenSSHTerminalHarness {
         traceRecords: traceRecords,
         generation: String(reflecting: snapshot.generation),
         clientPID: clientPID,
-        daemonPID: fixture.daemonProcessIdentifier
+        daemonPID: fixture.daemonProcessIdentifier,
+        metadataSignals: metadataSignals,
+        finalRemoteCWD: finalRemoteCWD
       )
       try await cleanup(
         factory: factory, probe: cleanupProbe, registry: registry, paneID: paneID,

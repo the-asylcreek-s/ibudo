@@ -105,7 +105,11 @@ public enum SSHAgentPolicy: String, Sendable, Codable, Equatable {
 public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
   public var launchIdentity: SSHPaneLaunchIdentity
   public var resolvedDisplayLabel: String
-  public var requestedRemoteCWD: RemoteLocation?
+  public var requestedRemoteCWD: RemoteLocation? {
+    didSet {
+      requestedRemoteCWD = Self.requestedLocation(requestedRemoteCWD)
+    }
+  }
   public var reportedRemoteCWD: RemoteLocation?
   public private(set) var remoteCapabilitySessionID: String?
   public var remoteCapabilityState: SSHRemoteCapabilityState
@@ -130,7 +134,7 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
   ) {
     self.launchIdentity = launchIdentity
     self.resolvedDisplayLabel = resolvedDisplayLabel ?? launchIdentity.displayLabel
-    self.requestedRemoteCWD = requestedRemoteCWD
+    self.requestedRemoteCWD = Self.requestedLocation(requestedRemoteCWD)
     self.reportedRemoteCWD = reportedRemoteCWD
     self.remoteCapabilitySessionID =
       SSHRemoteCapabilityProjectionLimits.validatedSessionIdentifier(remoteCapabilitySessionID)
@@ -202,10 +206,11 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     self.resolvedDisplayLabel =
       try container.decodeIfPresent(String.self, forKey: .resolvedDisplayLabel)
       ?? launchIdentity.displayLabel
-    self.requestedRemoteCWD =
+    self.requestedRemoteCWD = Self.requestedLocation(
       try container.decodeIfPresent(RemoteLocation.self, forKey: .requestedRemoteCWD)
-    self.reportedRemoteCWD =
-      try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD)
+    )
+    _ = try container.decodeIfPresent(RemoteLocation.self, forKey: .reportedRemoteCWD)
+    self.reportedRemoteCWD = nil
     self.remoteCapabilitySessionID = nil
     self.remoteCapabilityState = .notStarted
     self.remoteCapabilityDiagnostic = nil
@@ -223,15 +228,27 @@ public struct SSHTerminalPaneContext: Sendable, Codable, Equatable {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(launchIdentity, forKey: .launchIdentity)
     try container.encode(resolvedDisplayLabel, forKey: .resolvedDisplayLabel)
-    try container.encodeIfPresent(requestedRemoteCWD, forKey: .requestedRemoteCWD)
-    try container.encodeIfPresent(reportedRemoteCWD, forKey: .reportedRemoteCWD)
+    try container.encodeIfPresent(
+      Self.requestedLocation(requestedRemoteCWD),
+      forKey: .requestedRemoteCWD
+    )
     try container.encode(processState, forKey: .processState)
     try container.encode(titleMetadata, forKey: .titleMetadata)
     try container.encode(startupIntent, forKey: .startupIntent)
   }
 
   public var effectiveRemoteCWD: RemoteLocation? {
-    reportedRemoteCWD ?? requestedRemoteCWD
+    trustedReportedRemoteCWD ?? Self.requestedLocation(requestedRemoteCWD)
+  }
+
+  public var trustedReportedRemoteCWD: RemoteLocation? {
+    guard reportedRemoteCWD?.trust == .reported else { return nil }
+    return reportedRemoteCWD
+  }
+
+  private static func requestedLocation(_ location: RemoteLocation?) -> RemoteLocation? {
+    guard location?.trust == .requested else { return nil }
+    return location
   }
 }
 

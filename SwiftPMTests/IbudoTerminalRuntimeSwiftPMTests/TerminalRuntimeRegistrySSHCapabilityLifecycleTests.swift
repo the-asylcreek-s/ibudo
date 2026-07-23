@@ -129,4 +129,35 @@ struct TerminalRuntimeRegistrySSHCapabilityLifecycleTests {
       registry.sshRemoteCapabilitySnapshot(for: request.paneContentID)?.sessionID
         == secondStart.sessionID)
   }
+
+  @Test func ownedEndEmitsExactlyOneEndedTraceAndRejectsStaleDiagnostics() async throws {
+    let adapter = RecordingProcessEvidenceSSHTerminalRuntimeAdapter()
+    let capabilityRuntime = RecordingSSHRemoteCapabilityRuntime()
+    var traces: [TerminalRuntimeTraceEvent] = []
+    let registry = TerminalRuntimeRegistry(
+      adapter: adapter,
+      sshRemoteCapabilityRuntime: capabilityRuntime,
+      traceRecorder: { traces.append($0) }
+    )
+    let request = sshLaunchRequest(paneContentID: "ssh-capability-ended-trace")
+
+    _ = registry.prepareSSHTerminal(request)
+    let start = try #require(capabilityRuntime.starts.first)
+    registry.destroy(request.paneContentID)
+    start.diagnosticHandler(
+      SSHRemoteCapabilityDiagnosticEvent(
+        operation: .sessionTransition,
+        role: nil,
+        state: .ended,
+        result: .ended
+      ))
+    for _ in 0..<20 { await Task.yield() }
+
+    let endedTraces = traces.filter {
+      $0.name == "terminal.ssh.remote_capability_operation"
+        && $0.metadataAttributes["ssh_capability_state"] == "ended"
+    }
+    #expect(endedTraces.count == 1)
+    #expect(endedTraces.first?.metadataAttributes["ssh_capability_result"] == "ended")
+  }
 }

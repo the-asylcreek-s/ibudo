@@ -225,6 +225,15 @@ enum RuntimeLaunchBootstrap {
       }
       return GhosttyTerminalRuntimeAdapter()
     },
+    sshRemoteCapabilityRuntimeFactory:
+      @escaping @MainActor () -> (any SSHRemoteCapabilityRuntimeManaging)? = {
+        Bundle.main.bundleURL.pathExtension == "app"
+          ? SSHRemoteCapabilityRuntimeCoordinator(
+            bundleRootURL: (Bundle.main.resourceURL ?? Bundle.main.bundleURL)
+              .appending(path: "remote-helpers", directoryHint: .isDirectory)
+          )
+          : nil
+      },
     terminalMetadataScheduler: TerminalMetadataScheduling = TerminalMetadataDispatchScheduler(),
     terminalMetadataProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
     workspaceProjectionInvalidationObserver: (@MainActor () -> Void)? = nil,
@@ -346,6 +355,7 @@ enum RuntimeLaunchBootstrap {
       terminal: RuntimeLaunchInputs.Terminal(
         defaultCWD: defaultTerminalCWD,
         adapterFactory: terminalRuntimeAdapterFactory,
+        sshRemoteCapabilityRuntimeFactory: sshRemoteCapabilityRuntimeFactory,
         metadataScheduler: terminalMetadataScheduler,
         metadataProjectionInvalidationObserver:
           terminalMetadataProjectionInvalidationObserver,

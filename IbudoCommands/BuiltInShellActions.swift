@@ -89,10 +89,10 @@ public enum ShellActionContextFormatter {
       "config: \(context.configState ?? "none")",
       "keymap: \(context.keymapState ?? "none")",
       "workspace: \(formatWorkspace(context.workspace))",
-      "workspace_tab: \(context.workspaceTab?.title ?? "none")",
-      "keyboard_owner_pane: \(context.keyboardOwnerPane?.title ?? "none")",
-      "selected_pane: \(context.selectedOrCurrentPane?.title ?? "none")",
-      "delivery_target_pane: \(context.commandDeliveryTargetPane?.title ?? "none")",
+      "workspace_tab: \(formatWorkspaceTab(context))",
+      "keyboard_owner_pane: \(formatPane(context.keyboardOwnerPane))",
+      "selected_pane: \(formatPane(context.selectedOrCurrentPane))",
+      "delivery_target_pane: \(formatPane(context.commandDeliveryTargetPane))",
       "tmux: \(formatTmux(context))",
       "active_panel: \(context.activePanelMode?.rawValue ?? "none")",
       "selected_panel_item: \(context.selectedPanelItemID ?? "none")",
@@ -121,6 +121,20 @@ public enum ShellActionContextFormatter {
       "staged=\(repo.hasStagedChanges)",
       "unstaged=\(repo.hasUnstagedChanges)",
     ].joined(separator: " ")
+  }
+
+  private static func formatPane(_ pane: PaneActionContext?) -> String {
+    guard let pane else { return "none" }
+    return pane.kind == .sshTerminal ? PaneKind.sshTerminal.rawValue : pane.title
+  }
+
+  private static func formatWorkspaceTab(_ context: ActionContextSnapshot) -> String {
+    let titleSourcePane = context.selectedOrCurrentPane ?? context.commandDeliveryTargetPane
+    let targetsSSH =
+      titleSourcePane?.kind == .sshTerminal
+      || (titleSourcePane == nil
+        && context.lastTerminalLikePane?.resolvedTerminalContext?.paneKind == .sshTerminal)
+    return targetsSSH ? PaneKind.sshTerminal.rawValue : context.workspaceTab?.title ?? "none"
   }
 
   private static func formatTmux(_ context: ActionContextSnapshot) -> String {

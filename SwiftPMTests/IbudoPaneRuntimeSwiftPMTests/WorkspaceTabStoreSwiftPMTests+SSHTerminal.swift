@@ -51,16 +51,89 @@ struct WorkspaceTabStoreSSHTerminalSwiftPMTests {
       idGenerator: .deterministic(prefix: "tab"),
       paneContentIDGenerator: .deterministic(prefix: "pane")
     )
-    guard case .created(let paneID) = store.createSSHTerminalPane(
-      hostIntent: SSHHostIntent(rawHost: "build-box")
-    ) else {
+    guard
+      case .created(let paneID) = store.createSSHTerminalPane(
+        hostIntent: SSHHostIntent(rawHost: "build-box")
+      )
+    else {
       Issue.record("Expected SSH pane creation")
       return
     }
 
     #expect(store.updateSSHTerminalProcessState(.running, for: paneID))
-    #expect(store.selectedTab?.paneContents.first { $0.id == paneID }?
-      .sshTerminalContext?.processState == .running)
+    #expect(
+      store.selectedTab?.paneContents.first { $0.id == paneID }?
+        .sshTerminalContext?.processState == .running)
     #expect(!store.updateSSHTerminalProcessState(.exited, for: "missing-pane"))
+  }
+
+  @Test func updatesAndClearsReportedRemoteCWDWithoutChangingOtherSSHState() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    guard
+      case .created(let paneID) = store.createSSHTerminalPane(
+        hostIntent: SSHHostIntent(rawHost: "build-box")
+      )
+    else {
+      Issue.record("Expected SSH pane creation")
+      return
+    }
+    let originalPane = try #require(
+      store.selectedTab?.paneContents.first { $0.id == paneID })
+    var initialContext = try #require(originalPane.sshTerminalContext)
+    initialContext.requestedRemoteCWD = RemoteLocation(
+      authority: "build-box", path: "/requested", trust: .requested)
+    var paneWithRequestedCWD = originalPane
+    paneWithRequestedCWD.sshTerminalContext = initialContext
+    _ = store.replacePaneContent(
+      paneID, with: paneWithRequestedCWD, in: store.selectedTabID)
+    #expect(store.recordSSHTerminalProgramTitle("top", for: paneID))
+    #expect(store.updateSSHTerminalProcessState(.running, for: paneID))
+    let reported = RemoteLocation(
+      authority: "build-box", path: "/srv/current", trust: .reported)
+
+    #expect(store.updateSSHTerminalReportedRemoteCWD(reported, for: paneID))
+    var context = try #require(
+      store.selectedTab?.paneContents.first { $0.id == paneID }?.sshTerminalContext)
+    #expect(context.reportedRemoteCWD == reported)
+    #expect(context.requestedRemoteCWD?.path == "/requested")
+    #expect(context.titleMetadata.programTitle == "top")
+    #expect(context.processState == .running)
+
+    #expect(store.updateSSHTerminalReportedRemoteCWD(nil, for: paneID))
+    context = try #require(
+      store.selectedTab?.paneContents.first { $0.id == paneID }?.sshTerminalContext)
+    #expect(context.reportedRemoteCWD == nil)
+    #expect(context.requestedRemoteCWD?.path == "/requested")
+    #expect(context.titleMetadata.programTitle == "top")
+    #expect(context.processState == .running)
+    #expect(!store.updateSSHTerminalReportedRemoteCWD(nil, for: paneID))
+
+    let resolvedAfterClear = TerminalContextResolver.resolve(
+      pane: try #require(store.selectedTab?.paneContents.first { $0.id == paneID }),
+      workspaceID: "workspace",
+      workspaceTabID: store.selectedTabID,
+      providers: TerminalContextProviderStore().snapshot(),
+      now: Date(timeIntervalSince1970: 30)
+    )
+    #expect(resolvedAfterClear.remoteCWD == nil)
+    #expect(resolvedAfterClear.ssh.status == .unavailable)
+    #expect(resolvedAfterClear.ssh.unavailableReasons == [.noRemoteCWD])
+  }
+
+  @Test func reportedRemoteCWDUpdateRejectsMissingAndNonSSHPane() throws {
+    let store = WorkspaceTabStore(
+      idGenerator: .deterministic(prefix: "tab"),
+      paneContentIDGenerator: .deterministic(prefix: "pane")
+    )
+    let localPaneID = try #require(store.selectedTab?.paneContents.first?.id)
+    let reported = RemoteLocation(
+      authority: "build-box", path: "/srv/current", trust: .reported)
+
+    #expect(!store.updateSSHTerminalReportedRemoteCWD(reported, for: localPaneID))
+    #expect(!store.updateSSHTerminalReportedRemoteCWD(reported, for: "missing-pane"))
+    #expect(store.selectedTab?.paneContents.first?.terminalContext?.reportedCWD == nil)
   }
 }

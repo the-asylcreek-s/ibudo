@@ -74,6 +74,7 @@ final class SSHOpenSSHFixture {
   private var controlMasterProcesses: [Process] = []
   private var daemonOutput = SSHOpenSSHLockedBuffer()
   private var capabilityIsolationEnabled = false
+  private var remoteCWDAcceptEnvEnabled = false
 
   static func make(initialPort: UInt16? = nil) throws -> SSHOpenSSHFixture {
     let fileManager = FileManager.default
@@ -133,7 +134,7 @@ final class SSHOpenSSHFixture {
     try setPermissions(remoteHomeURL.appendingPathComponent("tmp"), mode: 0o700)
     try safeWrite(
       Data(
-        "#!/bin/sh\nHOME='\(remoteHomeURL.path)'\nTMPDIR='\(ingressAliasURL.path)'\nexport HOME TMPDIR\nexec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"\n"
+        "#!/bin/sh\nHOME='\(remoteHomeURL.path)'\nTMPDIR='\(ingressAliasURL.path)'\nexport HOME TMPDIR\nif [ -n \"${SSH_ORIGINAL_COMMAND-}\" ]; then exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"; fi\ncd \"$HOME\" || exit 1\nexec /bin/bash --noprofile --rcfile \"$HOME/.bashrc\" -i\n"
           .utf8
       ),
       to: forceCommandURL,
@@ -192,6 +193,11 @@ final class SSHOpenSSHFixture {
   func enableRemoteCapabilityIsolation() {
     precondition(daemon == nil)
     capabilityIsolationEnabled = true
+  }
+
+  func enableRemoteCWDAcceptEnv() {
+    precondition(daemon == nil)
+    remoteCWDAcceptEnvEnabled = true
   }
 
   func stopDaemon() throws {
@@ -487,6 +493,31 @@ final class SSHOpenSSHFixture {
     )
   }
 
+  @MainActor
+  func makeRemoteCWDAcceptanceFixture(
+    acceptEnvironment: Bool = true
+  ) throws -> SSHRemoteCWDAcceptanceFixture {
+    enableRemoteCapabilityIsolation()
+    if acceptEnvironment { enableRemoteCWDAcceptEnv() }
+    try startDaemon(hostKey: .a)
+    try writeKnownHost(.a)
+    let capability = try makeRemoteCapabilityAcceptanceFixture()
+    let terminalSSHURL = rootURL.appendingPathComponent("remote-cwd-ssh")
+    try safeWrite(
+      Data(
+        "#!/bin/sh\nexec /usr/bin/ssh -F '\(capability.userConfigURL.path)' -o UserKnownHostsFile='\(knownHostsURL.path)' -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \"$@\"\n"
+          .utf8
+      ),
+      to: terminalSSHURL,
+      mode: 0o700
+    )
+    return SSHRemoteCWDAcceptanceFixture(
+      fixture: self,
+      capability: capability,
+      terminalSSHExecutablePath: terminalSSHURL.path
+    )
+  }
+
   func safetySnapshot(invocation: SSHInvocation) -> [String] {
     [rootURL.path, invocation.executable] + invocation.arguments
   }
@@ -497,6 +528,8 @@ final class SSHOpenSSHFixture {
       configURL.path, pidURL.path, logURL.path,
     ]
   }
+
+  var acceptanceKnownHostsPath: String { knownHostsURL.path }
 
   func replaceWithSymlinkForSafetyTest(
     _ sensitivePath: SensitivePath,
@@ -536,6 +569,9 @@ final class SSHOpenSSHFixture {
     for url in [hostKeyURL, authorizedKeysURL] { try validateExistingDescendant(url) }
     for url in [pidURL, logURL, configURL] { try validateCreateTarget(url) }
     let forceCommand = capabilityIsolationEnabled ? "ForceCommand \(forceCommandURL.path)" : ""
+    let acceptEnvironment =
+      remoteCWDAcceptEnvEnabled
+      ? "AcceptEnv \(SSHRemoteCWDChannel.environmentName)" : ""
     let config = """
       Port \(port)
       ListenAddress 127.0.0.1
@@ -555,6 +591,7 @@ final class SSHOpenSSHFixture {
       LogLevel VERBOSE
       AllowUsers \(username)
       Subsystem sftp \(Self.sftpServerURL.path)
+      \(acceptEnvironment)
       \(forceCommand)
       """
     try safeWrite(Data(config.utf8), to: configURL, mode: 0o600)

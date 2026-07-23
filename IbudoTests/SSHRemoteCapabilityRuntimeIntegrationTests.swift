@@ -107,6 +107,73 @@ final class SSHRemoteCapabilityRuntimeIntegrationTests: XCTestCase {
     _ = coordinator.end(paneContentID: paneID, generation: generation)
   }
 
+  func testPublicCoordinatorSanitizesReservedChannelFromCapabilityProcesses() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let home = root.appendingPathComponent("home")
+    let sshDirectory = home.appendingPathComponent(".ssh")
+    let logURL = root.appendingPathComponent("environment-log")
+    let executableURL = root.appendingPathComponent("record-environment")
+    let systemConfigURL = root.appendingPathComponent("system-config")
+    try FileManager.default.createDirectory(at: sshDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data().write(to: sshDirectory.appendingPathComponent("config"))
+    try Data().write(to: systemConfigURL)
+    let script = """
+      #!/bin/sh
+      printf 'reserved_set=%s\n' "${IBUDO_REMOTE_CWD_CHANNEL+x}" >> '\(logURL.path)'
+      printf 'reserved_value=%s\n' "$IBUDO_REMOTE_CWD_CHANNEL" >> '\(logURL.path)'
+      printf 'unrelated=%s\n' "$UNRELATED_PUBLIC_VALUE" >> '\(logURL.path)'
+      case " $* " in
+        *" -G "*)
+          printf 'hostname example.com\nuser test\nport 22\ncanonicalizehostname false\n'
+          exit 0
+          ;;
+      esac
+      exit 1
+      """
+    try Data(script.utf8).write(to: executableURL)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755], ofItemAtPath: executableURL.path)
+    let repositoryRoot = URL(filePath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let coordinator = SSHRemoteCapabilityRuntimeCoordinator(
+      bundleRootURL: repositoryRoot.appendingPathComponent("Ibudo/remote-helpers"),
+      resolver: SSHCapabilityLaunchResolver(
+        argvBuilder: SSHCapabilityArgvBuilder(executablePath: executableURL.path)
+      ),
+      temporaryDirectoryURL: root,
+      systemConfigURL: systemConfigURL
+    )
+    let environment = [
+      "HOME": home.path,
+      "UNRELATED_PUBLIC_VALUE": "preserved",
+      SSHRemoteCWDChannel.environmentName: "PUBLIC_DIRECT_CHANNEL_SENTINEL",
+    ]
+    let paneID = PaneContentID("public-direct-environment")
+    let generation = SSHCapabilityConnectionGeneration()
+    let helperProbeFinished = XCTestExpectation(description: "helper probe finished")
+    coordinator.start(
+      paneContentID: paneID,
+      generation: generation,
+      launchIdentity: .manual(SSHHostIntent(rawHost: "example.com")),
+      environment: environment,
+      snapshotHandler: { _ in },
+      diagnosticHandler: { event in
+        if event.operation == .probeHelper, event.result == .failed {
+          helperProbeFinished.fulfill()
+        }
+      }
+    )
+    await fulfillment(of: [helperProbeFinished], timeout: 5)
+    _ = coordinator.end(paneContentID: paneID, generation: generation)
+
+    let log = try String(contentsOf: logURL, encoding: .utf8)
+    XCTAssertEqual(log.components(separatedBy: "reserved_set=\n").count - 1, 2)
+    XCTAssertEqual(log.components(separatedBy: "reserved_value=\n").count - 1, 2)
+    XCTAssertEqual(log.components(separatedBy: "unrelated=preserved\n").count - 1, 2)
+    XCTAssertFalse(log.contains("PUBLIC_DIRECT_CHANNEL_SENTINEL"))
+  }
+
   func testManualAndProfileLaunchesOwnFreshCapabilityGenerationsAndSessions() async throws {
     let runtime = CapabilityRuntimeDouble()
     let adapter = CapabilityTerminalAdapter()

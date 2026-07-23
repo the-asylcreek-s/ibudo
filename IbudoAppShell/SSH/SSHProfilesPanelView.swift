@@ -279,6 +279,9 @@ private struct SSHProfilePanelRow: View {
         Menu {
           Button("Edit") { perform(SSHProfilesPanelActionRequests.edit(row.profile.id)) }
           Button("Duplicate") { perform(SSHProfilesPanelActionRequests.duplicate(row.profile)) }
+          Button("View Remote Cwd Setup Guide…") {
+            perform(SSHProfilesPanelActionRequests.viewRemoteCWDSetupGuide(row.profile.id))
+          }
           ForEach(credentialPresentation.deleteActions, id: \.title) { action in
             Button(action.title, role: .destructive) { perform(action.request) }
           }

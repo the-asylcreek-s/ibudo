@@ -120,7 +120,7 @@ Status values:
 | `git-changes.08` | Branch Workflows | Git and Changes | Not started |  |
 | `git-changes.09` | GitHub PR Workflows | Git and Changes | Not started |  |
 | `ssh.12` | Remote Capability Transport And Pane Launch Identity | SSH | Complete | Design: `docs/specs/2026-07-21-ibudo-ssh-12-design.md`; Plan: `docs/plans/2026-07-21-ibudo-ssh-12.md`; Completion: `docs/specs/2026-07-21-ibudo-ssh-12-completion.md` |
-| `ssh.03` | Remote Cwd Tracking | SSH | Not started |  |
+| `ssh.03` | Remote Cwd Tracking | SSH | Complete | Design: `docs/specs/2026-07-22-ibudo-ssh-03-design.md`; Plan: `docs/plans/2026-07-22-ibudo-ssh-03.md`; Completion: `docs/specs/2026-07-23-ibudo-ssh-03-completion.md` |
 | `terminal-context.06` | Remote Tmux And Nvim Tool Bridge | Terminal Context | Not started |  |
 | `activity-diagnostics.03` | Diagnostics Panel | Activity and Diagnostics | Not started |  |
 | `ssh.04` | Remote Files Capability Reads | SSH | Not started |  |

@@ -134,4 +134,75 @@ struct SSHTerminalPaneContractSwiftPMTests {
     #expect(context.effectiveRemoteCWD?.path == "/srv/app/current")
     #expect(context.effectiveRemoteCWD?.trust == .reported)
   }
+
+  @Test
+  func sshPaneContextProjectsOnlyTrustedReportedRemoteCWD() {
+    let requested = RemoteLocation(authority: "prod", path: "/requested", trust: .requested)
+    let untrusted = SSHTerminalPaneContext(
+      hostIntent: SSHHostIntent(rawHost: "prod"),
+      requestedRemoteCWD: requested,
+      reportedRemoteCWD: RemoteLocation(
+        authority: "prod", path: "/untrusted", trust: .untrusted
+      )
+    )
+
+    #expect(untrusted.trustedReportedRemoteCWD == nil)
+    #expect(untrusted.effectiveRemoteCWD == requested)
+  }
+
+  @Test
+  func sshPaneContextCodableStripsLiveReportedStateAndDiscardsLegacyValue() throws {
+    let context = SSHTerminalPaneContext(
+      hostIntent: SSHHostIntent(rawHost: "prod"),
+      requestedRemoteCWD: RemoteLocation(
+        authority: "prod", path: "/requested", trust: .requested
+      ),
+      reportedRemoteCWD: RemoteLocation(
+        authority: "prod", path: "/reported", trust: .reported
+      ),
+      remoteCapabilitySessionID: "live-session"
+    )
+    let encoded = String(decoding: try JSONEncoder().encode(context), as: UTF8.self)
+
+    #expect(!encoded.contains("reportedRemoteCWD"))
+    #expect(!encoded.contains("live-session"))
+
+    let legacy = """
+      {
+        "hostIntent":{"rawHost":"prod"},
+        "reportedRemoteCWD":{
+          "scheme":"ssh","authority":"prod","path":"/legacy","trust":"reported"
+        }
+      }
+      """.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: legacy)
+    #expect(decoded.reportedRemoteCWD == nil)
+    #expect(decoded.trustedReportedRemoteCWD == nil)
+  }
+
+  @Test
+  func requestedRemoteCWDRejectsNonRequestedTrustAcrossRuntimeAndCodable() throws {
+    for trust in [RemoteLocationTrust.untrusted, .reported] {
+      let data = """
+        {
+          "hostIntent":{"rawHost":"prod"},
+          "requestedRemoteCWD":{
+            "scheme":"ssh","authority":"prod","path":"/confused","trust":"\(trust.rawValue)"
+          }
+        }
+        """.data(using: .utf8)!
+      let decoded = try JSONDecoder().decode(SSHTerminalPaneContext.self, from: data)
+      #expect(decoded.requestedRemoteCWD == nil)
+      #expect(decoded.effectiveRemoteCWD == nil)
+    }
+
+    var context = SSHTerminalPaneContext(hostIntent: SSHHostIntent(rawHost: "prod"))
+    context.requestedRemoteCWD = RemoteLocation(
+      authority: "prod", path: "/confused", trust: .reported
+    )
+    let encoded = String(decoding: try JSONEncoder().encode(context), as: UTF8.self)
+    #expect(context.requestedRemoteCWD == nil)
+    #expect(context.effectiveRemoteCWD == nil)
+    #expect(!encoded.contains("requestedRemoteCWD"))
+  }
 }

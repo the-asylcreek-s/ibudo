@@ -30,6 +30,9 @@ extension TerminalRuntimeBootstrap {
   }
 
   private static func traceAttributes(for event: TerminalRuntimeTraceEvent) -> [String: String] {
+    if event.name == "terminal.ssh.remote_cwd_operation" {
+      return sshRemoteCWDTraceAttributes(for: event)
+    }
     guard event.name == "terminal.ssh.remote_capability_operation" else {
       return event.attributes
     }
@@ -99,6 +102,49 @@ extension TerminalRuntimeBootstrap {
     return attributes
   }
 
+  private static func sshRemoteCWDTraceAttributes(
+    for event: TerminalRuntimeTraceEvent
+  ) -> [String: String] {
+    var attributes: [String: String] = [:]
+    copyAllowedValue(
+      from: event,
+      key: "ssh_remote_cwd_operation",
+      allowed: Set(SSHRemoteCWDDiagnosticOperation.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_remote_cwd_result",
+      allowed: Set(SSHRemoteCWDDiagnosticResult.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "diagnostic.code",
+      allowed: Set(SSHRemoteCWDDiagnosticCode.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyAllowedValue(
+      from: event,
+      key: "ssh_remote_cwd_shell",
+      allowed: Set(SSHRemoteCWDShellCategory.allCases.map(\.rawValue)),
+      into: &attributes
+    )
+    copyBoundedInteger(
+      from: event,
+      key: "ssh_remote_cwd_count",
+      maximum: SSHRemoteCWDDiagnosticLimits.maximumCount,
+      into: &attributes
+    )
+    copyBoundedInteger(
+      from: event,
+      key: "ssh_remote_cwd_duration_ms",
+      maximum: SSHRemoteCWDDiagnosticLimits.maximumDurationMilliseconds,
+      into: &attributes
+    )
+    return attributes
+  }
+
   private static func copyAllowedValue(
     from event: TerminalRuntimeTraceEvent,
     key: String,
@@ -107,6 +153,19 @@ extension TerminalRuntimeBootstrap {
   ) {
     guard let value = event.metadataAttributes[key], allowed.contains(value) else { return }
     attributes[key] = value
+  }
+
+  private static func copyBoundedInteger(
+    from event: TerminalRuntimeTraceEvent,
+    key: String,
+    maximum: Int,
+    into attributes: inout [String: String]
+  ) {
+    guard let rawValue = event.metadataAttributes[key],
+      let value = Int(rawValue),
+      (0...maximum).contains(value)
+    else { return }
+    attributes[key] = String(value)
   }
 
   private static func runtimeTraceStatus(for event: TerminalRuntimeTraceEvent) -> RuntimeTraceStatus

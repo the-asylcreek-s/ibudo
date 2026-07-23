@@ -1,3 +1,4 @@
+import IbudoCore
 import Testing
 
 @testable import IbudoTerminalRuntime
@@ -23,5 +24,18 @@ struct SSHLaunchEnvironmentSwiftPMTests {
 
     #expect(environment[localeName] == "en_US.UTF-8")
     #expect(environment["LC_CTYPE"] == "en_US.UTF-8")
+  }
+
+  @Test
+  func remoteCWDChannelOverrideReachesTheHostManagedChildEnvironment() {
+    let channel = SSHRemoteCWDChannel()
+    let environment = FoundationHostManagedSSHTerminalSession.launchEnvironment(
+      processEnvironment: [SSHRemoteCWDChannel.environmentName: "stale"],
+      overrides: [SSHRemoteCWDChannel.environmentName: channel.environmentValue]
+    )
+
+    #expect(
+      environment[SSHRemoteCWDChannel.environmentName] == channel.environmentValue
+    )
   }
 }

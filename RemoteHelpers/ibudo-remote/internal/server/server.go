@@ -3,6 +3,8 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +15,7 @@ import (
 
 	"ibudo-remote/internal/ingress"
 	"ibudo-remote/internal/protocol"
+	"ibudo-remote/internal/remotecwd"
 )
 
 type SelfCheckResult struct {
@@ -42,6 +45,7 @@ type Options struct {
 	IngressIdleTimeout      time.Duration
 	IngressResponseTimeout  time.Duration
 	OutboundWriteTimeout    time.Duration
+	RemoteCWDNamespace      string
 	HandshakeWiped          func(bool, bool, bool)
 	HandshakeBufferWiped    func(HandshakeBufferObservation)
 }
@@ -145,7 +149,7 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 	if options.Transport == protocol.Primary {
 		base := options.IngressBase
 		if base == "" {
-			base = os.TempDir()
+			base = "/tmp"
 		}
 		_, _ = ingress.CleanupStale(base, 8)
 		if entry, createError := ingress.Create(base); createError == nil {
@@ -204,7 +208,7 @@ func Serve(output io.Writer, input io.Reader, options Options) error {
 		if frame.MessageKind != protocol.RequestKind {
 			return errors.New("unexpected client frame")
 		}
-		response, shutdown := localResponse(frame, bridge != nil)
+		response, shutdown := localResponse(frame, bridge)
 		receipt, err := writer.enqueue(response)
 		if err != nil {
 			return err
@@ -271,7 +275,7 @@ func (task *frameReaderTask) stop(timeout time.Duration) {
 	}
 }
 
-func localResponse(request protocol.Frame, ingressAvailable bool) (protocol.Frame, bool) {
+func localResponse(request protocol.Frame, bridge *ingressBridge) (protocol.Frame, bool) {
 	payload := map[string]any{"code": "unsupported_method", "message": "method is not supported"}
 	kind := protocol.ErrorKind
 	shutdown := false
@@ -280,8 +284,26 @@ func localResponse(request protocol.Frame, ingressAvailable bool) (protocol.Fram
 	}
 	_ = json.Unmarshal(request.Payload, &requestPayload)
 	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.health" {
-		payload = map[string]any{"status": "ok", "ingressAvailable": ingressAvailable}
+		payload = map[string]any{"status": "ok", "ingressAvailable": bridge != nil}
 		kind = protocol.ResponseKind
+	}
+	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.configure_remote_cwd" {
+		if bridge == nil {
+			payload = map[string]any{"code": "ingress_unavailable", "message": "remote cwd ingress is unavailable"}
+		} else {
+			var configuration struct {
+				Method  string `json:"method"`
+				Channel string `json:"channel"`
+			}
+			if decodeSingleJSON(request.Payload, &configuration) == nil && configuration.Method == requestPayload.Method {
+				if generation, err := bridge.configureRemoteCWD(configuration.Channel); err == nil {
+					payload = map[string]any{"status": "configured", "configurationGeneration": generation}
+					kind = protocol.ResponseKind
+				} else {
+					payload = map[string]any{"code": "remote_cwd_configuration_failed", "message": "remote cwd configuration failed"}
+				}
+			}
+		}
 	}
 	if request.Channel == protocol.ControlChannel && requestPayload.Method == "control.shutdown" {
 		payload = map[string]any{"status": "shutting_down"}
@@ -303,6 +325,7 @@ type ingressBridge struct {
 	handshakeTimeout time.Duration
 	idleTimeout      time.Duration
 	responseTimeout  time.Duration
+	remoteCWD        *remotecwd.Service
 }
 
 const maximumIngressConnections = 16
@@ -335,7 +358,15 @@ func newIngressBridge(entry *ingress.Entry, writer *outboundScheduler, state *pr
 	if responseTimeout <= 0 {
 		responseTimeout = 30 * time.Second
 	}
-	return &ingressBridge{entry: entry, writer: writer, state: state, connections: map[*ingressClient]bool{}, pending: map[string]*ingressClient{}, handshakeTimeout: handshakeTimeout, idleTimeout: idleTimeout, responseTimeout: responseTimeout}
+	namespace := options.RemoteCWDNamespace
+	if namespace == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			namespace = remotecwd.DefaultNamespace(home)
+		}
+	}
+	bridge := &ingressBridge{entry: entry, writer: writer, state: state, connections: map[*ingressClient]bool{}, pending: map[string]*ingressClient{}, handshakeTimeout: handshakeTimeout, idleTimeout: idleTimeout, responseTimeout: responseTimeout}
+	bridge.remoteCWD = remotecwd.NewService(namespace, entry.Path, bridge.enqueueRemoteCWDEvent)
+	return bridge
 }
 
 func (bridge *ingressBridge) start() { go bridge.acceptLoop() }
@@ -378,6 +409,9 @@ func (bridge *ingressBridge) serveConnection(client *ingressClient) {
 		Channel         protocol.Channel `json:"channel"`
 	}
 	if decodeSingleJSON(line, &hello) != nil || hello.ProtocolVersion != protocol.ProtocolVersion || hello.Channel != protocol.RemoteToolChannel {
+		if bridge.remoteCWD != nil {
+			_ = bridge.remoteCWD.Handle(client.connection, line, reader)
+		}
 		return
 	}
 	helloResponse, _ := json.Marshal(map[string]any{"protocolVersion": protocol.ProtocolVersion, "channel": protocol.RemoteToolChannel})
@@ -496,11 +530,44 @@ func (bridge *ingressBridge) close() {
 	bridge.pending = map[string]*ingressClient{}
 	bridge.mu.Unlock()
 	_ = bridge.entry.Invalidate()
+	if bridge.remoteCWD != nil {
+		bridge.remoteCWD.Close()
+	}
 	for _, client := range connections {
 		client.stopAllResponseDeadlines()
 		client.shutdown()
 	}
 	_ = bridge.entry.Unlink()
+}
+
+func (bridge *ingressBridge) configureRemoteCWD(channel string) (uint64, error) {
+	if bridge.remoteCWD == nil {
+		return 0, errors.New("cwd unavailable")
+	}
+	generation, err := bridge.remoteCWD.Configure(channel)
+	if err != nil {
+		return 0, err
+	}
+	if active := bridge.writer.invalidateCWDGenerationsBefore(generation); active != nil {
+		if err := <-active; err != nil {
+			return 0, err
+		}
+	}
+	return generation, nil
+}
+
+func (bridge *ingressBridge) enqueueRemoteCWDEvent(event remotecwd.Event) bool {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return false
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return false
+	}
+	frame := protocol.Frame{ProtocolVersion: protocol.ProtocolVersion, Channel: protocol.RemoteToolChannel, RequestID: "cwd-" + hex.EncodeToString(random), Sequence: 0, MessageKind: protocol.EventKind, Payload: payload}
+	_, err = bridge.writer.enqueueCWD(frame, event.ConfigurationGeneration)
+	return err == nil
 }
 
 func (bridge *ingressBridge) observeForward(client *ingressClient, receipt <-chan error) {

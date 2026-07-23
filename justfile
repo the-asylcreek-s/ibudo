@@ -158,6 +158,9 @@ environment-test: generate
 ssh-remote-capability-acceptance-test: generate
     IBUDO_SSH_REMOTE_CAPABILITY_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityConfigRaceOpenSSHAcceptanceTests -only-testing:IbudoEnvironmentTests/SSHRemoteCapabilityRegistryOpenSSHAcceptanceTests
 
+ssh-remote-cwd-acceptance-test: generate
+    IBUDO_SSH_REMOTE_CWD_ACCEPTANCE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/SSHRemoteCWDOpenSSHAcceptanceTests
+
 file-watch-smoke-test: generate
     IBUDO_REAL_FILE_WATCHER_SMOKE=1 xcodebuild test -project {{project}} -scheme IbudoEnvironmentTests -destination '{{destination}}' CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES -enableCodeCoverage NO -parallel-testing-enabled NO -derivedDataPath {{derived_data}} -only-testing:IbudoEnvironmentTests/FileWatchProductionSmokeTests
 

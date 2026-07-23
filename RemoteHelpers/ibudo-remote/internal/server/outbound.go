@@ -21,11 +21,13 @@ const outboundWriteDeadline = time.Second
 var errOutboundQueueFull = errors.New("outbound queue full")
 var errOutboundClosed = errors.New("outbound scheduler closed")
 var errOutboundWriteTimeout = errors.New("outbound write timeout")
+var errOutboundCWDInvalidated = errors.New("outbound cwd generation invalidated")
 
 type outboundItem struct {
-	data    []byte
-	receipt chan error
-	channel protocol.Channel
+	data          []byte
+	receipt       chan error
+	channel       protocol.Channel
+	cwdGeneration uint64
 }
 
 type outboundScheduler struct {
@@ -47,6 +49,7 @@ type outboundScheduler struct {
 	failureOnce     sync.Once
 	writeTimeout    time.Duration
 	closed          bool
+	active          *outboundItem
 }
 
 func newOutboundScheduler(output io.Writer) *outboundScheduler {
@@ -64,6 +67,17 @@ func newOutboundSchedulerWithTimeout(output io.Writer, timeout time.Duration) *o
 }
 
 func (scheduler *outboundScheduler) enqueue(frame protocol.Frame) (<-chan error, error) {
+	return scheduler.enqueueWithCWDGeneration(frame, 0)
+}
+
+func (scheduler *outboundScheduler) enqueueCWD(frame protocol.Frame, generation uint64) (<-chan error, error) {
+	if generation == 0 {
+		return nil, errors.New("invalid cwd generation")
+	}
+	return scheduler.enqueueWithCWDGeneration(frame, generation)
+}
+
+func (scheduler *outboundScheduler) enqueueWithCWDGeneration(frame protocol.Frame, generation uint64) (<-chan error, error) {
 	data, err := protocol.EncodeFrameLine(frame)
 	if err != nil {
 		return nil, err
@@ -85,7 +99,7 @@ func (scheduler *outboundScheduler) enqueue(frame protocol.Frame) (<-chan error,
 		}
 	}
 	receipt := make(chan error, 1)
-	scheduler.queues[frame.Channel] = append(scheduler.queues[frame.Channel], outboundItem{data: data, receipt: receipt, channel: frame.Channel})
+	scheduler.queues[frame.Channel] = append(scheduler.queues[frame.Channel], outboundItem{data: data, receipt: receipt, channel: frame.Channel, cwdGeneration: generation})
 	scheduler.frames[frame.Channel]++
 	scheduler.bytes[frame.Channel] += len(data)
 	scheduler.totalFrames++
@@ -95,6 +109,30 @@ func (scheduler *outboundScheduler) enqueue(frame protocol.Frame) (<-chan error,
 	default:
 	}
 	return receipt, nil
+}
+
+func (scheduler *outboundScheduler) invalidateCWDGenerationsBefore(generation uint64) <-chan error {
+	scheduler.mu.Lock()
+	defer scheduler.mu.Unlock()
+	queue := scheduler.queues[protocol.RemoteToolChannel]
+	retained := queue[:0]
+	for _, item := range queue {
+		if item.cwdGeneration > 0 && item.cwdGeneration < generation {
+			scheduler.frames[item.channel]--
+			scheduler.bytes[item.channel] -= len(item.data)
+			scheduler.totalFrames--
+			scheduler.totalBytes -= len(item.data)
+			item.receipt <- errOutboundCWDInvalidated
+			close(item.receipt)
+			continue
+		}
+		retained = append(retained, item)
+	}
+	scheduler.queues[protocol.RemoteToolChannel] = retained
+	if scheduler.active != nil && scheduler.active.cwdGeneration > 0 && scheduler.active.cwdGeneration < generation {
+		return scheduler.active.receipt
+	}
+	return nil
 }
 
 func (scheduler *outboundScheduler) writeLoop() {
@@ -126,7 +164,9 @@ func (scheduler *outboundScheduler) next() (outboundItem, bool) {
 	if len(controlQueue) > 0 && (scheduler.controlBurst < maximumControlBurst || !hasNonControl) {
 		scheduler.queues[protocol.ControlChannel] = controlQueue[1:]
 		scheduler.controlBurst++
-		return controlQueue[0], true
+		item := controlQueue[0]
+		scheduler.active = &item
+		return item, true
 	}
 	channels := []protocol.Channel{scheduler.nextNonControl, protocol.FilesystemChannel}
 	if scheduler.nextNonControl == protocol.FilesystemChannel {
@@ -141,13 +181,17 @@ func (scheduler *outboundScheduler) next() (outboundItem, bool) {
 			} else {
 				scheduler.nextNonControl = protocol.RemoteToolChannel
 			}
-			return queue[0], true
+			item := queue[0]
+			scheduler.active = &item
+			return item, true
 		}
 	}
 	if len(controlQueue) > 0 {
 		scheduler.queues[protocol.ControlChannel] = controlQueue[1:]
 		scheduler.controlBurst++
-		return controlQueue[0], true
+		item := controlQueue[0]
+		scheduler.active = &item
+		return item, true
 	}
 	return outboundItem{}, false
 }
@@ -214,6 +258,9 @@ func (scheduler *outboundScheduler) complete(item outboundItem, err error) {
 	scheduler.bytes[item.channel] -= len(item.data)
 	scheduler.totalFrames--
 	scheduler.totalBytes -= len(item.data)
+	if scheduler.active != nil && scheduler.active.receipt == item.receipt {
+		scheduler.active = nil
+	}
 	scheduler.mu.Unlock()
 	item.receipt <- err
 	close(item.receipt)

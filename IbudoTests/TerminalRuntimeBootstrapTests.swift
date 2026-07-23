@@ -153,15 +153,15 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(adapter.sshPrepareRequests.first?.workspaceTabID, "tab-1")
     XCTAssertEqual(adapter.sshPrepareRequests.first?.paneIndex, 1)
     XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.executable, "/usr/bin/ssh")
-    XCTAssertEqual(adapter.sshPrepareRequests.first?.argv.arguments, ["prod"])
     XCTAssertEqual(
-      adapter.sshPrepareRequests.first?.environment,
-      [
-        "IBUDO_WORKSPACE_TAB_ID": "tab-1",
-        "IBUDO_PANE_ID": "pane-1",
-        "IBUDO_PANE_INDEX": "1",
-      ]
+      adapter.sshPrepareRequests.first?.argv.arguments,
+      ["-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL", "prod"]
     )
+    let request = adapter.sshPrepareRequests.first
+    XCTAssertEqual(request?.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
+    XCTAssertEqual(request?.environment["IBUDO_PANE_ID"], "pane-1")
+    XCTAssertEqual(request?.environment["IBUDO_PANE_INDEX"], "1")
+    XCTAssertNil(request?.environment[SSHRemoteCWDChannel.environmentName])
   }
 
   func testSSHBootstrapForwardsClientEnvironmentToCapabilityForContextlessPane() throws {
@@ -186,6 +186,7 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
           "USER": "client",
           "LANG": "en_GB.UTF-8",
           "SSH_AUTH_SOCK": "/tmp/client-agent.sock",
+          SSHRemoteCWDChannel.environmentName: "public-legacy-forbidden-sentinel",
           "IBUDO_WORKSPACE_TAB_ID": "spoofed-tab",
           "IBUDO_PANE_ID": "spoofed-pane",
           "IBUDO_PANE_INDEX": "99",
@@ -204,7 +205,12 @@ final class TerminalRuntimeBootstrapTests: XCTestCase {
     XCTAssertEqual(request.environment["IBUDO_WORKSPACE_TAB_ID"], "tab-1")
     XCTAssertEqual(request.environment["IBUDO_PANE_ID"], "pane-1")
     XCTAssertEqual(request.environment["IBUDO_PANE_INDEX"], "1")
+    XCTAssertNil(request.environment[SSHRemoteCWDChannel.environmentName])
     XCTAssertEqual(capabilityRuntime.environmentSnapshot(), request.environment)
+    XCTAssertFalse(
+      String(describing: capabilityRuntime.environmentSnapshot()).contains(
+        "public-legacy-forbidden-sentinel"
+      ))
   }
 
   func testSSHPaneEnvironmentIncludesLocalControlIdentityAfterEndpointStartup() throws {

@@ -290,6 +290,15 @@ enum ActivityLaunchRecorder {
     let targetPane = context.commandDeliveryTargetPane
     let workspaceTab = context.workspaceTab
     let usesTabScope = actionID?.rawValue.hasPrefix("workspace_tab.") == true
+    let fallbackPane = context.lastTerminalLikePane
+    let cwdUsesSSHFallback =
+      targetPane?.localCWD == nil
+      && fallbackPane?.localCWD != nil
+      && fallbackPane?.resolvedTerminalContext?.paneKind == .sshTerminal
+    let remoteUsesSSHFallback =
+      targetPane?.remoteCWD == nil
+      && fallbackPane?.remoteCWD != nil
+      && fallbackPane?.resolvedTerminalContext?.paneKind == .sshTerminal
 
     let scopeType =
       !usesTabScope && targetPane != nil
@@ -300,20 +309,22 @@ enum ActivityLaunchRecorder {
       ? targetPane?.id.rawValue ?? workspaceTab?.id.rawValue
       : workspaceTab?.id.rawValue
 
-    return ActivityEventContext(
-      workspaceID: nil,
-      workspaceTabID: workspaceTab?.id,
-      paneID: targetPane?.id,
-      paneIndexAtCreation: targetPane?.index,
-      paneKind: targetPane?.kind,
-      paneTitle: targetPane?.title,
-      cwd: boundedContextPath(targetPane?.localCWD ?? context.lastTerminalLikePane?.localCWD),
-      repoPath: boundedContextPath(context.repo?.root),
-      remoteContext: boundedContextPath(
-        targetPane?.remoteCWD ?? context.lastTerminalLikePane?.remoteCWD
+    return SSHActivityContextPrivacy.sanitize(
+      ActivityEventContext(
+        workspaceID: nil,
+        workspaceTabID: workspaceTab?.id,
+        paneID: targetPane?.id,
+        paneIndexAtCreation: targetPane?.index,
+        paneKind: targetPane?.kind,
+        paneTitle: targetPane?.title,
+        cwd: boundedContextPath(targetPane?.localCWD ?? fallbackPane?.localCWD),
+        repoPath: boundedContextPath(context.repo?.root),
+        remoteContext: boundedContextPath(targetPane?.remoteCWD ?? fallbackPane?.remoteCWD),
+        scopeType: scopeType,
+        scopeID: scopeID
       ),
-      scopeType: scopeType,
-      scopeID: scopeID
+      cwdUsesSSHFallback: cwdUsesSSHFallback,
+      remoteUsesSSHFallback: remoteUsesSSHFallback
     )
   }
 
@@ -327,5 +338,30 @@ enum ActivityLaunchRecorder {
       return value
     }
     return "..." + value.suffix(157)
+  }
+}
+
+enum SSHActivityContextPrivacy {
+  static func sanitize(
+    _ context: ActivityEventContext,
+    cwdUsesSSHFallback: Bool = false,
+    remoteUsesSSHFallback: Bool = false
+  ) -> ActivityEventContext {
+    let isSSHPane = context.paneKind == .sshTerminal
+    guard isSSHPane || cwdUsesSSHFallback || remoteUsesSSHFallback else { return context }
+    return ActivityEventContext(
+      workspaceID: context.workspaceID,
+      workspaceTabID: context.workspaceTabID,
+      paneID: context.paneID,
+      paneIndexAtCreation: context.paneIndexAtCreation,
+      paneKind: context.paneKind,
+      paneTitle: isSSHPane ? nil : context.paneTitle,
+      cwd: isSSHPane || cwdUsesSSHFallback ? nil : context.cwd,
+      repoPath: isSSHPane ? nil : context.repoPath,
+      hostAlias: isSSHPane || remoteUsesSSHFallback ? nil : context.hostAlias,
+      remoteContext: isSSHPane || remoteUsesSSHFallback ? nil : context.remoteContext,
+      scopeType: context.scopeType,
+      scopeID: context.scopeID
+    )
   }
 }

@@ -511,6 +511,100 @@ struct TerminalContextResolverSwiftPMTests {
     expectEqual(snapshot.ssh.status, .available)
   }
 
+  @Test func testSSHRequestedRemoteCWDDoesNotSatisfyTrustedProvider() {
+    let requested = RemoteLocation(authority: "server", path: "/requested", trust: .requested)
+    let pane = PaneContentRecord(
+      id: "ssh-pane",
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "server"),
+        requestedRemoteCWD: requested
+      ),
+      fallbackTitle: "SSH"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: pane,
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: TerminalContextProviderStore().snapshot(),
+      now: now
+    )
+
+    #expect(snapshot.localCWD == nil)
+    #expect(snapshot.remoteCWD == nil)
+    expectEqual(snapshot.cwdSource, .none)
+    expectEqual(snapshot.ssh.status, .unavailable)
+    expectEqual(snapshot.ssh.unavailableReasons, [.noRemoteCWD])
+    expectEqual(snapshot.capabilities, [])
+  }
+
+  @Test func testSSHReportWithRequestedTrustDoesNotSatisfyTrustedProvider() {
+    let untrusted = RemoteLocation(authority: "server", path: "/reported", trust: .requested)
+    let pane = PaneContentRecord(
+      id: "ssh-pane",
+      displayIndex: 1,
+      kind: .sshTerminal,
+      sshTerminalContext: SSHTerminalPaneContext(
+        hostIntent: SSHHostIntent(rawHost: "server"),
+        reportedRemoteCWD: untrusted
+      ),
+      fallbackTitle: "SSH"
+    )
+
+    let snapshot = TerminalContextResolver.resolve(
+      pane: pane,
+      workspaceID: "workspace-1",
+      workspaceTabID: "tab-1",
+      providers: TerminalContextProviderStore().snapshot(),
+      now: now
+    )
+
+    #expect(snapshot.remoteCWD == nil)
+    expectEqual(snapshot.ssh.status, .unavailable)
+    expectEqual(snapshot.ssh.unavailableReasons, [.noRemoteCWD])
+  }
+
+  @Test func testManualAndProfileSSHContextsResolveReportedRemoteCWDEqually() throws {
+    let profile = try SSHProfileEditableDraft(
+      displayName: "Production",
+      address: "server",
+      username: "deploy",
+      port: 22
+    ).makeProfile(createdAt: now, updatedAt: now)
+    let identities: [SSHPaneLaunchIdentity] = [
+      .manual(SSHHostIntent(rawHost: "server")),
+      try SSHPaneLaunchIdentity(profile: profile),
+    ]
+    let remote = RemoteLocation(authority: "server", path: "/srv/app", trust: .reported)
+
+    for (index, identity) in identities.enumerated() {
+      let pane = PaneContentRecord(
+        id: PaneContentID("ssh-pane-\(index)"),
+        displayIndex: index + 1,
+        kind: .sshTerminal,
+        sshTerminalContext: SSHTerminalPaneContext(
+          launchIdentity: identity,
+          reportedRemoteCWD: remote
+        ),
+        fallbackTitle: "SSH"
+      )
+      let snapshot = TerminalContextResolver.resolve(
+        pane: pane,
+        workspaceID: "workspace-1",
+        workspaceTabID: "tab-1",
+        providers: TerminalContextProviderStore().snapshot(),
+        now: now
+      )
+
+      #expect(snapshot.localCWD == nil)
+      expectEqual(snapshot.remoteCWD, remote)
+      expectEqual(snapshot.ssh.status, .available)
+      expectEqual(snapshot.capabilities, [.reportRemoteCWD, .describeRemoteLocation])
+    }
+  }
+
   @Test func testSSHPaneDoesNotSurfaceLocalTmuxOrNvimProviders() {
     var providers = TerminalContextProviderStore()
     providers.setNvimProvider(

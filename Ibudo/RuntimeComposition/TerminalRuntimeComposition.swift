@@ -29,7 +29,8 @@ extension TerminalRuntimeBootstrap {
         configuration: inputs.core.configuration,
         runtimeTraceRecorder: runtimeTraceRecorder,
         activityEventStore: activityEventStore,
-        adapterFactory: inputs.terminal.adapterFactory
+        adapterFactory: inputs.terminal.adapterFactory,
+        sshRemoteCapabilityRuntime: inputs.terminal.sshRemoteCapabilityRuntimeFactory()
       )
     )
     let localControlRuntimeIdentity = LocalControlRuntimeIdentity()

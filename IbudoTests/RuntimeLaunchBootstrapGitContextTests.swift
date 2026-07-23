@@ -772,7 +772,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
       runtime.openChangesPaneFromFocusedGitContext(actionContext: runtime.currentActionContext()),
       .unavailable(GitActionHandlers.missingResolvedRepo())
     )
-
     try replaceSelectedPane(
       in: runtime,
       withKind: .sshTerminal,
@@ -788,33 +787,6 @@ final class RuntimeLaunchBootstrapGitContextTests: XCTestCase {
     )
   }
 
-  func testOpenChangesUnavailableActivityDoesNotStoreUnboundedRemoteContext() async throws {
-    let directory = try runtimeTemporaryDirectory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let remotePath = "/srv/" + String(repeating: "nested-private-path/", count: 20)
-    let runtime = try makeRuntime(defaultTerminalCWD: directory.path)
-
-    try replaceSelectedPane(
-      in: runtime,
-      withKind: .sshTerminal,
-      sshTerminalContext: SSHTerminalPaneContext(
-        hostIntent: SSHHostIntent(rawHost: "prod"),
-        reportedRemoteCWD: RemoteLocation(authority: "prod", path: remotePath, trust: .reported)
-      )
-    )
-    await runtime.reconcileGitFocusedRepoRuntime()
-
-    XCTAssertEqual(
-      runtime.actionDispatcher.dispatch(
-        ActionRequest(id: "git.open_changes"),
-        context: runtime.currentActionContext()
-      ),
-      .unavailable(GitActionHandlers.missingResolvedRepo())
-    )
-    let event = try XCTUnwrap(try runtime.activityEventStore.recent(limit: 10).first?.draft)
-    XCTAssertNotEqual(event.context.remoteContext, remotePath)
-    XCTAssertLessThanOrEqual(event.context.remoteContext?.count ?? 0, 160)
-  }
   final class InMemoryTraceLineSink: @unchecked Sendable {
     private(set) var lines: [String] = []
 

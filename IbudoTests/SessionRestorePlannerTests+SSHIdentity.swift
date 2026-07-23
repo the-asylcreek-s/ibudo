@@ -133,6 +133,7 @@ extension SessionRestorePlannerTests {
         "-i", "~/.ssh/saved",
         "-o", "SendEnv=LC_CTYPE",
         "-o", "IdentitiesOnly=yes",
+        "-o", "SendEnv=IBUDO_REMOTE_CWD_CHANNEL",
         "saved.example.com",
       ]
     )

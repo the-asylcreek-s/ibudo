@@ -64,6 +64,26 @@ extension RuntimePersistenceComposition {
         dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
       }
     }
+    registry.bindSSHRemoteCWDTransitionHandler { paneContentID, snapshot in
+      guard
+        let owner = inputs.activeWorkspaceStore.workspace(
+          containingPaneContentID: paneContentID
+        ),
+        owner.tabStore.updateSSHTerminalReportedRemoteCWD(
+          snapshot?.location,
+          for: paneContentID
+        )
+      else {
+        return
+      }
+      if let runtime = runtimeReference.runtime {
+        runtime.refreshActionContextProjectionWithoutCommandPaletteRefresh()
+        runtime.refreshSSHProfilePaneProjection()
+      } else {
+        projectionInvalidationObserver?()
+        dependencies.inputs.ssh.publishPaneProjection(in: inputs.activeWorkspaceStore)
+      }
+    }
   }
 
   static func makeMetadataBinding(

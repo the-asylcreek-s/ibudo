@@ -174,6 +174,79 @@ func TestOutboundSchedulerTimeoutClosesUnsupportedDeadlineWriter(t *testing.T) {
 	}
 }
 
+func TestCWDReplacementDropsOnlyQueuedOldGenerationBeforeControl(t *testing.T) {
+	output := newGatedWriter()
+	scheduler := newOutboundScheduler(output)
+	defer scheduler.close()
+	if _, err := scheduler.enqueue(testOutboundFrame("unrelated-active", protocol.RemoteToolChannel)); err != nil {
+		t.Fatal(err)
+	}
+	<-output.started
+	oldReceipt, err := scheduler.enqueueCWD(testOutboundFrame("old-cwd", protocol.RemoteToolChannel), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scheduler.enqueue(testOutboundFrame("unrelated-queued", protocol.RemoteToolChannel)); err != nil {
+		t.Fatal(err)
+	}
+	if active := scheduler.invalidateCWDGenerationsBefore(2); active != nil {
+		t.Fatal("queued cwd reported as active")
+	}
+	if err := <-oldReceipt; !errors.Is(err, errOutboundCWDInvalidated) {
+		t.Fatalf("old receipt=%v", err)
+	}
+	if _, err := scheduler.enqueue(testOutboundFrame("replacement-control", protocol.ControlChannel)); err != nil {
+		t.Fatal(err)
+	}
+	close(output.release)
+	deadline := time.Now().Add(time.Second)
+	for !bytes.Contains(output.bytes(), []byte("unrelated-queued")) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	data := output.bytes()
+	if bytes.Contains(data, []byte("old-cwd")) || !bytes.Contains(data, []byte("replacement-control")) || !bytes.Contains(data, []byte("unrelated-queued")) {
+		t.Fatalf("output=%s", data)
+	}
+}
+
+func TestSelectedOldCWDCompletesBeforeReplacementControlCanEnqueue(t *testing.T) {
+	output := newGatedWriter()
+	scheduler := newOutboundScheduler(output)
+	defer scheduler.close()
+	oldReceipt, err := scheduler.enqueueCWD(testOutboundFrame("selected-old-cwd", protocol.RemoteToolChannel), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-output.started
+	active := scheduler.invalidateCWDGenerationsBefore(2)
+	if active == nil {
+		t.Fatal("selected cwd was not tracked")
+	}
+	select {
+	case <-active:
+		t.Fatal("selected cwd completed before writer release")
+	default:
+	}
+	close(output.release)
+	if err := <-active; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scheduler.enqueue(testOutboundFrame("replacement-control", protocol.ControlChannel)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-oldReceipt; err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !bytes.Contains(output.bytes(), []byte("replacement-control")) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	lines := bytes.Split(bytes.TrimSpace(output.bytes()), []byte{'\n'})
+	if len(lines) < 2 || !bytes.Contains(lines[0], []byte("selected-old-cwd")) || !bytes.Contains(lines[1], []byte("replacement-control")) {
+		t.Fatalf("order=%s", output.bytes())
+	}
+}
+
 func testOutboundFrame(id string, channel protocol.Channel) protocol.Frame {
 	return protocol.Frame{ProtocolVersion: 1, Channel: channel, RequestID: id, Sequence: 0, MessageKind: protocol.RequestKind, Payload: []byte(`{}`)}
 }

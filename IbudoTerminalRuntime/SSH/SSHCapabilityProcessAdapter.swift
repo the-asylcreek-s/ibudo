@@ -54,6 +54,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
   private let signalObserver: @Sendable (pid_t, Int32) -> Void
   private let onHandshakeDeadlineDecision: @Sendable () -> Void
   private let onDescriptorCreationBoundary: @Sendable () -> Void
+  private let beforeStreamingRead: @Sendable (SSHCapabilityProcessRole) async throws -> Void
 
   public init(terminationGrace: Duration = .milliseconds(250)) {
     self.terminationGrace = terminationGrace
@@ -61,6 +62,7 @@ public struct SSHCapabilityProcessAdapter: Sendable {
     signalObserver = { _, _ in }
     onHandshakeDeadlineDecision = {}
     onDescriptorCreationBoundary = {}
+    beforeStreamingRead = { _ in }
   }
 
   #if DEBUG
@@ -69,13 +71,17 @@ public struct SSHCapabilityProcessAdapter: Sendable {
       onGroupRelinquished: @escaping @Sendable () -> Void,
       signalObserver: @escaping @Sendable (pid_t, Int32) -> Void,
       onHandshakeDeadlineDecision: @escaping @Sendable () -> Void = {},
-      onDescriptorCreationBoundary: @escaping @Sendable () -> Void = {}
+      onDescriptorCreationBoundary: @escaping @Sendable () -> Void = {},
+      beforeStreamingRead: @escaping @Sendable (SSHCapabilityProcessRole) async throws -> Void = {
+        _ in
+      }
     ) {
       self.terminationGrace = terminationGrace
       self.onGroupRelinquished = onGroupRelinquished
       self.signalObserver = signalObserver
       self.onHandshakeDeadlineDecision = onHandshakeDeadlineDecision
       self.onDescriptorCreationBoundary = onDescriptorCreationBoundary
+      self.beforeStreamingRead = beforeStreamingRead
     }
   #endif
 
@@ -272,7 +278,8 @@ public struct SSHCapabilityProcessAdapter: Sendable {
       snapshotLease: invocation.snapshotLease,
       ownership: ownership,
       onGroupRelinquished: onGroupRelinquished,
-      onHandshakeDeadlineDecision: onHandshakeDeadlineDecision
+      onHandshakeDeadlineDecision: onHandshakeDeadlineDecision,
+      beforeRead: { try await beforeStreamingRead(invocation.identity.role) }
     )
     process.startMonitoring()
     return process

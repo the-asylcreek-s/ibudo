@@ -595,6 +595,8 @@ struct StatusBarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(mode.label)
+        .accessibilityIdentifier("status-sidebar-\(mode.id.rawValue)")
+        .layoutPriority(1)
         .pointingHandCursor()
       }
     }
@@ -606,6 +608,7 @@ struct StatusBarView: View {
     .overlay(alignment: .top) {
       SeparatorLine(axis: .horizontal)
     }
+    .accessibilityElement(children: .contain)
   }
 
   private func isActive(_ mode: RightSidebarModeDescriptor) -> Bool {
