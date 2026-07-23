@@ -77,6 +77,29 @@ enum RuntimeFocusComposition {
         }
         terminalRuntimeRegistry.focus(paneID, intendedWindowID: intendedWindowID)
       }
+      func focusChangesRuntimeIfNeeded(
+        paneID: PaneContentID,
+        tabID: WorkspaceTabID,
+        store: WorkspaceTabStore,
+        intendedWindowID: String?
+      ) {
+        guard
+          store.tabs
+            .first(where: { $0.id == tabID })?
+            .paneContents
+            .first(where: { $0.id == paneID })?
+            .kind == .changes
+        else {
+          return
+        }
+        let resolvedWindowID =
+          foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+            intendedWindowID)
+          ?? intendedWindowID
+        _ = foundation.runtimeReference.runtime?.diffRuntimeCoordinator.realizeFocus(
+          for: paneID,
+          intendedWindowID: resolvedWindowID)
+      }
       let focusTransitionCoordinator = FocusTransitionCoordinator(
         dispatchPaneFocus: { paneID, context in
           let tabID =
@@ -111,6 +134,11 @@ enum RuntimeFocusComposition {
                 paneKeyboardFocusState: paneKeyboardFocusState
               )
             }
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
           if let tab = store.tabs.first(where: { $0.id == tabID }),
@@ -133,6 +161,11 @@ enum RuntimeFocusComposition {
                 paneKeyboardFocusState: paneKeyboardFocusState
               )
             }
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
             return .succeeded(ActionDispatchReceipt(actionID: "pane.focus"))
           }
           let request = ActionRequest(
@@ -163,6 +196,11 @@ enum RuntimeFocusComposition {
               store: store,
               paneKeyboardFocusState: paneKeyboardFocusState
             )
+            focusChangesRuntimeIfNeeded(
+              paneID: paneID,
+              tabID: tabID,
+              store: store,
+              intendedWindowID: context.focusedWindowID)
           }
           return result
         },
@@ -212,11 +250,23 @@ enum RuntimeFocusComposition {
               : context.keyboardOwnerPane?.id == paneID
                 ? context.keyboardOwnerPane?.kind
                 : nil
-          return paneKind?.isTerminalLike != true
-            || terminalRuntimeRegistry.focusedPaneID == paneID
+          if paneKind?.isTerminalLike == true {
+            return terminalRuntimeRegistry.focusedPaneID == paneID
+          }
+          if paneKind == .changes {
+            let resolvedWindowID =
+              foundation.runtimeReference.runtime?.focusTransitionCoordinator.resolvedWindowID(
+                context.focusedWindowID)
+              ?? context.focusedWindowID
+            return foundation.runtimeReference.runtime?.diffRuntimeCoordinator.isFocusRealized(
+              for: paneID,
+              intendedWindowID: resolvedWindowID) == true
+          }
+          return true
         },
         cancelPendingPaneFocus: {
           terminalRuntimeRegistry.cancelPendingFocus()
+          foundation.runtimeReference.runtime?.diffRuntimeCoordinator.cancelPendingFocus()
         }
       )
       terminalRuntimeRegistry.bindFocusRealizedHandler {

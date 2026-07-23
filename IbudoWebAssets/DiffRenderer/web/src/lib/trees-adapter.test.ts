@@ -104,6 +104,9 @@ describe('Trees rail adapter', () => {
 		adapter.release();
 
 		expect(fake.createTree).toHaveBeenCalledTimes(1);
+		expect(fake.createTree).toHaveBeenCalledWith(
+			expect.objectContaining({ initialSearchQuery: '', searchBlurBehavior: 'retain' })
+		);
 		expect(fake.tree.render).toHaveBeenCalledWith({ containerWrapper: host });
 		expect(fake.tree.resetPaths).toHaveBeenCalledWith(['Sources/App.swift'], {
 			initialExpandedPaths: ['Sources']
@@ -147,9 +150,9 @@ describe('Trees rail adapter', () => {
 		expect(onSelectFile).toHaveBeenCalledWith({ path: 'B.swift', origin: 'tree' });
 		expect(fake.tree.getSelectedPaths()).toEqual(['B.swift']);
 
-		expect(adapter.select('Sources/App.swift', 'native')).toBe(true);
+		adapter.select('Sources/App.swift', 'native');
 		expect(onSelectFile).toHaveBeenCalledOnce();
-		expect(fake.tree.focusPath).toHaveBeenCalledWith('Sources/App.swift');
+		expect(fake.tree.focusPath).not.toHaveBeenCalled();
 		expect(fake.tree.scrollToPath).toHaveBeenCalledWith('Sources/App.swift', {
 			focus: false,
 			offset: 'nearest'

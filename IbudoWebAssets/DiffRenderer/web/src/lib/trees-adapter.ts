@@ -33,6 +33,7 @@ export interface TreesFileTreePort {
 
 export interface TreesRailAdapterOptions {
 	createTree?: (options: FileTreeOptions) => TreesFileTreePort;
+	initialFilter?: string;
 	onSelectFile?: (selection: { path: string; origin: 'tree' }) => void;
 	onFilterChange?: (state: { filterText: string; origin: 'tree' }) => void;
 	onFileAction?: (actionID: string) => void;
@@ -109,8 +110,10 @@ export class TreesRailAdapter {
 		const treeOptions: FileTreeOptions = {
 			paths: currentRows.map((row) => row.path),
 			initialExpansion: 'open',
+			initialSearchQuery: this.options.initialFilter ?? '',
 			flattenEmptyDirectories: true,
 			search: true,
+			searchBlurBehavior: 'retain',
 			fileTreeSearchMode: 'hide-non-matches',
 			dragAndDrop: false,
 			renaming: false,
@@ -130,21 +133,19 @@ export class TreesRailAdapter {
 	}
 
 	select(path: string, origin: DiffFileRailSelectionOrigin) {
-		if (origin !== 'native' && origin !== 'tree') return false;
-		if (!this.tree || !this.rows.has(path)) return false;
+		if (origin !== 'native' && origin !== 'tree') return;
+		if (!this.tree || !this.rows.has(path)) return;
 		const item = this.tree.getItem(path);
-		if (!item) return false;
+		if (!item) return;
 		this.suppressEvents = true;
 		try {
 			for (const selectedPath of this.tree.getSelectedPaths())
 				if (selectedPath !== path) this.tree.getItem(selectedPath)?.deselect();
 			item.select();
-			this.tree.focusPath(path);
 			this.tree.scrollToPath(path, { focus: false, offset: 'nearest' });
 		} finally {
 			this.suppressEvents = false;
 		}
-		return item.isFocused() && item.isSelected();
 	}
 
 	setFilter(filter: string, origin: DiffFileRailSelectionOrigin) {

@@ -23,36 +23,35 @@ const rows: DiffFileRailRow[] = [
 describe('file rail component', () => {
 	it('mounts once, updates repeatedly, coordinates native state, and tears down one slot', async () => {
 		const onRelease = vi.fn();
-		const onFocus = vi.fn();
 		const adapter = {
 			mount: vi.fn(),
 			update: vi.fn(),
-			select: vi.fn(() => true),
+			select: vi.fn(),
 			setFilter: vi.fn(),
 			release: vi.fn()
 		};
+		const createAdapter = vi.fn(() => adapter);
 		const result = render(FileRail, {
 			props: {
 				rows,
 				selectedPath: null,
 				filter: '',
-				onFocus,
 				onRelease,
-				createAdapter: () => adapter
+				createAdapter
 			}
 		});
 		expect(adapter.mount).toHaveBeenCalledOnce();
+		expect(createAdapter).toHaveBeenCalledWith(expect.objectContaining({ initialFilter: '' }));
 
 		await result.rerender({
 			rows: [{ ...rows[0], additions: 4 }],
 			selectedPath: 'Sources/App.swift',
 			filter: 'App',
 			onRelease,
-			createAdapter: () => adapter
+			createAdapter
 		});
 		expect(adapter.update).toHaveBeenCalledWith([{ ...rows[0], additions: 4 }]);
 		expect(adapter.select).toHaveBeenCalledWith('Sources/App.swift', 'native');
-		expect(onFocus).toHaveBeenCalledOnce();
 		expect(adapter.setFilter).toHaveBeenCalledWith('App', 'native');
 		expect(adapter.mount).toHaveBeenCalledOnce();
 		expect(adapter.release).not.toHaveBeenCalled();
@@ -60,6 +59,38 @@ describe('file rail component', () => {
 		result.unmount();
 		expect(adapter.release).toHaveBeenCalledOnce();
 		expect(onRelease).toHaveBeenCalledOnce();
+	});
+
+	it('preserves a focused search input across native projection updates', async () => {
+		let searchInput: HTMLInputElement;
+		let treeRow: HTMLButtonElement;
+		const adapter = {
+			mount: (host: HTMLElement) => {
+				searchInput = document.createElement('input');
+				searchInput.type = 'search';
+				treeRow = document.createElement('button');
+				host.append(searchInput, treeRow);
+			},
+			update: vi.fn(),
+			select: vi.fn(),
+			setFilter: (filter: string) => {
+				if (filter) treeRow.focus();
+			},
+			release: vi.fn()
+		};
+		const result = render(FileRail, {
+			props: { rows, selectedPath: null, filter: '', createAdapter: () => adapter }
+		});
+		searchInput!.focus();
+
+		await result.rerender({
+			rows: [{ ...rows[0], additions: 4 }],
+			selectedPath: null,
+			filter: 'App',
+			createAdapter: () => adapter
+		});
+
+		expect(document.activeElement).toBe(searchInput!);
 	});
 
 	it('projects a bounded rail-local degradation when mounting fails', () => {

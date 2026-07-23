@@ -11,6 +11,7 @@ public final class DiffRendererRuntimeStore {
   private let handleFactory: HandleFactory?
   private let providerHandleFactory: ProviderHandleFactory?
   private var handles: [String: DiffRendererRuntimeHandle] = [:]
+  private var pendingFocusRequest: (paneID: String, intendedWindowID: String?)?
 
   public init(handleFactory: @escaping HandleFactory) {
     self.handleFactory = handleFactory
@@ -29,6 +30,7 @@ public final class DiffRendererRuntimeStore {
     }
     let handle = handleFactory(paneID)
     handles[paneID] = handle
+    attachPendingFocus(to: handle, for: paneID)
     return handle
   }
 
@@ -39,6 +41,7 @@ public final class DiffRendererRuntimeStore {
     if let handle = handles[paneID] { return handle }
     let handle = providerHandleFactory?(paneID, documentProvider) ?? handleFactory!(paneID)
     handles[paneID] = handle
+    attachPendingFocus(to: handle, for: paneID)
     return handle
   }
 
@@ -55,15 +58,38 @@ public final class DiffRendererRuntimeStore {
 
   @discardableResult
   public func focus(_ paneID: String) -> Bool {
-    handles[paneID]?.focus() ?? false
+    handles[paneID]?.requestFocus() ?? false
+  }
+
+  public func realizeFocus(_ paneID: String, intendedWindowID: String?) -> Bool {
+    guard let handle = handles[paneID] else {
+      pendingFocusRequest = (paneID, intendedWindowID)
+      return false
+    }
+    return handle.realizeFocus(intendedWindowID: intendedWindowID)
+  }
+
+  public func isFocusRealized(_ paneID: String, intendedWindowID: String?) -> Bool {
+    handles[paneID]?.isFocusRealized(intendedWindowID: intendedWindowID) ?? false
+  }
+
+  public func cancelPendingFocus() {
+    pendingFocusRequest = nil
+    handles.values.forEach { $0.cancelPendingFocus() }
   }
 
   public func releaseHandle(for paneID: String) async {
+    if pendingFocusRequest?.paneID == paneID {
+      pendingFocusRequest = nil
+    }
     guard let handle = handles.removeValue(forKey: paneID) else { return }
     await handle.release()
   }
 
   public func reconcile(livePaneIDs: Set<String>) async {
+    if let paneID = pendingFocusRequest?.paneID, !livePaneIDs.contains(paneID) {
+      pendingFocusRequest = nil
+    }
     let orphanedPaneIDs = Set(handles.keys).subtracting(livePaneIDs).sorted()
     let orphanedHandles = orphanedPaneIDs.compactMap { handles.removeValue(forKey: $0) }
     for handle in orphanedHandles {
@@ -73,5 +99,11 @@ public final class DiffRendererRuntimeStore {
 
   public func releaseAll() async {
     await reconcile(livePaneIDs: [])
+  }
+
+  private func attachPendingFocus(to handle: DiffRendererRuntimeHandle, for paneID: String) {
+    guard let request = pendingFocusRequest, request.paneID == paneID else { return }
+    pendingFocusRequest = nil
+    _ = handle.realizeFocus(intendedWindowID: request.intendedWindowID)
   }
 }

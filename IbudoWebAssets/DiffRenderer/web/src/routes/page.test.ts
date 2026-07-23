@@ -1118,6 +1118,12 @@ describe('diff renderer semantics', () => {
 		const localSelectionCount = postMessage.mock.calls.filter(
 			([event]) => event.event === 'actionRequested' && event.intent?.type === 'selectFile'
 		).length;
+		const diffButton = screen.getByRole('button', {
+			name: 'Expand diff for Aggregate fallback'
+		});
+		diffButton.focus();
+		expect(document.activeElement).toBe(diffButton);
+		const treeFocusCount = bridge?.lifecycleSnapshot().treeFocusCount;
 
 		expect(
 			bridge?.receive(
@@ -1142,7 +1148,8 @@ describe('diff renderer semantics', () => {
 				([event]) => event.event === 'actionRequested' && event.intent?.type === 'selectFile'
 			).length
 		).toBe(localSelectionCount);
-		expect(bridge?.lifecycleSnapshot().treeFocusCount).toBeGreaterThan(0);
+		expect(document.activeElement).toBe(diffButton);
+		expect(bridge?.lifecycleSnapshot().treeFocusCount).toBe(treeFocusCount);
 	});
 
 	it('keeps both renderer adapters alive across ordinary generations and releases once', async () => {

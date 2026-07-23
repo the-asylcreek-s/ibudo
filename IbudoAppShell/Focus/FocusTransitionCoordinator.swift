@@ -528,6 +528,11 @@ public final class FocusTransitionCoordinator {
     mainWindow = window
   }
 
+  public func resolvedWindowID(_ intendedWindowID: String?) -> String? {
+    guard intendedWindowID == "main-window" else { return intendedWindowID }
+    return mainWindow.map { String($0.windowNumber) } ?? intendedWindowID
+  }
+
   private func cancelPendingFocusIntent() {
     pendingPaneFocus = nil
     cancelPendingPaneFocus()

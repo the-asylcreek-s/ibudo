@@ -470,6 +470,7 @@ targets:
           - DiffRendererBundleWebKitTests.swift
           - DiffRendererBridgeWebKitTests.swift
           - DiffRendererChangesHostedWebKitTests.swift
+          - DiffRendererNativeHostTests.swift
           - DiffRendererTreesWebKitTests.swift
           - RuntimeLaunchBootstrapGitChangesIdentityTests.swift
           - RuntimeLaunchBootstrapChangesPaneTests.swift
@@ -716,6 +717,7 @@ targets:
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+Recovery.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneTests+StateSynchronization.swift
       - IbudoTests/RuntimeLaunchBootstrapChangesPaneCompositionTests.swift
+      - IbudoTests/DiffRendererNativeHostTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests.swift
       - IbudoTests/RuntimeLaunchBootstrapDiffRendererTests+RestoreHints.swift
       - IbudoTests/RuntimeLaunchBootstrapNvimTests.swift

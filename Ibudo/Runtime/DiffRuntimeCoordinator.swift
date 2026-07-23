@@ -208,6 +208,18 @@ final class DiffRuntimeCoordinator {
     Task { @MainActor in await runtimeStore.releaseHandle(for: paneID.rawValue) }
   }
 
+  func realizeFocus(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
+    runtimeStore.realizeFocus(paneID.rawValue, intendedWindowID: intendedWindowID)
+  }
+
+  func isFocusRealized(for paneID: PaneContentID, intendedWindowID: String?) -> Bool {
+    runtimeStore.isFocusRealized(paneID.rawValue, intendedWindowID: intendedWindowID)
+  }
+
+  func cancelPendingFocus() {
+    runtimeStore.cancelPendingFocus()
+  }
+
   func scheduleReconcile() {
     Task { @MainActor [weak self] in await self?.reconcile() }
   }
@@ -473,7 +485,7 @@ private struct DiffRuntimePaneBridge: View {
           isKeyboardFocused: isKeyboardFocused,
           claimPaneFocus: claimPaneFocus,
           setRuntimeVisible: model.handle.setVisible,
-          focusRuntime: { _ = model.handle.focus() },
+          focusRuntime: { _ = model.handle.realizeFocus() },
           attachmentDidChange: model.handle.attachmentDidChange
         )
       }
@@ -525,7 +537,7 @@ private struct ChangesRuntimePaneBridge: View {
           isKeyboardFocused: isKeyboardFocused,
           claimPaneFocus: claimPaneFocus,
           setRuntimeVisible: model.handle.setVisible,
-          focusRuntime: { _ = model.handle.focus() },
+          focusRuntime: { _ = model.handle.realizeFocus() },
           attachmentDidChange: model.handle.attachmentDidChange)
       }
     }

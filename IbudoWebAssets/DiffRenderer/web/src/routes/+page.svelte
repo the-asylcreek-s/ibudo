@@ -404,7 +404,6 @@
 					onFilterChange={changeRailFilter}
 					onFileAction={invokeFileAction}
 					onAdapterMount={() => (treeMountCount += 1)}
-					onFocus={() => (treeFocusCount += 1)}
 					onRelease={() => (treeCleanupCount += 1)}
 					onDegraded={fileRailDegraded}
 				/>

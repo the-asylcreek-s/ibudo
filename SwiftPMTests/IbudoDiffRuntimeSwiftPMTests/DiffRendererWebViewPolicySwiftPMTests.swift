@@ -168,6 +168,12 @@ struct DiffRendererWebViewPolicySwiftPMTests {
     #expect(unattached.focus() == .focused)
     #expect(window.firstResponder === unattached.hostView)
 
+    let descendant = FocusAcceptingView()
+    unattached.hostView.addSubview(descendant)
+    #expect(window.makeFirstResponder(descendant))
+    #expect(unattached.focus() == .focused)
+    #expect(window.firstResponder === descendant)
+
     let rejected = DiffRendererWebView(
       paneID: "pane-rejected",
       source: focusSource(),
@@ -219,6 +225,10 @@ private struct FocusWebViewFactory: DiffRendererWebViewFactory {
     if rejectsFocus { return RejectingFocusWKWebView(frame: frame, configuration: configuration) }
     return WKWebView(frame: frame, configuration: configuration)
   }
+}
+
+private final class FocusAcceptingView: NSView {
+  override var acceptsFirstResponder: Bool { true }
 }
 
 private final class RejectingFocusWKWebView: WKWebView {

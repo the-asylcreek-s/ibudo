@@ -1,7 +1,7 @@
 {
   "protocolVersion": 1,
   "entryHTML": "index.html",
-  "buildIdentity": "7afc1a06a46b69c697d731285006a6279e4036926ae0cf572ec9fbc711eb4ed3",
+  "buildIdentity": "a1ca1c0d5bdc24f89bf3629d42dbf0082ce8ebf51c4773987ce2d12d765d183a",
   "workers": [
     "_app/immutable/workers/worker-BZ8jz5AE.js"
   ],
@@ -1915,8 +1915,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/entry/app.KRozpA2G.js",
-      "sha256": "6679762e7d4f556987a3f50956e0a52c4b54e82f330efca26b9b02f043e2c088",
+      "path": "_app/immutable/entry/app.CWAMr_oY.js",
+      "sha256": "34db3c05439a85194304febbe8e6ee2415a0d02462f08042ad46b7caf82a5822",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1939,8 +1939,8 @@
       "role": "chunk"
     },
     {
-      "path": "_app/immutable/nodes/2.C5R3cCG-.js",
-      "sha256": "1544764cdaf87120aff7420e1be7f71e5240f8c59c4968ed4b92362a888b0eca",
+      "path": "_app/immutable/nodes/2.CBrzVs_k.js",
+      "sha256": "35a2a85890cdce4bc82b0d7d64e954f52fc5597e860e0574be7e86351cb38e02",
       "mime": "text/javascript",
       "role": "chunk"
     },
@@ -1964,7 +1964,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "1f73d37c779ced1e2a03cc63a1c2738a4e43569f8cffd6a4d23fdb81a272e988",
+      "sha256": "22333a5f61be628353af6266f054fa41ec1619df18ff75b198bcb007731da699",
       "mime": "text/html",
       "role": "entry"
     },
@@ -2264,7 +2264,7 @@
     },
     {
       "path": "metadata/ibudo-production-graph.json",
-      "sha256": "f1bb376ddddb41ea75784be71fcc080ffb29fe3f455187bdba696ab50d59d359",
+      "sha256": "7a09c715b74bdc953c4fcb65cc37c0f2336dc7521a0d715707948080b764b6de",
       "mime": "application/json",
       "role": "metadata"
     },

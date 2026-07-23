@@ -75,12 +75,17 @@ enum DiffRuntimeComposition {
       sessionFactory = UnavailableDiffRendererRuntimeSessionFactory()
     }
     let store = DiffRendererRuntimeStore { paneID, provider in
-      DiffRendererRuntimeHandle(
+      let handle = DiffRendererRuntimeHandle(
         paneID: paneID,
         sessionFactory: sessionFactory,
         documentProvider: provider,
         diagnostics: diagnostics
       )
+      handle.setFocusRealizedHandler { paneID, windowID in
+        foundation.runtimeReference.runtime?.focusTransitionCoordinator.realizePendingPaneFocus(
+          PaneContentID(paneID), windowID: windowID)
+      }
+      return handle
     }
     return DiffRuntimeAssembly(
       runtimeStore: store,

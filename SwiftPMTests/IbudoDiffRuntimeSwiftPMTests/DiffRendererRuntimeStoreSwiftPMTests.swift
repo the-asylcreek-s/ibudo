@@ -30,6 +30,18 @@ struct DiffRendererRuntimeStoreSwiftPMTests {
     #expect(factory.createdPaneIDs.isEmpty)
   }
 
+  @Test("authorized focus remains pending until its runtime handle attaches")
+  func pendingFocusBeforeHandleCreation() {
+    let factory = RecordingHandleFactory()
+    let store = DiffRendererRuntimeStore(handleFactory: factory.makeHandle)
+
+    #expect(!store.realizeFocus("pane-1", intendedWindowID: "window-1"))
+    let handle = store.prepareHandle(for: "pane-1")
+
+    #expect(handle.hasPendingFocus)
+    #expect(factory.createdPaneIDs == ["pane-1"])
+  }
+
   @Test("close and reconcile release deterministically")
   func releaseAndReconcile() async {
     let factory = RecordingHandleFactory()

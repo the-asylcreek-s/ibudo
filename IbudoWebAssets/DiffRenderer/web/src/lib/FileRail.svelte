@@ -7,7 +7,7 @@
 	interface FileRailPort {
 		mount(host: HTMLElement, rows: readonly DiffFileRailRow[]): void;
 		update(rows: readonly DiffFileRailRow[]): void;
-		select(path: string, origin: DiffFileRailSelectionOrigin): boolean;
+		select(path: string, origin: DiffFileRailSelectionOrigin): void;
 		setFilter(filter: string, origin: DiffFileRailSelectionOrigin): void;
 		release(): void;
 	}
@@ -20,7 +20,6 @@
 		onFilterChange = () => undefined,
 		onFileAction = () => undefined,
 		onAdapterMount = () => undefined,
-		onFocus = () => undefined,
 		onRelease = () => undefined,
 		onDegraded = () => undefined,
 		createAdapter = (options) => new TreesRailAdapter(options)
@@ -32,7 +31,6 @@
 		onFilterChange?: (state: { filterText: string; origin: 'tree' }) => void;
 		onFileAction?: (actionID: string) => void;
 		onAdapterMount?: () => void;
-		onFocus?: () => void;
 		onRelease?: () => void;
 		onDegraded?: (code: 'fileRailUnavailable') => void;
 		createAdapter?: (options: TreesRailAdapterOptions) => FileRailPort;
@@ -41,6 +39,7 @@
 	let adapter: FileRailPort | null = null;
 	let mounted = false;
 	let released = false;
+	let protectedFocus: HTMLElement | null = null;
 	let degraded = $state(false);
 
 	const releaseRail = () => {
@@ -71,8 +70,45 @@
 		}
 	};
 
+	const focusedElement = () => {
+		let focused = document.activeElement;
+		while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+		if (!(focused instanceof HTMLElement)) return null;
+		return focused === document.body || focused === document.documentElement ? null : focused;
+	};
+
+	const safelyPreservingFocus = (operation: () => void) => {
+		if (!mounted) return;
+		protectedFocus = focusedElement();
+		safely(operation);
+		keepProtectedFocus();
+	};
+
+	const keepProtectedFocus = () => {
+		if (!protectedFocus) return;
+		if (!protectedFocus.isConnected) {
+			protectedFocus = null;
+			return;
+		}
+		if (focusedElement() === protectedFocus) return;
+		const focus = protectedFocus;
+		protectedFocus = null;
+		focus.focus({ preventScroll: true });
+	};
+
+	const allowFocusChange = () => {
+		protectedFocus = null;
+	};
+
+	const acceptExternalFocus = (event: FocusEvent) => {
+		if (event.target instanceof Node && !host.contains(event.target)) allowFocusChange();
+	};
+
 	onMount(() => {
-		adapter = createAdapter({ onSelectFile, onFilterChange, onFileAction });
+		adapter = createAdapter({ initialFilter: filter, onSelectFile, onFilterChange, onFileAction });
+		document.addEventListener('pointerdown', allowFocusChange, true);
+		document.addEventListener('keydown', allowFocusChange, true);
+		document.addEventListener('focusin', acceptExternalFocus);
 		try {
 			adapter.mount(host, $state.snapshot(rows));
 			mounted = true;
@@ -80,22 +116,27 @@
 		} catch {
 			degradeRail();
 		}
-		return releaseRail;
+		return () => {
+			document.removeEventListener('pointerdown', allowFocusChange, true);
+			document.removeEventListener('keydown', allowFocusChange, true);
+			document.removeEventListener('focusin', acceptExternalFocus);
+			releaseRail();
+		};
 	});
 
 	$effect(() => {
-		safely(() => adapter?.update($state.snapshot(rows)));
+		safelyPreservingFocus(() => adapter?.update($state.snapshot(rows)));
 	});
 
 	$effect(() => {
 		if (selectedPath)
-			safely(() => {
-				if (adapter?.select(selectedPath, 'native')) onFocus();
+			safelyPreservingFocus(() => {
+				adapter?.select(selectedPath, 'native');
 			});
 	});
 
 	$effect(() => {
-		safely(() => adapter?.setFilter(filter, 'native'));
+		safelyPreservingFocus(() => adapter?.setFilter(filter, 'native'));
 	});
 </script>
 
@@ -104,6 +145,7 @@
 	class="min-h-0 min-w-0"
 	data-file-rail-slot
 	bind:this={host}
+	onfocusin={keepProtectedFocus}
 ></aside>
 {#if degraded}<p role="status" class="p-3 text-sm text-amber-300">Changed files unavailable</p>{/if}
 

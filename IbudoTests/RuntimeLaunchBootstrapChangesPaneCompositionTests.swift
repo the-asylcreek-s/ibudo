@@ -305,6 +305,38 @@ final class RuntimeLaunchBootstrapChangesPaneCompositionTests: XCTestCase {
     XCTAssertEqual(sessions.sessions.count, 1)
   }
 
+  func testCoordinatorRealizesAndCancelsChangesFocusThroughRuntimeHandle() async throws {
+    let recorder = ChangesPaneCompositionRecorder()
+    let sessions = ChangesPaneCompositionSessionFactory()
+    let runtimeStore = DiffRendererRuntimeStore { paneID, provider in
+      DiffRendererRuntimeHandle(
+        paneID: paneID, sessionFactory: sessions, documentProvider: provider)
+    }
+    let coordinator = DiffRuntimeCoordinator(
+      workspaceStore: WorkspaceStore(),
+      runtimeStore: runtimeStore,
+      documentProviderFactory: nil,
+      changesRuntimeDependencies: recorder.dependencies)
+    let paneID = PaneContentID("repo-one")
+    _ = coordinator.paneContentRenderer(claimPaneFocus: { _ in true })(
+      Self.request(paneID: paneID, repoRoot: "/repos/one"))
+    await recorder.waitForRequestCount(1)
+    await Self.waitUntil { coordinator.changesPresentationState(for: paneID) == .ready }
+    let session = try XCTUnwrap(sessions.sessions.first)
+    let window = NSWindow()
+    window.contentView = NSView()
+    window.contentView?.addSubview(session.hostView)
+    let windowID = String(window.windowNumber)
+
+    XCTAssertTrue(coordinator.realizeFocus(for: paneID, intendedWindowID: windowID))
+    XCTAssertTrue(coordinator.isFocusRealized(for: paneID, intendedWindowID: windowID))
+    XCTAssertEqual(session.focusCount, 1)
+
+    coordinator.cancelPendingFocus()
+
+    XCTAssertFalse(coordinator.isFocusRealized(for: paneID, intendedWindowID: windowID))
+  }
+
   private static func request(
     paneID: PaneContentID,
     repoRoot: String,
@@ -417,12 +449,16 @@ private final class ChangesPaneCompositionSession: DiffRendererRuntimeSession {
   private(set) var releaseCount = 0
   private(set) var renderedDocuments: [DiffDocument] = []
   private(set) var renderedIdentities: [DiffRendererIdentity] = []
+  private(set) var focusCount = 0
 
   func render(_ document: DiffDocument, identity: DiffRendererIdentity) async throws {
     renderedDocuments.append(document)
     renderedIdentities.append(identity)
   }
   func setVisible(_: Bool) {}
-  func focus() -> DiffRendererFocusOutcome { .focused }
+  func focus() -> DiffRendererFocusOutcome {
+    focusCount += 1
+    return .focused
+  }
   func release() async { releaseCount += 1 }
 }
